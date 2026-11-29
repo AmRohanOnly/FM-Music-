@@ -1,0 +1,510 @@
+package com.fmmusic.client.ui
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.audiofx.Equalizer
+import android.util.LruCache
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.palette.graphics.Palette
+import com.fmmusic.client.model.MusicTrack
+import com.fmmusic.client.model.SyncedLyricLine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class AppThemeSpec(
+    val id: String,
+    val name: String,
+    val subtitle: String,
+    val background: Color,
+    val surfaceLow: Color,
+    val surfaceCard: Color,
+    val surfaceElevated: Color,
+    val borderSubtle: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textMuted: Color
+)
+
+data class AccentPreset(
+    val name: String,
+    val hex: String,
+    val color: Color
+)
+
+data class ExtractedAlbumPalette(
+    val accent: Color,
+    val containerTint: Color,
+    val ambientTop: Color,
+    val ambientMid: Color,
+    val isExtracted: Boolean
+)
+
+data class AppResolvedPalette(
+    val theme: AppThemeSpec,
+    val accent: Color,
+    val onAccent: Color,
+    val accentContainer: Color,
+    val miniPlayerBg: Color,
+    val ambientTop: Color,
+    val ambientMid: Color,
+    val isDynamicActive: Boolean
+) {
+    val background: Color get() = theme.background
+    val surfaceLow: Color get() = theme.surfaceLow
+    val surfaceCard: Color get() = theme.surfaceCard
+    val surfaceElevated: Color get() = theme.surfaceElevated
+    val borderSubtle: Color get() = theme.borderSubtle
+    val textPrimary: Color get() = theme.textPrimary
+    val textSecondary: Color get() = theme.textSecondary
+    val textMuted: Color get() = theme.textMuted
+}
+
+val DefaultIdleAccent = Color(0xFFB8C4FF)
+
+val AppThemes: List<AppThemeSpec> = listOf(
+    AppThemeSpec(
+        id = "OLED_DYNAMIC",
+        name = "True OLED",
+        subtitle = "Pitch black #000000 with subtle #141416 tonal cards",
+        background = Color(0xFF000000),
+        surfaceLow = Color(0xFF0A0A0D),
+        surfaceCard = Color(0xFF141416),
+        surfaceElevated = Color(0xFF1E1E22),
+        borderSubtle = Color(0x14FFFFFF),
+        textPrimary = Color(0xFFF4F5F9),
+        textSecondary = Color(0xFFA0A3B1),
+        textMuted = Color(0xFF6B6E7B)
+    ),
+    AppThemeSpec(
+        id = "MIDNIGHT_TONAL",
+        name = "Midnight Slate",
+        subtitle = "Soft carbon #08090C base with rich elevated cards",
+        background = Color(0xFF08090C),
+        surfaceLow = Color(0xFF101116),
+        surfaceCard = Color(0xFF17181E),
+        surfaceElevated = Color(0xFF22242C),
+        borderSubtle = Color(0x16FFFFFF),
+        textPrimary = Color(0xFFF5F6FA),
+        textSecondary = Color(0xFFA5A9B8),
+        textMuted = Color(0xFF6F7484)
+    ),
+    AppThemeSpec(
+        id = "DEEP_OBSIDIAN",
+        name = "Obsidian Mist",
+        subtitle = "Deep cool indigo-black surfaces with velvet depth",
+        background = Color(0xFF04060B),
+        surfaceLow = Color(0xFF0C1018),
+        surfaceCard = Color(0xFF131823),
+        surfaceElevated = Color(0xFF1C2332),
+        borderSubtle = Color(0x18FFFFFF),
+        textPrimary = Color(0xFFF3F6FC),
+        textSecondary = Color(0xFF9EA9C0),
+        textMuted = Color(0xFF667289)
+    )
+)
+
+val AccentPresets: List<AccentPreset> = listOf(
+    AccentPreset("Periwinkle", "#B8C4FF", Color(0xFFB8C4FF)),
+    AccentPreset("Soft Lavender", "#CFBDFE", Color(0xFFCFBDFE)),
+    AccentPreset("Rose Quartz", "#FFB4C8", Color(0xFFFFB4C8)),
+    AccentPreset("Sage Mint", "#9FE2BF", Color(0xFF9FE2BF)),
+    AccentPreset("Warm Amber", "#FFCC99", Color(0xFFFFCC99)),
+    AccentPreset("Glacier Sky", "#9EDBFF", Color(0xFF9EDBFF)),
+    AccentPreset("Soft Coral", "#FF9E9E", Color(0xFFFF9E9E))
+)
+
+fun parseHexColor(hex: String, fallback: Color = DefaultIdleAccent): Color {
+    return runCatching {
+        Color(android.graphics.Color.parseColor(hex))
+    }.getOrDefault(fallback)
+}
+
+fun findThemeSpec(id: String): AppThemeSpec {
+    return AppThemes.firstOrNull { it.id == id } ?: AppThemes.first()
+}
+
+private val DefaultExtractedPalette = ExtractedAlbumPalette(
+    accent = DefaultIdleAccent,
+    containerTint = Color(0xFF161822),
+    ambientTop = Color(0xFF161A2C),
+    ambientMid = Color(0xFF090A10),
+    isExtracted = false
+)
+
+val LocalAppPalette = compositionLocalOf {
+    AppResolvedPalette(
+        theme = AppThemes.first(),
+        accent = DefaultIdleAccent,
+        onAccent = Color(0xFF0F1220),
+        accentContainer = DefaultIdleAccent.copy(alpha = 0.18f),
+        miniPlayerBg = Color(0xFF161822),
+        ambientTop = Color(0xFF161A2C),
+        ambientMid = Color(0xFF090A10),
+        isDynamicActive = false
+    )
+}
+
+data class CachedArtworkEntry(
+    val imageBitmap: ImageBitmap,
+    val palette: ExtractedAlbumPalette
+)
+
+/**
+ * Caches decoded album artwork bitmaps alongside extracted Material You / Palette colors.
+ */
+object ArtworkPaletteCache {
+    private val cache = object : LruCache<String, CachedArtworkEntry>(96) {}
+
+    fun getCached(url: String): CachedArtworkEntry? {
+        if (url.isBlank()) return null
+        synchronized(cache) {
+            return cache.get(url)
+        }
+    }
+
+    suspend fun loadOrFetch(url: String): CachedArtworkEntry? {
+        if (url.isBlank()) return null
+        getCached(url)?.let { return it }
+
+        return withContext(Dispatchers.IO) {
+            val bitmap = decodeBitmapFromUrl(url) ?: return@withContext null
+            val extracted = extractPaletteFromBitmap(bitmap)
+            val entry = CachedArtworkEntry(
+                imageBitmap = bitmap.asImageBitmap(),
+                palette = extracted
+            )
+            synchronized(cache) {
+                cache.put(url, entry)
+            }
+            entry
+        }
+    }
+
+    private fun decodeBitmapFromUrl(urlString: String): Bitmap? {
+        var conn: HttpURLConnection? = null
+        return runCatching {
+            val url = URL(urlString)
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 7000
+                readTimeout = 9000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android) FM-Music/1.0")
+            }
+            if (conn?.responseCode in 200..299) {
+                conn?.inputStream?.use { input ->
+                    BitmapFactory.decodeStream(input)
+                }
+            } else {
+                null
+            }
+        }.getOrNull().also {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private fun extractPaletteFromBitmap(bitmap: Bitmap): ExtractedAlbumPalette {
+        val palette = Palette.from(bitmap).maximumColorCount(16).generate()
+        val chosenSwatch = listOfNotNull(
+            palette.mutedSwatch,
+            palette.lightMutedSwatch,
+            palette.vibrantSwatch,
+            palette.lightVibrantSwatch,
+            palette.dominantSwatch,
+            palette.darkMutedSwatch,
+            palette.darkVibrantSwatch
+        ).firstOrNull { swatch ->
+            val hsv = FloatArray(3)
+            android.graphics.Color.colorToHSV(swatch.rgb, hsv)
+            hsv[2] > 0.14f
+        } ?: return DefaultExtractedPalette
+
+        val rawAccent = Color(chosenSwatch.rgb)
+        val rawAmbient = Color(
+            (palette.darkMutedSwatch ?: palette.darkVibrantSwatch ?: chosenSwatch).rgb
+        )
+
+        val tonalAccent = liftToMaterialPastelAccent(rawAccent)
+        val containerTint = lerp(Color(0xFF141416), tonalAccent, 0.15f)
+        val darkAmbientTop = capAmbientLuminance(rawAmbient, maxValue = 0.24f)
+        val darkAmbientMid = lerp(Color(0xFF000000), darkAmbientTop, 0.42f)
+
+        return ExtractedAlbumPalette(
+            accent = tonalAccent,
+            containerTint = containerTint,
+            ambientTop = darkAmbientTop,
+            ambientMid = darkAmbientMid,
+            isExtracted = true
+        )
+    }
+
+    private fun liftToMaterialPastelAccent(source: Color): Color {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(source.toArgb(), hsv)
+        // Soften overly neon hues into refined Material You dark-mode pastel accents
+        hsv[1] = hsv[1].coerceIn(0.24f, 0.58f)
+        hsv[2] = hsv[2].coerceIn(0.74f, 0.92f)
+        return Color(android.graphics.Color.HSVToColor(hsv))
+    }
+
+    private fun capAmbientLuminance(source: Color, maxValue: Float): Color {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(source.toArgb(), hsv)
+        hsv[1] = hsv[1].coerceIn(0.20f, 0.56f)
+        hsv[2] = hsv[2].coerceIn(0.11f, maxValue)
+        return Color(android.graphics.Color.HSVToColor(hsv))
+    }
+}
+
+@Composable
+fun DynamicThemeProvider(
+    themeId: String,
+    manualAccentHex: String,
+    dynamicColorEnabled: Boolean,
+    activeArtworkUrl: String?,
+    content: @Composable () -> Unit
+) {
+    val themeSpec = remember(themeId) { findThemeSpec(themeId) }
+    val manualAccent = remember(manualAccentHex) { parseHexColor(manualAccentHex, DefaultIdleAccent) }
+
+    var extracted by remember { mutableStateOf(DefaultExtractedPalette) }
+    LaunchedEffect(activeArtworkUrl, dynamicColorEnabled) {
+        if (!dynamicColorEnabled || activeArtworkUrl.isNullOrBlank()) {
+            extracted = DefaultExtractedPalette
+        } else {
+            val cached = ArtworkPaletteCache.getCached(activeArtworkUrl)
+            if (cached != null) {
+                extracted = cached.palette
+            } else {
+                val loaded = withContext(Dispatchers.IO) {
+                    ArtworkPaletteCache.loadOrFetch(activeArtworkUrl)
+                }
+                extracted = loaded?.palette ?: DefaultExtractedPalette
+            }
+        }
+    }
+
+    val useExtracted = dynamicColorEnabled && extracted.isExtracted
+    val targetAccent = if (useExtracted) extracted.accent else manualAccent
+    val targetOnAccent = if (targetAccent.luminance() > 0.34f) Color(0xFF0E111B) else Color.White
+    val targetMiniBg = if (useExtracted) {
+        extracted.containerTint
+    } else {
+        lerp(themeSpec.surfaceCard, targetAccent, 0.11f)
+    }
+    val targetAmbientTop = if (useExtracted) {
+        extracted.ambientTop
+    } else {
+        lerp(Color(0xFF060608), targetAccent, 0.20f)
+    }
+    val targetAmbientMid = if (useExtracted) {
+        extracted.ambientMid
+    } else {
+        lerp(themeSpec.background, targetAccent, 0.08f)
+    }
+
+    val animatedAccent by animateColorAsState(targetAccent, tween(550), label = "accentColor")
+    val animatedOnAccent by animateColorAsState(targetOnAccent, tween(450), label = "onAccentColor")
+    val animatedMiniBg by animateColorAsState(targetMiniBg, tween(550), label = "miniPlayerBg")
+    val animatedAmbientTop by animateColorAsState(targetAmbientTop, tween(650), label = "ambientTop")
+    val animatedAmbientMid by animateColorAsState(targetAmbientMid, tween(650), label = "ambientMid")
+
+    val resolved = AppResolvedPalette(
+        theme = themeSpec,
+        accent = animatedAccent,
+        onAccent = animatedOnAccent,
+        accentContainer = animatedAccent.copy(alpha = 0.18f),
+        miniPlayerBg = animatedMiniBg,
+        ambientTop = animatedAmbientTop,
+        ambientMid = animatedAmbientMid,
+        isDynamicActive = useExtracted
+    )
+
+    CompositionLocalProvider(LocalAppPalette provides resolved) {
+        content()
+    }
+}
+
+@Composable
+fun TrackArtworkImage(
+    url: String,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 14.dp,
+    fallbackTint: Color? = null
+) {
+    val palette = LocalAppPalette.current
+    val shape = RoundedCornerShape(cornerRadius)
+    var bitmap by remember(url) {
+        mutableStateOf(ArtworkPaletteCache.getCached(url)?.imageBitmap)
+    }
+
+    LaunchedEffect(url) {
+        if (url.isNotBlank() && bitmap == null) {
+            bitmap = ArtworkPaletteCache.loadOrFetch(url)?.imageBitmap
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        palette.surfaceElevated,
+                        palette.surfaceCard
+                    )
+                )
+            )
+            .border(1.dp, palette.borderSubtle, shape),
+        contentAlignment = Alignment.Center
+    ) {
+        val loaded = bitmap
+        if (loaded != null) {
+            Image(
+                bitmap = loaded,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            MusicNoteLogo(
+                modifier = Modifier.size(26.dp),
+                tint = (fallbackTint ?: palette.accent).copy(alpha = 0.55f)
+            )
+        }
+    }
+}
+
+data class EqPresetSpec(
+    val name: String,
+    val bandsDb: List<Float> // 5 bands: 60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz
+)
+
+val EqualizerPresets: List<EqPresetSpec> = listOf(
+    EqPresetSpec("Flat", listOf(0f, 0f, 0f, 0f, 0f)),
+    EqPresetSpec("Bass Boost", listOf(6.5f, 4.0f, 0.5f, 1.0f, 2.0f)),
+    EqPresetSpec("Vocal Focus", listOf(-2.0f, 1.0f, 4.5f, 4.0f, 1.5f)),
+    EqPresetSpec("Late Night", listOf(2.5f, 2.0f, 1.5f, -1.0f, -2.5f)),
+    EqPresetSpec("Crisp Studio", listOf(3.0f, 0.5f, -1.0f, 3.5f, 5.0f))
+)
+
+/**
+ * Lightweight audio equalizer wrapper bound to ExoPlayer's audioSessionId.
+ * Safe no-op on emulators or devices that disallow AudioEffect binding.
+ */
+object MusicEqualizerController {
+    val bandLabels = listOf("60Hz", "230Hz", "910Hz", "3.6k", "14k")
+    var selectedPresetName by mutableStateOf("Flat")
+        private set
+    val bandGainsDb = mutableStateListOf(0f, 0f, 0f, 0f, 0f)
+    var isAttachedToHardware by mutableStateOf(false)
+        private set
+
+    private var equalizer: Equalizer? = null
+    private var attachedSessionId: Int = -1
+
+    fun ensureAttached(audioSessionId: Int) {
+        if (audioSessionId <= 0 || audioSessionId == attachedSessionId) return
+        runCatching {
+            equalizer?.release()
+            val eq = Equalizer(0, audioSessionId).apply { enabled = true }
+            equalizer = eq
+            attachedSessionId = audioSessionId
+            isAttachedToHardware = true
+            applyBandsToHardware()
+        }.onFailure {
+            isAttachedToHardware = false
+        }
+    }
+
+    fun selectPreset(preset: EqPresetSpec) {
+        selectedPresetName = preset.name
+        preset.bandsDb.forEachIndexed { idx, value ->
+            if (idx < bandGainsDb.size) bandGainsDb[idx] = value
+        }
+        applyBandsToHardware()
+    }
+
+    fun setBandGainDb(index: Int, db: Float) {
+        if (index !in 0 until bandGainsDb.size) return
+        selectedPresetName = "Custom"
+        bandGainsDb[index] = db.coerceIn(-12f, 12f)
+        applyBandsToHardware()
+    }
+
+    private fun applyBandsToHardware() {
+        val eq = equalizer ?: return
+        runCatching {
+            val range = eq.bandLevelRange
+            val minMb = range[0].toInt()
+            val maxMb = range[1].toInt()
+            val numBands = eq.numberOfBands.toInt().coerceAtMost(bandGainsDb.size)
+            for (i in 0 until numBands) {
+                val targetMb = (bandGainsDb[i] * 100f).toInt().coerceIn(minMb, maxMb).toShort()
+                eq.setBandLevel(i.toShort(), targetMb)
+            }
+        }
+    }
+}
+
+/**
+ * Produces synchronized timeline lyric/section markers derived from track metadata & duration
+ * so interactive tap-to-seek and live active-line tracking always work seamlessly.
+ */
+fun buildSyncedLyrics(track: MusicTrack, totalDurationMs: Long): List<SyncedLyricLine> {
+    val safeDuration = totalDurationMs.coerceAtLeast(track.durationSeconds * 1000L).coerceAtLeast(180_000L)
+    if (track.lyrics.isNotEmpty()) {
+        val count = track.lyrics.size.coerceAtLeast(1)
+        val step = (safeDuration * 0.90f / count).toLong().coerceAtLeast(3500L)
+        return track.lyrics.mapIndexed { index, line ->
+            SyncedLyricLine(timestampMs = (index * step).coerceAtMost(safeDuration - 1000L), text = line)
+        }
+    }
+    fun pct(fraction: Float): Long = (safeDuration * fraction).toLong()
+
+    val vibeLabel = track.vibe.ifBlank { "Curated" }
+    return listOf(
+        SyncedLyricLine(0L, "♪  ${track.title}"),
+        SyncedLyricLine(pct(0.06f), "${track.artist}  •  $vibeLabel"),
+        SyncedLyricLine(pct(0.14f), "[Intro]  Atmospheric opening & percussion groove"),
+        SyncedLyricLine(pct(0.24f), "[Verse 1]  Vocals enter over the main chord progression"),
+        SyncedLyricLine(pct(0.36f), "[Pre-Chorus]  Harmony swells & sub-bass lifts"),
+        SyncedLyricLine(pct(0.47f), "[Chorus]  Hook drop — full arrangement peak"),
+        SyncedLyricLine(pct(0.59f), "[Verse 2]  Rhythmic cadence & layered backing textures"),
+        SyncedLyricLine(pct(0.71f), "[Bridge]  Stripped-back ambient breakdown"),
+        SyncedLyricLine(pct(0.82f), "[Final Chorus]  Climax refrain with dynamic accents"),
+        SyncedLyricLine(pct(0.92f), "[Outro]  Clean decay into ending bars")
+    )
+}

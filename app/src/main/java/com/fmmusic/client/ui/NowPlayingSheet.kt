@@ -1,0 +1,721 @@
+package com.fmmusic.client.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.fmmusic.client.model.MusicTrack
+import com.fmmusic.client.model.PlaybackUiState
+import com.fmmusic.client.model.RepeatMode
+
+private enum class NowPlayingMediaMode {
+    AUDIO, VIDEO
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun NowPlayingExpandedSheet(
+    state: PlaybackUiState,
+    isFavorite: Boolean,
+    onDismiss: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onNext: () -> Unit,
+    onPrev: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onShareTrack: (MusicTrack) -> Unit,
+    onOpenOverflowMenu: (MusicTrack) -> Unit,
+    onRetryTrack: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val track = state.currentTrack ?: return
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var mediaMode by remember { mutableStateOf(NowPlayingMediaMode.AUDIO) }
+    var showSyncedLyrics by remember { mutableStateOf(false) }
+
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+
+    val effectiveDurationMs = state.durationMs.coerceAtLeast(track.durationSeconds * 1000L).coerceAtLeast(1000L)
+    val sliderFraction = if (isScrubbing) scrubFraction else state.progressFraction
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color.Black,
+        contentColor = palette.textPrimary,
+        dragHandle = null
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to palette.ambientTop,
+                        0.45f to palette.ambientMid,
+                        1.0f to Color(0xFF000000)
+                    )
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // 1. Top Row: Chevron Dismiss | Audio/Video Pill Toggle | Overflow Menu
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x1EFFFFFF))
+                            .border(1.dp, Color(0x1AFFFFFF), CircleShape)
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ChevronDownIcon(modifier = Modifier.size(20.dp), tint = Color.White)
+                    }
+
+                    // Audio / Video Pill Switcher
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0x20FFFFFF))
+                            .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(50))
+                            .padding(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MediaModePillSegment(
+                            label = "Audio",
+                            selected = mediaMode == NowPlayingMediaMode.AUDIO,
+                            onClick = { mediaMode = NowPlayingMediaMode.AUDIO }
+                        ) { tint ->
+                            HeadphonesIcon(modifier = Modifier.size(15.dp), tint = tint)
+                        }
+                        MediaModePillSegment(
+                            label = "Video",
+                            selected = mediaMode == NowPlayingMediaMode.VIDEO,
+                            onClick = {
+                                mediaMode = NowPlayingMediaMode.VIDEO
+                                showSyncedLyrics = false
+                            }
+                        ) { tint ->
+                            VideoSquareIcon(modifier = Modifier.size(15.dp), tint = tint)
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x1EFFFFFF))
+                            .border(1.dp, Color(0x1AFFFFFF), CircleShape)
+                            .clickable { onOpenOverflowMenu(track) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        MoreVertIcon(modifier = Modifier.size(18.dp), tint = Color.White)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                // 2. Centerpiece Artwork <-> Interactive Synced Lyrics Morph Stage
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AnimatedContent(
+                        targetState = Pair(showSyncedLyrics, mediaMode),
+                        transitionSpec = {
+                            fadeIn(animationSpec = tween(260)) togetherWith fadeOut(animationSpec = tween(200))
+                        },
+                        label = "centerStageMorph"
+                    ) { (lyricsOpen, currentMediaMode) ->
+                        if (lyricsOpen) {
+                            InteractiveSyncedLyricsPanel(
+                                track = track,
+                                currentPositionMs = state.currentPositionMs,
+                                totalDurationMs = effectiveDurationMs,
+                                onSeek = onSeek
+                            )
+                        } else if (currentMediaMode == NowPlayingMediaMode.VIDEO) {
+                            VideoModeStageCard(
+                                track = track,
+                                streamSource = state.streamSource,
+                                bitrate = state.streamBitrate,
+                                isPlaying = state.isPlaying
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.88f)
+                                    .aspectRatio(1f)
+                                    .shadow(22.dp, RoundedCornerShape(22.dp))
+                            ) {
+                                TrackArtworkImage(
+                                    url = track.resolvedThumbnailUrl,
+                                    contentDescription = track.title,
+                                    modifier = Modifier.fillMaxSize(),
+                                    cornerRadius = 22.dp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Optional inline playback recovery banner
+                if (!state.errorMessage.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0x36FF5C73),
+                        border = BorderStroke(1.dp, Color(0x55FF5C73))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = state.errorMessage,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palette.accent)
+                                    .clickable(onClick = onRetryTrack)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Retry",
+                                    color = palette.onAccent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3. Track Title, Artist & Right-aligned Share + Favorite Pill Buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            modifier = Modifier.basicMarquee()
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = track.artist,
+                            fontSize = 15.sp,
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0x1EFFFFFF))
+                                .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(50))
+                                .clickable { onShareTrack(track) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ShareIcon(modifier = Modifier.size(18.dp), tint = Color.White)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (isFavorite) palette.accentContainer else Color(0x1EFFFFFF)
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isFavorite) palette.accent.copy(alpha = 0.6f) else Color(0x1AFFFFFF),
+                                    RoundedCornerShape(50)
+                                )
+                                .clickable(onClick = onToggleFavorite)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            HeartIcon(
+                                modifier = Modifier.size(19.dp),
+                                tint = if (isFavorite) palette.accent else Color.White,
+                                filled = isFavorite
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // 4. Interactive Seekbar & Timestamps
+                Slider(
+                    value = sliderFraction.coerceIn(0f, 1f),
+                    onValueChange = { fraction ->
+                        isScrubbing = true
+                        scrubFraction = fraction
+                    },
+                    onValueChangeFinished = {
+                        val targetMs = (scrubFraction * effectiveDurationMs.toFloat()).toLong()
+                        onSeek(targetMs)
+                        isScrubbing = false
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = palette.accent,
+                        activeTrackColor = palette.accent,
+                        inactiveTrackColor = Color(0x33FFFFFF)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    val displayedPosMs = if (isScrubbing) {
+                        (scrubFraction * effectiveDurationMs).toLong()
+                    } else {
+                        state.currentPositionMs
+                    }
+                    Text(
+                        text = formatDurationMs(displayedPosMs),
+                        fontSize = 12.sp,
+                        color = palette.textSecondary
+                    )
+                    Text(
+                        text = formatDurationMs(effectiveDurationMs),
+                        fontSize = 12.sp,
+                        color = palette.textSecondary
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // 5. Expressive Hero Playback Controls (Squircle Prev | Large Pill Play/Pause | Squircle Next)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0x20FFFFFF))
+                            .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(18.dp))
+                            .clickable(onClick = onPrev),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PrevIcon(modifier = Modifier.size(26.dp), tint = Color.White)
+                    }
+
+                    Spacer(modifier = Modifier.width(20.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .width(92.dp)
+                            .height(64.dp)
+                            .shadow(10.dp, RoundedCornerShape(32.dp))
+                            .clip(RoundedCornerShape(32.dp))
+                            .background(palette.accent)
+                            .clickable(onClick = onTogglePlay),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (state.isBuffering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                color = palette.onAccent,
+                                strokeWidth = 2.5.dp
+                            )
+                        } else if (state.isPlaying) {
+                            PauseIcon(modifier = Modifier.size(30.dp), tint = palette.onAccent)
+                        } else {
+                            PlayIcon(modifier = Modifier.size(30.dp), tint = palette.onAccent)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(20.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0x20FFFFFF))
+                            .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(18.dp))
+                            .clickable(onClick = onNext),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        NextIcon(modifier = Modifier.size(26.dp), tint = Color.White)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                // 6. Bottom Utility Row: Equalizer | Sleep Timer | Shuffle | Lyrics | Repeat
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    UtilityControlIconButton(
+                        active = MusicEqualizerController.selectedPresetName != "Flat",
+                        onClick = onOpenEqualizer
+                    ) { tint ->
+                        EqualizerIcon(modifier = Modifier.size(21.dp), tint = tint)
+                    }
+
+                    UtilityControlIconButton(
+                        active = state.sleepTimerMinutesRemaining != null,
+                        onClick = onOpenSleepTimer
+                    ) { tint ->
+                        TimerIcon(modifier = Modifier.size(21.dp), tint = tint)
+                    }
+
+                    UtilityControlIconButton(
+                        active = state.isShuffled,
+                        onClick = onToggleShuffle
+                    ) { tint ->
+                        ShuffleIcon(
+                            modifier = Modifier.size(21.dp),
+                            tint = tint,
+                            active = state.isShuffled
+                        )
+                    }
+
+                    UtilityControlIconButton(
+                        active = showSyncedLyrics,
+                        onClick = { showSyncedLyrics = !showSyncedLyrics }
+                    ) { tint ->
+                        LyricsIcon(modifier = Modifier.size(21.dp), tint = tint)
+                    }
+
+                    UtilityControlIconButton(
+                        active = state.repeatMode != RepeatMode.OFF,
+                        onClick = onCycleRepeat
+                    ) { tint ->
+                        RepeatIcon(
+                            modifier = Modifier.size(21.dp),
+                            tint = tint,
+                            isOne = state.repeatMode == RepeatMode.ONE
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Subtle Up Next & Suggestions pill footer
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0x18FFFFFF))
+                        .border(1.dp, Color(0x16FFFFFF), RoundedCornerShape(50))
+                        .clickable(onClick = onOpenQueue)
+                        .padding(horizontal = 16.dp, vertical = 7.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        QueueMusicIcon(modifier = Modifier.size(15.dp), tint = palette.accent)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val nextCount = state.queue.size + state.suggestedTracks.size
+                        Text(
+                            text = "Up Next ($nextCount)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textPrimary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaModePillSegment(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit
+) {
+    val palette = LocalAppPalette.current
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) palette.accent else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val tint = if (selected) palette.onAccent else palette.textSecondary
+        icon(tint)
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = tint
+        )
+    }
+}
+
+@Composable
+private fun VideoModeStageCard(
+    track: MusicTrack,
+    streamSource: String?,
+    bitrate: Int?,
+    isPlaying: Boolean
+) {
+    val palette = LocalAppPalette.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = palette.surfaceCard,
+        border = BorderStroke(1.dp, palette.borderSubtle)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+            ) {
+                TrackArtworkImage(
+                    url = track.resolvedThumbnailUrl,
+                    contentDescription = track.title,
+                    modifier = Modifier.fillMaxSize(),
+                    cornerRadius = 20.dp
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                1.0f to Color(0xC8000000)
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(12.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0x90000000))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (isPlaying) "AUDIO-VIDEO SYNC" else "VIDEO PAUSED",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.accent
+                    )
+                }
+                val kbps = ((bitrate ?: 128000) / 1000).coerceAtLeast(64)
+                Text(
+                    text = "${streamSource ?: "Adaptive"} • $kbps kbps",
+                    fontSize = 12.sp,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(14.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InteractiveSyncedLyricsPanel(
+    track: MusicTrack,
+    currentPositionMs: Long,
+    totalDurationMs: Long,
+    onSeek: (Long) -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val lines = remember(track.id, track.lyrics, totalDurationMs) {
+        buildSyncedLyrics(track, totalDurationMs)
+    }
+    val activeIdx = remember(currentPositionMs, lines) {
+        lines.indexOfLast { currentPositionMs >= it.timestampMs }.coerceAtLeast(0)
+    }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(activeIdx) {
+        listState.animateScrollToItem((activeIdx - 1).coerceAtLeast(0))
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0x28000000),
+        border = BorderStroke(1.dp, Color(0x18FFFFFF))
+    ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                Text(
+                    text = "Tap any line to jump playback",
+                    fontSize = 11.sp,
+                    color = palette.accent,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            itemsIndexed(lines) { index, lyricLine ->
+                val isCurrent = index == activeIdx
+                val distance = kotlin.math.abs(index - activeIdx)
+                val alpha = when {
+                    isCurrent -> 1f
+                    distance == 1 -> 0.56f
+                    else -> 0.30f
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isCurrent) palette.accentContainer else Color.Transparent)
+                        .clickable { onSeek(lyricLine.timestampMs) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = lyricLine.text,
+                            fontSize = if (isCurrent) 20.sp else 16.sp,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                            color = Color.White.copy(alpha = alpha),
+                            lineHeight = if (isCurrent) 26.sp else 22.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = formatDurationMs(lyricLine.timestampMs),
+                        fontSize = 11.sp,
+                        color = if (isCurrent) palette.accent else palette.textMuted
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UtilityControlIconButton(
+    active: Boolean,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit
+) {
+    val palette = LocalAppPalette.current
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) palette.accentContainer else Color(0x16FFFFFF))
+            .border(
+                1.dp,
+                if (active) palette.accent.copy(alpha = 0.45f) else Color(0x12FFFFFF),
+                RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        icon(if (active) palette.accent else Color.White.copy(alpha = 0.85f))
+    }
+}
+
+fun formatDurationMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return "%d:%02d".format(mins, secs)
+}

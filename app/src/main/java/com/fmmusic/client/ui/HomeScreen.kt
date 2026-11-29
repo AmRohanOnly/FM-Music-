@@ -1,0 +1,959 @@
+package com.fmmusic.client.ui
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.fmmusic.client.model.MusicTrack
+import com.fmmusic.client.model.PlaybackUiState
+import kotlinx.coroutines.launch
+
+private val HomeMoodFilters = listOf(
+    "Podcasts",
+    "Feel good",
+    "Relax",
+    "Romance",
+    "Energize",
+    "Commute",
+    "Gaming",
+    "Party"
+)
+
+private data class MoodGenreTileSpec(
+    val title: String,
+    val query: String,
+    val barColor: Color
+)
+
+private val MoodGenreTiles = listOf(
+    MoodGenreTileSpec("Hindi Hits", "Arijit Singh Hindi hits", Color(0xFFFF8AA1)),
+    MoodGenreTileSpec("Feel good", "feel good upbeat pop", Color(0xFFFFCA7A)),
+    MoodGenreTileSpec("Chill Vibes", "chill lofi beats", Color(0xFF8BE8CB)),
+    MoodGenreTileSpec("Romance", "romantic Bollywood songs", Color(0xFFF6A5C0)),
+    MoodGenreTileSpec("Energize", "workout phonk energize", Color(0xFF9EE77A)),
+    MoodGenreTileSpec("Podcasts", "music podcast episode", Color(0xFF9EDBFF)),
+    MoodGenreTileSpec("Punjabi Pulse", "Punjabi hits Karan Aujla", Color(0xFFFFA87D)),
+    MoodGenreTileSpec("Focus", "deep focus ambient instrumental", Color(0xFFB8C4FF)),
+    MoodGenreTileSpec("Late Night", "late night midnight slow", Color(0xFFCBB2FE)),
+    MoodGenreTileSpec("Indie Gems", "indie acoustic warm", Color(0xFF7AD9D1)),
+    MoodGenreTileSpec("Commute", "drive commute synthwave", Color(0xFFEBD97A)),
+    MoodGenreTileSpec("Party", "party dance club mix", Color(0xFFFF7A90))
+)
+
+private sealed interface SpeedDialSlot {
+    data class TrackItem(val track: MusicTrack) : SpeedDialSlot
+    data object RandomizeTile : SpeedDialSlot
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun HomeScreen(
+    catalogTracks: List<MusicTrack>,
+    favoriteTracks: List<MusicTrack>,
+    listeningHistory: List<MusicTrack>,
+    playbackState: PlaybackUiState,
+    selectedMood: String?,
+    moodTracks: List<MusicTrack>,
+    isLoadingMood: Boolean,
+    updateAvailable: Boolean,
+    bottomContentPadding: Dp,
+    onSelectMood: (String?) -> Unit,
+    onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
+    onEnqueueTrack: (MusicTrack) -> Unit,
+    onToggleAutoplay: () -> Unit,
+    onShuffleMix: (List<MusicTrack>) -> Unit,
+    onOpenTrackOptions: (MusicTrack) -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenCommunity: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onRunMoodSearch: (String) -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val scope = rememberCoroutineScope()
+
+    val combinedPool = remember(catalogTracks, favoriteTracks, listeningHistory, playbackState.suggestedTracks) {
+        (listeningHistory + favoriteTracks + playbackState.suggestedTracks + catalogTracks)
+            .distinctBy { it.id }
+    }
+
+    // Build 3x3 Speed Dial pages; slot #9 on page 0 is always the Randomize dice tile
+    val speedDialPages = remember(combinedPool) {
+        val pageOneTracks = combinedPool.take(8)
+        val pageOneSlots = pageOneTracks.map { SpeedDialSlot.TrackItem(it) } + listOf(SpeedDialSlot.RandomizeTile)
+
+        val remaining = combinedPool.drop(8)
+        val extraPages = if (remaining.isNotEmpty()) {
+            remaining.chunked(9).take(2).map { chunk ->
+                chunk.map { SpeedDialSlot.TrackItem(it) }
+            }
+        } else {
+            emptyList()
+        }
+        listOf(pageOneSlots) + extraPages
+    }
+
+    val quickPicks = remember(catalogTracks, moodTracks, selectedMood) {
+        val source = if (selectedMood != null && moodTracks.isNotEmpty()) moodTracks else catalogTracks
+        source.ifEmpty { catalogTracks }
+    }
+
+    val popularEpisodesAndTrending = remember(combinedPool, moodTracks, selectedMood) {
+        val base = if (selectedMood == "Podcasts" && moodTracks.isNotEmpty()) {
+            moodTracks
+        } else {
+            (combinedPool.filter { it.isPodcast } + combinedPool.reversed()).distinctBy { it.id }
+        }
+        base.take(12).chunked(3)
+    }
+
+    val speedDialPagerState = rememberPagerState(pageCount = { speedDialPages.size.coerceAtLeast(1) })
+    val trendingPagerState = rememberPagerState(pageCount = { popularEpisodesAndTrending.size.coerceAtLeast(1) })
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background)
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomContentPadding + 88.dp)
+        ) {
+            // 1. Minimalist Material You Top App Bar
+            item {
+                HomeTopHeaderBar(
+                    updateAvailable = updateAvailable,
+                    onOpenHistory = onOpenHistory,
+                    onOpenCommunity = onOpenCommunity,
+                    onOpenProfile = onOpenProfile
+                )
+            }
+
+            // 2. Horizontal Mood / Genre Filter Pills
+            item {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp, bottom = 18.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(HomeMoodFilters) { mood ->
+                        val isSelected = selectedMood == mood
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (isSelected) palette.accent else palette.surfaceCard
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isSelected) palette.accent else palette.borderSubtle,
+                                    shape = RoundedCornerShape(50)
+                                )
+                                .clickable {
+                                    onSelectMood(if (isSelected) null else mood)
+                                }
+                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = mood,
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (isSelected) palette.onAccent else palette.textPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Optional mood discovery status banner when a mood pill is active
+            if (selectedMood != null) {
+                item {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        color = palette.surfaceCard,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "$selectedMood Mix",
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp
+                                )
+                                Text(
+                                    text = if (isLoadingMood) {
+                                        "Fetching curated InnerTube picks..."
+                                    } else {
+                                        "${quickPicks.size} tracks ready to stream"
+                                    },
+                                    color = palette.textSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            if (isLoadingMood) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = palette.accent,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(palette.accentContainer)
+                                        .clickable { onShuffleMix(quickPicks) }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = "Play Mix",
+                                        color = palette.accent,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
+            }
+
+            // 3. Speed Dial Section (3x3 Interactive Bento Pager + Page Dots)
+            item {
+                HomeSectionHeader(
+                    title = "Speed dial",
+                    subtitle = "Jump right back in",
+                    onAction = {
+                        val nextPage = (speedDialPagerState.currentPage + 1) % speedDialPages.size.coerceAtLeast(1)
+                        scope.launch { speedDialPagerState.animateScrollToPage(nextPage) }
+                    }
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                HorizontalPager(
+                    state = speedDialPagerState,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    pageSpacing = 14.dp
+                ) { pageIndex ->
+                    val pageSlots = speedDialPages.getOrElse(pageIndex) { emptyList() }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        for (row in 0 until 3) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                for (col in 0 until 3) {
+                                    val idx = row * 3 + col
+                                    val slot = pageSlots.getOrNull(idx)
+                                    when (slot) {
+                                        is SpeedDialSlot.TrackItem -> {
+                                            SpeedDialArtworkTile(
+                                                track = slot.track,
+                                                isCurrentTrack = playbackState.currentTrack?.id == slot.track.id,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .aspectRatio(1f),
+                                                onClick = { onPlayTrack(slot.track, combinedPool) },
+                                                onMoreClick = { onOpenTrackOptions(slot.track) }
+                                            )
+                                        }
+                                        SpeedDialSlot.RandomizeTile -> {
+                                            SpeedDialRandomizeTile(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .aspectRatio(1f),
+                                                onClick = { onShuffleMix(combinedPool) }
+                                            )
+                                        }
+                                        null -> {
+                                            Spacer(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .aspectRatio(1f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Pager indicator dots
+                if (speedDialPages.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(speedDialPages.size) { idx ->
+                            val selected = idx == speedDialPagerState.currentPage
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 3.dp)
+                                    .width(if (selected) 20.dp else 6.dp)
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (selected) palette.accent else palette.textMuted.copy(alpha = 0.45f)
+                                    )
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+
+            // 4. Recommended Next (YouTube Up Next integration)
+            if (playbackState.suggestedTracks.isNotEmpty() || playbackState.isLoadingSuggestions) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Recommended Next",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = "Based on ${playbackState.currentTrack?.title ?: "your mix"}",
+                                fontSize = 12.sp,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (playbackState.autoplayEnabled) palette.accentContainer else palette.surfaceCard
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (playbackState.autoplayEnabled) palette.accent.copy(alpha = 0.5f) else palette.borderSubtle,
+                                    shape = RoundedCornerShape(50)
+                                )
+                                .clickable { onToggleAutoplay() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = if (playbackState.autoplayEnabled) "Autoplay On" else "Autoplay Off",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (playbackState.autoplayEnabled) palette.accent else palette.textSecondary
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(playbackState.suggestedTracks, key = { "rec_${it.id}" }) { track ->
+                            HomeMediumSquareCard(
+                                track = track,
+                                isPlayingThis = playbackState.currentTrack?.id == track.id,
+                                onClick = { onPlayTrack(track, playbackState.suggestedTracks) },
+                                onQueueClick = { onEnqueueTrack(track) },
+                                onMoreClick = { onOpenTrackOptions(track) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
+
+            // 5. Hindi Hits / Quick Picks Horizontal Carousel
+            item {
+                HomeSectionHeader(
+                    title = if (selectedMood != null) "$selectedMood Picks" else "Hindi Hits & Quick Picks",
+                    subtitle = "Handpicked for effortless listening",
+                    onAction = {
+                        quickPicks.firstOrNull()?.let { first ->
+                            onPlayTrack(first, quickPicks)
+                        }
+                    }
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(quickPicks, key = { "qp_${it.id}" }) { track ->
+                        HomeMediumSquareCard(
+                            track = track,
+                            isPlayingThis = playbackState.currentTrack?.id == track.id,
+                            onClick = { onPlayTrack(track, quickPicks) },
+                            onQueueClick = null,
+                            onMoreClick = { onOpenTrackOptions(track) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(26.dp))
+            }
+
+            // 6. Popular Episodes / Trending Compact Vertical Pages
+            if (popularEpisodesAndTrending.isNotEmpty()) {
+                item {
+                    HomeSectionHeader(
+                        title = "Popular Episodes & Trending",
+                        subtitle = "Swipe across featured highlights",
+                        onAction = {
+                            val next = (trendingPagerState.currentPage + 1) % popularEpisodesAndTrending.size.coerceAtLeast(1)
+                            scope.launch { trendingPagerState.animateScrollToPage(next) }
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    HorizontalPager(
+                        state = trendingPagerState,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        pageSpacing = 14.dp
+                    ) { pageIdx ->
+                        val rows = popularEpisodesAndTrending.getOrElse(pageIdx) { emptyList() }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            color = palette.surfaceCard,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp)
+                            ) {
+                                rows.forEach { track ->
+                                    CompactTrendingRow(
+                                        track = track,
+                                        isActive = playbackState.currentTrack?.id == track.id,
+                                        onClick = { onPlayTrack(track, combinedPool) },
+                                        onMoreClick = { onOpenTrackOptions(track) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(26.dp))
+                }
+            }
+
+            // 7. Mood & Genre Grid (Multi-row Horizontal Grid with Accent Left Bar)
+            item {
+                HomeSectionHeader(
+                    title = "Moods & genres",
+                    subtitle = "Tap any station to start streaming",
+                    onAction = { onShuffleMix(combinedPool) }
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                val columns = remember { MoodGenreTiles.chunked(3) }
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(columns) { columnItems ->
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            columnItems.forEach { itemSpec ->
+                                MoodGenreTileCard(
+                                    spec = itemSpec,
+                                    onClick = { onRunMoodSearch(itemSpec.query) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 8. Prominent Floating Shuffle FAB anchored bottom-right above mini-player
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 20.dp, bottom = bottomContentPadding + 14.dp)
+                .size(56.dp)
+                .shadow(12.dp, RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(18.dp))
+                .background(palette.accent)
+                .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(18.dp))
+                .clickable { onShuffleMix(combinedPool) },
+            contentAlignment = Alignment.Center
+        ) {
+            ShuffleIcon(
+                modifier = Modifier.size(24.dp),
+                tint = palette.onAccent,
+                active = true
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeTopHeaderBar(
+    updateAvailable: Boolean,
+    onOpenHistory: () -> Unit,
+    onOpenCommunity: () -> Unit,
+    onOpenProfile: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = "Home",
+            fontSize = 28.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.5).sp,
+            color = palette.textPrimary
+        )
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            HeaderCircleIconButton(onClick = onOpenHistory) {
+                HistoryIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+            }
+            HeaderCircleIconButton(onClick = onOpenCommunity) {
+                CommunityIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+            }
+            Box {
+                HeaderCircleIconButton(onClick = onOpenProfile) {
+                    PersonProfileIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+                }
+                if (updateAvailable) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(2.dp)
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(palette.accent)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeaderCircleIconButton(
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(palette.surfaceCard)
+            .border(1.dp, palette.borderSubtle, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun HomeSectionHeader(
+    title: String,
+    subtitle: String? = null,
+    onAction: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(palette.accentContainer)
+                .border(1.dp, palette.borderSubtle, CircleShape)
+                .clickable(onClick = onAction),
+            contentAlignment = Alignment.Center
+        ) {
+            ChevronRightIcon(
+                modifier = Modifier.size(16.dp),
+                tint = palette.accent
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeedDialArtworkTile(
+    track: MusicTrack,
+    isCurrentTrack: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onMoreClick: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val shape = RoundedCornerShape(16.dp)
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(palette.surfaceCard)
+            .border(
+                width = if (isCurrentTrack) 2.dp else 1.dp,
+                color = if (isCurrentTrack) palette.accent else palette.borderSubtle,
+                shape = shape
+            )
+            .clickable(onClick = onClick)
+    ) {
+        TrackArtworkImage(
+            url = track.resolvedThumbnailUrl,
+            contentDescription = track.title,
+            modifier = Modifier.fillMaxSize(),
+            cornerRadius = 16.dp
+        )
+
+        // Dark bottom scrim gradient for clean readable overlay text
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color(0x18000000),
+                        0.45f to Color(0x38000000),
+                        1.0f to Color(0xE0000000)
+                    )
+                )
+        )
+
+        // Subtle top-left pin/disc badge
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(7.dp)
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(Color(0x78000000))
+                .clickable { onMoreClick() },
+            contentAlignment = Alignment.Center
+        ) {
+            PinDiscIcon(
+                modifier = Modifier.size(12.dp),
+                tint = if (isCurrentTrack) palette.accent else Color.White.copy(alpha = 0.85f)
+            )
+        }
+
+        Text(
+            text = track.title,
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 14.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 9.dp, vertical = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun SpeedDialRandomizeTile(
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val shape = RoundedCornerShape(16.dp)
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        palette.accent.copy(alpha = 0.28f),
+                        palette.surfaceElevated
+                    )
+                )
+            )
+            .border(1.dp, palette.accent.copy(alpha = 0.45f), shape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(6.dp)
+        ) {
+            DiceIcon(
+                modifier = Modifier.size(28.dp),
+                tint = palette.accent
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Shuffle mix",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeMediumSquareCard(
+    track: MusicTrack,
+    isPlayingThis: Boolean,
+    onClick: () -> Unit,
+    onQueueClick: (() -> Unit)?,
+    onMoreClick: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    Column(
+        modifier = Modifier
+            .width(146.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Box(modifier = Modifier.size(146.dp)) {
+            TrackArtworkImage(
+                url = track.resolvedThumbnailUrl,
+                contentDescription = track.title,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(
+                        width = if (isPlayingThis) 2.dp else 1.dp,
+                        color = if (isPlayingThis) palette.accent else palette.borderSubtle,
+                        shape = RoundedCornerShape(18.dp)
+                    ),
+                cornerRadius = 18.dp
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x88000000))
+                    .clickable(onClick = onMoreClick),
+                contentAlignment = Alignment.Center
+            ) {
+                MoreVertIcon(modifier = Modifier.size(15.dp), tint = Color.White)
+            }
+            if (onQueueClick != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(palette.accent)
+                        .clickable(onClick = onQueueClick),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PlusIcon(modifier = Modifier.size(15.dp), tint = palette.onAccent)
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = track.title,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isPlayingThis) palette.accent else palette.textPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 18.sp
+        )
+        Text(
+            text = track.artist,
+            fontSize = 12.sp,
+            color = palette.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun CompactTrendingRow(
+    track: MusicTrack,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    onMoreClick: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TrackArtworkImage(
+            url = track.resolvedThumbnailUrl,
+            contentDescription = track.title,
+            modifier = Modifier.size(56.dp),
+            cornerRadius = 12.dp
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track.title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isActive) palette.accent else palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            val tag = if (track.isPodcast) "Episode" else track.vibe
+            Text(
+                text = "${track.artist} • $tag • ${track.durationFormatted}",
+                fontSize = 12.sp,
+                color = palette.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onMoreClick),
+            contentAlignment = Alignment.Center
+        ) {
+            MoreVertIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)
+        }
+    }
+}
+
+@Composable
+private fun MoodGenreTileCard(
+    spec: MoodGenreTileSpec,
+    onClick: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val shape = RoundedCornerShape(14.dp)
+
+    Row(
+        modifier = Modifier
+            .width(164.dp)
+            .height(50.dp)
+            .clip(shape)
+            .background(palette.surfaceCard)
+            .border(1.dp, palette.borderSubtle, shape)
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(5.dp)
+                .fillMaxHeight()
+                .background(spec.barColor)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = spec.title,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(end = 10.dp)
+        )
+    }
+}

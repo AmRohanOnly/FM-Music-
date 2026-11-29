@@ -569,3 +569,486 @@ fun MusicNoteLogo(
         drawPath(path, color = tint, style = Fill)
     }
 }
+
+@Composable
+fun HistoryIcon(
+    modifier: Modifier = Modifier.size(24.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.085f
+        // Open counter-clockwise arc
+        drawArc(
+            color = tint,
+            startAngle = -140f,
+            sweepAngle = 290f,
+            useCenter = false,
+            topLeft = Offset(w * 0.16f, h * 0.16f),
+            size = Size(w * 0.68f, h * 0.68f),
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+        // Arrow head on left top
+        val arrow = Path().apply {
+            moveTo(w * 0.14f, h * 0.22f)
+            lineTo(w * 0.18f, h * 0.38f)
+            lineTo(w * 0.32f, h * 0.34f)
+        }
+        drawPath(arrow, color = tint, style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        // Clock hands
+        drawLine(color = tint, start = Offset(w * 0.50f, h * 0.32f), end = Offset(w * 0.50f, h * 0.52f), strokeWidth = strokeW, cap = StrokeCap.Round)
+        drawLine(color = tint, start = Offset(w * 0.50f, h * 0.52f), end = Offset(w * 0.64f, h * 0.60f), strokeWidth = strokeW, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+fun CommunityIcon(
+    modifier: Modifier = Modifier.size(24.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.08f
+        // Primary user head & shoulders
+        drawCircle(color = tint, center = Offset(w * 0.38f, h * 0.33f), radius = w * 0.13f, style = Stroke(width = strokeW))
+        drawArc(
+            color = tint,
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(w * 0.14f, h * 0.54f),
+            size = Size(w * 0.48f, h * 0.44f),
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+        // Secondary user head & shoulders
+        drawCircle(color = tint, center = Offset(w * 0.68f, h * 0.38f), radius = w * 0.105f, style = Stroke(width = strokeW))
+        drawArc(
+            color = tint,
+            startAngle = 200f,
+            sweepAngle = 160f,
+            useCenter = false,
+            topLeft = Offset(w * 0.50f, h * 0.57f),
+            size = Size(w * 0.38f, h * 0.38f),
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+    }
+}
+
+@Composable
+fun PersonProfileIcon(
+    modifier: Modifier = Modifier.size(24.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.085f
+        drawCircle(color = tint, center = Offset(w * 0.50f, h * 0.33f), radius = w * 0.16f, style = Stroke(width = strokeW))
+        drawArc(
+            color = tint,
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(w * 0.20f, h * 0.56f),
+            size = Size(w * 0.60f, h * 0.50f),
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+    }
+}
+
+@Composable
+fun ChevronRightIcon(
+    modifier: Modifier = Modifier.size(20.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.36f, h * 0.22f)
+            lineTo(w * 0.66f, h * 0.50f)
+            lineTo(w * 0.36f, h * 0.78f)
+        }
+        drawPath(path, color = tint, style = Stroke(width = w * 0.10f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+fun DiceIcon(
+    modifier: Modifier = Modifier.size(28.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.085f
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.16f, h * 0.16f),
+            size = Size(w * 0.68f, h * 0.68f),
+            cornerRadius = CornerRadius(w * 0.16f, w * 0.16f),
+            style = Stroke(width = strokeW)
+        )
+        val pipR = w * 0.06f
+        drawCircle(color = tint, center = Offset(w * 0.34f, h * 0.34f), radius = pipR)
+        drawCircle(color = tint, center = Offset(w * 0.66f, h * 0.34f), radius = pipR)
+        drawCircle(color = tint, center = Offset(w * 0.50f, h * 0.50f), radius = pipR)
+        drawCircle(color = tint, center = Offset(w * 0.34f, h * 0.66f), radius = pipR)
+        drawCircle(color = tint, center = Offset(w * 0.66f, h * 0.66f), radius = pipR)
+    }
+}
+
+@Composable
+fun MoreVertIcon(
+    modifier: Modifier = Modifier.size(20.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val r = w * 0.09f
+        drawCircle(color = tint, center = Offset(w * 0.50f, h * 0.24f), radius = r)
+        drawCircle(color = tint, center = Offset(w * 0.50f, h * 0.50f), radius = r)
+        drawCircle(color = tint, center = Offset(w * 0.50f, h * 0.76f), radius = r)
+    }
+}
+
+@Composable
+fun ChartIcon(
+    modifier: Modifier = Modifier.size(24.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val barW = w * 0.16f
+        drawRoundRect(color = tint, topLeft = Offset(w * 0.16f, h * 0.52f), size = Size(barW, h * 0.32f), cornerRadius = CornerRadius(barW / 2f, barW / 2f))
+        drawRoundRect(color = tint, topLeft = Offset(w * 0.42f, h * 0.24f), size = Size(barW, h * 0.60f), cornerRadius = CornerRadius(barW / 2f, barW / 2f))
+        drawRoundRect(color = tint, topLeft = Offset(w * 0.68f, h * 0.38f), size = Size(barW, h * 0.46f), cornerRadius = CornerRadius(barW / 2f, barW / 2f))
+    }
+}
+
+@Composable
+fun CacheSyncIcon(
+    modifier: Modifier = Modifier.size(24.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.085f
+        drawArc(
+            color = tint,
+            startAngle = 210f,
+            sweepAngle = 120f,
+            useCenter = false,
+            topLeft = Offset(w * 0.18f, h * 0.18f),
+            size = Size(w * 0.64f, h * 0.64f),
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = tint,
+            startAngle = 30f,
+            sweepAngle = 120f,
+            useCenter = false,
+            topLeft = Offset(w * 0.18f, h * 0.18f),
+            size = Size(w * 0.64f, h * 0.64f),
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+        val topArrow = Path().apply {
+            moveTo(w * 0.72f, h * 0.22f)
+            lineTo(w * 0.78f, h * 0.38f)
+            lineTo(w * 0.62f, h * 0.36f)
+        }
+        drawPath(topArrow, color = tint, style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        val botArrow = Path().apply {
+            moveTo(w * 0.28f, h * 0.78f)
+            lineTo(w * 0.22f, h * 0.62f)
+            lineTo(w * 0.38f, h * 0.64f)
+        }
+        drawPath(botArrow, color = tint, style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+fun CloudUploadIcon(
+    modifier: Modifier = Modifier.size(24.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.085f
+        val cloud = Path().apply {
+            moveTo(w * 0.28f, h * 0.70f)
+            lineTo(w * 0.74f, h * 0.70f)
+            cubicTo(w * 0.86f, h * 0.70f, w * 0.90f, h * 0.56f, w * 0.80f, h * 0.48f)
+            cubicTo(w * 0.80f, h * 0.32f, w * 0.64f, h * 0.24f, w * 0.50f, h * 0.30f)
+            cubicTo(w * 0.38f, h * 0.22f, w * 0.22f, h * 0.32f, w * 0.24f, h * 0.46f)
+            cubicTo(w * 0.14f, h * 0.50f, w * 0.15f, h * 0.70f, w * 0.28f, h * 0.70f)
+        }
+        drawPath(cloud, color = tint, style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(color = tint, start = Offset(w * 0.50f, h * 0.76f), end = Offset(w * 0.50f, h * 0.44f), strokeWidth = strokeW, cap = StrokeCap.Round)
+        val arrow = Path().apply {
+            moveTo(w * 0.39f, h * 0.54f)
+            lineTo(w * 0.50f, h * 0.43f)
+            lineTo(w * 0.61f, h * 0.54f)
+        }
+        drawPath(arrow, color = tint, style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+fun QueueMusicIcon(
+    modifier: Modifier = Modifier.size(24.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.09f
+        drawLine(color = tint, start = Offset(w * 0.16f, h * 0.28f), end = Offset(w * 0.84f, h * 0.28f), strokeWidth = strokeW, cap = StrokeCap.Round)
+        drawLine(color = tint, start = Offset(w * 0.16f, h * 0.50f), end = Offset(w * 0.84f, h * 0.50f), strokeWidth = strokeW, cap = StrokeCap.Round)
+        drawLine(color = tint, start = Offset(w * 0.16f, h * 0.72f), end = Offset(w * 0.56f, h * 0.72f), strokeWidth = strokeW, cap = StrokeCap.Round)
+        val playTri = Path().apply {
+            moveTo(w * 0.68f, h * 0.62f)
+            lineTo(w * 0.86f, h * 0.72f)
+            lineTo(w * 0.68f, h * 0.82f)
+            close()
+        }
+        drawPath(playTri, color = tint, style = Fill)
+    }
+}
+
+@Composable
+fun HeadphonesIcon(
+    modifier: Modifier = Modifier.size(20.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.09f
+        drawArc(
+            color = tint,
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(w * 0.18f, h * 0.18f),
+            size = Size(w * 0.64f, h * 0.64f),
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.16f, h * 0.52f),
+            size = Size(w * 0.18f, h * 0.30f),
+            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
+            style = Stroke(width = strokeW)
+        )
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.66f, h * 0.52f),
+            size = Size(w * 0.18f, h * 0.30f),
+            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
+            style = Stroke(width = strokeW)
+        )
+    }
+}
+
+@Composable
+fun VideoSquareIcon(
+    modifier: Modifier = Modifier.size(20.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.085f
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.14f, h * 0.22f),
+            size = Size(w * 0.72f, h * 0.56f),
+            cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
+            style = Stroke(width = strokeW)
+        )
+        val tri = Path().apply {
+            moveTo(w * 0.42f, h * 0.36f)
+            lineTo(w * 0.64f, h * 0.50f)
+            lineTo(w * 0.42f, h * 0.64f)
+            close()
+        }
+        drawPath(tri, color = tint, style = Fill)
+    }
+}
+
+@Composable
+fun ShareIcon(
+    modifier: Modifier = Modifier.size(20.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.085f
+        val r = w * 0.105f
+        drawLine(color = tint, start = Offset(w * 0.34f, h * 0.46f), end = Offset(w * 0.64f, h * 0.28f), strokeWidth = strokeW)
+        drawLine(color = tint, start = Offset(w * 0.34f, h * 0.54f), end = Offset(w * 0.64f, h * 0.72f), strokeWidth = strokeW)
+        drawCircle(color = tint, center = Offset(w * 0.26f, h * 0.50f), radius = r, style = Stroke(width = strokeW))
+        drawCircle(color = tint, center = Offset(w * 0.72f, h * 0.24f), radius = r, style = Stroke(width = strokeW))
+        drawCircle(color = tint, center = Offset(w * 0.72f, h * 0.76f), radius = r, style = Stroke(width = strokeW))
+    }
+}
+
+@Composable
+fun EqualizerIcon(
+    modifier: Modifier = Modifier.size(22.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.085f
+        val knobR = w * 0.085f
+        // Column 1
+        drawLine(color = tint, start = Offset(w * 0.24f, h * 0.18f), end = Offset(w * 0.24f, h * 0.82f), strokeWidth = strokeW, cap = StrokeCap.Round)
+        drawCircle(color = tint, center = Offset(w * 0.24f, h * 0.36f), radius = knobR)
+        // Column 2
+        drawLine(color = tint, start = Offset(w * 0.50f, h * 0.18f), end = Offset(w * 0.50f, h * 0.82f), strokeWidth = strokeW, cap = StrokeCap.Round)
+        drawCircle(color = tint, center = Offset(w * 0.50f, h * 0.66f), radius = knobR)
+        // Column 3
+        drawLine(color = tint, start = Offset(w * 0.76f, h * 0.18f), end = Offset(w * 0.76f, h * 0.82f), strokeWidth = strokeW, cap = StrokeCap.Round)
+        drawCircle(color = tint, center = Offset(w * 0.76f, h * 0.44f), radius = knobR)
+    }
+}
+
+@Composable
+fun LyricsIcon(
+    modifier: Modifier = Modifier.size(22.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.085f
+        val bubble = Path().apply {
+            moveTo(w * 0.22f, h * 0.20f)
+            lineTo(w * 0.78f, h * 0.20f)
+            quadraticBezierTo(w * 0.86f, h * 0.20f, w * 0.86f, h * 0.30f)
+            lineTo(w * 0.86f, h * 0.64f)
+            quadraticBezierTo(w * 0.86f, h * 0.74f, w * 0.78f, h * 0.74f)
+            lineTo(w * 0.38f, h * 0.74f)
+            lineTo(w * 0.18f, h * 0.86f)
+            lineTo(w * 0.18f, h * 0.30f)
+            quadraticBezierTo(w * 0.18f, h * 0.20f, w * 0.22f, h * 0.20f)
+            close()
+        }
+        drawPath(bubble, color = tint, style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(color = tint, start = Offset(w * 0.32f, h * 0.38f), end = Offset(w * 0.70f, h * 0.38f), strokeWidth = strokeW, cap = StrokeCap.Round)
+        drawLine(color = tint, start = Offset(w * 0.32f, h * 0.54f), end = Offset(w * 0.56f, h * 0.54f), strokeWidth = strokeW, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+fun SortArrowIcon(
+    modifier: Modifier = Modifier.size(18.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.10f
+        drawLine(color = tint, start = Offset(w * 0.50f, h * 0.18f), end = Offset(w * 0.50f, h * 0.78f), strokeWidth = strokeW, cap = StrokeCap.Round)
+        val head = Path().apply {
+            moveTo(w * 0.26f, h * 0.56f)
+            lineTo(w * 0.50f, h * 0.80f)
+            lineTo(w * 0.74f, h * 0.56f)
+        }
+        drawPath(head, color = tint, style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+fun GridViewIcon(
+    modifier: Modifier = Modifier.size(20.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val s = w * 0.28f
+        val r = CornerRadius(w * 0.06f, w * 0.06f)
+        val strokeW = w * 0.085f
+        drawRoundRect(color = tint, topLeft = Offset(w * 0.16f, h * 0.16f), size = Size(s, s), cornerRadius = r, style = Stroke(width = strokeW))
+        drawRoundRect(color = tint, topLeft = Offset(w * 0.56f, h * 0.16f), size = Size(s, s), cornerRadius = r, style = Stroke(width = strokeW))
+        drawRoundRect(color = tint, topLeft = Offset(w * 0.16f, h * 0.56f), size = Size(s, s), cornerRadius = r, style = Stroke(width = strokeW))
+        drawRoundRect(color = tint, topLeft = Offset(w * 0.56f, h * 0.56f), size = Size(s, s), cornerRadius = r, style = Stroke(width = strokeW))
+    }
+}
+
+@Composable
+fun ListViewIcon(
+    modifier: Modifier = Modifier.size(20.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.095f
+        val r = w * 0.055f
+        listOf(0.28f, 0.50f, 0.72f).forEach { y ->
+            drawCircle(color = tint, center = Offset(w * 0.20f, h * y), radius = r)
+            drawLine(color = tint, start = Offset(w * 0.36f, h * y), end = Offset(w * 0.84f, h * y), strokeWidth = strokeW, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+fun CheckIcon(
+    modifier: Modifier = Modifier.size(18.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.20f, h * 0.52f)
+            lineTo(w * 0.42f, h * 0.74f)
+            lineTo(w * 0.80f, h * 0.28f)
+        }
+        drawPath(path, color = tint, style = Stroke(width = w * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+fun BackArrowIcon(
+    modifier: Modifier = Modifier.size(22.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.095f
+        drawLine(color = tint, start = Offset(w * 0.78f, h * 0.50f), end = Offset(w * 0.22f, h * 0.50f), strokeWidth = strokeW, cap = StrokeCap.Round)
+        val path = Path().apply {
+            moveTo(w * 0.46f, h * 0.26f)
+            lineTo(w * 0.22f, h * 0.50f)
+            lineTo(w * 0.46f, h * 0.74f)
+        }
+        drawPath(path, color = tint, style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+fun PinDiscIcon(
+    modifier: Modifier = Modifier.size(14.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        drawCircle(color = tint, center = Offset(w * 0.50f, h * 0.50f), radius = w * 0.40f, style = Stroke(width = w * 0.12f))
+        drawCircle(color = tint, center = Offset(w * 0.50f, h * 0.50f), radius = w * 0.14f)
+    }
+}

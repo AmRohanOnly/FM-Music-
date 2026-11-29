@@ -1,0 +1,1384 @@
+package com.fmmusic.client.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.fmmusic.client.model.MusicTrack
+import com.fmmusic.client.model.PlaybackUiState
+import com.fmmusic.client.model.UserPlaylist
+import com.fmmusic.client.network.VisitorSessionState
+import com.fmmusic.client.update.AppUpdateUiState
+import com.fmmusic.client.update.ReleaseUpdateInfo
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ListeningHistorySheet(
+    historyTracks: List<MusicTrack>,
+    playCounts: Map<String, Int>,
+    onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
+    onOpenTrackOptions: (MusicTrack) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.surfaceLow,
+        contentColor = palette.textPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+        ) {
+            Text(
+                text = "Listening History",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary
+            )
+            Text(
+                text = "Recently played sessions in chronological order",
+                fontSize = 12.sp,
+                color = palette.textSecondary
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+
+            if (historyTracks.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = palette.surfaceCard,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Your listening history is empty. Play any song on Home or Search to populate it.",
+                        color = palette.textSecondary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(20.dp))
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(historyTracks, key = { "hist_${it.id}" }) { track ->
+                        val plays = playCounts[track.id] ?: 1
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(palette.surfaceCard)
+                                .border(1.dp, palette.borderSubtle, RoundedCornerShape(16.dp))
+                                .clickable {
+                                    onPlayTrack(track, historyTracks)
+                                    onDismiss()
+                                }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TrackArtworkImage(
+                                url = track.resolvedThumbnailUrl,
+                                contentDescription = track.title,
+                                modifier = Modifier.size(50.dp),
+                                cornerRadius = 12.dp
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = track.title,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${track.artist} • $plays plays",
+                                    fontSize = 12.sp,
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onOpenTrackOptions(track) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                MoreVertIcon(modifier = Modifier.size(16.dp), tint = palette.textSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CommunitySocialSheet(
+    curatedCommunityTracks: List<MusicTrack>,
+    currentTrack: MusicTrack?,
+    sessionState: VisitorSessionState,
+    onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
+    onShareCurrentTrack: (MusicTrack) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.surfaceLow,
+        contentColor = palette.textPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Community & Live Picks",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary
+            )
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = palette.surfaceCard,
+                border = BorderStroke(1.dp, palette.borderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = if (sessionState.isPublicBrowsingActive) "Connected to Public Feed" else "InnerTube Guest Radio",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.accent
+                    )
+                    Text(
+                        text = "Client ${sessionState.clientName} • ${sessionState.statusMessage}",
+                        fontSize = 12.sp,
+                        color = palette.textSecondary
+                    )
+                    if (currentTrack != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(palette.accentContainer)
+                                .clickable { onShareCurrentTrack(currentTrack) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "Share Now Playing: ${currentTrack.title}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = "Community Featured Rotation",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary
+            )
+
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(curatedCommunityTracks.take(8), key = { "comm_${it.id}" }) { track ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.surfaceCard)
+                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(16.dp))
+                            .clickable {
+                                onPlayTrack(track, curatedCommunityTracks)
+                                onDismiss()
+                            }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TrackArtworkImage(
+                            url = track.resolvedThumbnailUrl,
+                            contentDescription = track.title,
+                            modifier = Modifier.size(48.dp),
+                            cornerRadius = 12.dp
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${track.artist} • ${track.vibe}",
+                                fontSize = 12.sp,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        PlayIcon(modifier = Modifier.size(18.dp), tint = palette.accent)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProfileSettingsSheet(
+    sessionState: VisitorSessionState,
+    historyCount: Int,
+    totalPlays: Int,
+    favoriteCount: Int,
+    downloadCount: Int,
+    dynamicColorEnabled: Boolean,
+    notificationsAllowed: Boolean,
+    updateState: AppUpdateUiState,
+    onRefreshVisitorSession: () -> Unit,
+    onToggleDynamicColor: (Boolean) -> Unit,
+    onOpenThemePicker: () -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onEnableNotifications: () -> Unit,
+    onOpenUpdatesDialog: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.surfaceLow,
+        contentColor = palette.textPrimary
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Text(
+                    text = "Profile & Settings",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+            }
+
+            // 1. Sign In / Session Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = palette.surfaceCard,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(palette.accentContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            PersonProfileIcon(modifier = Modifier.size(22.dp), tint = palette.accent)
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Sign in & Session",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = if (sessionState.isInitialized) {
+                                    "Anonymous Visitor Active (${sessionState.clientName})"
+                                } else {
+                                    sessionState.statusMessage
+                                },
+                                fontSize = 12.sp,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(palette.surfaceElevated)
+                                .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
+                                .clickable(onClick = onRefreshVisitorSession)
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = "Refresh",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.accent
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Statistics Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = palette.surfaceCard,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "Statistics",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            StatPillColumn("Plays", totalPlays.toString())
+                            StatPillColumn("History", historyCount.toString())
+                            StatPillColumn("Liked", favoriteCount.toString())
+                            StatPillColumn("Offline", downloadCount.toString())
+                        }
+                    }
+                }
+            }
+
+            // 3. Integrations & Appearance Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = palette.surfaceCard,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Integrations & Personalization",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Dynamic Album-Art Colors",
+                                    fontSize = 14.sp,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "Material You accents extracted via Palette API",
+                                    fontSize = 12.sp,
+                                    color = palette.textSecondary
+                                )
+                            }
+                            Switch(
+                                checked = dynamicColorEnabled,
+                                onCheckedChange = onToggleDynamicColor,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = palette.onAccent,
+                                    checkedTrackColor = palette.accent
+                                )
+                            )
+                        }
+
+                        ProfileActionRow(
+                            title = "Themes & Fallback Accent",
+                            subtitle = "${palette.theme.name} • Palette Studio",
+                            onClick = {
+                                onDismiss()
+                                onOpenThemePicker()
+                            }
+                        )
+
+                        ProfileActionRow(
+                            title = "Audio Equalizer",
+                            subtitle = "Active preset: ${MusicEqualizerController.selectedPresetName}",
+                            onClick = {
+                                onDismiss()
+                                onOpenEqualizer()
+                            }
+                        )
+
+                        ProfileActionRow(
+                            title = "Playback Notifications",
+                            subtitle = if (notificationsAllowed) "Media controls enabled" else "Tap to grant notification permission",
+                            onClick = onEnableNotifications
+                        )
+                    }
+                }
+            }
+
+            // 4. Settings & App Updates Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = palette.surfaceCard,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Settings & Updates",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary
+                        )
+                        ProfileActionRow(
+                            title = "FM Music Updates (v${updateState.currentVersionName})",
+                            subtitle = if (updateState.availableUpdate != null) {
+                                "Update available: ${updateState.availableUpdate.versionName}"
+                            } else {
+                                "Check GitHub releases or configure repository"
+                            },
+                            onClick = {
+                                onDismiss()
+                                onOpenUpdatesDialog()
+                            }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatPillColumn(label: String, value: String) {
+    val palette = LocalAppPalette.current
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.surfaceElevated)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Text(text = value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.accent)
+        Text(text = label, fontSize = 11.sp, color = palette.textSecondary)
+    }
+}
+
+@Composable
+private fun ProfileActionRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.surfaceElevated)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = palette.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        ChevronRightIcon(modifier = Modifier.size(16.dp), tint = palette.textMuted)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun UpNextQueueSheet(
+    state: PlaybackUiState,
+    onPlayQueueIndex: (Int) -> Unit,
+    onPlaySuggestion: (MusicTrack) -> Unit,
+    onEnqueueSuggestion: (MusicTrack) -> Unit,
+    onToggleAutoplay: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.surfaceLow,
+        contentColor = palette.textPrimary
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Up Next Queue",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (state.autoplayEnabled) palette.accentContainer else palette.surfaceCard)
+                            .border(
+                                1.dp,
+                                if (state.autoplayEnabled) palette.accent.copy(alpha = 0.5f) else palette.borderSubtle,
+                                RoundedCornerShape(50)
+                            )
+                            .clickable(onClick = onToggleAutoplay)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (state.autoplayEnabled) "Autoplay On" else "Autoplay Off",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (state.autoplayEnabled) palette.accent else palette.textSecondary
+                        )
+                    }
+                }
+            }
+
+            itemsIndexed(state.queue) { idx, track ->
+                val isCurrent = idx == state.queueIndex
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isCurrent) palette.accentContainer else palette.surfaceCard)
+                        .border(
+                            1.dp,
+                            if (isCurrent) palette.accent.copy(alpha = 0.5f) else palette.borderSubtle,
+                            RoundedCornerShape(14.dp)
+                        )
+                        .clickable { onPlayQueueIndex(idx) }
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TrackArtworkImage(
+                        url = track.resolvedThumbnailUrl,
+                        contentDescription = track.title,
+                        modifier = Modifier.size(44.dp),
+                        cornerRadius = 10.dp
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isCurrent) palette.accent else palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${track.artist} • ${track.durationFormatted}",
+                            fontSize = 12.sp,
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (state.suggestedTracks.isNotEmpty()) {
+                item {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "YT Suggested Next",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary
+                    )
+                }
+                items(state.suggestedTracks, key = { "sug_${it.id}" }) { sug ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.surfaceCard)
+                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                            .clickable { onPlaySuggestion(sug) }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TrackArtworkImage(
+                            url = sug.resolvedThumbnailUrl,
+                            contentDescription = sug.title,
+                            modifier = Modifier.size(44.dp),
+                            cornerRadius = 10.dp
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = sug.title,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = sug.artist,
+                                fontSize = 12.sp,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(palette.accentContainer)
+                                .clickable { onEnqueueSuggestion(sug) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text("+ Queue", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.accent)
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(20.dp)) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EqualizerSheet(
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.surfaceLow,
+        contentColor = palette.textPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Equalizer",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(EqualizerPresets) { preset ->
+                    val selected = MusicEqualizerController.selectedPresetName == preset.name
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) palette.accent else palette.surfaceCard)
+                            .border(
+                                1.dp,
+                                if (selected) palette.accent else palette.borderSubtle,
+                                RoundedCornerShape(50)
+                            )
+                            .clickable { MusicEqualizerController.selectPreset(preset) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = preset.name,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) palette.onAccent else palette.textPrimary
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = palette.surfaceCard,
+                border = BorderStroke(1.dp, palette.borderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    MusicEqualizerController.bandLabels.forEachIndexed { idx, label ->
+                        val gain = MusicEqualizerController.bandGainsDb[idx]
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                color = palette.textSecondary,
+                                modifier = Modifier.width(46.dp)
+                            )
+                            Slider(
+                                value = gain,
+                                onValueChange = { MusicEqualizerController.setBandGainDb(idx, it) },
+                                valueRange = -12f..12f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = palette.accent,
+                                    activeTrackColor = palette.accent,
+                                    inactiveTrackColor = palette.surfaceElevated
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${if (gain >= 0) "+" else ""}${gain.toInt()}dB",
+                                fontSize = 11.sp,
+                                color = palette.accent,
+                                modifier = Modifier.width(44.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TrackOptionsSheet(
+    track: MusicTrack,
+    isFavorite: Boolean,
+    isDownloaded: Boolean,
+    isDownloading: Boolean,
+    onPlayNow: () -> Unit,
+    onPlayNext: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleDownload: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onShare: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.surfaceLow,
+        contentColor = palette.textPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TrackArtworkImage(
+                    url = track.resolvedThumbnailUrl,
+                    contentDescription = track.title,
+                    modifier = Modifier.size(52.dp),
+                    cornerRadius = 12.dp
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${track.artist} • ${track.durationFormatted}",
+                        fontSize = 12.sp,
+                        color = palette.textSecondary
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            OptionSheetRow("Play now", { onPlayNow(); onDismiss() }) {
+                PlayIcon(modifier = Modifier.size(18.dp), tint = palette.accent)
+            }
+            OptionSheetRow("Add to queue", { onPlayNext(); onDismiss() }) {
+                QueueMusicIcon(modifier = Modifier.size(18.dp), tint = palette.textPrimary)
+            }
+            OptionSheetRow(
+                if (isFavorite) "Remove from Liked" else "Save to Liked",
+                { onToggleFavorite(); onDismiss() }
+            ) {
+                HeartIcon(modifier = Modifier.size(18.dp), tint = palette.accent, filled = isFavorite)
+            }
+            OptionSheetRow(
+                when {
+                    isDownloading -> "Downloading offline..."
+                    isDownloaded -> "Remove offline download"
+                    else -> "Download for offline playback"
+                },
+                { onToggleDownload(); onDismiss() }
+            ) {
+                DownloadIcon(modifier = Modifier.size(18.dp), tint = palette.textPrimary)
+            }
+            OptionSheetRow("Add to playlist", { onAddToPlaylist(); onDismiss() }) {
+                PlusIcon(modifier = Modifier.size(18.dp), tint = palette.textPrimary)
+            }
+            OptionSheetRow("Share track", { onShare(); onDismiss() }) {
+                ShareIcon(modifier = Modifier.size(18.dp), tint = palette.textPrimary)
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun OptionSheetRow(
+    label: String,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.surfaceCard)
+            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        icon()
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(text = label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+    }
+}
+
+@Composable
+fun ThemeCustomizationDialog(
+    currentThemeId: String,
+    currentAccentHex: String,
+    dynamicColorEnabled: Boolean,
+    onToggleDynamicColor: (Boolean) -> Unit,
+    onSelectTheme: (String) -> Unit,
+    onSelectAccent: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surfaceCard,
+        title = { Text("Theme & Color Engine", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Dynamic Album Color", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                        Text("Palette API extraction", fontSize = 11.sp, color = palette.textSecondary)
+                    }
+                    Switch(
+                        checked = dynamicColorEnabled,
+                        onCheckedChange = onToggleDynamicColor,
+                        colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
+                    )
+                }
+
+                Text("OLED Surface Style", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                AppThemes.forEach { themeSpec ->
+                    val selected = themeSpec.id == currentThemeId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) palette.accentContainer else palette.surfaceElevated)
+                            .border(1.dp, if (selected) palette.accent else palette.borderSubtle, RoundedCornerShape(12.dp))
+                            .clickable { onSelectTheme(themeSpec.id) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(themeSpec.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                            Text(themeSpec.subtitle, fontSize = 11.sp, color = palette.textSecondary)
+                        }
+                        if (selected) CheckIcon(modifier = Modifier.size(16.dp), tint = palette.accent)
+                    }
+                }
+
+                Text("Idle / Manual Accent", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(AccentPresets) { preset ->
+                        val selected = currentAccentHex.equals(preset.hex, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(preset.color)
+                                .border(
+                                    width = if (selected) 3.dp else 1.dp,
+                                    color = if (selected) Color.White else palette.borderSubtle,
+                                    shape = CircleShape
+                                )
+                                .clickable { onSelectAccent(preset.hex) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
+            ) {
+                Text("Done")
+            }
+        }
+    )
+}
+
+@Composable
+fun CreatePlaylistDialog(
+    onCreate: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surfaceCard,
+        title = { Text("New playlist", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                placeholder = { Text("Playlist name", color = palette.textMuted) },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary,
+                    focusedBorderColor = palette.accent,
+                    unfocusedBorderColor = palette.borderSubtle
+                )
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (name.trim().isNotEmpty()) onCreate(name.trim()) },
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
+            ) { Text("Create") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = palette.textSecondary) }
+        }
+    )
+}
+
+@Composable
+fun RenamePlaylistDialog(
+    playlist: UserPlaylist,
+    onRename: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    var name by remember(playlist.id) { mutableStateOf(playlist.name) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surfaceCard,
+        title = { Text("Rename playlist", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary,
+                    focusedBorderColor = palette.accent,
+                    unfocusedBorderColor = palette.borderSubtle
+                )
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (name.trim().isNotEmpty()) onRename(name.trim()) },
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = palette.textSecondary) }
+        }
+    )
+}
+
+@Composable
+fun AddToPlaylistDialog(
+    track: MusicTrack,
+    playlists: List<UserPlaylist>,
+    onAddToPlaylist: (String) -> Unit,
+    onCreateNewPlaylistAndAdd: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    var quickName by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surfaceCard,
+        title = { Text("Add to playlist", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(track.title, fontSize = 12.sp, color = palette.textSecondary, maxLines = 1)
+                playlists.forEach { pl ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.surfaceElevated)
+                            .clickable { onAddToPlaylist(pl.id) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(pl.name, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("${pl.tracks.size}", color = palette.accent, fontSize = 12.sp)
+                    }
+                }
+                OutlinedTextField(
+                    value = quickName,
+                    onValueChange = { quickName = it },
+                    placeholder = { Text("Or create new playlist...", color = palette.textMuted) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.borderSubtle
+                    )
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (quickName.trim().isNotEmpty()) onCreateNewPlaylistAndAdd(quickName.trim()) else onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
+            ) {
+                Text(if (quickName.trim().isNotEmpty()) "Create & Add" else "Close")
+            }
+        }
+    )
+}
+
+@Composable
+fun SleepTimerDialog(
+    currentMinutes: Int?,
+    onSetTimer: (Int) -> Unit,
+    onCancelTimer: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val options = listOf(10, 20, 30, 45, 60)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surfaceCard,
+        title = { Text("Sleep Timer", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (currentMinutes != null) {
+                    Text(
+                        text = "Active: $currentMinutes min remaining",
+                        color = palette.accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                options.forEach { mins ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.surfaceElevated)
+                            .clickable { onSetTimer(mins) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("$mins minutes", color = palette.textPrimary, fontSize = 14.sp)
+                        if (currentMinutes == mins) CheckIcon(modifier = Modifier.size(16.dp), tint = palette.accent)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (currentMinutes != null) {
+                TextButton(onClick = onCancelTimer) { Text("Turn off", color = palette.accent) }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = palette.textSecondary) }
+        }
+    )
+}
+
+@Composable
+fun AppUpdateSettingsDialog(
+    state: AppUpdateUiState,
+    notificationsAllowed: Boolean = true,
+    onEnableNotifications: () -> Unit = {},
+    onSaveRepo: (String) -> Unit,
+    onCheckNow: () -> Unit,
+    onOpenAvailableUpdate: () -> Unit,
+    onOpenPackagesPage: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    var repoText by remember(state.githubRepo) { mutableStateOf(state.githubRepo) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surfaceCard,
+        title = { Text("App Updates & Diagnostics", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Installed: v${state.currentVersionName} (${state.currentVersionCode})", fontSize = 12.sp, color = palette.textSecondary)
+
+                OutlinedTextField(
+                    value = repoText,
+                    onValueChange = { repoText = it },
+                    label = { Text("GitHub Repo or Manifest URL", color = palette.textSecondary) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.borderSubtle
+                    )
+                )
+
+                if (state.isChecking) {
+                    LinearProgressIndicator(
+                        color = palette.accent,
+                        trackColor = palette.surfaceElevated,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (state.isDownloading) {
+                    LinearProgressIndicator(
+                        progress = { state.downloadProgress },
+                        color = palette.accent,
+                        trackColor = palette.surfaceElevated,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                state.availableUpdate?.let { rel ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.accentContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("Available: ${rel.versionName} (${rel.sizeFormatted})", color = palette.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Button(
+                                onClick = onOpenAvailableUpdate,
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
+                            ) { Text("Download & Install") }
+                        }
+                    }
+                }
+
+                state.upToDateMessage?.let { Text(it, fontSize = 12.sp, color = palette.accent) }
+                state.errorMessage?.let { Text(it, fontSize = 12.sp, color = Color(0xFFFF8A9B)) }
+
+                if (!notificationsAllowed) {
+                    TextButton(onClick = onEnableNotifications) {
+                        Text("Allow Media Notification Permission", color = palette.accent)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = { onSaveRepo(repoText); onOpenPackagesPage() }) {
+                    Text("Releases", color = palette.textSecondary)
+                }
+                Button(
+                    onClick = {
+                        onSaveRepo(repoText)
+                        onCheckNow()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
+                ) { Text("Check") }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = palette.textSecondary) }
+        }
+    )
+}
+
+@Composable
+fun AutoUpdatePromptDialog(
+    release: ReleaseUpdateInfo,
+    isDownloading: Boolean,
+    downloadProgress: Float,
+    onInstall: () -> Unit,
+    onSkip: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surfaceCard,
+        title = { Text("Update ${release.versionName}", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(release.releaseNotes.ifBlank { "A new release of FM Music (${release.sizeFormatted}) is ready." }, color = palette.textSecondary, fontSize = 13.sp)
+                if (isDownloading) {
+                    LinearProgressIndicator(
+                        progress = { downloadProgress },
+                        color = palette.accent,
+                        trackColor = palette.surfaceElevated,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onInstall,
+                enabled = !isDownloading,
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
+            ) {
+                Text(if (isDownloading) "Downloading..." else "Install")
+            }
+        },
+        dismissButton = {
+            Row {
+                if (!release.isMandatory) {
+                    TextButton(onClick = onSkip) { Text("Skip", color = palette.textMuted) }
+                }
+                TextButton(onClick = onDismiss) { Text("Later", color = palette.textSecondary) }
+            }
+        }
+    )
+}

@@ -1,5 +1,10 @@
 package com.fmmusic.client.model
 
+data class SyncedLyricLine(
+    val timestampMs: Long,
+    val text: String
+)
+
 data class MusicTrack(
     val id: String,
     val title: String,
@@ -12,7 +17,8 @@ data class MusicTrack(
     val lyrics: List<String> = emptyList(),
     val isFavorite: Boolean = false,
     val isDownloaded: Boolean = false,
-    val thumbnailUrl: String = ""
+    val thumbnailUrl: String = "",
+    val isPodcast: Boolean = false
 ) {
     val durationFormatted: String
         get() {

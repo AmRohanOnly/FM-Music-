@@ -68,11 +68,20 @@ class MusicApplication : Application() {
     private val mutableDownloading = MutableStateFlow<Set<String>>(emptySet())
     val downloading = mutableDownloading.asStateFlow()
 
-    private val mutableThemeId = MutableStateFlow("YT_DARK")
+    private val mutableThemeId = MutableStateFlow("OLED_DYNAMIC")
     val currentThemeId = mutableThemeId.asStateFlow()
 
-    private val mutableAccentHex = MutableStateFlow("#FF0000")
+    private val mutableAccentHex = MutableStateFlow("#B8C4FF")
     val currentAccentHex = mutableAccentHex.asStateFlow()
+
+    private val mutableHistory = MutableStateFlow<List<MusicTrack>>(emptyList())
+    val listeningHistory = mutableHistory.asStateFlow()
+
+    private val mutablePlayCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val playCounts = mutablePlayCounts.asStateFlow()
+
+    private val mutableDynamicColorEnabled = MutableStateFlow(true)
+    val dynamicColorEnabled = mutableDynamicColorEnabled.asStateFlow()
 
     override fun onCreate() {
         super.onCreate()
@@ -90,11 +99,34 @@ class MusicApplication : Application() {
 
     private fun loadPreferences() {
         try {
-            // Load theme & accent
-            val savedTheme = prefs.getString(PREF_THEME_ID, "YT_DARK") ?: "YT_DARK"
-            val savedAccent = prefs.getString(PREF_ACCENT_HEX, "#FF0000") ?: "#FF0000"
-            mutableThemeId.value = savedTheme
-            mutableAccentHex.value = savedAccent
+            // Load theme & accent (defaulting cleanly to Material You OLED Dynamic + pastel periwinkle)
+            val savedTheme = prefs.getString(PREF_THEME_ID, "OLED_DYNAMIC") ?: "OLED_DYNAMIC"
+            val savedAccent = prefs.getString(PREF_ACCENT_HEX, "#B8C4FF") ?: "#B8C4FF"
+            mutableThemeId.value = if (savedTheme == "YT_DARK") "OLED_DYNAMIC" else savedTheme
+            mutableAccentHex.value = if (savedAccent.equals("#FF0000", ignoreCase = true)) "#B8C4FF" else savedAccent
+            mutableDynamicColorEnabled.value = prefs.getBoolean(PREF_DYNAMIC_COLOR, true)
+
+            // Load listening history
+            val historyJson = prefs.getString(PREF_HISTORY, null)
+            if (!historyJson.isNullOrBlank()) {
+                val arr = JSONArray(historyJson)
+                val list = mutableListOf<MusicTrack>()
+                for (i in 0 until arr.length()) {
+                    list.add(parseTrackFromJson(arr.getJSONObject(i)).copy(isFavorite = false))
+                }
+                mutableHistory.value = list
+            }
+
+            // Load play counts
+            val countsJson = prefs.getString(PREF_PLAY_COUNTS, null)
+            if (!countsJson.isNullOrBlank()) {
+                val obj = JSONObject(countsJson)
+                val counts = mutableMapOf<String, Int>()
+                obj.keys().forEach { key ->
+                    counts[key] = obj.optInt(key, 0)
+                }
+                mutablePlayCounts.value = counts
+            }
 
             // Load favorites
             val favsJson = prefs.getString(PREF_FAVORITES, null)
@@ -218,6 +250,31 @@ class MusicApplication : Application() {
     fun setAccent(accentHex: String) {
         mutableAccentHex.value = accentHex
         prefs.edit().putString(PREF_ACCENT_HEX, accentHex).apply()
+    }
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        mutableDynamicColorEnabled.value = enabled
+        prefs.edit().putBoolean(PREF_DYNAMIC_COLOR, enabled).apply()
+    }
+
+    fun recordTrackPlay(track: MusicTrack) {
+        mutableHistory.update { list ->
+            (listOf(track) + list.filterNot { it.id == track.id }).take(50)
+        }
+        mutablePlayCounts.update { counts ->
+            val current = counts[track.id] ?: 0
+            counts + (track.id to (current + 1))
+        }
+        try {
+            val hArr = JSONArray()
+            mutableHistory.value.forEach { hArr.put(trackToJson(it)) }
+            val cObj = JSONObject()
+            mutablePlayCounts.value.forEach { (k, v) -> cObj.put(k, v) }
+            prefs.edit()
+                .putString(PREF_HISTORY, hArr.toString())
+                .putString(PREF_PLAY_COUNTS, cObj.toString())
+                .apply()
+        } catch (_: Exception) {}
     }
 
     fun isFavorite(trackId: String): Boolean {
@@ -441,6 +498,9 @@ class MusicApplication : Application() {
         private const val PREF_PLAYLISTS = "pref_playlists_v2"
         private const val PREF_THEME_ID = "pref_theme_id"
         private const val PREF_ACCENT_HEX = "pref_accent_hex"
+        private const val PREF_DYNAMIC_COLOR = "pref_dynamic_color"
+        private const val PREF_HISTORY = "pref_history_v1"
+        private const val PREF_PLAY_COUNTS = "pref_play_counts_v1"
 
         lateinit var instance: MusicApplication
             private set

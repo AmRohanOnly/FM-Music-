@@ -199,6 +199,7 @@ class ExoPlaybackManager(context: Context) {
         }
 
         if (!isRetry) {
+            MusicApplication.instance.recordTrackPlay(track)
             loadSuggestionsForTrack(track, effectiveQueue)
         }
 

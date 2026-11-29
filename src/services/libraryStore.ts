@@ -11,6 +11,7 @@ import {
    ========================================================================== */
 
 export type BaseThemeId =
+  | 'oled-dynamic'
   | 'yt-dark'
   | 'ios-glass-dark'
   | 'ios-glass-light'
@@ -58,6 +59,42 @@ export interface ThemeConfig {
    ========================================================================== */
 
 export const CURATED_ACCENTS: CuratedAccent[] = [
+  {
+    id: 'periwinkle',
+    name: 'Soft Periwinkle',
+    hex: '#B8C4FF',
+    rgb: [184, 196, 255],
+    fg: '#0E111B',
+    orb1: 'rgba(184, 196, 255, 0.22)',
+    orb2: 'rgba(207, 189, 254, 0.16)',
+  },
+  {
+    id: 'soft-lavender',
+    name: 'Soft Lavender',
+    hex: '#CFBDFE',
+    rgb: [207, 189, 254],
+    fg: '#120E1E',
+    orb1: 'rgba(207, 189, 254, 0.22)',
+    orb2: 'rgba(184, 196, 255, 0.16)',
+  },
+  {
+    id: 'rose-quartz',
+    name: 'Rose Quartz',
+    hex: '#FFB4C8',
+    rgb: [255, 180, 200],
+    fg: '#1F0B12',
+    orb1: 'rgba(255, 180, 200, 0.22)',
+    orb2: 'rgba(255, 195, 158, 0.16)',
+  },
+  {
+    id: 'sage-mint',
+    name: 'Sage Mint',
+    hex: '#9FE2BF',
+    rgb: [159, 226, 191],
+    fg: '#0A1A11',
+    orb1: 'rgba(159, 226, 191, 0.20)',
+    orb2: 'rgba(158, 219, 255, 0.16)',
+  },
   {
     id: 'yt-red',
     name: 'YouTube Red',
@@ -191,6 +228,38 @@ export function getAccessibleFgColor(hex: string): string {
 /* ==========================================================================
    Base Theme Definitions
    ========================================================================== */
+
+const oledDynamicVars: Record<string, string> = {
+  '--fm-bg': '#000000',
+  '--fm-bg-elevated': '#1E1E22',
+  '--fm-surface-card': '#141416',
+  '--fm-surface-hover': '#26262C',
+  '--fm-header-bg': 'rgba(0, 0, 0, 0.92)',
+  '--fm-player-bg': '#161822',
+  '--fm-text': '#F4F5F9',
+  '--fm-text-muted': '#A0A3B1',
+  '--fm-accent': '#B8C4FF',
+  '--fm-accent-fg': '#0E111B',
+  '--fm-accent-rgb': '184, 196, 255',
+  '--fm-accent-subtle': 'rgba(184, 196, 255, 0.18)',
+  '--fm-accent-border': 'rgba(184, 196, 255, 0.42)',
+  '--fm-ambient-top': '#161A2C',
+  '--fm-ambient-mid': '#090A10',
+  '--fm-glass': '#141416',
+  '--fm-glass-strong': '#1A1B20',
+  '--fm-glass-border': 'rgba(255, 255, 255, 0.08)',
+  '--fm-glass-highlight': 'rgba(255, 255, 255, 0.12)',
+  '--fm-glass-blur': '18px',
+  '--fm-glass-sat': '135%',
+  '--fm-glass-sheen': '0.5',
+  '--fm-orb-1': 'rgba(184, 196, 255, 0.18)',
+  '--fm-orb-2': 'rgba(207, 189, 254, 0.12)',
+  '--fm-orb-opacity': '0.55',
+  '--fm-input-bg': '#141416',
+  '--fm-chip-bg': '#141416',
+  '--fm-chip-text': '#F4F5F9',
+  '--fm-chip-border': 'rgba(255, 255, 255, 0.08)',
+};
 
 const ytDarkVars: Record<string, string> = {
   '--fm-bg': '#030303',
@@ -434,6 +503,16 @@ const amberVinylVars: Record<string, string> = {
 
 export const THEMES: ThemeConfig[] = [
   {
+    id: 'oled-dynamic',
+    name: 'True OLED Material You',
+    subtitle: 'Pitch-black #000000 canvas with pastel dynamic album accents',
+    category: 'dark',
+    isLight: false,
+    previewSwatches: ['#000000', '#141416', '#B8C4FF'],
+    colors: oledDynamicVars,
+    vars: oledDynamicVars,
+  },
+  {
     id: 'yt-dark',
     name: 'YouTube Music Dark',
     subtitle: 'Authentic deep black and opaque card surfaces with YouTube red',
@@ -528,6 +607,9 @@ const STORAGE_KEYS = {
   DOWNLOADED_TRACKS: 'fm_downloaded_tracks',
   CUSTOMIZATION: 'fm_player_customization',
   SEARCH_HISTORY: 'fm_search_history',
+  LISTENING_HISTORY: 'fm_listening_history',
+  PLAY_COUNTS: 'fm_play_counts',
+  OLED_MIGRATED: 'fm_oled_v1_migrated',
 };
 
 /* ==========================================================================
@@ -535,17 +617,24 @@ const STORAGE_KEYS = {
    ========================================================================== */
 
 const DEFAULT_ACCENT_CONFIG: AccentConfig = {
-  mode: 'preset',
-  presetId: 'yt-red',
+  mode: 'dynamic',
+  presetId: 'periwinkle',
 };
 
 export function getStoredTheme(): BaseThemeId {
   try {
     const val = localStorage.getItem(STORAGE_KEYS.THEME) as string | null;
+    if (!localStorage.getItem(STORAGE_KEYS.OLED_MIGRATED)) {
+      localStorage.setItem(STORAGE_KEYS.OLED_MIGRATED, '1');
+      if (!val || val === 'yt-dark') {
+        localStorage.setItem(STORAGE_KEYS.THEME, 'oled-dynamic');
+        return 'oled-dynamic';
+      }
+    }
     if (val === 'ios-frost') return 'ios-glass-light';
     if (val && THEMES.some((t) => t.id === val)) return val as BaseThemeId;
   } catch {}
-  return 'yt-dark';
+  return 'oled-dynamic';
 }
 
 export function setStoredTheme(themeId: BaseThemeId): void {
@@ -1154,4 +1243,45 @@ export function saveSearchHistory(items: string[]): void {
       JSON.stringify(items.slice(0, MAX_SEARCH_HISTORY))
     );
   } catch {}
+}
+
+export function loadListeningHistory(): Track[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.LISTENING_HISTORY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.filter(isValidTrack).map(normalizeTrack);
+      }
+    }
+  } catch {}
+  return [];
+}
+
+export function loadPlayCounts(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.PLAY_COUNTS);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return parsed as Record<string, number>;
+      }
+    }
+  } catch {}
+  return {};
+}
+
+export function recordTrackPlayInStore(track: Track): {
+  history: Track[];
+  playCounts: Record<string, number>;
+} {
+  const prevHistory = loadListeningHistory();
+  const nextHistory = [track, ...prevHistory.filter((t) => t.id !== track.id)].slice(0, 80);
+  const counts = loadPlayCounts();
+  counts[track.id] = (counts[track.id] || 0) + 1;
+  try {
+    localStorage.setItem(STORAGE_KEYS.LISTENING_HISTORY, JSON.stringify(nextHistory));
+    localStorage.setItem(STORAGE_KEYS.PLAY_COUNTS, JSON.stringify(counts));
+  } catch {}
+  return { history: nextHistory, playCounts: counts };
 }

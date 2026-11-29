@@ -3,11 +3,15 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "main": "dist-electron/main.cjs",
   "scripts": {
     "dev": "tsx server.ts",
-    "start": "node server.ts",
+    "start": "tsx server.ts",
     "build": "tsc && vite build",
-    "preview": "vite preview --port 3000"
+    "build:electron": "node scripts/build-electron.mjs",
+    "preview": "vite preview --port 3000",
+    "electron:start": "npm run build && npm run build:electron && electron .",
+    "dist:win": "npm run build && npm run build:electron && electron-builder --win"
   },
   "dependencies": {
     "@types/express": "^5.0.6",
@@ -25,8 +29,56 @@
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.8.1",
     "tailwindcss": "^4.0.9",
     "typescript": "^5.7.3",
     "vite": "^6.2.0"
+  },
+  "build": {
+    "appId": "com.fmmusic.client",
+    "productName": "FM Music",
+    "directories": {
+      "output": "dist-win",
+      "buildResources": "electron/assets"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "electron/preload.cjs",
+      "electron/assets/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "compression": "normal",
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "electron/assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "FM-Music-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "FM-Music-Portable-${version}.exe"
+    }
   }
 }

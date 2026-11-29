@@ -1,529 +1,374 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { CURATED_CATALOG, Track, searchCatalog } from './data/musicCatalog';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  inAppPlayer,
-  InAppPlayerState,
-  formatAudioQualityLabel,
-} from './services/inAppPlayerManager';
-import {
-  Play,
-  Pause,
-  SkipBack,
-  SkipForward,
-  Volume1,
-  Volume2,
-  VolumeX,
-  ListMusic,
-  FileText,
-  Search,
-  Shuffle,
-  Repeat,
-  Repeat1,
-  ShieldCheck,
-  CheckCircle2,
-  X,
-  ChevronDown,
-  Download,
-  HardDrive,
-  Globe,
-  Trash2,
-  Zap,
-  Compass,
-  Loader2,
-  Music2,
-  KeyRound,
   Heart,
-  Plus,
+  Home,
   Library,
-  FolderPlus,
-  Moon,
-  SlidersHorizontal,
-  RefreshCw,
-  Clock,
-  Smartphone,
-  Package,
-  ExternalLink,
-  Edit3,
+  ListMusic,
+  Loader2,
+  Pause,
+  Play,
+  Search,
 } from 'lucide-react';
+import { CURATED_CATALOG, Track, searchCatalog } from './data/musicCatalog';
+import { inAppPlayer, InAppPlayerState } from './services/inAppPlayerManager';
+import { musicNetworkClient, VisitorSessionState } from './services/musicNetworkClient';
 import {
-  musicNetworkClient,
-  VisitorSessionState,
-  StreamFormatInfo,
-  PlayerCodePreloadResult,
-} from './services/musicNetworkClient';
-import {
-  ThemeId,
-  UserPlaylist,
+  AccentConfig,
+  BaseThemeId,
   FmMusicBackup,
   PlayerCustomization,
-  loadStoredTheme,
-  saveStoredTheme,
-  applyThemeToDocument,
-  loadPlayerCustomization,
-  savePlayerCustomization,
+  THEMES,
+  UserPlaylist,
   applyGlassCustomizationToDocument,
-  loadLikedTracks,
-  saveLikedTracks,
-  loadPlaylists,
-  savePlaylists,
+  applyThemeToDocument,
+  getStoredAccent,
   loadDownloadedTracks,
-  saveDownloadedTracks,
-  mergeUniqueTracks,
+  loadLikedTracks,
+  loadListeningHistory,
+  loadPlayCounts,
+  loadPlayerCustomization,
+  loadPlaylists,
+  loadStoredTheme,
   mergePlaylists,
-  loadSearchHistory,
-  saveSearchHistory,
-  addSearchHistoryItem,
-  removeSearchHistoryItem,
+  mergeUniqueTracks,
   renamePlaylist,
+  saveDownloadedTracks,
+  saveLikedTracks,
+  savePlayerCustomization,
+  savePlaylists,
+  saveStoredTheme,
+  setStoredAccent,
 } from './services/libraryStore';
-import { fetchTrackLyrics, LyricsResult } from './services/lyricsService';
-import { BUILTIN_EQ_PROFILES } from './services/webAudioEqualizer';
 import {
-  extractArtworkPalette,
   applyDynamicPaletteToDocument,
-  DynamicPalette,
+  extractArtworkPalette,
 } from './services/dynamicColorExtractor';
-import { TrackArtwork } from './components/TrackArtwork';
-import { PlaylistPickerModal } from './components/PlaylistPickerModal';
-import { SettingsModal, RestoreMode } from './components/SettingsModal';
-import { YtHeader } from './components/YtHeader';
-import { YtSidebar } from './components/YtSidebar';
-import { YtPlayerBar } from './components/YtPlayerBar';
-import { PlaylistRenameModal } from './components/PlaylistRenameModal';
 import {
   AppUpdateCheckResult,
   CURRENT_APP_VERSION,
   checkAppUpdate,
   fetchDefaultUpdateRepo,
-  formatApkSize,
-  loadSkippedReleaseTag,
   loadStoredGithubRepo,
-  saveSkippedReleaseTag,
   saveStoredGithubRepo,
-  shouldRunAutoUpdateCheck,
 } from './services/appUpdateService';
+import { BUILTIN_EQ_PROFILES } from './services/webAudioEqualizer';
+import { TrackArtwork } from './components/TrackArtwork';
+import { HomeView } from './components/HomeView';
+import { LibraryView } from './components/LibraryView';
+import { SearchView } from './components/SearchView';
+import { NowPlayingModal } from './components/NowPlayingModal';
+import {
+  CommunityModal,
+  CreatePlaylistModal,
+  EqualizerModal,
+  ListeningHistoryModal,
+  ProfileSettingsModal,
+  SleepTimerModal,
+  ThemeStudioModal,
+  TrackOptionsModal,
+  UpNextQueueModal,
+} from './components/OverlayModals';
+import { PlaylistPickerModal } from './components/PlaylistPickerModal';
+import { PlaylistRenameModal } from './components/PlaylistRenameModal';
+import { RestoreMode, SettingsModal } from './components/SettingsModal';
 
-interface GreetingInfo {
-  heading: string;
-  subtext: string;
-  tag: string;
-  timeSlot: 'morning' | 'afternoon' | 'evening' | 'night';
-}
+type NavTab = 'home' | 'search' | 'library';
 
-function getTimeBasedGreeting(): GreetingInfo {
-  const hour = new Date().getHours();
-  if (hour >= 5 && hour < 12) {
-    return {
-      heading: 'Good morning,\nstart listening.',
-      subtext: 'Discover tracks and stream in-app without leaving FM Music.',
-      tag: 'Morning vibes',
-      timeSlot: 'morning',
-    };
-  } else if (hour >= 12 && hour < 17) {
-    return {
-      heading: 'Good afternoon,\nfind your rhythm.',
-      subtext: 'Discover tracks and stream in-app without leaving FM Music.',
-      tag: 'Afternoon flow',
-      timeSlot: 'afternoon',
-    };
-  } else if (hour >= 17 && hour < 22) {
-    return {
-      heading: 'Evening beats\nstart here.',
-      subtext: 'Discover tracks and stream in-app without leaving FM Music.',
-      tag: 'Evening beats',
-      timeSlot: 'evening',
-    };
-  } else {
-    return {
-      heading: 'Late night vibes\nstart here.',
-      subtext: 'Discover tracks and stream in-app without leaving FM Music.',
-      tag: 'Night session',
-      timeSlot: 'night',
-    };
-  }
-}
+export function App() {
+  const isElectron =
+    typeof window !== 'undefined' && Boolean((window as any)?.fmDesktop?.isElectron);
 
-export function FmLogo({ size = 42, className = '' }: { size?: number; className?: string }) {
-  return (
-    <div
-      style={{ width: size, height: size, backgroundColor: 'var(--fm-accent)' }}
-      className={`rounded-full flex items-center justify-center shadow-md shrink-0 relative overflow-hidden select-none ${className}`}
-    >
-      <svg
-        viewBox="0 0 44 44"
-        className="w-full h-full p-1"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <circle cx="22" cy="22" r="18" stroke="var(--fm-accent-fg)" strokeWidth="1.2" strokeDasharray="3 3" opacity="0.35" />
-        <path d="M9 22a13 13 0 0 1 26 0" stroke="var(--fm-accent-fg)" strokeWidth="1.6" strokeLinecap="round" opacity="0.45" />
-        <text
-          x="22"
-          y="26.5"
-          textAnchor="middle"
-          fill="var(--fm-accent-fg)"
-          fontSize="14"
-          fontWeight="900"
-          fontFamily="system-ui, -apple-system, sans-serif"
-          letterSpacing="-0.5"
-        >
-          FM
-        </text>
-      </svg>
-    </div>
+  const [playerState, setPlayerState] = useState<InAppPlayerState>(() => inAppPlayer.getState());
+  const [sessionState, setSessionState] = useState<VisitorSessionState>(() =>
+    musicNetworkClient.getVisitorSession()
   );
-}
 
-export function AudioVisualizer({ isPlaying, className = '' }: { isPlaying: boolean; className?: string }) {
-  const bars = [
-    { id: 1, animClass: 'anim-audio-bar-1', restHeight: 4 },
-    { id: 2, animClass: 'anim-audio-bar-2', restHeight: 7 },
-    { id: 3, animClass: 'anim-audio-bar-3', restHeight: 4 },
-    { id: 4, animClass: 'anim-audio-bar-4', restHeight: 8 },
-    { id: 5, animClass: 'anim-audio-bar-5', restHeight: 5 },
-  ];
-
-  return (
-    <div
-      className={`flex items-end justify-center gap-[3px] h-8 px-2 py-1 rounded-xl liquid-glass transition-all duration-300 shrink-0 select-none ${
-        isPlaying ? 'opacity-100' : 'opacity-55'
-      } ${className}`}
-      title={isPlaying ? 'Audio visualizer: Playing' : 'Audio visualizer: Inactive'}
-    >
-      {bars.map((bar) => (
-        <span
-          key={bar.id}
-          style={!isPlaying ? { height: `${bar.restHeight}px` } : undefined}
-          className={`w-[3px] rounded-full transition-all duration-300 ${
-            isPlaying
-              ? `bg-[var(--fm-accent)] ${bar.animClass}`
-              : 'bg-[var(--fm-text-muted)]/50'
-          }`}
-        />
-      ))}
-    </div>
-  );
-}
-
-function formatTime(seconds: number): string {
-  if (isNaN(seconds) || seconds < 0) return '0:00';
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
-}
-
-function formatCountdown(seconds: number): string {
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return `${m}:${s < 10 ? '0' : ''}${s}`;
-}
-
-const VIBES = ['Hindi hits', 'New releases', 'Chill', 'Indie', 'Focus', 'Workout'] as const;
-
-export default function App() {
-  const [themeId, setThemeId] = useState<ThemeId>(() => loadStoredTheme());
+  const [currentTab, setCurrentTab] = useState<NavTab>('home');
+  const [themeId, setThemeId] = useState<BaseThemeId>(() => loadStoredTheme());
+  const [accentConfig, setAccentConfig] = useState<AccentConfig>(() => getStoredAccent());
   const [customization, setCustomization] = useState<PlayerCustomization>(() =>
     loadPlayerCustomization()
   );
-  const [query, setQuery] = useState('');
-  const [selectedVibe, setSelectedVibe] = useState<string>('Hindi hits');
-  const [searchResults, setSearchResults] = useState<Track[] | null>(null);
-  const [playerState, setPlayerState] = useState<InAppPlayerState>(inAppPlayer.getState());
-  const [showNowPlayingModal, setShowNowPlayingModal] = useState(false);
-  const [modalScrubTime, setModalScrubTime] = useState<number | null>(null);
-  const [isModalScrubbing, setIsModalScrubbing] = useState(false);
-  const [activeModalTab, setActiveModalTab] = useState<'player' | 'lyrics' | 'queue'>('player');
-  const [showQuickDrawer, setShowQuickDrawer] = useState<'none' | 'sleep' | 'customize'>('none');
-  const [showDiagnostics, setShowDiagnostics] = useState(false);
-  const [showSettingsModal, setShowSettingsModal] = useState(false);
-  const [playlistPickerTrack, setPlaylistPickerTrack] = useState<Track | null>(null);
-  const [notification, setNotification] = useState<string | null>(null);
-  const [greetingInfo, setGreetingInfo] = useState<GreetingInfo>(() => getTimeBasedGreeting());
-  const [visitorSession, setVisitorSession] = useState<VisitorSessionState>(() =>
-    musicNetworkClient.getVisitorSession()
-  );
-  const [mainTab, setMainTab] = useState<'online' | 'library' | 'offline'>('online');
-  const [searchFilter, setSearchFilter] = useState<'all' | 'downloaded'>('all');
-  const [offlineQuery, setOfflineQuery] = useState('');
 
-  // Persisted Library State (Liked Songs, Custom Playlists, Downloaded Offline Tracks)
   const [likedTracks, setLikedTracks] = useState<Track[]>(() => loadLikedTracks());
-  const [playlists, setPlaylists] = useState<UserPlaylist[]>(() => loadPlaylists([]));
+  const [playlists, setPlaylists] = useState<UserPlaylist[]>(() => loadPlaylists());
   const [downloadedTracks, setDownloadedTracks] = useState<Track[]>(() =>
     loadDownloadedTracks(CURATED_CATALOG)
   );
-  const [selectedPlaylistView, setSelectedPlaylistView] = useState<'liked' | string>('liked');
-  const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [listeningHistory, setListeningHistory] = useState<Track[]>(() => loadListeningHistory());
+  const [playCounts, setPlayCounts] = useState<Record<string, number>>(() => loadPlayCounts());
 
-  // Live Lyrics Provider State
-  const [lyricsData, setLyricsData] = useState<LyricsResult | null>(null);
-  const [isLoadingLyrics, setIsLoadingLyrics] = useState(false);
-  const activeLyricRef = useRef<HTMLButtonElement | null>(null);
+  // Home mood & Search state
+  const [selectedMood, setSelectedMood] = useState<string | null>(null);
+  const [moodTracks, setMoodTracks] = useState<Track[]>([]);
+  const [isLoadingMood, setIsLoadingMood] = useState(false);
 
-  const [testingStream, setTestingStream] = useState(false);
-  const [extractedStreamResult, setExtractedStreamResult] = useState<StreamFormatInfo | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<Track[]>(CURATED_CATALOG);
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
-  const [playerCodeStatus, setPlayerCodeStatus] = useState<PlayerCodePreloadResult>(() =>
-    musicNetworkClient.getPlayerCodePreloadStatus()
+  // Modals / Sheets
+  const [showNowPlaying, setShowNowPlaying] = useState(false);
+  const [showQueue, setShowQueue] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [showCommunity, setShowCommunity] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
+  const [showEqualizer, setShowEqualizer] = useState(false);
+  const [showThemeStudio, setShowThemeStudio] = useState(false);
+  const [showSleepTimer, setShowSleepTimer] = useState(false);
+  const [showCreatePlaylist, setShowCreatePlaylist] = useState(false);
+  const [showBackupSettings, setShowBackupSettings] = useState(false);
+
+  const [optionsTrack, setOptionsTrack] = useState<Track | null>(null);
+  const [playlistPickerTrack, setPlaylistPickerTrack] = useState<Track | null>(null);
+  const [renameTarget, setRenameTarget] = useState<UserPlaylist | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  // Updates
+  const [githubRepo, setGithubRepo] = useState<string>(() =>
+    loadStoredGithubRepo() || 'AmRohanOnly/FM-Music-'
   );
-  const [isPreloadingPlayerCode, setIsPreloadingPlayerCode] = useState(false);
-  const [cipherTestResult, setCipherTestResult] = useState<string | null>(null);
-  const [isSearchingOnline, setIsSearchingOnline] = useState(false);
-  const [searchHistory, setSearchHistory] = useState<string[]>(() => loadSearchHistory());
-  const [isSearchFocused, setIsSearchFocused] = useState(false);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-  const [renamePlaylistModal, setRenamePlaylistModal] = useState<{
-    isOpen: boolean;
-    playlistId: string;
-    currentName: string;
-  }>({
-    isOpen: false,
-    playlistId: '',
-    currentName: '',
-  });
-  const [mobileNavTab, setMobileNavTab] = useState<'home' | 'library' | 'offline' | 'queue'>('home');
-  const [githubRepo, setGithubRepo] = useState<string>(() => loadStoredGithubRepo());
-  const [updateCheckResult, setUpdateCheckResult] = useState<AppUpdateCheckResult | null>(null);
-  const [updateCheckError, setUpdateCheckError] = useState<string | null>(null);
+  const [updateResult, setUpdateResult] = useState<AppUpdateCheckResult | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
-  const [showUpdatePromptModal, setShowUpdatePromptModal] = useState(false);
+  const [dynamicAccentHex, setDynamicAccentHex] = useState<string | null>(null);
 
-  const notificationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const searchContainerRef = useRef<HTMLDivElement>(null);
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+  };
 
   useEffect(() => {
-    const handleOutside = (e: MouseEvent | TouchEvent) => {
-      if (
-        searchContainerRef.current &&
-        !searchContainerRef.current.contains(e.target as Node)
-      ) {
-        setIsSearchFocused(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('touchstart', handleOutside);
+    if (!toastMsg) return;
+    const t = setTimeout(() => setToastMsg(null), 2600);
+    return () => clearTimeout(t);
+  }, [toastMsg]);
+
+  // Subscribe to player engine + history
+  useEffect(() => {
+    const unsubPlayer = inAppPlayer.subscribe(setPlayerState);
+    const unsubHist = inAppPlayer.onHistoryUpdated(() => {
+      setListeningHistory(loadListeningHistory());
+      setPlayCounts(loadPlayCounts());
+    });
     return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('touchstart', handleOutside);
+      unsubPlayer();
+      unsubHist();
     };
   }, []);
 
-  const showToast = (msg: string, durationMs = 3200) => {
-    setNotification(msg);
-    if (notificationTimerRef.current) {
-      clearTimeout(notificationTimerRef.current);
-    }
-    notificationTimerRef.current = setTimeout(() => {
-      setNotification(null);
-    }, durationMs);
-  };
-
-  const [dynamicPalette, setDynamicPalette] = useState<DynamicPalette | null>(null);
-
-  // Apply theme CSS custom properties, root .dark/.light class, and Dynamic Color from artwork
+  // Desktop keyboard shortcuts
   useEffect(() => {
-    const activeTheme = applyThemeToDocument(themeId);
-    saveStoredTheme(themeId);
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+      if (isTyping) return;
 
-    const thumb = playerState.currentTrack?.thumbnail;
-    if (!customization.dynamicColorEnabled || !thumb) {
-      setDynamicPalette(null);
+      if (e.code === 'Space') {
+        e.preventDefault();
+        inAppPlayer.togglePlayPause();
+      } else if (e.code === 'ArrowRight' && playerState.currentTrack) {
+        inAppPlayer.seekTo(playerState.currentTime + 5, true);
+      } else if (e.code === 'ArrowLeft' && playerState.currentTrack) {
+        inAppPlayer.seekTo(Math.max(0, playerState.currentTime - 5), true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setCurrentTab('search');
+      } else if (e.key.toLowerCase() === 'm') {
+        inAppPlayer.toggleMute();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [playerState.currentTrack, playerState.currentTime]);
+
+  // Apply base theme & glass customization + Dynamic Palette Extraction
+  useEffect(() => {
+    const theme = applyThemeToDocument(themeId);
+    applyGlassCustomizationToDocument(customization);
+
+    const activeThumb = playerState.currentTrack?.thumbnail;
+    if (!customization.dynamicColorEnabled || !activeThumb) {
+      setDynamicAccentHex(null);
       return;
     }
 
     let cancelled = false;
-    extractArtworkPalette(thumb, activeTheme.isLight).then((palette) => {
-      if (cancelled) return;
-      if (palette) {
-        applyDynamicPaletteToDocument(palette);
-        setDynamicPalette(palette);
-      } else {
-        setDynamicPalette(null);
-      }
+    extractArtworkPalette(activeThumb, theme.isLight).then((pal) => {
+      if (cancelled || !pal) return;
+      applyDynamicPaletteToDocument(pal);
+      setDynamicAccentHex(pal.accentHex);
     });
 
     return () => {
       cancelled = true;
     };
-  }, [themeId, customization.dynamicColorEnabled, playerState.currentTrack?.thumbnail]);
+  }, [themeId, accentConfig, customization.dynamicColorEnabled, playerState.currentTrack?.thumbnail]);
 
-  // Apply Liquid Glass, Equalizer, Smart Shuffle & Player customization
+  // Keep player favorite weights synced
   useEffect(() => {
-    applyGlassCustomizationToDocument(customization);
-    savePlayerCustomization(customization);
-    inAppPlayer.setCrossfadeSeconds(customization.crossfadeSeconds);
-    inAppPlayer.setPlaybackRate(customization.playbackRate);
-    inAppPlayer.setEqualizerConfig(customization.equalizer);
-    inAppPlayer.setSmartShufflePreferred(customization.smartShuffleEnabled);
-  }, [customization]);
+    inAppPlayer.setFavoriteTrackIds(new Set(likedTracks.map((t) => t.id)));
+  }, [likedTracks]);
 
-  const handleUpdateCustomization = (patch: Partial<PlayerCustomization>) => {
-    setCustomization((prev) => ({ ...prev, ...patch }));
-  };
-
-  const likedIds = useMemo(() => new Set(likedTracks.map((t) => t.id)), [likedTracks]);
-  const downloadedIds = useMemo(() => new Set(downloadedTracks.map((t) => t.id)), [downloadedTracks]);
-
-  // Keep Smart Shuffle favorite boost synced with user's liked songs
+  // Initialize update repo config & silent background check
   useEffect(() => {
-    inAppPlayer.setFavoriteTrackIds(likedIds);
-  }, [likedIds]);
+    let mounted = true;
+    fetchDefaultUpdateRepo().then((def) => {
+      if (!mounted) return;
+      const activeRepo = def || loadStoredGithubRepo() || 'AmRohanOnly/FM-Music-';
+      setGithubRepo(activeRepo);
+      checkAppUpdate(activeRepo, CURRENT_APP_VERSION)
+        .then((res) => {
+          if (mounted) setUpdateResult(res);
+        })
+        .catch(() => {});
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
-  const handleSelectTheme = (nextTheme: ThemeId) => {
-    setThemeId(nextTheme);
-    applyThemeToDocument(nextTheme);
-    saveStoredTheme(nextTheme);
-    showToast('Theme applied');
-  };
-
-  const handleSetSleepTimer = (minutes: number | null) => {
-    inAppPlayer.setSleepTimer(minutes);
-    showToast(minutes ? `Sleep timer set for ${minutes} min` : 'Sleep timer cancelled');
-  };
-
-  const handleSetSleepAtTrackEnd = (enabled: boolean) => {
-    inAppPlayer.setSleepAtTrackEnd(enabled);
-    showToast(enabled ? 'Playback will pause after current song' : 'End-of-song timer off');
-  };
-
-  const loadLyricsForTrack = async (track: Track) => {
-    setIsLoadingLyrics(true);
-    try {
-      const res = await fetchTrackLyrics({
-        title: track.title,
-        artist: track.artist,
-        duration: track.duration,
-        provider: customization.lyricsProvider,
-        fallbackLyrics: track.lyrics,
-      });
-      setLyricsData(res);
-    } finally {
-      setIsLoadingLyrics(false);
-    }
-  };
-
-  // Fetch lyrics whenever current track or provider changes (if autoFetchLyrics enabled or Lyrics tab active)
+  // Home Mood filter live InnerTube fetch
   useEffect(() => {
-    const track = playerState.currentTrack;
-    if (!track) {
-      setLyricsData(null);
-      return;
-    }
-    if (!customization.autoFetchLyrics && activeModalTab !== 'lyrics') {
-      if (track.lyrics && track.lyrics.length > 0) {
-        setLyricsData({
-          found: true,
-          provider: 'Built-in Preview',
-          syncedLines: [],
-          plainLines: track.lyrics,
-        });
-      } else {
-        setLyricsData(null);
-      }
+    if (!selectedMood) {
+      setMoodTracks([]);
+      setIsLoadingMood(false);
       return;
     }
 
     let cancelled = false;
-    setIsLoadingLyrics(true);
-    fetchTrackLyrics({
-      title: track.title,
-      artist: track.artist,
-      duration: track.duration,
-      provider: customization.lyricsProvider,
-      fallbackLyrics: track.lyrics,
-    })
-      .then((res) => {
-        if (!cancelled) setLyricsData(res);
+    setIsLoadingMood(true);
+    const moodQueryMap: Record<string, string> = {
+      Podcasts: 'trending music podcast conversation',
+      'Feel good': 'feel good upbeat pop hits',
+      Relax: 'chill relax acoustic lofi',
+      Romance: 'romantic Hindi melodies',
+      Energize: 'workout high energy hits',
+      Commute: 'drive commute playlist mix',
+      Gaming: 'gaming electronic phonk bass',
+      Party: 'party dance club anthems',
+    };
+    const q = moodQueryMap[selectedMood] || `${selectedMood} music`;
+    const local = searchCatalog(selectedMood);
+    setMoodTracks(local.length > 0 ? local : CURATED_CATALOG);
+
+    musicNetworkClient
+      .searchOnlineTracks(q)
+      .then((remote) => {
+        if (!cancelled && remote.length > 0) {
+          setMoodTracks(remote);
+        }
       })
+      .catch(() => {})
       .finally(() => {
-        if (!cancelled) setIsLoadingLyrics(false);
+        if (!cancelled) setIsLoadingMood(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [
-    playerState.currentTrack?.id,
-    customization.lyricsProvider,
-    customization.autoFetchLyrics,
-    activeModalTab,
-  ]);
+  }, [selectedMood]);
 
-  // Compute current active synced lyric index
-  const activeSyncedIndex = useMemo(() => {
-    if (!lyricsData?.syncedLines?.length) return -1;
-    const t = playerState.currentTime;
-    let activeIdx = -1;
-    for (let i = 0; i < lyricsData.syncedLines.length; i++) {
-      if (lyricsData.syncedLines[i].time <= t + 0.35) {
-        activeIdx = i;
-      } else {
-        break;
-      }
-    }
-    return activeIdx;
-  }, [lyricsData, playerState.currentTime]);
-
+  // Search query live InnerTube fetch
   useEffect(() => {
-    if (activeModalTab === 'lyrics' && activeLyricRef.current) {
-      activeLyricRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setSearchResults(CURATED_CATALOG);
+      setIsSearching(false);
+      setSearchError(null);
+      return;
     }
-  }, [activeSyncedIndex, activeModalTab]);
 
-  const toggleLike = (track: Track, e?: React.MouseEvent) => {
-    e?.stopPropagation();
+    let cancelled = false;
+    setIsSearching(true);
+    setSearchError(null);
+    const localMatches = searchCatalog(trimmed);
+    setSearchResults(localMatches);
+
+    const timer = setTimeout(() => {
+      musicNetworkClient
+        .searchOnlineTracks(trimmed)
+        .then((remote) => {
+          if (!cancelled && remote.length > 0) {
+            setSearchResults(remote);
+          }
+        })
+        .catch((err) => {
+          if (!cancelled && localMatches.length === 0) {
+            setSearchError(err instanceof Error ? err.message : 'Unable to fetch results.');
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setIsSearching(false);
+        });
+    }, 320);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  const favoriteIds = useMemo(() => new Set(likedTracks.map((t) => t.id)), [likedTracks]);
+  const downloadedIds = useMemo(
+    () => new Set(downloadedTracks.map((t) => t.id)),
+    [downloadedTracks]
+  );
+
+  const allKnownTracks = useMemo(() => {
+    const map = new Map<string, Track>();
+    const allPlaylistTracks = playlists.flatMap((p) => p.tracks);
+    for (const t of [
+      ...listeningHistory,
+      ...likedTracks,
+      ...downloadedTracks,
+      ...allPlaylistTracks,
+      ...searchResults,
+      ...CURATED_CATALOG,
+    ]) {
+      if (!map.has(t.id)) map.set(t.id, t);
+    }
+    return Array.from(map.values());
+  }, [downloadedTracks, likedTracks, listeningHistory, playlists, searchResults]);
+
+  const handleToggleFavorite = (track: Track) => {
     setLikedTracks((prev) => {
       const exists = prev.some((t) => t.id === track.id);
       const next = exists ? prev.filter((t) => t.id !== track.id) : [track, ...prev];
       saveLikedTracks(next);
-      showToast(exists ? `Removed "${track.title}" from Liked Songs` : `Saved "${track.title}" to Liked Songs`);
       return next;
     });
   };
 
-  const toggleDownload = (track: Track, e?: React.MouseEvent) => {
-    e?.stopPropagation();
+  const handleToggleDownload = (track: Track) => {
     setDownloadedTracks((prev) => {
       const exists = prev.some((t) => t.id === track.id);
       const next = exists ? prev.filter((t) => t.id !== track.id) : [track, ...prev];
       saveDownloadedTracks(next);
-      showToast(
-        exists
-          ? `Removed "${track.title}" from offline storage`
-          : `Saved "${track.title}" for offline playback`
-      );
+      showToast(exists ? 'Removed from offline library' : 'Saved to Downloaded');
       return next;
     });
   };
 
   const handleCreatePlaylist = (name: string, initialTrack?: Track) => {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    const newPl: UserPlaylist = {
-      id: `pl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: trimmed,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+    const now = Date.now();
+    const pl: UserPlaylist = {
+      id: `pl_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      createdAt: now,
+      updatedAt: now,
       tracks: initialTrack ? [initialTrack] : [],
     };
     setPlaylists((prev) => {
-      const next = [newPl, ...prev];
+      const next = [pl, ...prev];
       savePlaylists(next);
       return next;
     });
-    setSelectedPlaylistView(newPl.id);
-    showToast(
-      initialTrack
-        ? `Created "${trimmed}" and added "${initialTrack.title}"`
-        : `Created playlist "${trimmed}"`
-    );
-  };
-
-  const handleRenamePlaylist = (playlistId: string, newName: string) => {
-    const updated = renamePlaylist(playlistId, newName);
-    setPlaylists(updated);
-    showToast(`Renamed playlist to "${newName}"`);
+    showToast(`Created "${name}"`);
   };
 
   const handleToggleTrackInPlaylist = (playlistId: string, track: Track) => {
@@ -531,2458 +376,538 @@ export default function App() {
       const next = prev.map((pl) => {
         if (pl.id !== playlistId) return pl;
         const exists = pl.tracks.some((t) => t.id === track.id);
-        const updatedTracks = exists
-          ? pl.tracks.filter((t) => t.id !== track.id)
-          : [...pl.tracks, track];
-        showToast(
-          exists ? `Removed "${track.title}" from "${pl.name}"` : `Added "${track.title}" to "${pl.name}"`
-        );
-        return { ...pl, tracks: updatedTracks, updatedAt: Date.now() };
+        return {
+          ...pl,
+          updatedAt: Date.now(),
+          tracks: exists ? pl.tracks.filter((t) => t.id !== track.id) : [...pl.tracks, track],
+        };
       });
       savePlaylists(next);
       return next;
     });
   };
 
-  const handleDeletePlaylist = (playlistId: string) => {
-    setPlaylists((prev) => {
-      const target = prev.find((p) => p.id === playlistId);
-      const next = prev.filter((p) => p.id !== playlistId);
-      savePlaylists(next);
-      if (target) showToast(`Deleted playlist "${target.name}"`);
+  const handleUpdateCustomization = (patch: Partial<PlayerCustomization>) => {
+    setCustomization((prev) => {
+      const next = { ...prev, ...patch };
+      savePlayerCustomization(next);
+      if (patch.equalizer) {
+        inAppPlayer.setEqualizerConfig(patch.equalizer);
+      }
+      if (typeof patch.playbackRate === 'number') {
+        inAppPlayer.setPlaybackRate(patch.playbackRate);
+      }
+      if (typeof patch.crossfadeSeconds === 'number') {
+        inAppPlayer.setCrossfadeSeconds(patch.crossfadeSeconds);
+      }
       return next;
     });
-    if (selectedPlaylistView === playlistId) {
-      setSelectedPlaylistView('liked');
-    }
   };
 
-  const handleRestoreBackup = (backup: FmMusicBackup, mode: RestoreMode) => {
-    if (mode === 'merge') {
-      setLikedTracks((prev) => {
-        const merged = mergeUniqueTracks(prev, backup.likedTracks);
-        saveLikedTracks(merged);
-        return merged;
-      });
-      setPlaylists((prev) => {
-        const merged = mergePlaylists(prev, backup.playlists);
-        savePlaylists(merged);
-        return merged;
-      });
-      setDownloadedTracks((prev) => {
-        const merged = mergeUniqueTracks(prev, backup.downloadedTracks);
-        saveDownloadedTracks(merged);
-        return merged;
-      });
-      showToast('Backup merged into your library');
-    } else {
-      saveLikedTracks(backup.likedTracks);
-      setLikedTracks(backup.likedTracks);
-
-      savePlaylists(backup.playlists);
-      setPlaylists(backup.playlists);
-
-      saveDownloadedTracks(backup.downloadedTracks);
-      setDownloadedTracks(backup.downloadedTracks);
-
-      if (backup.settings?.theme) {
-        setThemeId(backup.settings.theme);
-        applyThemeToDocument(backup.settings.theme);
-        saveStoredTheme(backup.settings.theme);
-      }
-      if (backup.settings?.customization) {
-        setCustomization(backup.settings.customization);
-      }
-      showToast('Library restored from backup');
-    }
-  };
-
-  const handlePreloadPlayerCode = async () => {
-    setIsPreloadingPlayerCode(true);
+  const handleShareTrack = async (track: Track) => {
+    const vid = track.youtubeId || track.id;
+    const url = vid ? `https://music.youtube.com/watch?v=${vid}` : '';
+    const text = `Listening to "${track.title}" by ${track.artist} on FM Music${url ? `\n${url}` : ''}`;
     try {
-      const res = await musicNetworkClient.preloadPlayerCode();
-      setPlayerCodeStatus(res);
-      const sampleCipher =
-        's=8976543210ZYXWVUTSRQPONMLKJIHGFEDCBAabcdefghijklmnopqrstuvwxyz&sp=sig&url=https%3A%2F%2Fgooglevideo.example.com%2Fvideoplayback%3Fexpire%3D123456';
-      const deobfuscatedUrl = musicNetworkClient.deobfuscateCipherUrl(sampleCipher);
-      const urlObj = new URL(deobfuscatedUrl);
-      const sig = urlObj.searchParams.get('sig');
-      setCipherTestResult(sig ? `Deciphered: ${sig.substring(0, 16)}...` : 'Success');
-      showToast(
-        `Preloaded player code: ${res.playerVersion} (${res.operationsCount} ops, ${res.sampleDecipherLatencyMs}ms)`
-      );
-    } catch (err: any) {
-      showToast(`Preload error: ${err?.message || 'Failed'}`);
-    } finally {
-      setIsPreloadingPlayerCode(false);
-    }
-  };
-
-  const handleExtractStream = async (videoId: string) => {
-    setTestingStream(true);
-    try {
-      const res = await musicNetworkClient.extractPlayerStreamUrl(videoId);
-      setExtractedStreamResult(res);
-      showToast(`Extracted signed stream: ${res.mimeType} (${Math.round(res.bitrate / 1000)} kbps)`);
-    } catch (err: any) {
-      showToast(`Extraction error: ${err?.message || 'Failed'}`);
-    } finally {
-      setTestingStream(false);
-    }
-  };
-
-  // Subscribe to in-app player state and preload player code
-  useEffect(() => {
-    const unsubscribe = inAppPlayer.subscribe((state) => {
-      setPlayerState(state);
-    });
-
-    musicNetworkClient
-      .preloadPlayerCode()
-      .then((status) => {
-        setPlayerCodeStatus(status);
-      })
-      .catch(() => {});
-
-    let isUnmounted = false;
-
-    const runAutoUpdateCheck = async (respectCooldown = true) => {
-      if (respectCooldown && !shouldRunAutoUpdateCheck()) return;
-
-      let targetRepo = loadStoredGithubRepo();
-      if (!targetRepo) {
-        const serverDefaultRepo = await fetchDefaultUpdateRepo();
-        if (isUnmounted) return;
-        if (serverDefaultRepo) {
-          targetRepo = serverDefaultRepo;
-          saveStoredGithubRepo(serverDefaultRepo);
-          setGithubRepo(serverDefaultRepo);
-        }
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(text);
+        showToast('Track link copied to clipboard');
       }
-
-      if (!targetRepo) return;
-
-      try {
-        const res = await checkAppUpdate(targetRepo, CURRENT_APP_VERSION);
-        if (isUnmounted) return;
-        setUpdateCheckResult(res);
-        const skippedTag = loadSkippedReleaseTag();
-        if (res.updateAvailable && (res.mandatory || (res.tagName && res.tagName !== skippedTag))) {
-          setShowUpdatePromptModal(true);
-        }
-      } catch {
-        // Silent failure for background auto-checks
-      }
-    };
-
-    void runAutoUpdateCheck(true);
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        void runAutoUpdateCheck(true);
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    const autoUpdateTimer = setInterval(() => {
-      void runAutoUpdateCheck(true);
-    }, 30 * 60 * 1000);
-
-    const timer = setInterval(() => {
-      setGreetingInfo(getTimeBasedGreeting());
-    }, 60000);
-
-    return () => {
-      isUnmounted = true;
-      unsubscribe();
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      clearInterval(autoUpdateTimer);
-      clearInterval(timer);
-      if (notificationTimerRef.current) clearTimeout(notificationTimerRef.current);
-    };
-  }, []);
-
-  const handleSaveGithubRepo = (repo: string) => {
-    saveStoredGithubRepo(repo);
-    setGithubRepo(repo);
-    setUpdateCheckError(null);
-  };
-
-  const handleCheckForUpdates = async (repoOverride?: string) => {
-    const targetRepo = (repoOverride ?? githubRepo).trim();
-    if (!targetRepo) {
-      setUpdateCheckError('Enter a GitHub repository in owner/repo format.');
-      return;
-    }
-
-    setIsCheckingUpdate(true);
-    setUpdateCheckError(null);
-    try {
-      const res = await checkAppUpdate(targetRepo, CURRENT_APP_VERSION);
-      setUpdateCheckResult(res);
-      if (res.updateAvailable) {
-        setShowUpdatePromptModal(true);
-        showToast(`New update available: v${res.latestVersion}`);
-      } else if (res.tagName) {
-        showToast(`You are on the latest version (v${res.latestVersion})`);
-      } else {
-        showToast(`Connected to ${res.repo} — no GitHub releases published yet`);
-      }
-    } catch (err: any) {
-      const msg = err?.message || 'Could not check GitHub for updates.';
-      setUpdateCheckError(msg);
-      showToast(msg);
-    } finally {
-      setIsCheckingUpdate(false);
-    }
-  };
-
-  const handleRestartVisitorSession = () => {
-    const session = musicNetworkClient.startVisitorSession();
-    setVisitorSession(session);
-    showToast(`InnerTube visitor session active (${session.visitorData?.substring(0, 10)}...)`);
-  };
-
-  const QUICK_SEARCH_CHIPS = [
-    'Kesariya',
-    'Shape of You',
-    'Arijit Singh',
-    'Taylor Swift',
-    'Coldplay',
-    'Diljit Dosanjh',
-    'Blinding Lights',
-    'Lofi Beats',
-    'Punjabi Hits',
-  ];
-
-  const handleSearch = async (q: string) => {
-    const trimmed = q.trim();
-    if (!trimmed) {
-      setSearchResults(null);
-      return;
-    }
-
-    setIsSearchFocused(false);
-    setSearchHistory((prev) => {
-      const next = addSearchHistoryItem(prev, trimmed);
-      saveSearchHistory(next);
-      return next;
-    });
-
-    setSearchFilter('all');
-    setIsSearchingOnline(true);
-    showToast(`Searching online music catalog for "${trimmed}"...`, 5000);
-
-    try {
-      const onlineResults = await musicNetworkClient.searchOnlineTracks(trimmed);
-      const catalogResults = searchCatalog(trimmed);
-
-      const map = new Map<string, Track>();
-      for (const item of onlineResults) {
-        const key = `${item.title.toLowerCase()}___${item.artist.toLowerCase()}`;
-        map.set(key, item);
-      }
-      for (const item of catalogResults) {
-        const key = `${item.title.toLowerCase()}___${item.artist.toLowerCase()}`;
-        if (!map.has(key)) {
-          map.set(key, item);
-        }
-      }
-
-      const merged = Array.from(map.values());
-      const finalResults = merged.length > 0 ? merged : onlineResults;
-      setSearchResults(finalResults);
-      showToast(`Found ${finalResults.length} tracks for "${trimmed}"`);
     } catch {
-      const fallback = searchCatalog(trimmed);
-      setSearchResults(fallback);
-      showToast(`Found ${fallback.length} tracks for "${trimmed}"`);
-    } finally {
-      setIsSearchingOnline(false);
+      showToast(track.title);
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      handleSearch(query);
-    } else if (e.key === 'Escape') {
-      setIsSearchFocused(false);
-      searchInputRef.current?.blur();
+  const handleOpenExternal = (url: string) => {
+    if (!url) return;
+    const desktop = (window as any)?.fmDesktop;
+    if (desktop?.openExternal) {
+      desktop.openExternal(url);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
   };
 
-  const handlePlayTrack = (track: Track, queueList?: Track[]) => {
-    inAppPlayer.playTrack(track, queueList);
-    showToast(`Now playing: ${track.title}`);
+  const handleCheckUpdates = (repoOverride?: string) => {
+    const target = repoOverride || githubRepo || 'AmRohanOnly/FM-Music-';
+    setIsCheckingUpdate(true);
+    setUpdateError(null);
+    checkAppUpdate(target, CURRENT_APP_VERSION)
+      .then((res) => setUpdateResult(res))
+      .catch((e) => setUpdateError(e instanceof Error ? e.message : 'Update check failed'))
+      .finally(() => setIsCheckingUpdate(false));
   };
 
-  const currentVibeTracks = useMemo(
-    () => CURATED_CATALOG.filter((t) => t.vibe.toLowerCase() === selectedVibe.toLowerCase()),
-    [selectedVibe]
-  );
+  const activeThemeSpec = THEMES.find((t) => t.id === themeId) || THEMES[0];
+  const activeEqName =
+    BUILTIN_EQ_PROFILES.find((p) => p.id === customization.equalizer.activeProfileId)?.name ||
+    'Custom';
 
-  const activeCustomPlaylist = useMemo(
-    () => playlists.find((p) => p.id === selectedPlaylistView) || null,
-    [playlists, selectedPlaylistView]
-  );
-
-  const VolumeIcon =
-    playerState.isMuted || playerState.volume === 0
-      ? VolumeX
-      : playerState.volume < 50
-      ? Volume1
-      : Volume2;
-
-  const renderTrackActions = (
-    track: Track,
-    queueContext: Track[],
-    options?: { removeFromPlaylistId?: string }
-  ) => {
-    const isLiked = likedIds.has(track.id);
-    const isDownloaded = downloadedIds.has(track.id);
-    const isThisTrackPlaying = playerState.currentTrack?.id === track.id && playerState.isPlaying;
-
-    return (
-      <div className="shrink-0 flex items-center gap-1.5 sm:gap-2">
-        <span className="text-xs text-[var(--fm-text-muted)] hidden md:inline mr-1 tabular-nums">
-          {track.durationFormatted}
-        </span>
-
-        {/* Like / Heart Button */}
-        <button
-          onClick={(e) => toggleLike(track, e)}
-          className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-            isLiked
-              ? 'bg-[var(--fm-accent)]/20 text-[var(--fm-accent)]'
-              : 'liquid-glass-button text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-          }`}
-          title={isLiked ? 'Remove from Liked Songs' : 'Like song'}
-          aria-label={isLiked ? 'Unlike song' : 'Like song'}
-        >
-          <Heart className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
-        </button>
-
-        {/* Add to Playlist Button */}
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            setPlaylistPickerTrack(track);
-          }}
-          className="w-9 h-9 rounded-full liquid-glass-button text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] flex items-center justify-center transition-colors cursor-pointer"
-          title="Add to playlist"
-          aria-label="Add to playlist"
-        >
-          <Plus className="w-4 h-4" />
-        </button>
-
-        {/* Download / Offline Toggle */}
-        <button
-          onClick={(e) => toggleDownload(track, e)}
-          className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-            isDownloaded
-              ? 'bg-[var(--fm-accent)]/20 text-[var(--fm-accent)] hover:bg-red-500/20 hover:text-red-400'
-              : 'liquid-glass-button text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-          }`}
-          title={isDownloaded ? 'Remove from offline storage' : 'Save for offline playback'}
-          aria-label={isDownloaded ? 'Remove offline track' : 'Save offline'}
-        >
-          {isDownloaded ? <CheckCircle2 className="w-4 h-4" /> : <Download className="w-4 h-4" />}
-        </button>
-
-        {/* Optional Remove from Custom Playlist */}
-        {options?.removeFromPlaylistId && (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              handleToggleTrackInPlaylist(options.removeFromPlaylistId!, track);
-            }}
-            className="w-9 h-9 rounded-full liquid-glass-button text-[var(--fm-text-muted)] hover:text-red-400 flex items-center justify-center transition-colors cursor-pointer"
-            title="Remove from playlist"
-            aria-label="Remove from playlist"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        )}
-
-        {/* Play / Pause Action */}
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            if (isThisTrackPlaying) {
-              inAppPlayer.togglePlayPause();
-            } else {
-              handlePlayTrack(track, queueContext);
-            }
-          }}
-          className="w-9 h-9 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] flex items-center justify-center transition-transform hover:scale-105 cursor-pointer shadow-xs"
-          title={isThisTrackPlaying ? 'Pause' : 'Play'}
-          aria-label={isThisTrackPlaying ? 'Pause' : 'Play'}
-        >
-          {isThisTrackPlaying ? (
-            <Pause className="w-4 h-4 fill-current" />
-          ) : (
-            <Play className="w-4 h-4 fill-current ml-0.5" />
-          )}
-        </button>
-      </div>
-    );
-  };
+  const progressPct =
+    playerState.duration > 0
+      ? Math.max(0, Math.min(100, (playerState.currentTime / playerState.duration) * 100))
+      : 0;
 
   return (
-    <div className="min-h-screen relative text-[var(--fm-text)] flex flex-col font-sans selection:bg-[var(--fm-accent)] selection:text-[var(--fm-accent-fg)] pb-44 sm:pb-32">
-      {/* Ambient Liquid Glass Mesh Orbs */}
-      {customization.ambientOrbsEnabled && (
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--fm-bg)] text-[var(--fm-text)] select-none">
+      {/* Custom Windows Electron Drag Bar */}
+      {isElectron && (
         <div
-          style={{ opacity: 'var(--fm-orb-opacity, 1)' }}
-          className="pointer-events-none fixed inset-0 -z-10 overflow-hidden transition-opacity duration-300"
-          aria-hidden="true"
+          className="h-9 shrink-0 px-4 flex items-center gap-2 border-b border-[var(--fm-glass-border)] bg-black"
+          style={{ WebkitAppRegion: 'drag' } as any}
         >
-          <div
-            style={{ background: `radial-gradient(circle, var(--fm-orb-1) 0%, transparent 70%)` }}
-            className="absolute -top-32 -left-24 w-[460px] h-[460px] rounded-full blur-3xl fm-orb-animate"
-          />
-          <div
-            style={{ background: `radial-gradient(circle, var(--fm-orb-2) 0%, transparent 70%)` }}
-            className="absolute top-1/3 -right-28 w-[520px] h-[520px] rounded-full blur-3xl fm-orb-animate"
-          />
-          <div
-            style={{ background: `radial-gradient(circle, var(--fm-orb-1) 0%, transparent 72%)` }}
-            className="absolute -bottom-40 left-1/4 w-[480px] h-[480px] rounded-full blur-3xl opacity-75"
-          />
+          <img src="/app-icon.svg" alt="" className="w-4 h-4 rounded" />
+          <span className="text-[11px] font-bold tracking-wide text-[var(--fm-text-muted)]">
+            FM Music
+          </span>
         </div>
       )}
-
-      {/* Liquid Glass Toast Notification */}
-      {notification && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 liquid-glass-strong text-[var(--fm-text)] px-5 py-2.5 rounded-full text-xs sm:text-sm font-medium shadow-2xl flex items-center gap-2 animate-fade-in max-w-[90vw] truncate">
-          <span className="w-2 h-2 rounded-full bg-[var(--fm-accent)] shrink-0" />
-          <span className="truncate">{notification}</span>
-        </div>
-      )}
-
-      {/* YouTube Music Top Navigation Header */}
-      <YtHeader
-        onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
-        query={query}
-        onQueryChange={(q) => {
-          setQuery(q);
-          if (!q.trim()) setSearchResults(null);
-        }}
-        onSearchSubmit={(q) => handleSearch(q)}
-        onClearSearch={() => {
-          setQuery('');
-          setSearchResults(null);
-        }}
-        isSearchFocused={isSearchFocused}
-        setIsSearchFocused={setIsSearchFocused}
-        searchHistory={searchHistory}
-        onSelectHistoryItem={(item) => handleSearch(item)}
-        onClearHistory={() => {
-          setSearchHistory([]);
-          saveSearchHistory([]);
-        }}
-        currentTheme={themeId}
-        onOpenSettings={() => setShowSettingsModal(true)}
-        onOpenDiagnostics={() => setShowDiagnostics(true)}
-        updateAvailable={Boolean(updateCheckResult?.updateAvailable)}
-        latestVersion={updateCheckResult?.latestVersion}
-        onOpenUpdatePrompt={() => setShowUpdatePromptModal(true)}
-      />
-
-      {/* YouTube Music Left Navigation Sidebar */}
-      <YtSidebar
-        isOpen={isSidebarOpen}
-        currentTab={mainTab === 'online' ? (selectedVibe === 'All' ? 'home' : 'explore') : mainTab}
-        onSelectTab={(tab) => {
-          if (tab === 'home') {
-            setMainTab('online');
-            setSelectedVibe('All');
-          } else if (tab === 'explore') {
-            setMainTab('online');
-            setSelectedVibe('Hindi hits');
-          } else if (tab === 'library') {
-            setMainTab('library');
-          } else if (tab === 'offline') {
-            setMainTab('offline');
-          }
-        }}
-        likedTracksCount={likedTracks.length}
-        onSelectLikedSongs={() => {
-          setMainTab('library');
-          setSelectedPlaylistView('liked');
-        }}
-        isLikedSelected={mainTab === 'library' && selectedPlaylistView === 'liked'}
-        playlists={playlists}
-        activePlaylistId={mainTab === 'library' ? selectedPlaylistView : undefined}
-        onSelectPlaylist={(id) => {
-          setMainTab('library');
-          setSelectedPlaylistView(id);
-        }}
-        onCreatePlaylist={() => {
-          setMainTab('library');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-      />
 
       {/* Main Content Area */}
-      <main
-        className={`flex-1 transition-all duration-300 ${
-          isSidebarOpen ? 'md:ml-60' : 'md:ml-18'
-        } pt-20 pb-36 px-3 sm:px-6 md:px-8 max-w-7xl mx-auto w-full`}
-      >
-        {/* Main Section Mode Switcher (Visible on Mobile) */}
-        <section className="md:hidden mt-2 p-1.5 liquid-glass rounded-2xl flex items-center gap-1.5">
-          <button
-            onClick={() => setMainTab('online')}
-            className={`flex-1 min-h-11 py-2 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              mainTab === 'online'
-                ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-md'
-                : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-            }`}
-          >
-            <Globe className="w-4 h-4 shrink-0" />
-            <span>Discover</span>
-          </button>
-
-          <button
-            onClick={() => setMainTab('library')}
-            className={`flex-1 min-h-11 py-2 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              mainTab === 'library'
-                ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-md'
-                : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-            }`}
-          >
-            <Library className="w-4 h-4 shrink-0" />
-            <span>
-              Library
-              {likedTracks.length + playlists.length > 0
-                ? ` (${likedTracks.length + playlists.length})`
-                : ''}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setMainTab('offline')}
-            className={`flex-1 min-h-11 py-2 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              mainTab === 'offline'
-                ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-md'
-                : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-            }`}
-          >
-            <HardDrive className="w-4 h-4 shrink-0" />
-            <span>Offline ({downloadedTracks.length})</span>
-          </button>
-        </section>
-
-        {mainTab === 'online' && (
-          <>
-            {/* Hero Section */}
-            <section className="mt-7">
-              <div className="flex items-center gap-2.5 mb-2.5">
-                <FmLogo size={26} />
-                <span className="text-xs font-bold tracking-wider uppercase text-[var(--fm-accent)]">
-                  {greetingInfo.tag}
-                </span>
-              </div>
-
-              <h1 className="text-[32px] sm:text-[42px] leading-[38px] sm:leading-[48px] font-bold tracking-tight whitespace-pre-line">
-                {greetingInfo.heading}
-              </h1>
-
-              <p className="mt-2.5 text-[var(--fm-text-muted)] text-sm sm:text-base">
-                {greetingInfo.subtext}
-              </p>
-            </section>
-
-            {/* Search Bar Row */}
-            <section className="mt-6">
-              <div className="flex items-center gap-2.5">
-                <div ref={searchContainerRef} className="relative flex-1">
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={query}
-                    onFocus={() => setIsSearchFocused(true)}
-                    onChange={(e) => {
-                      setQuery(e.target.value);
-                      if (!e.target.value.trim()) setSearchResults(null);
-                    }}
-                    onKeyDown={handleKeyDown}
-                    placeholder="Search any online song, artist, or paste YouTube link..."
-                    className="w-full h-14 liquid-glass-input focus:border-[var(--fm-accent)] focus:outline-none rounded-2xl pl-11 pr-10 text-[var(--fm-text)] placeholder-[var(--fm-text-muted)]/60 text-base transition-colors"
-                    aria-expanded={isSearchFocused && searchHistory.length > 0}
-                    aria-haspopup="listbox"
-                  />
-                  <Search className="w-5 h-5 text-[var(--fm-text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  {query && (
-                    <button
-                      onClick={() => {
-                        setQuery('');
-                        setSearchResults(null);
-                        searchInputRef.current?.focus();
-                      }}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center rounded-full text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer"
-                      aria-label="Clear search"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-
-                  {/* Recent Search History Dropdown (last 5 queries) */}
-                  {isSearchFocused && searchHistory.length > 0 && (
-                    <div
-                      role="listbox"
-                      aria-label="Recent searches"
-                      className="absolute left-0 right-0 top-[calc(100%+8px)] z-30 liquid-glass-strong rounded-2xl p-2 shadow-2xl animate-fade-in"
-                    >
-                      <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-[var(--fm-glass-border)]">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--fm-text-muted)]">
-                          Recent Searches
-                        </span>
-                        <button
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => {
-                            setSearchHistory([]);
-                            saveSearchHistory([]);
-                            setIsSearchFocused(false);
-                          }}
-                          className="text-xs font-semibold text-[var(--fm-text-muted)] hover:text-[var(--fm-accent)] cursor-pointer px-1.5 py-0.5"
-                        >
-                          Clear all
-                        </button>
-                      </div>
-                      <div className="mt-1 space-y-0.5">
-                        {searchHistory.map((item) => (
-                          <div
-                            key={item}
-                            className="flex items-center justify-between gap-1 rounded-xl hover:bg-[var(--fm-glass)] transition-colors"
-                          >
-                            <button
-                              type="button"
-                              role="option"
-                              aria-selected={query.trim().toLowerCase() === item.toLowerCase()}
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={() => {
-                                setQuery(item);
-                                handleSearch(item);
-                              }}
-                              className="flex-1 min-h-11 px-2.5 py-2 flex items-center gap-2.5 text-left cursor-pointer min-w-0"
-                            >
-                              <Clock className="w-4 h-4 text-[var(--fm-accent)] shrink-0" />
-                              <span className="text-sm font-medium text-[var(--fm-text)] truncate">
-                                {item}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSearchHistory((prev) => {
-                                  const next = removeSearchHistoryItem(prev, item);
-                                  saveSearchHistory(next);
-                                  return next;
-                                });
-                              }}
-                              className="w-9 h-9 mr-1 rounded-lg flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer shrink-0"
-                              title={`Remove "${item}" from history`}
-                              aria-label={`Remove "${item}" from history`}
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-                <button
-                  onClick={() => handleSearch(query)}
-                  disabled={!query.trim() || isSearchingOnline}
-                  className="h-14 px-5 sm:px-6 rounded-2xl bg-[var(--fm-accent)] hover:opacity-95 disabled:opacity-40 text-[var(--fm-accent-fg)] font-bold text-sm sm:text-base transition-all shrink-0 cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-1.5 shadow-md"
-                >
-                  {isSearchingOnline ? (
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                  ) : (
-                    <>
-                      <Search className="w-4 h-4 hidden sm:inline" />
-                      <span>Search</span>
-                    </>
-                  )}
-                </button>
-              </div>
-
-              {/* Quick Search Chips for Online Music */}
-              <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-                <span className="text-[11px] uppercase font-bold text-[var(--fm-text-muted)] shrink-0 mr-1">
-                  Trending:
-                </span>
-                {QUICK_SEARCH_CHIPS.map((chip) => (
-                  <button
-                    key={chip}
-                    onClick={() => {
-                      setQuery(chip);
-                      handleSearch(chip);
-                    }}
-                    className="min-h-9 text-xs px-3.5 py-1.5 rounded-full liquid-glass-button text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] shrink-0 cursor-pointer"
-                  >
-                    {chip}
-                  </button>
-                ))}
-              </div>
-
-              {/* Searching Online Indicator */}
-              {isSearchingOnline && (
-                <div className="mt-3 p-3.5 rounded-2xl liquid-glass border-[var(--fm-accent)]/40 flex items-center gap-3">
-                  <Loader2 className="w-4 h-4 text-[var(--fm-accent)] animate-spin shrink-0" />
-                  <div className="text-xs text-[var(--fm-text-muted)]">
-                    <span className="text-[var(--fm-accent)] font-semibold">Searching live online catalog...</span>{' '}
-                    Querying high-fidelity audio streams and YouTube Music.
-                  </div>
-                </div>
-              )}
-            </section>
-
-            {/* Search Results Display with Online / Downloaded Filter */}
-            {searchResults && (
-              <section className="mt-6 liquid-glass rounded-3xl p-4 sm:p-5 animate-fade-in">
-                <div className="flex flex-wrap items-center justify-between pb-3 border-b border-[var(--fm-glass-border)] gap-2">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <span className="text-xs font-bold text-[var(--fm-text-muted)] uppercase tracking-wider">
-                      Search Results
-                    </span>
-                    <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)]">
-                      <button
-                        onClick={() => setSearchFilter('all')}
-                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                          searchFilter === 'all'
-                            ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                            : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-                        }`}
-                      >
-                        All ({searchResults.length})
-                      </button>
-                      <button
-                        onClick={() => setSearchFilter('downloaded')}
-                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                          searchFilter === 'downloaded'
-                            ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                            : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-                        }`}
-                      >
-                        Offline ({searchResults.filter((t) => downloadedIds.has(t.id)).length})
-                      </button>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => setSearchResults(null)}
-                    className="text-xs font-semibold text-[var(--fm-accent)] hover:underline cursor-pointer"
-                  >
-                    Clear
-                  </button>
-                </div>
-
-                <div className="mt-3 space-y-1.5 max-h-96 overflow-y-auto pr-1">
-                  {searchResults
-                    .filter((track) => (searchFilter === 'downloaded' ? downloadedIds.has(track.id) : true))
-                    .map((track) => {
-                      const isThisTrackPlaying =
-                        playerState.currentTrack?.id === track.id && playerState.isPlaying;
-
-                      return (
-                        <div
-                          key={track.id}
-                          onClick={() => handlePlayTrack(track, searchResults)}
-                          className="flex items-center justify-between p-2.5 rounded-2xl hover:bg-[var(--fm-glass)] cursor-pointer transition-colors group"
-                        >
-                          <div className="flex items-center gap-3 min-w-0 pr-2">
-                            <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0">
-                              <TrackArtwork
-                                src={track.thumbnail}
-                                alt={track.title}
-                                className="w-full h-full"
-                              />
-                              <div
-                                className={`absolute inset-0 bg-black/45 flex items-center justify-center ${
-                                  isThisTrackPlaying ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                                } transition-opacity`}
-                              >
-                                {isThisTrackPlaying && customization.showVisualizer ? (
-                                  <AudioVisualizer
-                                    isPlaying={true}
-                                    className="scale-75 border-none bg-transparent shadow-none"
-                                  />
-                                ) : (
-                                  <Play className="w-4 h-4 text-white fill-current" />
-                                )}
-                              </div>
-                            </div>
-                            <div className="min-w-0">
-                              <h4
-                                className={`text-sm font-semibold truncate ${
-                                  playerState.currentTrack?.id === track.id
-                                    ? 'text-[var(--fm-accent)]'
-                                    : 'text-[var(--fm-text)]'
-                                }`}
-                              >
-                                {track.title}
-                              </h4>
-                              <p className="text-xs text-[var(--fm-text-muted)] truncate mt-0.5">
-                                {track.artist}
-                                {downloadedIds.has(track.id) ? ' • Offline' : ''}
-                              </p>
-                            </div>
-                          </div>
-
-                          {renderTrackActions(track, searchResults)}
-                        </div>
-                      );
-                    })}
-
-                  {searchResults.filter((track) => (searchFilter === 'downloaded' ? downloadedIds.has(track.id) : true))
-                    .length === 0 && (
-                    <div className="text-center py-8 text-xs text-[var(--fm-text-muted)]">
-                      No offline tracks match your search filter.
-                    </div>
-                  )}
-                </div>
-              </section>
-            )}
-
-            {/* Vibe Tabs Selector */}
-            <section className="mt-8">
-              <div className="flex items-center justify-between mb-3.5">
-                <h2 className="text-[var(--fm-text-muted)] text-xs font-bold tracking-[1.5px] uppercase">
-                  Pick a vibe
-                </h2>
-                <button
-                  onClick={() => currentVibeTracks[0] && handlePlayTrack(currentVibeTracks[0], currentVibeTracks)}
-                  className="text-xs text-[var(--fm-accent)] hover:underline flex items-center gap-1 font-semibold cursor-pointer"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>Play Vibe Mix</span>
-                </button>
-              </div>
-
-              {/* Vibe Pill Selector */}
-              <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-                {VIBES.map((vibe) => (
-                  <button
-                    key={vibe}
-                    onClick={() => setSelectedVibe(vibe)}
-                    className={`min-h-10 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all shrink-0 cursor-pointer ${
-                      selectedVibe === vibe
-                        ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-sm'
-                        : 'liquid-glass-button text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-                    }`}
-                  >
-                    {vibe}
-                  </button>
-                ))}
-              </div>
-
-              {/* Tracklist for Selected Vibe */}
-              <div className="mt-4 space-y-1.5 liquid-glass rounded-3xl p-3 sm:p-4">
-                <div className="flex items-center justify-between pb-2.5 border-b border-[var(--fm-glass-border)] px-2 text-xs text-[var(--fm-text-muted)]">
-                  <span>Tracks in {selectedVibe}</span>
-                  <span>{currentVibeTracks.length} Songs</span>
-                </div>
-
-                {currentVibeTracks.map((track, idx) => {
-                  const isThisTrackPlaying =
-                    playerState.currentTrack?.id === track.id && playerState.isPlaying;
-
-                  return (
-                    <div
-                      key={track.id}
-                      onClick={() => handlePlayTrack(track, currentVibeTracks)}
-                      className="flex items-center justify-between p-2.5 rounded-2xl hover:bg-[var(--fm-glass)] cursor-pointer transition-all group"
-                    >
-                      <div className="flex items-center gap-3.5 min-w-0 pr-2">
-                        <span className="w-4 text-xs font-bold text-[var(--fm-text-muted)] text-center shrink-0 tabular-nums">
-                          {idx + 1}
-                        </span>
-                        <div className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0">
-                          <TrackArtwork
-                            src={track.thumbnail}
-                            alt={track.title}
-                            className="w-full h-full"
-                          />
-                          <div
-                            className={`absolute inset-0 bg-black/45 flex items-center justify-center ${
-                              isThisTrackPlaying ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                            } transition-opacity`}
-                          >
-                            {isThisTrackPlaying ? (
-                              <span className="w-2.5 h-2.5 rounded-full bg-[var(--fm-accent)] animate-ping" />
-                            ) : (
-                              <Play className="w-4 h-4 text-white fill-current" />
-                            )}
-                          </div>
-                        </div>
-                        <div className="min-w-0">
-                          <h4
-                            className={`text-sm font-semibold truncate ${
-                              playerState.currentTrack?.id === track.id
-                                ? 'text-[var(--fm-accent)]'
-                                : 'text-[var(--fm-text)]'
-                            }`}
-                          >
-                            {track.title}
-                          </h4>
-                          <p className="text-xs text-[var(--fm-text-muted)] truncate mt-0.5">
-                            {track.artist}
-                            {downloadedIds.has(track.id) ? ' • Offline' : ''}
-                          </p>
-                        </div>
-                      </div>
-
-                      {renderTrackActions(track, currentVibeTracks)}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          </>
+      <main className="flex-1 min-h-0 overflow-hidden">
+        {currentTab === 'home' && (
+          <HomeView
+            catalogTracks={CURATED_CATALOG}
+            favoriteTracks={likedTracks}
+            listeningHistory={listeningHistory}
+            suggestedTracks={playerState.suggestedTracks}
+            currentTrack={playerState.currentTrack}
+            autoplayEnabled={playerState.autoplayEnabled}
+            selectedMood={selectedMood}
+            moodTracks={moodTracks}
+            isLoadingMood={isLoadingMood}
+            updateAvailable={Boolean(updateResult?.updateAvailable)}
+            onSelectMood={setSelectedMood}
+            onPlayTrack={(track, queue) => inAppPlayer.playTrack(track, queue)}
+            onEnqueueTrack={(track) => inAppPlayer.enqueueTrack(track)}
+            onToggleAutoplay={() => inAppPlayer.toggleAutoplay()}
+            onShuffleMix={(pool) => {
+              const source = pool.length > 0 ? pool : CURATED_CATALOG;
+              const mix = [...source].sort(() => Math.random() - 0.5);
+              if (mix.length > 0) {
+                inAppPlayer.setShuffleMode('smart');
+                inAppPlayer.playTrack(mix[0], mix);
+              }
+            }}
+            onOpenTrackOptions={setOptionsTrack}
+            onOpenHistory={() => setShowHistory(true)}
+            onOpenCommunity={() => setShowCommunity(true)}
+            onOpenProfile={() => setShowProfile(true)}
+            onRunMoodSearch={(q) => {
+              setSearchQuery(q);
+              setCurrentTab('search');
+            }}
+          />
         )}
 
-        {mainTab === 'library' && (
-          /* LIBRARY: LIKED SONGS & CUSTOM PLAYLISTS */
-          <section className="mt-7 animate-fade-in space-y-5">
-            <div className="p-5 sm:p-6 liquid-glass rounded-3xl flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-widest text-[var(--fm-accent)]">
-                  Personal Library
-                </p>
-                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mt-1">
-                  Playlists & Liked Songs
-                </h2>
-                <p className="text-xs sm:text-sm text-[var(--fm-text-muted)] mt-1">
-                  {likedTracks.length} liked songs • {playlists.length} custom playlists. Export or restore anytime in Settings.
-                </p>
-              </div>
-              <button
-                onClick={() => setShowSettingsModal(true)}
-                className="min-h-11 px-4 py-2 rounded-xl liquid-glass-button text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer"
-              >
-                <Download className="w-4 h-4 text-[var(--fm-accent)]" />
-                <span>Backup / Restore</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
-              <div className="md:col-span-4 space-y-3">
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!newPlaylistName.trim()) return;
-                    handleCreatePlaylist(newPlaylistName);
-                    setNewPlaylistName('');
-                  }}
-                  className="liquid-glass rounded-2xl p-3 flex items-center gap-2"
-                >
-                  <input
-                    type="text"
-                    value={newPlaylistName}
-                    onChange={(e) => setNewPlaylistName(e.target.value)}
-                    placeholder="New playlist name..."
-                    className="flex-1 min-w-0 h-10 px-3 rounded-xl liquid-glass-input text-xs sm:text-sm text-[var(--fm-text)] placeholder-[var(--fm-text-muted)]/60 focus:outline-none focus:border-[var(--fm-accent)]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!newPlaylistName.trim()}
-                    className="h-10 px-3 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold text-xs flex items-center gap-1 disabled:opacity-40 cursor-pointer shrink-0"
-                    title="Create Playlist"
-                  >
-                    <FolderPlus className="w-4 h-4" />
-                    <span>Add</span>
-                  </button>
-                </form>
-
-                <div className="liquid-glass rounded-2xl p-2 space-y-1.5">
-                  <button
-                    onClick={() => setSelectedPlaylistView('liked')}
-                    className={`w-full min-h-12 px-3 py-2.5 rounded-xl flex items-center justify-between gap-2 transition-all cursor-pointer ${
-                      selectedPlaylistView === 'liked'
-                        ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold'
-                        : 'hover:bg-[var(--fm-glass)] text-[var(--fm-text)]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Heart className="w-4 h-4 fill-current shrink-0" />
-                      <span className="text-sm truncate">Liked Songs</span>
-                    </div>
-                    <span className="text-xs opacity-80 shrink-0 tabular-nums">{likedTracks.length}</span>
-                  </button>
-
-                  {playlists.map((pl) => {
-                    const isSelected = selectedPlaylistView === pl.id;
-                    return (
-                      <div
-                        key={pl.id}
-                        className={`flex items-center justify-between gap-1 rounded-xl transition-all ${
-                          isSelected
-                            ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold'
-                            : 'hover:bg-[var(--fm-glass)] text-[var(--fm-text)]'
-                        }`}
-                      >
-                        <button
-                          onClick={() => setSelectedPlaylistView(pl.id)}
-                          className="flex-1 min-h-12 px-3 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer min-w-0"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <ListMusic className="w-4 h-4 shrink-0" />
-                            <span className="text-sm truncate">{pl.name}</span>
-                          </div>
-                          <span className="text-xs opacity-80 shrink-0 tabular-nums">{pl.tracks.length}</span>
-                        </button>
-                        <div className="flex items-center shrink-0">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setRenamePlaylistModal({
-                                isOpen: true,
-                                playlistId: pl.id,
-                                currentName: pl.name,
-                              });
-                            }}
-                            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer ${
-                              isSelected
-                                ? 'hover:bg-black/15 text-[var(--fm-accent-fg)]'
-                                : 'hover:bg-[var(--fm-glass)] text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-                            }`}
-                            title={`Rename ${pl.name}`}
-                            aria-label={`Rename playlist ${pl.name}`}
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeletePlaylist(pl.id);
-                            }}
-                            className={`w-8 h-8 mr-1 rounded-lg flex items-center justify-center shrink-0 cursor-pointer ${
-                              isSelected
-                                ? 'hover:bg-black/15 text-[var(--fm-accent-fg)]'
-                                : 'hover:bg-red-500/20 text-[var(--fm-text-muted)] hover:text-red-400'
-                            }`}
-                            title={`Delete ${pl.name}`}
-                            aria-label={`Delete playlist ${pl.name}`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="md:col-span-8">
-                {selectedPlaylistView === 'liked' ? (
-                  <div className="liquid-glass rounded-3xl p-4 sm:p-5 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--fm-glass-border)]">
-                      <div>
-                        <h3 className="text-lg font-bold">Liked Songs</h3>
-                        <p className="text-xs text-[var(--fm-text-muted)]">
-                          {likedTracks.length} {likedTracks.length === 1 ? 'track' : 'tracks'}
-                        </p>
-                      </div>
-                      {likedTracks.length > 0 && (
-                        <button
-                          onClick={() => handlePlayTrack(likedTracks[0], likedTracks)}
-                          className="min-h-10 px-4 py-2 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Play className="w-3.5 h-3.5 fill-current" />
-                          <span>Play Liked</span>
-                        </button>
-                      )}
-                    </div>
-
-                    {likedTracks.length === 0 ? (
-                      <div className="text-center py-10 space-y-3">
-                        <Heart className="w-9 h-9 text-[var(--fm-accent)] mx-auto opacity-80" />
-                        <p className="text-sm font-semibold">No Liked Songs Yet</p>
-                        <p className="text-xs text-[var(--fm-text-muted)] max-w-xs mx-auto">
-                          Tap the heart icon on any song from Discover or Search to add it here.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {likedTracks.map((track, idx) => {
-                          const isThisTrackPlaying =
-                            playerState.currentTrack?.id === track.id && playerState.isPlaying;
-                          return (
-                            <div
-                              key={track.id}
-                              onClick={() => handlePlayTrack(track, likedTracks)}
-                              className="flex items-center justify-between p-2.5 rounded-2xl hover:bg-[var(--fm-glass)] cursor-pointer transition-all group"
-                            >
-                              <div className="flex items-center gap-3 min-w-0 pr-2">
-                                <span className="w-4 text-xs font-bold text-[var(--fm-text-muted)] text-center shrink-0 tabular-nums">
-                                  {idx + 1}
-                                </span>
-                                <div className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0">
-                                  <TrackArtwork src={track.thumbnail} alt={track.title} className="w-full h-full" />
-                                  {isThisTrackPlaying && (
-                                    <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
-                                      <span className="w-2.5 h-2.5 rounded-full bg-[var(--fm-accent)] animate-ping" />
-                                    </div>
-                                  )}
-                                </div>
-                                <div className="min-w-0">
-                                  <h4
-                                    className={`text-sm font-semibold truncate ${
-                                      playerState.currentTrack?.id === track.id
-                                        ? 'text-[var(--fm-accent)]'
-                                        : 'text-[var(--fm-text)]'
-                                    }`}
-                                  >
-                                    {track.title}
-                                  </h4>
-                                  <p className="text-xs text-[var(--fm-text-muted)] truncate mt-0.5">
-                                    {track.artist}
-                                  </p>
-                                </div>
-                              </div>
-                              {renderTrackActions(track, likedTracks)}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                ) : activeCustomPlaylist ? (
-                  <div className="liquid-glass rounded-3xl p-4 sm:p-5 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--fm-glass-border)]">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h3 className="text-lg font-bold">{activeCustomPlaylist.name}</h3>
-                          <button
-                            onClick={() =>
-                              setRenamePlaylistModal({
-                                isOpen: true,
-                                playlistId: activeCustomPlaylist.id,
-                                currentName: activeCustomPlaylist.name,
-                              })
-                            }
-                            className="p-1 rounded-lg text-[var(--fm-text-muted)] hover:text-[var(--fm-accent)] hover:bg-[var(--fm-glass)] transition-colors cursor-pointer"
-                            title="Rename Playlist"
-                            aria-label="Rename playlist"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                        </div>
-                        <p className="text-xs text-[var(--fm-text-muted)]">
-                          {activeCustomPlaylist.tracks.length}{' '}
-                          {activeCustomPlaylist.tracks.length === 1 ? 'track' : 'tracks'}
-                        </p>
-                      </div>
-                      {activeCustomPlaylist.tracks.length > 0 && (
-                        <button
-                          onClick={() =>
-                            handlePlayTrack(activeCustomPlaylist.tracks[0], activeCustomPlaylist.tracks)
-                          }
-                          className="min-h-10 px-4 py-2 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Play className="w-3.5 h-3.5 fill-current" />
-                          <span>Play Playlist</span>
-                        </button>
-                      )}
-                    </div>
-
-                    {activeCustomPlaylist.tracks.length === 0 ? (
-                      <div className="text-center py-10 space-y-3">
-                        <ListMusic className="w-9 h-9 text-[var(--fm-accent)] mx-auto opacity-80" />
-                        <p className="text-sm font-semibold">Playlist is Empty</p>
-                        <p className="text-xs text-[var(--fm-text-muted)] max-w-xs mx-auto">
-                          Tap the + icon on any track in Discover or Search to add songs to &ldquo;{activeCustomPlaylist.name}&rdquo;.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {activeCustomPlaylist.tracks.map((track, idx) => {
-                          const isThisTrackPlaying =
-                            playerState.currentTrack?.id === track.id && playerState.isPlaying;
-                          return (
-                            <div
-                              key={track.id}
-                              onClick={() => handlePlayTrack(track, activeCustomPlaylist.tracks)}
-                              className="flex items-center justify-between p-2.5 rounded-2xl hover:bg-[var(--fm-glass)] cursor-pointer transition-all group"
-                            >
-                              <div className="flex items-center gap-3 min-w-0 pr-2">
-                                <span className="w-4 text-xs font-bold text-[var(--fm-text-muted)] text-center shrink-0 tabular-nums">
-                                  {idx + 1}
-                                </span>
-                                <div className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0">
-                                  <TrackArtwork src={track.thumbnail} alt={track.title} className="w-full h-full" />
-                                  {isThisTrackPlaying && (
-                                    <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
-                                      <span className="w-2.5 h-2.5 rounded-full bg-[var(--fm-accent)] animate-ping" />
-                                    </div>
-                                  )}
-                                </div>
-                                <div className="min-w-0">
-                                  <h4
-                                    className={`text-sm font-semibold truncate ${
-                                      playerState.currentTrack?.id === track.id
-                                        ? 'text-[var(--fm-accent)]'
-                                        : 'text-[var(--fm-text)]'
-                                    }`}
-                                  >
-                                    {track.title}
-                                  </h4>
-                                  <p className="text-xs text-[var(--fm-text-muted)] truncate mt-0.5">
-                                    {track.artist}
-                                  </p>
-                                </div>
-                              </div>
-                              {renderTrackActions(track, activeCustomPlaylist.tracks, {
-                                removeFromPlaylistId: activeCustomPlaylist.id,
-                              })}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                ) : null}
-              </div>
-            </div>
-          </section>
+        {currentTab === 'search' && (
+          <SearchView
+            query={searchQuery}
+            isSearching={isSearching}
+            searchError={searchError}
+            results={searchResults}
+            favoriteIds={favoriteIds}
+            activeTrackId={playerState.currentTrack?.id}
+            onQueryChange={setSearchQuery}
+            onSubmitSearch={setSearchQuery}
+            onClearQuery={() => setSearchQuery('')}
+            onPlayTrack={(track, queue) => inAppPlayer.playTrack(track, queue)}
+            onToggleFavorite={handleToggleFavorite}
+            onOpenTrackOptions={setOptionsTrack}
+          />
         )}
 
-        {mainTab === 'offline' && (
-          /* OFFLINE COLLECTION SECTION */
-          <section className="mt-7 animate-fade-in space-y-5">
-            <div className="p-5 sm:p-6 liquid-glass rounded-3xl relative overflow-hidden">
-              <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-widest text-[var(--fm-accent)]">
-                    Local Storage • Saved Tracks
-                  </p>
-                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mt-1">
-                    Offline Collection
-                  </h2>
-                  <p className="text-xs sm:text-sm text-[var(--fm-text-muted)] mt-1">
-                    {downloadedTracks.length} song{downloadedTracks.length !== 1 ? 's' : ''} saved in your collection.
-                  </p>
-                </div>
-
-                {downloadedTracks.length > 0 && (
-                  <button
-                    onClick={() => handlePlayTrack(downloadedTracks[0], downloadedTracks)}
-                    className="min-h-11 px-4 py-2.5 rounded-xl bg-[var(--fm-accent)] hover:opacity-95 text-[var(--fm-accent-fg)] font-bold text-xs sm:text-sm flex items-center gap-1.5 shadow-md transition-all cursor-pointer"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>Play All Offline</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {downloadedTracks.length > 0 ? (
-              <>
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={offlineQuery}
-                    onChange={(e) => setOfflineQuery(e.target.value)}
-                    placeholder="Search your saved songs..."
-                    className="w-full h-12 liquid-glass-input focus:border-[var(--fm-accent)] focus:outline-none rounded-2xl pl-10 pr-10 text-[var(--fm-text)] placeholder-[var(--fm-text-muted)]/60 text-sm transition-colors"
-                  />
-                  <Search className="w-4 h-4 text-[var(--fm-text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  {offlineQuery && (
-                    <button
-                      onClick={() => setOfflineQuery('')}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-
-                <div className="liquid-glass rounded-3xl p-3 sm:p-4 space-y-1.5">
-                  <div className="flex items-center justify-between pb-2 border-b border-[var(--fm-glass-border)] px-2 text-xs text-[var(--fm-text-muted)]">
-                    <span>Saved Tracks</span>
-                    <span>
-                      {
-                        downloadedTracks.filter((t) => {
-                          if (!offlineQuery.trim()) return true;
-                          const q = offlineQuery.toLowerCase();
-                          return t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q);
-                        }).length
-                      }{' '}
-                      Available
-                    </span>
-                  </div>
-
-                  {downloadedTracks
-                    .filter((t) => {
-                      if (!offlineQuery.trim()) return true;
-                      const q = offlineQuery.toLowerCase();
-                      return t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q);
-                    })
-                    .map((track, idx) => {
-                      const isThisTrackPlaying =
-                        playerState.currentTrack?.id === track.id && playerState.isPlaying;
-
-                      return (
-                        <div
-                          key={track.id}
-                          onClick={() => handlePlayTrack(track, downloadedTracks)}
-                          className="flex items-center justify-between p-2.5 rounded-2xl hover:bg-[var(--fm-glass)] cursor-pointer transition-all group"
-                        >
-                          <div className="flex items-center gap-3.5 min-w-0 pr-2">
-                            <span className="w-4 text-xs font-bold text-[var(--fm-text-muted)] text-center shrink-0 tabular-nums">
-                              {idx + 1}
-                            </span>
-                            <div className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0">
-                              <TrackArtwork src={track.thumbnail} alt={track.title} className="w-full h-full" />
-                              <div
-                                className={`absolute inset-0 bg-black/45 flex items-center justify-center ${
-                                  isThisTrackPlaying ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                                } transition-opacity`}
-                              >
-                                {isThisTrackPlaying ? (
-                                  <span className="w-2.5 h-2.5 rounded-full bg-[var(--fm-accent)] animate-ping" />
-                                ) : (
-                                  <Play className="w-4 h-4 text-white fill-current" />
-                                )}
-                              </div>
-                            </div>
-                            <div className="min-w-0">
-                              <h4
-                                className={`text-sm font-semibold truncate ${
-                                  playerState.currentTrack?.id === track.id
-                                    ? 'text-[var(--fm-accent)]'
-                                    : 'text-[var(--fm-text)]'
-                                }`}
-                              >
-                                {track.title}
-                              </h4>
-                              <p className="text-xs text-[var(--fm-text-muted)] truncate mt-0.5">
-                                {track.artist}
-                              </p>
-                            </div>
-                          </div>
-
-                          {renderTrackActions(track, downloadedTracks)}
-                        </div>
-                      );
-                    })}
-
-                  {downloadedTracks.filter((t) => {
-                    if (!offlineQuery.trim()) return true;
-                    const q = offlineQuery.toLowerCase();
-                    return t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q);
-                  }).length === 0 && (
-                    <div className="text-center py-8 text-xs text-[var(--fm-text-muted)]">
-                      No saved tracks match &ldquo;{offlineQuery}&rdquo;.
-                    </div>
-                  )}
-                </div>
-              </>
-            ) : (
-              <div className="liquid-glass rounded-3xl p-8 sm:p-12 text-center flex flex-col items-center">
-                <div className="w-16 h-16 rounded-2xl liquid-glass flex items-center justify-center text-[var(--fm-accent)] mb-4">
-                  <Download className="w-8 h-8" />
-                </div>
-                <h3 className="text-lg font-bold">No Offline Tracks Yet</h3>
-                <p className="text-xs sm:text-sm text-[var(--fm-text-muted)] max-w-sm mt-1.5 leading-relaxed">
-                  Tap the download icon next to any song in Discover or Search to save it in your offline collection.
-                </p>
-                <button
-                  onClick={() => setMainTab('online')}
-                  className="mt-6 min-h-11 px-5 py-2.5 rounded-xl bg-[var(--fm-accent)] hover:opacity-95 text-[var(--fm-accent-fg)] font-bold text-xs sm:text-sm transition-all cursor-pointer flex items-center gap-1.5"
-                >
-                  <Globe className="w-4 h-4" />
-                  <span>Browse Online Music</span>
-                </button>
-              </div>
-            )}
-          </section>
+        {currentTab === 'library' && (
+          <LibraryView
+            allKnownTracks={allKnownTracks}
+            favoriteTracks={likedTracks}
+            downloadedTracks={downloadedTracks}
+            listeningHistory={listeningHistory}
+            playCounts={playCounts}
+            userPlaylists={playlists}
+            activeTrackId={playerState.currentTrack?.id}
+            onPlayTrack={(track, queue) => inAppPlayer.playTrack(track, queue)}
+            onOpenTrackOptions={setOptionsTrack}
+            onCreatePlaylistClick={() => setShowCreatePlaylist(true)}
+            onRenamePlaylistClick={setRenameTarget}
+            onDeletePlaylistClick={(pl) => {
+              setPlaylists((prev) => {
+                const next = prev.filter((x) => x.id !== pl.id);
+                savePlaylists(next);
+                return next;
+              });
+              showToast(`Deleted "${pl.name}"`);
+            }}
+            onOpenProfileClick={() => setShowProfile(true)}
+          />
         )}
       </main>
 
-      {/* YouTube Music Persistent Bottom Player Bar */}
-      <YtPlayerBar
-        playerState={playerState}
-        onTogglePlay={() => inAppPlayer.togglePlayPause()}
-        onNext={() => inAppPlayer.next()}
-        onPrev={() => inAppPlayer.prev()}
-        onSeek={(sec) => inAppPlayer.seekTo(sec)}
-        onSetVolume={(vol) => inAppPlayer.setVolume(vol)}
-        onToggleMute={() => inAppPlayer.toggleMute()}
-        onCycleRepeat={() => inAppPlayer.cycleRepeatMode()}
-        onCycleShuffle={() => inAppPlayer.cycleShuffleMode()}
-        isLiked={playerState.currentTrack ? likedTracks.some((t) => t.id === playerState.currentTrack?.id) : false}
-        onToggleLike={(track) => toggleLike(track)}
-        onOpenLyrics={() => {
-          setActiveModalTab('lyrics');
-          setShowNowPlayingModal(true);
-        }}
-        onOpenQueue={() => {
-          setActiveModalTab('queue');
-          setShowNowPlayingModal(true);
-        }}
-        onOpenEqualizer={() => {
-          setShowSettingsModal(true);
-        }}
-        onExpandNowPlaying={() => setShowNowPlayingModal(true)}
-      />
-
-      {/* Playlist Rename Modal */}
-      <PlaylistRenameModal
-        isOpen={renamePlaylistModal.isOpen}
-        onClose={() => setRenamePlaylistModal({ isOpen: false, playlistId: '', currentName: '' })}
-        playlistId={renamePlaylistModal.playlistId}
-        currentName={renamePlaylistModal.currentName}
-        onRename={handleRenamePlaylist}
-      />
-
-      {/* Mobile Bottom Navigation Bar */}
-      <nav className="fixed bottom-0 left-0 right-0 h-16 liquid-glass-strong z-40 flex items-center justify-around px-2 sm:hidden pb-[env(safe-area-inset-bottom)] select-none">
-        <button
-          onClick={() => {
-            setMainTab('online');
-            setMobileNavTab('home');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          className={`flex-1 min-h-11 py-1 flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
-            mainTab === 'online' ? 'text-[var(--fm-accent)]' : 'text-[var(--fm-text-muted)]'
-          }`}
-        >
-          <Compass className="w-5 h-5" />
-          <span className="text-[10px] font-bold">Discover</span>
-        </button>
-
-        <button
-          onClick={() => {
-            setMainTab('library');
-            setMobileNavTab('library');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          className={`flex-1 min-h-11 py-1 flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
-            mainTab === 'library' ? 'text-[var(--fm-accent)]' : 'text-[var(--fm-text-muted)]'
-          }`}
-        >
-          <Library className="w-5 h-5" />
-          <span className="text-[10px] font-bold">Library</span>
-        </button>
-
-        <button
-          onClick={() => {
-            setMainTab('offline');
-            setMobileNavTab('offline');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          className={`flex-1 min-h-11 py-1 flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer relative ${
-            mainTab === 'offline' ? 'text-[var(--fm-accent)]' : 'text-[var(--fm-text-muted)]'
-          }`}
-        >
-          <div className="relative">
-            <HardDrive className="w-5 h-5" />
-            {downloadedTracks.length > 0 && (
-              <span className="absolute -top-1 -right-2 bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-[9px] font-black w-4 h-4 rounded-full flex items-center justify-center">
-                {downloadedTracks.length}
-              </span>
-            )}
-          </div>
-          <span className="text-[10px] font-bold">Offline</span>
-        </button>
-
-        <button
-          onClick={() => {
-            setShowNowPlayingModal(true);
-            setMobileNavTab('queue');
-          }}
-          className={`flex-1 min-h-11 py-1 flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
-            mobileNavTab === 'queue' || playerState.isPlaying
-              ? 'text-[var(--fm-accent)]'
-              : 'text-[var(--fm-text-muted)]'
-          }`}
-        >
-          <Music2 className="w-5 h-5" />
-          <span className="text-[10px] font-bold">Player</span>
-        </button>
-      </nav>
-
-      {/* Now Playing Full Screen Liquid Glass Sheet */}
-      {showNowPlayingModal && (
-        <div
-          style={{ backgroundColor: 'var(--fm-bg)' }}
-          className="fixed inset-0 z-50 flex flex-col justify-between animate-fade-in pb-[env(safe-area-inset-bottom)] overflow-hidden"
-        >
-          {/* Ambient sheet orbs */}
-          {customization.ambientOrbsEnabled && (
-            <div className="pointer-events-none absolute inset-0 -z-10 overflow-hidden" aria-hidden="true">
-              <div
-                style={{ background: `radial-gradient(circle, var(--fm-orb-1) 0%, transparent 70%)` }}
-                className="absolute -top-24 left-1/4 w-96 h-96 rounded-full blur-3xl"
-              />
-              <div
-                style={{ background: `radial-gradient(circle, var(--fm-orb-2) 0%, transparent 70%)` }}
-                className="absolute bottom-0 right-1/4 w-96 h-96 rounded-full blur-3xl"
-              />
-            </div>
-          )}
-
-          {/* Top Sheet Header */}
-          <div className="max-w-md w-full mx-auto px-5 sm:px-6 pt-3 sm:pt-5 flex flex-col items-center">
+      {/* Bottom Dock: Floating Mini-Player + 3-Tab Material 3 Navigation */}
+      <div className="shrink-0 bg-[var(--fm-bg)]">
+        {playerState.currentTrack && (
+          <div className="px-3 md:px-6 pb-1.5">
             <div
-              onClick={() => setShowNowPlayingModal(false)}
-              className="w-12 h-1.5 rounded-full bg-[var(--fm-text-muted)]/30 mb-2 cursor-pointer hover:bg-[var(--fm-text-muted)]/60 transition-colors"
-            />
-            <div className="w-full flex items-center justify-between gap-2">
-              <button
-                onClick={() => setShowNowPlayingModal(false)}
-                className="w-11 h-11 rounded-full liquid-glass-button flex items-center justify-center text-[var(--fm-text)] cursor-pointer shrink-0"
-                title="Collapse player"
-                aria-label="Collapse player"
-              >
-                <ChevronDown className="w-5 h-5" />
-              </button>
-
-              <div className="text-center px-2 min-w-0">
-                <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-widest text-[var(--fm-text-muted)] block truncate">
-                  {playerState.currentTrack?.vibe || 'NOW PLAYING'}
-                </span>
-                {(playerState.sleepTimerRemainingSec || playerState.sleepAtTrackEnd) ? (
-                  <span className="text-xs font-semibold text-[var(--fm-accent)] mt-0.5 inline-flex items-center gap-1 tabular-nums">
-                    <Moon className="w-3 h-3" />
-                    {playerState.sleepAtTrackEnd
-                      ? 'Sleep at song end'
-                      : `Sleep in ${formatCountdown(playerState.sleepTimerRemainingSec || 0)}`}
-                  </span>
-                ) : (
-                  <h4 className="text-xs font-semibold text-[var(--fm-accent)] mt-0.5">FM Music</h4>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  onClick={() => setShowQuickDrawer((d) => (d === 'sleep' ? 'none' : 'sleep'))}
-                  className={`w-11 h-11 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                    showQuickDrawer === 'sleep' ||
-                    playerState.sleepTimerRemainingSec ||
-                    playerState.sleepAtTrackEnd
-                      ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                      : 'liquid-glass-button text-[var(--fm-text)]'
-                  }`}
-                  title="Sleep Timer"
-                  aria-label="Sleep Timer"
-                >
-                  <Moon className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => setShowQuickDrawer((d) => (d === 'customize' ? 'none' : 'customize'))}
-                  className={`w-11 h-11 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                    showQuickDrawer === 'customize'
-                      ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                      : 'liquid-glass-button text-[var(--fm-text)]'
-                  }`}
-                  title="Customize Player & Crossfade"
-                  aria-label="Customize Player"
-                >
-                  <SlidersHorizontal className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Inline Sleep Timer or Player Customization Quick Drawer */}
-          {showQuickDrawer !== 'none' && (
-            <div className="max-w-md w-full mx-auto px-5 sm:px-6 mt-3 animate-fade-in">
-              <div className="liquid-glass-strong rounded-2xl p-4 space-y-3">
-                {showQuickDrawer === 'sleep' && (
-                  <>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wider text-[var(--fm-accent)]">
-                        Sleep Timer
-                      </span>
-                      <button
-                        onClick={() => setShowQuickDrawer('none')}
-                        className="text-xs text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer"
-                      >
-                        Done
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <button
-                        onClick={() => {
-                          handleSetSleepTimer(null);
-                          handleSetSleepAtTrackEnd(false);
-                        }}
-                        className={`min-h-9 px-3 rounded-xl text-xs font-bold cursor-pointer ${
-                          !playerState.sleepTimerRemainingSec && !playerState.sleepAtTrackEnd
-                            ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                            : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                        }`}
-                      >
-                        Off
-                      </button>
-                      {[10, 15, 30, 45, 60].map((min) => (
-                        <button
-                          key={min}
-                          onClick={() => handleSetSleepTimer(min)}
-                          className="min-h-9 px-3 rounded-xl liquid-glass-button text-xs font-bold cursor-pointer hover:border-[var(--fm-accent)]"
-                        >
-                          {min}m
-                        </button>
-                      ))}
-                      <button
-                        onClick={() => handleSetSleepAtTrackEnd(!playerState.sleepAtTrackEnd)}
-                        className={`min-h-9 px-3 rounded-xl text-xs font-bold cursor-pointer ${
-                          playerState.sleepAtTrackEnd
-                            ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                            : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                        }`}
-                      >
-                        End of Song
-                      </button>
-                    </div>
-                  </>
-                )}
-
-                {showQuickDrawer === 'customize' && (
-                  <>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wider text-[var(--fm-accent)]">
-                        Player Customization
-                      </span>
-                      <button
-                        onClick={() => {
-                          setShowQuickDrawer('none');
-                          setShowSettingsModal(true);
-                        }}
-                        className="text-xs font-semibold text-[var(--fm-accent)] hover:underline cursor-pointer"
-                      >
-                        All Settings
-                      </button>
-                    </div>
-
-                    {/* Crossfade Quick Slider */}
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold">Crossfade</span>
-                        <span className="font-mono text-[var(--fm-accent)]">
-                          {customization.crossfadeSeconds === 0 ? 'Off' : `${customization.crossfadeSeconds}s`}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={12}
-                        step={1}
-                        value={customization.crossfadeSeconds}
-                        onChange={(e) =>
-                          handleUpdateCustomization({ crossfadeSeconds: Number(e.target.value) })
-                        }
-                        className="w-full fm-range"
-                      />
-                    </div>
-
-                    {/* Speed + Artwork Style */}
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <span className="text-xs font-semibold">Speed</span>
-                      <div className="flex items-center gap-1">
-                        {[0.75, 1, 1.25, 1.5].map((rate) => (
-                          <button
-                            key={rate}
-                            onClick={() => handleUpdateCustomization({ playbackRate: rate })}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                              customization.playbackRate === rate
-                                ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                                : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                            }`}
-                          >
-                            {rate}×
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <span className="text-xs font-semibold">Artwork</span>
-                      <div className="flex items-center gap-1">
-                        {(['card', 'vinyl', 'glow'] as const).map((style) => (
-                          <button
-                            key={style}
-                            onClick={() => handleUpdateCustomization({ artworkStyle: style })}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-bold capitalize cursor-pointer ${
-                              customization.artworkStyle === style
-                                ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                                : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                            }`}
-                          >
-                            {style}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <span className="text-xs font-semibold">Dynamic Color</span>
-                      <button
-                        onClick={() =>
-                          handleUpdateCustomization({
-                            dynamicColorEnabled: !customization.dynamicColorEnabled,
-                          })
-                        }
-                        className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1.5 ${
-                          customization.dynamicColorEnabled
-                            ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                            : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                        }`}
-                      >
-                        {customization.dynamicColorEnabled ? 'On' : 'Off'}
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Modal Tab Switcher (Track / Lyrics / Queue) */}
-          <div className="max-w-md w-full mx-auto px-5 sm:px-6 mt-3 flex justify-center gap-2">
-            <button
-              onClick={() => setActiveModalTab('player')}
-              className={`min-h-9 px-4 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
-                activeModalTab === 'player'
-                  ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                  : 'liquid-glass-button text-[var(--fm-text-muted)]'
-              }`}
+              onClick={() => setShowNowPlaying(true)}
+              className="rounded-[20px] border border-[var(--fm-glass-border)] shadow-2xl overflow-hidden cursor-pointer transition-colors"
+              style={{ backgroundColor: 'var(--fm-player-bg)' }}
             >
-              Track
-            </button>
-            <button
-              onClick={() => setActiveModalTab('lyrics')}
-              className={`min-h-9 px-4 py-1.5 rounded-full text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer ${
-                activeModalTab === 'lyrics'
-                  ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                  : 'liquid-glass-button text-[var(--fm-text-muted)]'
-              }`}
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Lyrics</span>
-            </button>
-            <button
-              onClick={() => setActiveModalTab('queue')}
-              className={`min-h-9 px-4 py-1.5 rounded-full text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer ${
-                activeModalTab === 'queue'
-                  ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                  : 'liquid-glass-button text-[var(--fm-text-muted)]'
-              }`}
-            >
-              <ListMusic className="w-3.5 h-3.5" />
-              <span>Queue ({playerState.queue.length})</span>
-            </button>
-          </div>
+              <div className="flex items-center gap-3 px-3 py-2">
+                <TrackArtwork
+                  src={playerState.currentTrack.thumbnail}
+                  alt={playerState.currentTrack.title}
+                  className="w-11 h-11 rounded-[12px] shrink-0"
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-semibold text-[var(--fm-text)] truncate">
+                    {playerState.currentTrack.title}
+                  </div>
+                  <div className="text-xs text-[var(--fm-text-muted)] truncate">
+                    {playerState.currentTrack.artist}
+                  </div>
+                </div>
 
-          {/* Content Body */}
-          <div className="max-w-md w-full mx-auto px-5 sm:px-6 flex-1 flex flex-col justify-center my-2 sm:my-3 overflow-y-auto">
-            {activeModalTab === 'player' && (
-              <div className="flex flex-col items-center text-center">
-                {/* Cover Art (Customizable: Card / Spinning Vinyl / Ambient Glow) */}
-                <div className="relative my-2 sm:my-3">
-                  {customization.artworkStyle === 'glow' && (
-                    <div
-                      style={{ background: 'var(--fm-accent)' }}
-                      className="absolute -inset-4 rounded-full blur-3xl opacity-25 pointer-events-none"
-                    />
-                  )}
-                  <div
-                    className={`relative w-48 h-48 xs:w-56 xs:h-56 sm:w-64 sm:h-64 overflow-hidden shadow-2xl border border-[var(--fm-glass-border)] ${
-                      customization.artworkStyle === 'vinyl' ? 'rounded-full' : 'rounded-3xl'
-                    }`}
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowQueue(true);
+                    }}
+                    title="Up Next Queue"
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-white hover:bg-white/10 transition"
                   >
-                    <TrackArtwork
-                      src={playerState.currentTrack?.thumbnail}
-                      alt={playerState.currentTrack?.title || 'Album Cover'}
-                      iconClassName="w-16 h-16"
-                      className={`w-full h-full transition-transform duration-700 ${
-                        customization.artworkStyle === 'vinyl' && playerState.isPlaying
-                          ? 'fm-vinyl-spin'
-                          : playerState.isPlaying
-                          ? 'scale-105'
-                          : 'scale-100'
+                    <ListMusic className="w-[18px] h-[18px]" />
+                  </button>
+
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleFavorite(playerState.currentTrack!);
+                    }}
+                    title="Favorite"
+                    className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 transition"
+                  >
+                    <Heart
+                      className={`w-[18px] h-[18px] ${
+                        favoriteIds.has(playerState.currentTrack.id)
+                          ? 'text-[var(--fm-accent)] fill-[var(--fm-accent)]'
+                          : 'text-[var(--fm-text-muted)]'
                       }`}
                     />
-                    {customization.artworkStyle === 'vinyl' && (
-                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                        <div className="w-10 h-10 rounded-full bg-[var(--fm-bg)] border-4 border-white/25 shadow-inner" />
-                      </div>
-                    )}
-                    {customization.showVisualizer && customization.artworkStyle !== 'vinyl' && (
-                      <div className="absolute bottom-3 right-3">
-                        <AudioVisualizer isPlaying={playerState.isPlaying} />
-                      </div>
-                    )}
-                  </div>
-                </div>
+                  </button>
 
-                {/* Track Details + Quick Like & Playlist Actions */}
-                <div className="w-full flex items-center justify-between gap-3 mt-3 px-1">
-                  <div className="min-w-0 text-left flex-1">
-                    <h2 className="text-xl sm:text-2xl font-bold truncate">
-                      {playerState.currentTrack?.title || 'No Track Selected'}
-                    </h2>
-                    {playerState.currentTrack && (
-                      <p className="text-xs font-medium text-[var(--fm-accent)] mt-0.5 truncate tabular-nums">
-                        {formatAudioQualityLabel(
-                          playerState.streamMimeType,
-                          playerState.streamBitrate,
-                          playerState.isBuffering ? 'Detecting bitrate · codec…' : 'Adaptive Stream'
-                        )}
-                      </p>
-                    )}
-                    <p className="text-sm sm:text-base text-[var(--fm-text-muted)] mt-0.5 truncate">
-                      {playerState.currentTrack?.artist || 'FM Music Catalog'}
-                    </p>
-                  </div>
-                  {playerState.currentTrack && (
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        onClick={() => toggleLike(playerState.currentTrack!)}
-                        className={`w-11 h-11 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                          likedIds.has(playerState.currentTrack.id)
-                            ? 'bg-[var(--fm-accent)]/20 text-[var(--fm-accent)]'
-                            : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                        }`}
-                        title="Like track"
-                        aria-label="Like track"
-                      >
-                        <Heart
-                          className={`w-5 h-5 ${
-                            likedIds.has(playerState.currentTrack.id) ? 'fill-current' : ''
-                          }`}
-                        />
-                      </button>
-                      <button
-                        onClick={() => setPlaylistPickerTrack(playerState.currentTrack!)}
-                        className="w-11 h-11 rounded-full liquid-glass-button flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer"
-                        title="Add to playlist"
-                        aria-label="Add to playlist"
-                      >
-                        <Plus className="w-5 h-5" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Clean Unboxed Stream Metadata Line */}
-                <p className="mt-2.5 text-xs text-[var(--fm-text-muted)] font-medium tabular-nums">
-                  Full-Length ({formatTime(playerState.duration)})
-                  {customization.crossfadeSeconds > 0 ? ` • Crossfade ${customization.crossfadeSeconds}s` : ''}
-                  {playerState.playbackRate !== 1 ? ` • ${playerState.playbackRate}×` : ''}
-                  {customization.equalizer?.enabled && customization.equalizer.activeProfileId !== 'flat'
-                    ? ` • EQ: ${
-                        [...BUILTIN_EQ_PROFILES, ...(customization.equalizer.customProfiles || [])].find(
-                          (p) => p.id === customization.equalizer.activeProfileId
-                        )?.name || 'Custom'
-                      }`
-                    : ''}
-                  {playerState.shuffleMode === 'smart'
-                    ? ' • Smart Shuffle'
-                    : playerState.shuffleMode === 'standard'
-                    ? ' • Shuffle'
-                    : ''}
-                </p>
-              </div>
-            )}
-
-            {activeModalTab === 'lyrics' && (
-              <div className="liquid-glass rounded-3xl p-5 h-80 flex flex-col">
-                <div className="flex items-center justify-between pb-2.5 border-b border-[var(--fm-glass-border)] gap-2">
-                  <div className="text-left min-w-0">
-                    <h3 className="text-xs uppercase tracking-widest text-[var(--fm-accent)] font-bold">
-                      Lyrics
-                    </h3>
-                    <p className="text-[11px] text-[var(--fm-text-muted)] truncate">
-                      Provider: {lyricsData?.provider || customization.lyricsProvider.toUpperCase()}
-                    </p>
-                  </div>
-                  {playerState.currentTrack && (
-                    <button
-                      onClick={() => loadLyricsForTrack(playerState.currentTrack!)}
-                      disabled={isLoadingLyrics}
-                      className="min-h-8 px-2.5 rounded-lg liquid-glass-button text-xs font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                      title="Refresh lyrics from provider"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${isLoadingLyrics ? 'animate-spin' : ''}`} />
-                      <span>Refresh</span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex-1 overflow-y-auto pt-3 space-y-2.5 text-center pr-1">
-                  {!playerState.currentTrack ? (
-                    <p className="text-xs text-[var(--fm-text-muted)] pt-14">
-                      Select a track to view lyrics.
-                    </p>
-                  ) : isLoadingLyrics ? (
-                    <div className="pt-14 flex flex-col items-center gap-2 text-xs text-[var(--fm-text-muted)]">
-                      <Loader2 className="w-5 h-5 animate-spin text-[var(--fm-accent)]" />
-                      <span>Fetching lyrics...</span>
-                    </div>
-                  ) : lyricsData?.syncedLines && lyricsData.syncedLines.length > 0 ? (
-                    lyricsData.syncedLines.map((line, idx) => {
-                      const isActive = idx === activeSyncedIndex;
-                      return (
-                        <button
-                          key={`${line.time}-${idx}`}
-                          ref={isActive ? activeLyricRef : null}
-                          onClick={() => inAppPlayer.seekTo(line.time)}
-                          className={`w-full px-2 py-1 rounded-xl text-center transition-all cursor-pointer block ${
-                            isActive
-                              ? 'text-[var(--fm-accent)] font-bold text-base scale-[1.02]'
-                              : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] text-sm font-medium'
-                          }`}
-                        >
-                          {line.text}
-                        </button>
-                      );
-                    })
-                  ) : lyricsData?.plainLines && lyricsData.plainLines.length > 0 ? (
-                    lyricsData.plainLines.map((line, idx) => (
-                      <p key={idx} className="text-sm font-medium leading-relaxed">
-                        {line}
-                      </p>
-                    ))
-                  ) : (
-                    <p className="text-xs text-[var(--fm-text-muted)] pt-12">
-                      No lyrics found for &ldquo;{playerState.currentTrack.title}&rdquo;.
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {activeModalTab === 'queue' && (
-              <div className="liquid-glass rounded-3xl p-4 h-80 overflow-y-auto space-y-1.5">
-                <h3 className="text-xs uppercase tracking-widest text-[var(--fm-accent)] font-bold pb-2 border-b border-[var(--fm-glass-border)]">
-                  Up Next Queue
-                </h3>
-                {playerState.queue.map((qTrack, idx) => (
-                  <div
-                    key={qTrack.id + idx}
-                    onClick={() => handlePlayTrack(qTrack)}
-                    className={`flex items-center justify-between p-2 rounded-xl cursor-pointer transition-colors ${
-                      playerState.currentTrack?.id === qTrack.id
-                        ? 'bg-[var(--fm-accent)]/15 text-[var(--fm-accent)]'
-                        : 'hover:bg-[var(--fm-glass)]'
-                    }`}
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      inAppPlayer.togglePlayPause();
+                    }}
+                    className="w-9 h-9 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] flex items-center justify-center shadow ml-1 hover:brightness-105 transition"
                   >
-                    <div className="flex items-center gap-2.5 truncate">
-                      <span className="text-xs text-[var(--fm-text-muted)] w-4 tabular-nums">{idx + 1}</span>
-                      <div className="w-9 h-9 rounded-lg overflow-hidden shrink-0">
-                        <TrackArtwork src={qTrack.thumbnail} alt={qTrack.title} className="w-full h-full" />
-                      </div>
-                      <div className="truncate">
-                        <p className="text-xs font-semibold truncate">{qTrack.title}</p>
-                        <p className="text-[11px] text-[var(--fm-text-muted)] truncate">{qTrack.artist}</p>
-                      </div>
-                    </div>
-                    <span className="text-xs text-[var(--fm-text-muted)] shrink-0 tabular-nums">
-                      {qTrack.durationFormatted}
-                    </span>
-                  </div>
-                ))}
+                    {playerState.isBuffering ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : playerState.isPlaying ? (
+                      <Pause className="w-4 h-4 fill-current" />
+                    ) : (
+                      <Play className="w-4 h-4 fill-current ml-0.5" />
+                    )}
+                  </button>
+                </div>
               </div>
-            )}
-          </div>
 
-          {/* Player Modal Controls Footer (Timeline + Controls + Volume Slider) */}
-          <div className="max-w-md w-full mx-auto px-6 pb-6 space-y-3.5">
-            {/* Timeline slider */}
-            <div className="space-y-1.5">
-              <div className="relative w-full h-2 bg-[var(--fm-glass-border)] rounded-full cursor-pointer flex items-center">
+              {/* Thin bottom progress bar */}
+              <div className="h-[2.5px] w-full bg-white/10">
                 <div
-                  className="h-full bg-[var(--fm-accent)] rounded-full pointer-events-none transition-[width] duration-75"
-                  style={{
-                    width: `${playerState.duration ? (((isModalScrubbing && modalScrubTime !== null ? modalScrubTime : playerState.currentTime) / playerState.duration) * 100) : 0}%`,
-                  }}
-                />
-                <input
-                  type="range"
-                  min={0}
-                  max={playerState.duration || 100}
-                  value={(isModalScrubbing && modalScrubTime !== null ? modalScrubTime : playerState.currentTime) || 0}
-                  onMouseDown={() => setIsModalScrubbing(true)}
-                  onTouchStart={() => setIsModalScrubbing(true)}
-                  onChange={(e) => setModalScrubTime(Number(e.target.value))}
-                  onMouseUp={(e) => {
-                    const val = Number(e.currentTarget.value);
-                    inAppPlayer.seekTo(val);
-                    setIsModalScrubbing(false);
-                    setModalScrubTime(null);
-                  }}
-                  onTouchEnd={(e) => {
-                    const val = Number(e.currentTarget.value);
-                    inAppPlayer.seekTo(val);
-                    setIsModalScrubbing(false);
-                    setModalScrubTime(null);
-                  }}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                  aria-label="Seek track position"
+                  className="h-full bg-[var(--fm-accent)] transition-[width] duration-300"
+                  style={{ width: `${progressPct}%` }}
                 />
               </div>
-              <div className="flex items-center justify-between text-xs text-[var(--fm-text-muted)] tabular-nums">
-                <span>{formatTime(isModalScrubbing && modalScrubTime !== null ? modalScrubTime : playerState.currentTime)}</span>
-                <span>{formatTime(playerState.duration)}</span>
-              </div>
-            </div>
-
-            {/* Playback Controls Row */}
-            <div className="flex items-center justify-between pt-1">
-              <button
-                onClick={() => {
-                  inAppPlayer.cycleShuffleMode();
-                  const nextMode = inAppPlayer.getState().shuffleMode;
-                  showToast(
-                    nextMode === 'smart'
-                      ? 'Smart Shuffle on (favors liked, avoids skipped)'
-                      : nextMode === 'standard'
-                      ? 'Standard Shuffle on'
-                      : 'Shuffle off'
-                  );
-                }}
-                className={`relative w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                  playerState.shuffleMode !== 'off'
-                    ? 'text-[var(--fm-accent)] bg-[var(--fm-accent)]/15'
-                    : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-                }`}
-                title={
-                  playerState.shuffleMode === 'smart'
-                    ? 'Shuffle: Smart (tap to switch to Standard)'
-                    : playerState.shuffleMode === 'standard'
-                    ? 'Shuffle: Standard (tap to turn Off)'
-                    : 'Shuffle: Off (tap to enable Smart Shuffle)'
-                }
-                aria-label="Cycle Shuffle Mode"
-              >
-                <Shuffle className="w-5 h-5" />
-                {playerState.shuffleMode === 'smart' && (
-                  <span className="absolute -bottom-0.5 text-[8px] font-black uppercase tracking-tighter text-[var(--fm-accent)] leading-none">
-                    Smart
-                  </span>
-                )}
-              </button>
-
-              <button
-                onClick={() => inAppPlayer.prev()}
-                className="w-12 h-12 rounded-full flex items-center justify-center hover:text-[var(--fm-accent)] transition-colors cursor-pointer"
-                aria-label="Previous track"
-              >
-                <SkipBack className="w-6 h-6 fill-current" />
-              </button>
-
-              <button
-                onClick={() => inAppPlayer.togglePlayPause()}
-                className="w-16 h-16 rounded-full bg-[var(--fm-accent)] hover:opacity-95 text-[var(--fm-accent-fg)] flex items-center justify-center shadow-xl transition-all scale-100 hover:scale-105 active:scale-95 cursor-pointer"
-                aria-label={playerState.isPlaying ? 'Pause' : 'Play'}
-              >
-                {playerState.isPlaying ? (
-                  <Pause className="w-7 h-7 fill-current" />
-                ) : (
-                  <Play className="w-7 h-7 fill-current ml-1" />
-                )}
-              </button>
-
-              <button
-                onClick={() => inAppPlayer.next()}
-                className="w-12 h-12 rounded-full flex items-center justify-center hover:text-[var(--fm-accent)] transition-colors cursor-pointer"
-                aria-label="Next track"
-              >
-                <SkipForward className="w-6 h-6 fill-current" />
-              </button>
-
-              <button
-                onClick={() => {
-                  inAppPlayer.cycleRepeatMode();
-                  const nextRepeat = inAppPlayer.getState().repeatMode;
-                  showToast(
-                    nextRepeat === 'one'
-                      ? 'Repeat: Current song'
-                      : nextRepeat === 'all'
-                      ? 'Repeat: All songs'
-                      : 'Repeat: Off'
-                  );
-                }}
-                className={`w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                  playerState.repeatMode !== 'off'
-                    ? 'text-[var(--fm-accent)] bg-[var(--fm-accent)]/15'
-                    : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-                }`}
-                title={`Repeat mode: ${playerState.repeatMode}`}
-                aria-label="Cycle Repeat Mode"
-              >
-                {playerState.repeatMode === 'one' ? (
-                  <Repeat1 className="w-5 h-5" />
-                ) : (
-                  <Repeat className="w-5 h-5" />
-                )}
-              </button>
-            </div>
-
-            {/* Interactive Volume Bar */}
-            <div className="liquid-glass rounded-2xl px-3.5 py-2 flex items-center gap-3">
-              <button
-                onClick={() => inAppPlayer.toggleMute()}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer shrink-0"
-                title={playerState.isMuted ? 'Unmute' : 'Mute'}
-                aria-label={playerState.isMuted ? 'Unmute' : 'Mute'}
-              >
-                <VolumeIcon className={`w-4 h-4 ${playerState.isMuted ? 'text-red-400' : ''}`} />
-              </button>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={playerState.isMuted ? 0 : playerState.volume}
-                onChange={(e) => inAppPlayer.setVolume(Number(e.target.value))}
-                className="flex-1 fm-range"
-                aria-label="Player Volume"
-              />
-              <span className="text-xs font-mono text-[var(--fm-text-muted)] w-9 text-right tabular-nums">
-                {playerState.isMuted ? '0%' : `${playerState.volume}%`}
-              </span>
             </div>
           </div>
-        </div>
+        )}
+
+        {/* Material 3 3-Tab Bottom Navigation Bar */}
+        <nav className="border-t border-[var(--fm-glass-border)] bg-[#0A0A0D] px-4 py-2 flex items-center justify-around">
+          {(
+            [
+              { id: 'home', label: 'Home', Icon: Home },
+              { id: 'search', label: 'Search', Icon: Search },
+              { id: 'library', label: 'Library', Icon: Library },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const selected = currentTab === id;
+            return (
+              <button
+                key={id}
+                onClick={() => setCurrentTab(id)}
+                className="flex flex-col items-center gap-1 flex-1 max-w-[140px] py-0.5 group"
+              >
+                <div
+                  className={`w-16 h-8 rounded-full flex items-center justify-center transition ${
+                    selected
+                      ? 'bg-[var(--fm-accent-subtle)] text-[var(--fm-accent)]'
+                      : 'text-[var(--fm-text-muted)] group-hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                </div>
+                <span
+                  className={`text-xs ${
+                    selected
+                      ? 'font-bold text-[var(--fm-text)]'
+                      : 'font-medium text-[var(--fm-text-muted)]'
+                  }`}
+                >
+                  {label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Full-Screen Now Playing Sheet */}
+      {showNowPlaying && playerState.currentTrack && (
+        <NowPlayingModal
+          state={playerState}
+          isFavorite={favoriteIds.has(playerState.currentTrack.id)}
+          eqActive={customization.equalizer.activeProfileId !== 'flat'}
+          onDismiss={() => setShowNowPlaying(false)}
+          onTogglePlay={() => inAppPlayer.togglePlayPause()}
+          onSeek={(sec, isFinal = true) => inAppPlayer.seekTo(sec, isFinal)}
+          onNext={() => inAppPlayer.next()}
+          onPrev={() => inAppPlayer.prev()}
+          onToggleShuffle={() => inAppPlayer.toggleShuffle()}
+          onCycleRepeat={() => inAppPlayer.cycleRepeatMode()}
+          onOpenSleepTimer={() => setShowSleepTimer(true)}
+          onOpenEqualizer={() => setShowEqualizer(true)}
+          onOpenQueue={() => setShowQueue(true)}
+          onToggleFavorite={() => handleToggleFavorite(playerState.currentTrack!)}
+          onShareTrack={handleShareTrack}
+          onOpenOverflowMenu={setOptionsTrack}
+          onRetryTrack={() => inAppPlayer.retryCurrentTrack()}
+        />
       )}
 
-      {/* Settings, Themes, Customization, Equalizer & Backup Modal */}
-      <SettingsModal
-        isOpen={showSettingsModal}
-        onClose={() => setShowSettingsModal(false)}
-        currentTheme={themeId}
-        onSelectTheme={handleSelectTheme}
-        customization={customization}
-        onUpdateCustomization={handleUpdateCustomization}
-        sleepTimerRemainingSec={playerState.sleepTimerRemainingSec}
-        sleepAtTrackEnd={playerState.sleepAtTrackEnd}
-        onSetSleepTimer={handleSetSleepTimer}
-        onSetSleepAtTrackEnd={handleSetSleepAtTrackEnd}
-        skippedTrackCount={playerState.skippedTrackCount}
-        onResetSkipHistory={() => {
-          inAppPlayer.resetSkipHistory();
-          showToast('Smart Shuffle skip history cleared');
-        }}
-        dynamicAccentHex={dynamicPalette?.accentHex || null}
-        likedTracks={likedTracks}
-        playlists={playlists}
-        downloadedTracks={downloadedTracks}
-        onRestoreBackup={handleRestoreBackup}
-        onOpenDiagnostics={() => setShowDiagnostics(true)}
-        onNotify={showToast}
-        githubRepo={githubRepo}
-        onSaveGithubRepo={handleSaveGithubRepo}
-        updateCheckResult={updateCheckResult}
-        updateCheckError={updateCheckError}
-        isCheckingUpdate={isCheckingUpdate}
-        onCheckForUpdates={handleCheckForUpdates}
-        onOpenUpdatePrompt={() => {
-          setShowSettingsModal(false);
-          setShowUpdatePromptModal(true);
-        }}
-      />
+      {showQueue && (
+        <UpNextQueueModal
+          state={playerState}
+          onPlayQueueIndex={(idx) => {
+            const target = playerState.queue[idx];
+            if (target) inAppPlayer.playTrack(target, playerState.queue);
+          }}
+          onPlaySuggestion={(t) => inAppPlayer.playSuggestedTrack(t)}
+          onEnqueueSuggestion={(t) => inAppPlayer.enqueueTrack(t)}
+          onToggleAutoplay={() => inAppPlayer.toggleAutoplay()}
+          onClose={() => setShowQueue(false)}
+        />
+      )}
 
-      {/* Add to Playlist Modal */}
+      {showHistory && (
+        <ListeningHistoryModal
+          historyTracks={listeningHistory}
+          playCounts={playCounts}
+          onPlayTrack={(t, q) => inAppPlayer.playTrack(t, q)}
+          onOpenTrackOptions={setOptionsTrack}
+          onClose={() => setShowHistory(false)}
+        />
+      )}
+
+      {showCommunity && (
+        <CommunityModal
+          tracks={[...playerState.suggestedTracks, ...CURATED_CATALOG]}
+          currentTrack={playerState.currentTrack}
+          sessionState={sessionState}
+          onPlayTrack={(t, q) => inAppPlayer.playTrack(t, q)}
+          onShareTrack={handleShareTrack}
+          onClose={() => setShowCommunity(false)}
+        />
+      )}
+
+      {showProfile && (
+        <ProfileSettingsModal
+          sessionState={sessionState}
+          historyCount={listeningHistory.length}
+          totalPlays={Object.values(playCounts).reduce((a, b) => a + b, 0)}
+          favoriteCount={likedTracks.length}
+          downloadCount={downloadedTracks.length}
+          dynamicColorEnabled={customization.dynamicColorEnabled}
+          themeName={activeThemeSpec.name}
+          eqProfileName={activeEqName}
+          appVersion={CURRENT_APP_VERSION}
+          updateResult={updateResult}
+          isCheckingUpdate={isCheckingUpdate}
+          githubRepo={githubRepo}
+          onSaveGithubRepo={(r) => {
+            saveStoredGithubRepo(r);
+            setGithubRepo(r);
+          }}
+          onCheckUpdates={() => handleCheckUpdates()}
+          onOpenReleaseDownload={handleOpenExternal}
+          onRefreshVisitorSession={() => setSessionState(musicNetworkClient.startVisitorSession())}
+          onToggleDynamicColor={(enabled) =>
+            handleUpdateCustomization({ dynamicColorEnabled: enabled })
+          }
+          onOpenThemeStudio={() => setShowThemeStudio(true)}
+          onOpenEqualizer={() => setShowEqualizer(true)}
+          onOpenFullBackupSettings={() => setShowBackupSettings(true)}
+          onClose={() => setShowProfile(false)}
+        />
+      )}
+
+      {showEqualizer && (
+        <EqualizerModal
+          config={customization.equalizer}
+          onChangeConfig={(eq) => handleUpdateCustomization({ equalizer: eq })}
+          onClose={() => setShowEqualizer(false)}
+        />
+      )}
+
+      {optionsTrack && (
+        <TrackOptionsModal
+          track={optionsTrack}
+          isFavorite={favoriteIds.has(optionsTrack.id)}
+          isDownloaded={downloadedIds.has(optionsTrack.id)}
+          onPlayNow={() => inAppPlayer.playTrack(optionsTrack, [optionsTrack])}
+          onAddToQueue={() => {
+            inAppPlayer.enqueueTrack(optionsTrack);
+            showToast(`Added "${optionsTrack.title}" to queue`);
+          }}
+          onToggleFavorite={() => handleToggleFavorite(optionsTrack)}
+          onToggleDownload={() => handleToggleDownload(optionsTrack)}
+          onAddToPlaylist={() => setPlaylistPickerTrack(optionsTrack)}
+          onShare={() => handleShareTrack(optionsTrack)}
+          onClose={() => setOptionsTrack(null)}
+        />
+      )}
+
+      {showThemeStudio && (
+        <ThemeStudioModal
+          currentThemeId={themeId}
+          accentConfig={accentConfig}
+          dynamicColorEnabled={customization.dynamicColorEnabled}
+          onToggleDynamicColor={(enabled) =>
+            handleUpdateCustomization({ dynamicColorEnabled: enabled })
+          }
+          onSelectTheme={(id) => {
+            setThemeId(id);
+            saveStoredTheme(id);
+            applyThemeToDocument(id);
+          }}
+          onSelectAccent={(presetId) => {
+            const nextAcc: AccentConfig = { mode: 'preset', presetId };
+            setAccentConfig(nextAcc);
+            setStoredAccent(nextAcc);
+            handleUpdateCustomization({ dynamicColorEnabled: false });
+          }}
+          onClose={() => setShowThemeStudio(false)}
+        />
+      )}
+
+      {showSleepTimer && (
+        <SleepTimerModal
+          remainingSec={playerState.sleepTimerRemainingSec}
+          onSetMinutes={(mins) => {
+            inAppPlayer.setSleepTimer(mins);
+            showToast(`Sleep timer set for ${mins} minutes`);
+          }}
+          onCancel={() => inAppPlayer.setSleepTimer(null)}
+          onClose={() => setShowSleepTimer(false)}
+        />
+      )}
+
+      {showCreatePlaylist && (
+        <CreatePlaylistModal
+          onCreate={(name) => handleCreatePlaylist(name)}
+          onClose={() => setShowCreatePlaylist(false)}
+        />
+      )}
+
       <PlaylistPickerModal
         track={playlistPickerTrack}
         playlists={playlists}
         onClose={() => setPlaylistPickerTrack(null)}
         onToggleTrackInPlaylist={handleToggleTrackInPlaylist}
-        onCreatePlaylistWithTrack={(name, track) => handleCreatePlaylist(name, track)}
+        onCreatePlaylistWithTrack={(name, track) => {
+          handleCreatePlaylist(name, track);
+          setPlaylistPickerTrack(null);
+        }}
       />
 
-      {/* Diagnostics / Info Modal */}
-      {showDiagnostics && (
-        <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-md z-50 flex items-center justify-center p-4"
-          onClick={() => setShowDiagnostics(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="liquid-glass-strong w-full max-w-lg rounded-3xl p-6 shadow-2xl animate-scale-in max-h-[90vh] overflow-y-auto"
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-[var(--fm-glass-border)]">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-[var(--fm-accent)]" />
-                <h3 className="font-bold text-lg">In-App Streaming Architecture</h3>
-              </div>
-              <button
-                onClick={() => setShowDiagnostics(false)}
-                className="w-10 h-10 rounded-full liquid-glass-button flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] transition-colors cursor-pointer"
-                aria-label="Close diagnostics"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      <PlaylistRenameModal
+        isOpen={Boolean(renameTarget)}
+        onClose={() => setRenameTarget(null)}
+        playlistId={renameTarget?.id || ''}
+        currentName={renameTarget?.name || ''}
+        onRename={(id, newName) => {
+          setPlaylists(renamePlaylist(id, newName));
+        }}
+      />
 
-            <p className="mt-3 text-xs text-[var(--fm-text-muted)] leading-relaxed">
-              Full-length playback pipeline with InnerTube search, cipher deobfuscation, and synced lyrics resolution.
-            </p>
+      <SettingsModal
+        isOpen={showBackupSettings}
+        onClose={() => setShowBackupSettings(false)}
+        currentTheme={themeId}
+        onSelectTheme={(id) => {
+          setThemeId(id);
+          saveStoredTheme(id);
+          applyThemeToDocument(id);
+        }}
+        customization={customization}
+        onUpdateCustomization={handleUpdateCustomization}
+        sleepTimerRemainingSec={playerState.sleepTimerRemainingSec}
+        sleepAtTrackEnd={playerState.sleepAtTrackEnd}
+        onSetSleepTimer={(mins) => inAppPlayer.setSleepTimer(mins)}
+        onSetSleepAtTrackEnd={(en) => inAppPlayer.setSleepAtTrackEnd(en)}
+        skippedTrackCount={playerState.skippedTrackCount}
+        onResetSkipHistory={() => inAppPlayer.resetSkipHistory()}
+        dynamicAccentHex={dynamicAccentHex}
+        likedTracks={likedTracks}
+        playlists={playlists}
+        downloadedTracks={downloadedTracks}
+        onRestoreBackup={(backup: FmMusicBackup, mode: RestoreMode) => {
+          if (mode === 'replace') {
+            setLikedTracks(backup.likedTracks);
+            setPlaylists(backup.playlists);
+            setDownloadedTracks(backup.downloadedTracks);
+            saveLikedTracks(backup.likedTracks);
+            savePlaylists(backup.playlists);
+            saveDownloadedTracks(backup.downloadedTracks);
+          } else {
+            const mLiked = mergeUniqueTracks(likedTracks, backup.likedTracks);
+            const mPlaylists = mergePlaylists(playlists, backup.playlists);
+            const mDownloads = mergeUniqueTracks(downloadedTracks, backup.downloadedTracks);
+            setLikedTracks(mLiked);
+            setPlaylists(mPlaylists);
+            setDownloadedTracks(mDownloads);
+            saveLikedTracks(mLiked);
+            savePlaylists(mPlaylists);
+            saveDownloadedTracks(mDownloads);
+          }
+          showToast('Backup restored');
+        }}
+        onOpenDiagnostics={() => {}}
+        onNotify={showToast}
+        githubRepo={githubRepo}
+        onSaveGithubRepo={(r) => {
+          saveStoredGithubRepo(r);
+          setGithubRepo(r);
+        }}
+        updateCheckResult={updateResult}
+        updateCheckError={updateError}
+        isCheckingUpdate={isCheckingUpdate}
+        onCheckForUpdates={handleCheckUpdates}
+        onOpenUpdatePrompt={() => {
+          if (updateResult?.apkDownloadUrl) handleOpenExternal(updateResult.apkDownloadUrl);
+        }}
+      />
 
-            {/* InnerTube Visitor Session Section */}
-            <div className="mt-4 p-4 rounded-2xl liquid-glass space-y-2">
-              <div className="flex items-center justify-between pb-1.5 border-b border-[var(--fm-glass-border)]">
-                <span className="text-xs font-bold uppercase tracking-wider">InnerTube Visitor Session</span>
-                <button
-                  onClick={handleRestartVisitorSession}
-                  className="text-xs text-[var(--fm-accent)] hover:underline font-semibold cursor-pointer"
-                >
-                  Renew Session
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div>
-                  <span className="text-[var(--fm-text-muted)]">Client Context:</span>
-                  <p className="font-mono mt-0.5">{visitorSession.clientName}</p>
-                </div>
-                <div>
-                  <span className="text-[var(--fm-text-muted)]">Browsing Mode:</span>
-                  <p className="text-[var(--fm-accent)] font-semibold mt-0.5">Public Unauthenticated</p>
-                </div>
-                <div className="col-span-2">
-                  <span className="text-[var(--fm-text-muted)]">Visitor Token (X-Goog-Visitor-Id):</span>
-                  <p className="font-mono bg-[var(--fm-input-bg)] px-2.5 py-1.5 rounded-lg text-[11px] truncate mt-1 border border-[var(--fm-glass-border)]">
-                    {visitorSession.visitorData || 'Generating...'}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* InnerTube Player Endpoint & Signed Stream Architecture */}
-            <div className="mt-3 p-4 rounded-2xl liquid-glass space-y-2.5">
-              <div className="flex items-center justify-between pb-1.5 border-b border-[var(--fm-glass-border)]">
-                <div className="flex items-center gap-2">
-                  <Zap className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
-                  <span className="text-xs font-bold uppercase tracking-wider">
-                    Full-Length Stream Resolver
-                  </span>
-                </div>
-                <span className="text-xs text-[var(--fm-accent)] font-semibold">Full-Length Default</span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div>
-                  <span className="text-[var(--fm-text-muted)]">Stream Source:</span>
-                  <p className="font-mono mt-0.5 text-[11px]">{playerState.streamSource || 'Ready on play'}</p>
-                </div>
-                <div>
-                  <span className="text-[var(--fm-text-muted)]">Audio Bitrate & Codec:</span>
-                  <p className="font-mono mt-0.5 text-[11px] tabular-nums">
-                    {formatAudioQualityLabel(playerState.streamMimeType, playerState.streamBitrate)}
-                  </p>
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-[var(--fm-glass-border)]">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-[var(--fm-text-muted)]">Test Endpoint Extraction:</span>
-                  <button
-                    disabled={testingStream}
-                    onClick={() => handleExtractStream(playerState.currentTrack?.youtubeId || 'NJAv_7lHUIU')}
-                    className="px-3 py-1.5 liquid-glass-button text-[var(--fm-accent)] text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-50"
-                  >
-                    {testingStream ? 'Resolving...' : 'Extract Signed Stream'}
-                  </button>
-                </div>
-
-                {extractedStreamResult && (
-                  <div className="mt-2 p-2.5 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)] text-[11px] space-y-1 font-mono">
-                    <div className="flex justify-between items-center">
-                      <span>Source: {extractedStreamResult.source}</span>
-                      <span className="text-[var(--fm-accent)] font-bold">
-                        {Math.round(extractedStreamResult.bitrate / 1000)} kbps
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-[var(--fm-text-muted)]">
-                      <span>Codec: {extractedStreamResult.mimeType.split(';')[0]}</span>
-                      {extractedStreamResult.approxDurationMs && (
-                        <span>Duration: {formatTime(Math.round(extractedStreamResult.approxDurationMs / 1000))}</span>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Preload Player Code & Cipher Deobfuscator Section */}
-            <div className="mt-3 p-4 rounded-2xl liquid-glass space-y-2.5">
-              <div className="flex items-center justify-between pb-1.5 border-b border-[var(--fm-glass-border)]">
-                <div className="flex items-center gap-2">
-                  <KeyRound className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
-                  <span className="text-xs font-bold uppercase tracking-wider">
-                    Cipher Deobfuscator & Preload
-                  </span>
-                </div>
-                <button
-                  disabled={isPreloadingPlayerCode}
-                  onClick={handlePreloadPlayerCode}
-                  className="text-xs text-[var(--fm-accent)] hover:underline font-semibold cursor-pointer disabled:opacity-50 flex items-center gap-1"
-                >
-                  {isPreloadingPlayerCode ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
-                  <span>{isPreloadingPlayerCode ? 'Preloading...' : 'Preload Player Code'}</span>
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div>
-                  <span className="text-[var(--fm-text-muted)]">Preload Status:</span>
-                  <p className="text-[var(--fm-accent)] font-semibold mt-0.5">
-                    {playerCodeStatus.isPreloaded ? 'Preloaded & Compiled' : 'Pending'}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-[var(--fm-text-muted)]">Transforms Loaded:</span>
-                  <p className="font-mono mt-0.5 text-[11px]">{playerCodeStatus.operationsCount} Ops</p>
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-[var(--fm-glass-border)] flex items-center justify-between">
-                <span className="text-xs text-[var(--fm-text-muted)]">Verify Cipher Signature:</span>
-                <button
-                  onClick={handlePreloadPlayerCode}
-                  disabled={isPreloadingPlayerCode}
-                  className="px-3 py-1.5 liquid-glass-button text-[var(--fm-accent)] text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-50"
-                >
-                  {cipherTestResult ? cipherTestResult : 'Run Deobfuscate Test'}
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-5 flex justify-end">
-              <button
-                onClick={() => setShowDiagnostics(false)}
-                className="min-h-10 px-5 py-2 bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold rounded-xl text-xs cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* New Android APK Update Available Prompt */}
-      {showUpdatePromptModal && updateCheckResult && (
-        <div
-          className="fixed inset-0 bg-black/65 backdrop-blur-md z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => {
-            if (!updateCheckResult.mandatory) setShowUpdatePromptModal(false);
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="liquid-glass-strong w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl animate-scale-in space-y-4"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] flex items-center justify-center shrink-0">
-                  <Smartphone className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-bold tracking-tight">
-                    {updateCheckResult.mandatory ? 'Required Update Available' : 'New Update Available'}
-                  </h3>
-                  <p className="text-xs text-[var(--fm-text-muted)] mt-0.5 font-mono">
-                    v{updateCheckResult.currentVersion} → v{updateCheckResult.latestVersion}
-                    {updateCheckResult.sizeBytes > 0
-                      ? ` • ${formatApkSize(updateCheckResult.sizeBytes)}`
-                      : ''}
-                  </p>
-                </div>
-              </div>
-              {!updateCheckResult.mandatory && (
-                <button
-                  onClick={() => setShowUpdatePromptModal(false)}
-                  className="w-10 h-10 rounded-full liquid-glass-button flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer shrink-0"
-                  aria-label="Close update prompt"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-
-            <div className="p-3.5 rounded-2xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)] max-h-48 overflow-y-auto">
-              <p className="text-xs font-bold uppercase tracking-wider text-[var(--fm-accent)] mb-1.5">
-                {updateCheckResult.releaseTitle || `Release v${updateCheckResult.latestVersion}`}
-              </p>
-              <p className="text-xs text-[var(--fm-text-muted)] whitespace-pre-line leading-relaxed">
-                {updateCheckResult.releaseNotes ||
-                  'A newer FM Music Android APK release is ready with the latest playback improvements and bug fixes.'}
-              </p>
-            </div>
-
-            <div className="space-y-2.5">
-              {updateCheckResult.apkDownloadUrl ? (
-                <a
-                  href={updateCheckResult.apkDownloadUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => showToast(`Downloading FM Music v${updateCheckResult.latestVersion} APK...`)}
-                  className="min-h-12 w-full px-4 rounded-2xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold text-sm flex items-center justify-center gap-2 shadow-md hover:opacity-95 transition-opacity"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Download Updated APK</span>
-                </a>
-              ) : (
-                <a
-                  href={updateCheckResult.releasePageUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-12 w-full px-4 rounded-2xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold text-sm flex items-center justify-center gap-2 shadow-md"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                  <span>Open Release</span>
-                </a>
-              )}
-
-              {!updateCheckResult.mandatory && (
-                <>
-                  <div className="grid grid-cols-2 gap-2">
-                    <a
-                      href={updateCheckResult.packagesUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-11 px-3 rounded-xl liquid-glass-button text-xs font-semibold flex items-center justify-center gap-1.5"
-                    >
-                      <Package className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
-                      <span>GitHub Packages</span>
-                    </a>
-
-                    <button
-                      onClick={() => {
-                        if (updateCheckResult.tagName) {
-                          saveSkippedReleaseTag(updateCheckResult.tagName);
-                        }
-                        setShowUpdatePromptModal(false);
-                        showToast(`Skipped v${updateCheckResult.latestVersion}`);
-                      }}
-                      className="min-h-11 px-3 rounded-xl liquid-glass-button text-xs font-semibold text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer"
-                    >
-                      Skip Version
-                    </button>
-                  </div>
-
-                  <button
-                    onClick={() => setShowUpdatePromptModal(false)}
-                    className="min-h-10 w-full text-xs font-semibold text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer"
-                  >
-                    Remind Me Later
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
+      {toastMsg && (
+        <div className="fixed top-12 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full bg-[var(--fm-surface-hover)] border border-[var(--fm-glass-border)] text-xs font-semibold text-[var(--fm-text)] shadow-xl">
+          {toastMsg}
         </div>
       )}
     </div>
   );
 }
+
+export default App;

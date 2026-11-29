@@ -236,6 +236,7 @@ export interface SessionSnapshot {
 export interface StreamFormatInfo {
   videoId: string;
   url: string;
+  proxyUrl?: string;
   mimeType: string;
   bitrate: number;
   audioQuality?: string;
@@ -573,6 +574,37 @@ export class MusicNetworkClient {
       source: item.source,
       isOnlineTrack: true,
     }));
+  }
+
+  async fetchUpNextSuggestions(videoId: string, fallbackQuery = ''): Promise<any[]> {
+    const cleanId = videoId.trim();
+    if (!cleanId) return [];
+    if (typeof window !== 'undefined') {
+      try {
+        const res = await fetch(
+          `/api/suggestions/${encodeURIComponent(cleanId)}?q=${encodeURIComponent(fallbackQuery)}`,
+          { signal: AbortSignal.timeout(7000) }
+        );
+        if (res.ok) {
+          const data = await res.json();
+          const tracks = Array.isArray(data?.tracks) ? data.tracks : [];
+          return tracks.map((item: any) => ({
+            id: String(item.id || `ytm_${item.youtubeId}`),
+            youtubeId: String(item.youtubeId || ''),
+            title: String(item.title || 'Unknown Title'),
+            artist: String(item.artist || 'YouTube Music'),
+            album: String(item.album || 'Up Next'),
+            vibe: 'Top hits' as const,
+            duration: Number(item.durationSeconds) || 210,
+            durationFormatted: String(item.duration || '3:30'),
+            thumbnail: String(item.thumbnailUrl || ''),
+          }));
+        }
+      } catch {
+        // Ignore network timeout
+      }
+    }
+    return [];
   }
 
   close(): void {

@@ -1,4 +1,9 @@
-export const CURRENT_APP_VERSION = '1.0.0';
+const desktopVer =
+  typeof window !== 'undefined' && (window as any)?.fmDesktop?.appVersion
+    ? String((window as any).fmDesktop.appVersion)
+    : '1.0.0';
+
+export const CURRENT_APP_VERSION = desktopVer;
 
 const rawEnvRepo =
   typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_GITHUB_REPO
@@ -77,7 +82,7 @@ export function compareSemver(remoteVersion: string, currentVersion: string): nu
 }
 
 export function formatApkSize(bytes: number): string {
-  if (!bytes || bytes <= 0) return 'APK build';
+  if (!bytes || bytes <= 0) return 'Release build';
   const mb = bytes / (1024 * 1024);
   return `${mb.toFixed(1)} MB`;
 }
@@ -241,9 +246,11 @@ export async function checkAppUpdate(
     throw new Error('Enter a valid GitHub repository in owner/repo format.');
   }
 
+  const isWinDesktop = typeof window !== 'undefined' && Boolean((window as any)?.fmDesktop?.isElectron);
   const params = new URLSearchParams({
     repo,
     currentVersion,
+    ...(isWinDesktop ? { target: 'windows' } : {}),
   });
 
   try {

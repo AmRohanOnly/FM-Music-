@@ -10,6 +10,7 @@ export interface Track {
   thumbnail: string;
   fallbackAudio?: string;
   lyrics?: string[];
+  isPodcast?: boolean;
 }
 
 export const CURATED_CATALOG: Track[] = [

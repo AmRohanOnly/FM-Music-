@@ -13,6 +13,10 @@ export interface HslColor {
 export interface DynamicPalette {
   accentHex: string;
   accentFgHex: string;
+  accentRgb: string;
+  miniBgHex: string;
+  ambientTopHex: string;
+  ambientMidHex: string;
   orb1Rgba: string;
   orb2Rgba: string;
   swatches: string[];
@@ -121,29 +125,28 @@ export function buildAccessiblePalette(
   const targetSat = isMonochrome
     ? 0.08
     : isLightTheme
-    ? Math.max(0.55, Math.min(0.88, hsl.s))
-    : Math.max(0.58, Math.min(0.92, hsl.s));
+    ? Math.max(0.50, Math.min(0.84, hsl.s))
+    : Math.max(0.28, Math.min(0.62, hsl.s));
 
   let targetLight = isLightTheme
     ? Math.max(0.32, Math.min(0.46, hsl.l))
-    : Math.max(0.58, Math.min(0.76, hsl.l));
+    : Math.max(0.68, Math.min(0.84, hsl.l));
 
   const referenceBg: RgbColor = isLightTheme
-    ? { r: 234, g: 240, b: 248 } // #EAF0F8 ios-frost
-    : { r: 15, g: 16, b: 24 }; // dark obsidian card surface
+    ? { r: 234, g: 240, b: 248 }
+    : { r: 16, g: 16, b: 20 };
 
   let adapted = hslToRgb(hsl.h, targetSat, targetLight);
 
-  // Iteratively nudge lightness until WCAG AA (>= 4.5:1) against theme surface
   for (let i = 0; i < 12; i++) {
     if (getContrastRatio(adapted, referenceBg) >= 4.5) break;
     targetLight = isLightTheme
       ? Math.max(0.22, targetLight - 0.03)
-      : Math.min(0.86, targetLight + 0.03);
+      : Math.min(0.88, targetLight + 0.03);
     adapted = hslToRgb(hsl.h, targetSat, targetLight);
   }
 
-  const darkFg: RgbColor = { r: 12, g: 15, b: 20 };
+  const darkFg: RgbColor = { r: 14, g: 17, b: 27 };
   const lightFg: RgbColor = { r: 255, g: 255, b: 255 };
   const fg =
     getContrastRatio(adapted, darkFg) >= getContrastRatio(adapted, lightFg)
@@ -153,17 +156,34 @@ export function buildAccessiblePalette(
   const secHsl = rgbToHsl(secondary.r, secondary.g, secondary.b);
   const adaptedSecondary = hslToRgb(
     secHsl.s < 0.08 ? (hsl.h + 42) % 360 : secHsl.h,
-    Math.max(0.45, Math.min(0.85, secHsl.s < 0.08 ? 0.6 : secHsl.s)),
-    isLightTheme ? 0.52 : 0.62
+    Math.max(0.35, Math.min(0.75, secHsl.s < 0.08 ? 0.5 : secHsl.s)),
+    isLightTheme ? 0.52 : 0.64
   );
+
+  const miniBgRgb: RgbColor = isLightTheme
+    ? {
+        r: clampByte(255 * 0.90 + adapted.r * 0.10),
+        g: clampByte(255 * 0.90 + adapted.g * 0.10),
+        b: clampByte(255 * 0.90 + adapted.b * 0.10),
+      }
+    : {
+        r: clampByte(20 * 0.85 + adapted.r * 0.15),
+        g: clampByte(20 * 0.85 + adapted.g * 0.15),
+        b: clampByte(24 * 0.85 + adapted.b * 0.15),
+      };
+
+  const ambientTopRgb = hslToRgb(hsl.h, Math.min(0.55, Math.max(0.22, hsl.s)), 0.19);
+  const ambientMidRgb = hslToRgb(hsl.h, Math.min(0.45, Math.max(0.16, hsl.s)), 0.09);
 
   return {
     accentHex: rgbToHex(adapted),
     accentFgHex: rgbToHex(fg),
-    orb1Rgba: `rgba(${adapted.r}, ${adapted.g}, ${adapted.b}, ${isLightTheme ? 0.22 : 0.22})`,
-    orb2Rgba: `rgba(${adaptedSecondary.r}, ${adaptedSecondary.g}, ${adaptedSecondary.b}, ${
-      isLightTheme ? 0.18 : 0.17
-    })`,
+    accentRgb: `${adapted.r}, ${adapted.g}, ${adapted.b}`,
+    miniBgHex: rgbToHex(miniBgRgb),
+    ambientTopHex: rgbToHex(ambientTopRgb),
+    ambientMidHex: rgbToHex(ambientMidRgb),
+    orb1Rgba: `rgba(${adapted.r}, ${adapted.g}, ${adapted.b}, 0.22)`,
+    orb2Rgba: `rgba(${adaptedSecondary.r}, ${adaptedSecondary.g}, ${adaptedSecondary.b}, 0.17)`,
     swatches: [rgbToHex(primary), rgbToHex(adapted), rgbToHex(adaptedSecondary)],
   };
 }
@@ -349,6 +369,17 @@ export function applyDynamicPaletteToDocument(palette: DynamicPalette): void {
   const root = document.documentElement;
   root.style.setProperty('--fm-accent', palette.accentHex);
   root.style.setProperty('--fm-accent-fg', palette.accentFgHex);
+  root.style.setProperty('--fm-accent-rgb', palette.accentRgb);
+  root.style.setProperty('--fm-accent-subtle', `rgba(${palette.accentRgb}, 0.18)`);
+  root.style.setProperty('--fm-accent-border', `rgba(${palette.accentRgb}, 0.42)`);
+  root.style.setProperty('--fm-player-bg', palette.miniBgHex);
+  root.style.setProperty('--fm-ambient-top', palette.ambientTopHex);
+  root.style.setProperty('--fm-ambient-mid', palette.ambientMidHex);
   root.style.setProperty('--fm-orb-1', palette.orb1Rgba);
   root.style.setProperty('--fm-orb-2', palette.orb2Rgba);
+
+  const fmDesktop = (window as any)?.fmDesktop;
+  if (fmDesktop?.updateTitleBar) {
+    fmDesktop.updateTitleBar('#000000', palette.accentHex).catch(() => {});
+  }
 }

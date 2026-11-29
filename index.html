@@ -6,7 +6,7 @@
     <link rel="apple-touch-icon" href="/app-icon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#09090e" />
+    <meta name="theme-color" content="#000000" />
     <title>FM Music</title>
     <meta name="description" content="Music discovery and player client with YouTube Music search and licensed playback architecture." />
     <meta property="og:title" content="FM Music" />
@@ -18,7 +18,10 @@
     <script>
       (function() {
         try {
-          var savedTheme = localStorage.getItem('fm_theme_id') || 'yt-dark';
+          var savedTheme = localStorage.getItem('fm_theme_id') || 'oled-dynamic';
+          if (savedTheme === 'yt-dark' && !localStorage.getItem('fm_oled_v1_migrated')) {
+            savedTheme = 'oled-dynamic';
+          }
           document.documentElement.setAttribute('data-theme', savedTheme);
           if (savedTheme.indexOf('light') !== -1 || savedTheme === 'clean-light' || savedTheme === 'ios-frost') {
             document.documentElement.classList.add('light');

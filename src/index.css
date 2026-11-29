@@ -3,50 +3,38 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
-  :root {
-    /* ==========================================================================
-       24-Token CSS Variable Design System (FM-Music)
-       Default: YouTube Music Dark Theme (yt-dark)
-       ========================================================================== */
-    
-    /* 1. Canvas & Structural Backgrounds */
-    --fm-bg: #030303;
-    --fm-bg-elevated: #212121;
-    --fm-surface-card: #181818;
-    --fm-surface-hover: #282828;
-    --fm-header-bg: rgba(3, 3, 3, 0.95);
-    --fm-player-bg: #212121;
-
-    /* 2. Typography */
-    --fm-text: #FFFFFF;
-    --fm-text-muted: #AAAAAA;
-
-    /* 3. Accent & Interactive States */
-    --fm-accent: #FF0000;
-    --fm-accent-fg: #FFFFFF;
-    --fm-accent-rgb: 255, 0, 0;
-    --fm-accent-subtle: rgba(255, 0, 0, 0.15);
-    --fm-accent-border: rgba(255, 0, 0, 0.40);
-
-    /* 4. Glassmorphism & Liquid Surfaces */
-    --fm-glass: #212121;
-    --fm-glass-strong: #1F1F1F;
-    --fm-glass-border: rgba(255, 255, 255, 0.10);
+  /* True OLED Material You Theme */
+  :root,
+  [data-theme='oled-dynamic'] {
+    --fm-bg: #000000;
+    --fm-bg-elevated: #1E1E22;
+    --fm-surface-card: #141416;
+    --fm-surface-hover: #26262C;
+    --fm-header-bg: rgba(0, 0, 0, 0.92);
+    --fm-player-bg: #161822;
+    --fm-text: #F4F5F9;
+    --fm-text-muted: #A0A3B1;
+    --fm-accent: #B8C4FF;
+    --fm-accent-fg: #0E111B;
+    --fm-accent-rgb: 184, 196, 255;
+    --fm-accent-subtle: rgba(184, 196, 255, 0.18);
+    --fm-accent-border: rgba(184, 196, 255, 0.42);
+    --fm-ambient-top: #161A2C;
+    --fm-ambient-mid: #090A10;
+    --fm-glass: #141416;
+    --fm-glass-strong: #1A1B20;
+    --fm-glass-border: rgba(255, 255, 255, 0.08);
     --fm-glass-highlight: rgba(255, 255, 255, 0.12);
-    --fm-glass-blur: 16px;
-    --fm-glass-sat: 100%;
+    --fm-glass-blur: 18px;
+    --fm-glass-sat: 135%;
     --fm-glass-sheen: 0.5;
-
-    /* 5. Ambient Glow Lighting */
-    --fm-orb-1: rgba(255, 0, 0, 0.08);
-    --fm-orb-2: rgba(255, 60, 60, 0.05);
-    --fm-orb-opacity: 0.4;
-
-    /* 6. Inputs & Navigation Components */
-    --fm-input-bg: #1F1F1F;
-    --fm-chip-bg: #212121;
-    --fm-chip-text: #FFFFFF;
-    --fm-chip-border: rgba(255, 255, 255, 0.12);
+    --fm-orb-1: rgba(184, 196, 255, 0.18);
+    --fm-orb-2: rgba(207, 189, 254, 0.12);
+    --fm-orb-opacity: 0.55;
+    --fm-input-bg: #141416;
+    --fm-chip-bg: #141416;
+    --fm-chip-text: #F4F5F9;
+    --fm-chip-border: rgba(255, 255, 255, 0.08);
   }
 
   /* YouTube Music Dark Theme */

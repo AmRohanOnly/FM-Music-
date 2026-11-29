@@ -1,6 +1,10 @@
 import { Track } from '../data/musicCatalog';
 import { musicNetworkClient, StreamFormatInfo } from './musicNetworkClient';
-import { loadPlayerCustomization, loadLikedTracks } from './libraryStore';
+import {
+  loadPlayerCustomization,
+  loadLikedTracks,
+  recordTrackPlayInStore,
+} from './libraryStore';
 import { webAudioEqualizer, EqualizerConfig } from './webAudioEqualizer';
 
 declare global {
@@ -141,6 +145,10 @@ export interface InAppPlayerState {
   currentTrack: Track | null;
   queue: Track[];
   queueIndex: number;
+  suggestedTracks: Track[];
+  isLoadingSuggestions: boolean;
+  autoplayEnabled: boolean;
+  errorMessage: string | null;
   isPlaying: boolean;
   isBuffering: boolean;
   currentTime: number;
@@ -192,6 +200,10 @@ class InAppPlayerManager {
     currentTrack: null,
     queue: [],
     queueIndex: -1,
+    suggestedTracks: [],
+    isLoadingSuggestions: false,
+    autoplayEnabled: true,
+    errorMessage: null,
     isPlaying: false,
     isBuffering: false,
     currentTime: 0,
@@ -208,13 +220,16 @@ class InAppPlayerManager {
     sleepTimerEndAt: null,
     sleepTimerRemainingSec: null,
     sleepAtTrackEnd: false,
-    streamEngine: 'youtube_iframe',
+    streamEngine: 'local_audio',
     streamSource: undefined,
     streamBitrate: undefined,
     streamMimeType: undefined,
     isSignedStream: false,
     extractedStreamUrl: undefined,
   };
+
+  private historyListeners = new Set<() => void>();
+  private suggestionsRequestId = 0;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -226,9 +241,56 @@ class InAppPlayerManager {
       webAudioEqualizer.applyConfig(savedCustom.equalizer);
       this.initAudioFallback();
       this.initYouTubeApi();
+      this.initMediaSessionHandlers();
       this.startProgressTracker();
       this.startSleepTimerLoop();
     }
+  }
+
+  private initMediaSessionHandlers() {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.setActionHandler('play', () => this.resume());
+      navigator.mediaSession.setActionHandler('pause', () => this.pause());
+      navigator.mediaSession.setActionHandler('previoustrack', () => this.prev());
+      navigator.mediaSession.setActionHandler('nexttrack', () => this.next());
+      navigator.mediaSession.setActionHandler('seekto', (details) => {
+        if (typeof details.seekTime === 'number') {
+          this.seekTo(details.seekTime, true);
+        }
+      });
+    } catch {
+      // Ignore unsupported handler
+    }
+  }
+
+  private syncOsMediaSession(track: Track) {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      const MediaMetadataCtor = (window as any).MediaMetadata;
+      if (MediaMetadataCtor) {
+        navigator.mediaSession.metadata = new MediaMetadataCtor({
+          title: track.title,
+          artist: track.artist,
+          album: track.album || 'FM Music',
+          artwork: track.thumbnail
+            ? [
+                { src: track.thumbnail, sizes: '544x544', type: 'image/jpeg' },
+              ]
+            : [],
+        });
+      }
+      navigator.mediaSession.playbackState = this.state.isPlaying ? 'playing' : 'paused';
+    } catch {
+      // Ignore MediaSession errors
+    }
+  }
+
+  public onHistoryUpdated(listener: () => void): () => void {
+    this.historyListeners.add(listener);
+    return () => {
+      this.historyListeners.delete(listener);
+    };
   }
 
   private initAudioFallback() {
@@ -238,15 +300,35 @@ class InAppPlayerManager {
     this.audioFallback.addEventListener('play', () => {
       this.state.isPlaying = true;
       this.state.isBuffering = false;
+      this.state.errorMessage = null;
       if (this.audioFallback) {
         this.audioFallback.playbackRate = this.state.playbackRate;
+      }
+      if (this.state.currentTrack) {
+        this.syncOsMediaSession(this.state.currentTrack);
       }
       this.publish();
     });
     this.audioFallback.addEventListener('pause', () => {
       if (this.currentMode === 'audio') {
         this.state.isPlaying = false;
+        if (this.state.currentTrack) {
+          this.syncOsMediaSession(this.state.currentTrack);
+        }
         this.publish();
+      }
+    });
+    this.audioFallback.addEventListener('error', () => {
+      if (this.currentMode === 'audio' && this.state.currentTrack) {
+        const track = this.state.currentTrack;
+        if (track.youtubeId) {
+          this.playViaYouTubeIframe(track, Math.floor(this.state.currentTime || 0));
+        } else {
+          this.state.isPlaying = false;
+          this.state.isBuffering = false;
+          this.state.errorMessage = 'Stream failed to load. Tap retry or try next track.';
+          this.publish();
+        }
       }
     });
     this.audioFallback.addEventListener('ended', () => {
@@ -580,10 +662,10 @@ class InAppPlayerManager {
 
     if (newQueue) {
       this.state.queue = newQueue;
-      this.state.queueIndex = newQueue.findIndex((t) => t.id === track.id);
+      this.state.queueIndex = Math.max(0, newQueue.findIndex((t) => t.id === track.id));
     } else if (!this.state.queue.some((t) => t.id === track.id)) {
-      this.state.queue.push(track);
-      this.state.queueIndex = this.state.queue.length - 1;
+      this.state.queue = [track];
+      this.state.queueIndex = 0;
     } else {
       this.state.queueIndex = this.state.queue.findIndex((t) => t.id === track.id);
     }
@@ -592,6 +674,7 @@ class InAppPlayerManager {
     this.state.currentTime = 0;
     this.state.duration = track.duration;
     this.state.isBuffering = true;
+    this.state.errorMessage = null;
     this.state.streamBitrate = undefined;
     this.state.streamMimeType = undefined;
     this.state.extractedStreamUrl = undefined;
@@ -599,6 +682,10 @@ class InAppPlayerManager {
     if (this.recentHistory.length > 12) {
       this.recentHistory.shift();
     }
+
+    recordTrackPlayInStore(track);
+    this.historyListeners.forEach((fn) => fn());
+    this.syncOsMediaSession(track);
     webAudioEqualizer.resumeIfSuspended().catch(() => {});
     this.publish();
 
@@ -608,15 +695,49 @@ class InAppPlayerManager {
       this.applyEffectiveVolume(this.state.isMuted ? 0 : this.state.volume);
     }
 
-    const currentRequestId = ++this.activeExtractionRequestId;
-    const videoId = track.youtubeId;
+    // Load YouTube Up Next suggestions in background
+    this.loadUpNextSuggestions(track);
 
-    const resolveStreamMetadata = (targetVideoId: string) => {
+    const currentRequestId = ++this.activeExtractionRequestId;
+    const playDirectAudioUrl = (srcUrl: string, sourceLabel: string, mimeType: string, bitrate?: number) => {
+      if (!this.audioFallback) return;
+      this.currentMode = 'audio';
+      if (this.ytPlayer && this.ytReady) {
+        try {
+          this.ytPlayer.pauseVideo?.();
+        } catch {}
+      }
+      this.state.streamEngine = 'local_audio';
+      this.state.streamSource = sourceLabel;
+      this.state.streamBitrate = bitrate || 160000;
+      this.state.streamMimeType = mimeType;
+      this.state.isSignedStream = true;
+      this.state.extractedStreamUrl = srcUrl;
+      this.audioFallback.src = srcUrl;
+      this.audioFallback.playbackRate = this.state.playbackRate;
+      this.audioFallback.play().catch(() => {
+        if (this.activeExtractionRequestId === currentRequestId && track.youtubeId) {
+          this.playViaYouTubeIframe(track, 0);
+        }
+      });
+      this.publish();
+    };
+
+    if (track.fallbackAudio) {
+      playDirectAudioUrl(
+        track.fallbackAudio,
+        'Direct Audio Stream',
+        track.fallbackAudio.toLowerCase().endsWith('.mp3') ? 'audio/mpeg' : 'audio/mp4',
+        320000
+      );
+      return;
+    }
+
+    if (track.youtubeId) {
       musicNetworkClient
-        .extractPlayerStreamUrl(targetVideoId)
+        .extractPlayerStreamUrl(track.youtubeId)
         .then((streamInfo: StreamFormatInfo) => {
           if (this.activeExtractionRequestId !== currentRequestId) return;
-
           if (streamInfo.approxDurationMs && streamInfo.approxDurationMs > 30000) {
             const streamSec = Math.round(streamInfo.approxDurationMs / 1000);
             if (streamSec > this.state.duration) {
@@ -624,20 +745,26 @@ class InAppPlayerManager {
             }
           }
 
-          this.state.streamBitrate = streamInfo.bitrate;
-          this.state.streamMimeType = streamInfo.mimeType;
-          this.state.isSignedStream = streamInfo.isSigned;
-          this.state.extractedStreamUrl = streamInfo.url || `youtube://watch?v=${targetVideoId}`;
-          this.state.streamSource = 'YouTube Full-Length Stream';
-          this.publish();
+          if (streamInfo.proxyUrl && !streamInfo.requiresYouTubeEngine) {
+            playDirectAudioUrl(
+              streamInfo.proxyUrl,
+              streamInfo.source,
+              streamInfo.mimeType || 'audio/mp4',
+              streamInfo.bitrate
+            );
+          } else {
+            this.state.streamBitrate = streamInfo.bitrate;
+            this.state.streamMimeType = streamInfo.mimeType;
+            this.state.isSignedStream = streamInfo.isSigned;
+            this.state.extractedStreamUrl = streamInfo.url || `youtube://watch?v=${track.youtubeId}`;
+            this.playViaYouTubeIframe(track, 0);
+          }
         })
-        .catch(() => {});
-    };
-
-    // Default full-length YouTube stream playback synchronously on tap
-    if (videoId) {
-      this.playViaYouTubeIframe(track, 0);
-      resolveStreamMetadata(videoId);
+        .catch(() => {
+          if (this.activeExtractionRequestId === currentRequestId) {
+            this.playViaYouTubeIframe(track, 0);
+          }
+        });
       return;
     }
 
@@ -649,20 +776,73 @@ class InAppPlayerManager {
         if (resolvedId) {
           const updatedTrack = { ...track, youtubeId: resolvedId };
           this.state.currentTrack = updatedTrack;
-          this.playViaYouTubeIframe(updatedTrack, 0);
-          resolveStreamMetadata(resolvedId);
-        } else if (track.fallbackAudio && this.audioFallback) {
-          this.currentMode = 'audio';
-          this.state.streamEngine = 'local_audio';
-          this.state.streamSource = 'Direct Audio Stream';
-          this.state.streamMimeType = track.fallbackAudio.toLowerCase().endsWith('.mp3')
-            ? 'audio/mpeg'
-            : 'audio/mp4';
-          this.audioFallback.src = track.fallbackAudio;
-          this.audioFallback.play().catch(() => {});
+          this.playTrack(updatedTrack, this.state.queue, withFadeIn);
+        } else {
+          this.state.isBuffering = false;
+          this.state.isPlaying = false;
+          this.state.errorMessage = 'No playable source found for this track.';
           this.publish();
         }
       });
+  }
+
+  private loadUpNextSuggestions(seedTrack: Track) {
+    const reqId = ++this.suggestionsRequestId;
+    this.state.isLoadingSuggestions = true;
+    this.publish();
+
+    const vid = seedTrack.youtubeId || seedTrack.id;
+    musicNetworkClient
+      .fetchUpNextSuggestions(vid, `${seedTrack.title} ${seedTrack.artist}`)
+      .then((tracks: Track[]) => {
+        if (this.suggestionsRequestId !== reqId) return;
+        const queuedIds = new Set(this.state.queue.map((t) => t.youtubeId || t.id));
+        const currentVid = seedTrack.youtubeId || seedTrack.id;
+        this.state.suggestedTracks = tracks.filter((t) => {
+          const candVid = t.youtubeId || t.id;
+          return t.id !== seedTrack.id && candVid !== currentVid && !queuedIds.has(candVid);
+        });
+        this.state.isLoadingSuggestions = false;
+        this.publish();
+      })
+      .catch(() => {
+        if (this.suggestionsRequestId !== reqId) return;
+        this.state.isLoadingSuggestions = false;
+        this.publish();
+      });
+  }
+
+  public enqueueTrack(track: Track) {
+    if (this.state.queue.length === 0) {
+      this.playTrack(track, [track]);
+      return;
+    }
+    if (!this.state.queue.some((t) => t.id === track.id)) {
+      this.state.queue = [...this.state.queue, track];
+    }
+    this.state.suggestedTracks = this.state.suggestedTracks.filter((t) => t.id !== track.id);
+    this.publish();
+  }
+
+  public playSuggestedTrack(track: Track) {
+    const q = [...this.state.queue];
+    if (!q.some((t) => t.id === track.id)) {
+      const insertIdx = Math.max(0, Math.min(this.state.queueIndex + 1, q.length));
+      q.splice(insertIdx, 0, track);
+    }
+    this.state.suggestedTracks = this.state.suggestedTracks.filter((t) => t.id !== track.id);
+    this.playTrack(track, q);
+  }
+
+  public toggleAutoplay() {
+    this.state.autoplayEnabled = !this.state.autoplayEnabled;
+    this.publish();
+  }
+
+  public retryCurrentTrack() {
+    if (this.state.currentTrack) {
+      this.playTrack(this.state.currentTrack, this.state.queue);
+    }
   }
 
   private playViaYouTubeIframe(track: Track, startSeconds: number = 0) {
@@ -903,7 +1083,12 @@ class InAppPlayerManager {
   }
 
   public next(withFadeIn = false, isAutoAdvance = false) {
-    if (this.state.queue.length === 0) return;
+    if (this.state.queue.length === 0) {
+      if (this.state.suggestedTracks.length > 0) {
+        this.playSuggestedTrack(this.state.suggestedTracks[0]);
+      }
+      return;
+    }
 
     // Record skip penalty when user manually skips before track nears completion
     if (!isAutoAdvance && this.state.currentTrack) {
@@ -914,28 +1099,32 @@ class InAppPlayerManager {
       }
     }
 
-    if (this.state.shuffleMode === 'smart' && this.state.queue.length > 1) {
-      const chosenIdx = pickSmartShuffleCandidate(
-        this.state.queue,
-        this.state.currentTrack?.id,
-        {
-          favoriteTrackIds: this.favoriteTrackIds,
-          recentlySkipped: this.recentlySkipped,
-          recentHistory: this.recentHistory,
+    if (this.state.queueIndex >= 0 && this.state.queueIndex < this.state.queue.length - 1) {
+      if (this.state.shuffleMode === 'smart' && this.state.queue.length > 1) {
+        const chosenIdx = pickSmartShuffleCandidate(
+          this.state.queue,
+          this.state.currentTrack?.id,
+          {
+            favoriteTrackIds: this.favoriteTrackIds,
+            recentlySkipped: this.recentlySkipped,
+            recentHistory: this.recentHistory,
+          }
+        );
+        if (chosenIdx >= 0) {
+          this.playTrack(this.state.queue[chosenIdx], undefined, withFadeIn);
+          return;
         }
-      );
-      if (chosenIdx >= 0) {
-        this.playTrack(this.state.queue[chosenIdx], undefined, withFadeIn);
-        return;
       }
+      this.playTrack(this.state.queue[this.state.queueIndex + 1], undefined, withFadeIn);
+      return;
     }
 
-    if (this.state.shuffleMode === 'standard' && this.state.queue.length > 1) {
-      let randIdx = Math.floor(Math.random() * this.state.queue.length);
-      if (randIdx === this.state.queueIndex) {
-        randIdx = (randIdx + 1) % this.state.queue.length;
-      }
-      this.playTrack(this.state.queue[randIdx], undefined, withFadeIn);
+    if (
+      this.state.autoplayEnabled &&
+      this.state.suggestedTracks.length > 0 &&
+      this.state.repeatMode !== 'all'
+    ) {
+      this.playSuggestedTrack(this.state.suggestedTracks[0]);
       return;
     }
 
@@ -1006,7 +1195,11 @@ class InAppPlayerManager {
     if (this.state.repeatMode === 'one' && this.state.currentTrack) {
       this.seekTo(0);
       this.resume();
-    } else if (this.state.repeatMode === 'all' || this.state.queueIndex < this.state.queue.length - 1) {
+    } else if (
+      this.state.repeatMode === 'all' ||
+      this.state.queueIndex < this.state.queue.length - 1 ||
+      (this.state.autoplayEnabled && this.state.suggestedTracks.length > 0)
+    ) {
       this.next(false, true);
     } else {
       this.state.isPlaying = false;

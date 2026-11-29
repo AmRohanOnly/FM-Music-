@@ -778,7 +778,7 @@ private fun FloatingMiniPlayerCard(
                     HeartIcon(
                         modifier = Modifier.size(18.dp),
                         tint = if (isFavorite) palette.accent else palette.textSecondary,
-                        filled = isFavorite
+                        isFilled = isFavorite
                     )
                 }
 
@@ -867,7 +867,7 @@ private fun MaterialBottomNavBar(
                             NavigationTab.HOME -> HomeIcon(
                                 modifier = Modifier.size(21.dp),
                                 tint = iconTint,
-                                filled = selected
+                                isFilled = selected
                             )
                             NavigationTab.SEARCH -> SearchIcon(
                                 modifier = Modifier.size(21.dp),
@@ -876,7 +876,7 @@ private fun MaterialBottomNavBar(
                             NavigationTab.LIBRARY -> LibraryIcon(
                                 modifier = Modifier.size(21.dp),
                                 tint = iconTint,
-                                filled = selected
+                                isFilled = selected
                             )
                         }
                     }

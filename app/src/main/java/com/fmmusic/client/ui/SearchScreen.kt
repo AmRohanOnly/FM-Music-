@@ -279,7 +279,7 @@ fun SearchScreen(
                         HeartIcon(
                             modifier = Modifier.size(18.dp),
                             tint = if (isLiked) palette.accent else palette.textMuted,
-                            filled = isLiked
+                            isFilled = isLiked
                         )
                     }
                     Box(

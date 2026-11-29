@@ -328,7 +328,7 @@ fun NowPlayingExpandedSheet(
                             HeartIcon(
                                 modifier = Modifier.size(19.dp),
                                 tint = if (isFavorite) palette.accent else Color.White,
-                                filled = isFavorite
+                                isFilled = isFavorite
                             )
                         }
                     }
@@ -466,8 +466,7 @@ fun NowPlayingExpandedSheet(
                     ) { tint ->
                         ShuffleIcon(
                             modifier = Modifier.size(21.dp),
-                            tint = tint,
-                            active = state.isShuffled
+                            tint = tint
                         )
                     }
 

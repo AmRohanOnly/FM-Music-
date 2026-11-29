@@ -546,8 +546,7 @@ fun HomeScreen(
         ) {
             ShuffleIcon(
                 modifier = Modifier.size(24.dp),
-                tint = palette.onAccent,
-                active = true
+                tint = palette.onAccent
             )
         }
     }

@@ -408,7 +408,7 @@ fun LibraryScreen(
                                         modifier = Modifier.weight(1f),
                                         onClick = { activeSmartKind = SmartCollectionKind.LIKED }
                                     ) {
-                                        HeartIcon(modifier = Modifier.size(28.dp), tint = Color.White, filled = true)
+                                        HeartIcon(modifier = Modifier.size(28.dp), tint = Color.White, isFilled = true)
                                     }
 
                                     SmartAutoPlaylistBentoCard(

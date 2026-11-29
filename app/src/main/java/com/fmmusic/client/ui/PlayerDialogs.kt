@@ -923,7 +923,7 @@ fun TrackOptionsSheet(
                 if (isFavorite) "Remove from Liked" else "Save to Liked",
                 { onToggleFavorite(); onDismiss() }
             ) {
-                HeartIcon(modifier = Modifier.size(18.dp), tint = palette.accent, filled = isFavorite)
+                HeartIcon(modifier = Modifier.size(18.dp), tint = palette.accent, isFilled = isFavorite)
             }
             OptionSheetRow(
                 when {

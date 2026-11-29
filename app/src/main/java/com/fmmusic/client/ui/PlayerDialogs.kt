@@ -607,6 +607,12 @@ fun UpNextQueueSheet(
 ) {
     val palette = LocalAppPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val queueTrackIds = remember(state.queue) {
+        state.queue.mapTo(mutableSetOf()) { it.id }
+    }
+    val queuedSuggestedTracks = remember(state.suggestedTracks, queueTrackIds) {
+        state.suggestedTracks.filterNot { it.id in queueTrackIds }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -696,13 +702,6 @@ fun UpNextQueueSheet(
                         )
                     }
                 }
-            }
-
-            val queueTrackIds = remember(state.queue) {
-                state.queue.mapTo(mutableSetOf()) { it.id }
-            }
-            val queuedSuggestedTracks = remember(state.suggestedTracks, queueTrackIds) {
-                state.suggestedTracks.filterNot { it.id in queueTrackIds }
             }
 
             if (queuedSuggestedTracks.isNotEmpty()) {

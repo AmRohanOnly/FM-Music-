@@ -125,7 +125,7 @@ fun ListeningHistorySheet(
                                 .background(palette.surfaceCard)
                                 .border(1.dp, palette.borderSubtle, RoundedCornerShape(16.dp))
                                 .clickable {
-                                    onPlayTrack(track, historyTracks)
+                                    onPlayTrack(track, listOf(track))
                                     onDismiss()
                                 }
                                 .padding(10.dp),
@@ -265,7 +265,7 @@ fun CommunitySocialSheet(
                             .background(palette.surfaceCard)
                             .border(1.dp, palette.borderSubtle, RoundedCornerShape(16.dp))
                             .clickable {
-                                onPlayTrack(track, curatedCommunityTracks)
+                                onPlayTrack(track, listOf(track))
                                 onDismiss()
                             }
                             .padding(10.dp),
@@ -698,17 +698,15 @@ fun UpNextQueueSheet(
                 }
             }
 
-            if (state.suggestedTracks.isNotEmpty()) {
-                item {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "YT Suggested Next",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary
-                    )
-                }
-                items(state.suggestedTracks, key = { "sug_${it.id}" }) { sug ->
+            val queueTrackIds = remember(state.queue) {
+                state.queue.mapTo(mutableSetOf()) { it.id }
+            }
+            val queuedSuggestedTracks = remember(state.suggestedTracks, queueTrackIds) {
+                state.suggestedTracks.filterNot { it.id in queueTrackIds }
+            }
+
+            if (queuedSuggestedTracks.isNotEmpty()) {
+                items(queuedSuggestedTracks, key = { "sug_${it.id}" }) { sug ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -736,7 +734,7 @@ fun UpNextQueueSheet(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = sug.artist,
+                                text = "${sug.artist} • ${sug.durationFormatted}",
                                 fontSize = 12.sp,
                                 color = palette.textSecondary,
                                 maxLines = 1,

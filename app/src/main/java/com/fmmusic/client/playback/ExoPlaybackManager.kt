@@ -168,13 +168,13 @@ class ExoPlaybackManager(context: Context) {
         val incomingQueue = queueList ?: if (mutableState.value.queue.any { it.id == track.id }) {
             mutableState.value.queue
         } else {
-            mutableState.value.queue + track
+            listOf(track)
         }
 
         if (queueList != null) {
             originalQueue = queueList
         } else if (originalQueue.none { it.id == track.id }) {
-            originalQueue = originalQueue + track
+            originalQueue = listOf(track)
         }
 
         val effectiveQueue = if (mutableState.value.isShuffled && queueList != null && queueList.size > 1) {

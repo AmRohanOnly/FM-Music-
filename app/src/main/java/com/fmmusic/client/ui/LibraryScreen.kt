@@ -184,7 +184,7 @@ fun LibraryScreen(
                     activeTrackId = activeTrackId,
                     bottomContentPadding = bottomContentPadding,
                     onBack = { activeSmartKind = null },
-                    onPlayTrack = { t -> onPlayTrack(t, tracksForKind) },
+                    onPlayTrack = { t -> onPlayTrack(t, listOf(t)) },
                     onShuffleAll = {
                         if (tracksForKind.isNotEmpty()) {
                             val shuffled = tracksForKind.shuffled()
@@ -204,7 +204,7 @@ fun LibraryScreen(
                     activeTrackId = activeTrackId,
                     bottomContentPadding = bottomContentPadding,
                     onBack = { activeUserPlaylistId = null },
-                    onPlayTrack = { t -> onPlayTrack(t, activePlaylist.tracks) },
+                    onPlayTrack = { t -> onPlayTrack(t, listOf(t)) },
                     onShuffleAll = {
                         if (activePlaylist.tracks.isNotEmpty()) {
                             val shuffled = activePlaylist.tracks.shuffled()
@@ -577,7 +577,7 @@ fun LibraryScreen(
                                     LibraryTrackListRow(
                                         track = track,
                                         isActive = track.id == activeTrackId,
-                                        onClick = { onPlayTrack(track, podTracks) },
+                                        onClick = { onPlayTrack(track, listOf(track)) },
                                         onMoreClick = { onOpenTrackOptions(track) }
                                     )
                                 }
@@ -611,7 +611,7 @@ fun LibraryScreen(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .clip(RoundedCornerShape(16.dp))
-                                                    .clickable { onPlayTrack(track, sortedKnownTracks) }
+                                                    .clickable { onPlayTrack(track, listOf(track)) }
                                             ) {
                                                 TrackArtworkImage(
                                                     url = track.resolvedThumbnailUrl,
@@ -647,7 +647,7 @@ fun LibraryScreen(
                                     LibraryTrackListRow(
                                         track = track,
                                         isActive = track.id == activeTrackId,
-                                        onClick = { onPlayTrack(track, sortedKnownTracks) },
+                                        onClick = { onPlayTrack(track, listOf(track)) },
                                         onMoreClick = { onOpenTrackOptions(track) }
                                     )
                                 }

@@ -582,7 +582,7 @@ private fun ModernMusicAppRoot(
             isFavorite = favorites.contains(selectedTrack.id),
             isDownloaded = downloads.contains(selectedTrack.id),
             isDownloading = downloading.contains(selectedTrack.id),
-            onPlayNow = { playbackManager.playTrack(selectedTrack, allKnownTracks) },
+            onPlayNow = { playbackManager.playTrack(selectedTrack, listOf(selectedTrack)) },
             onPlayNext = {
                 if (playbackState.queue.isEmpty()) {
                     playbackManager.playTrack(selectedTrack)

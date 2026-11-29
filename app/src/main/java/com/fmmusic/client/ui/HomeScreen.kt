@@ -307,7 +307,7 @@ fun HomeScreen(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .aspectRatio(1f),
-                                                onClick = { onPlayTrack(slot.track, combinedPool) },
+                                                onClick = { onPlayTrack(slot.track, listOf(slot.track)) },
                                                 onMoreClick = { onOpenTrackOptions(slot.track) }
                                             )
                                         }
@@ -417,7 +417,7 @@ fun HomeScreen(
                             HomeMediumSquareCard(
                                 track = track,
                                 isPlayingThis = playbackState.currentTrack?.id == track.id,
-                                onClick = { onPlayTrack(track, playbackState.suggestedTracks) },
+                                onClick = { onPlayTrack(track, listOf(track)) },
                                 onQueueClick = { onEnqueueTrack(track) },
                                 onMoreClick = { onOpenTrackOptions(track) }
                             )
@@ -448,7 +448,7 @@ fun HomeScreen(
                         HomeMediumSquareCard(
                             track = track,
                             isPlayingThis = playbackState.currentTrack?.id == track.id,
-                            onClick = { onPlayTrack(track, quickPicks) },
+                            onClick = { onPlayTrack(track, listOf(track)) },
                             onQueueClick = null,
                             onMoreClick = { onOpenTrackOptions(track) }
                         )
@@ -492,7 +492,7 @@ fun HomeScreen(
                                     CompactTrendingRow(
                                         track = track,
                                         isActive = playbackState.currentTrack?.id == track.id,
-                                        onClick = { onPlayTrack(track, combinedPool) },
+                                        onClick = { onPlayTrack(track, listOf(track)) },
                                         onMoreClick = { onOpenTrackOptions(track) }
                                     )
                                 }

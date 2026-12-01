@@ -83,7 +83,12 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ steps.meta.outputs.version_name }}"
-          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
+          if (-not $makensis) { $makensis = "C:\Program Files (x86)\NSIS\makensis.exe" }
+          if (-not (Test-Path $makensis)) { $makensis = "C:\Program Files\NSIS\makensis.exe" }
           & $makensis "/DAPP_VERSION=$ver" "/DOUT_FILE=..\dist-win\FM-Music-Setup-$ver.exe" "desktop-win\installer.nsi"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "dist-win\FM-Music-Setup-$ver.exe" "dist-win\FM-Music-Setup-latest.exe" -Force

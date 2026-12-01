@@ -1,5 +1,6 @@
 package com.fmmusic.client.ui
 
+import com.fmmusic.client.MusicApplication
 import com.fmmusic.client.network.LyricsRepository
 import com.fmmusic.client.network.LyricsResult
 import androidx.compose.animation.AnimatedContent
@@ -29,12 +30,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -43,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -619,12 +624,16 @@ private fun InteractiveSyncedLyricsPanel(
     totalDurationMs: Long,
     onSeek: (Long) -> Unit
 ) {
+    val app = MusicApplication.instance
     val palette = LocalAppPalette.current
+    val lyricsThemeId by app.lyricsThemeId.collectAsState()
+    val lyricsTheme = remember(lyricsThemeId) { findLyricsThemeSpec(lyricsThemeId) }
+
     var refreshTrigger by remember(track.id) { mutableStateOf(0) }
     var isLoading by remember(track.id) { mutableStateOf(true) }
     var lyricsResult by remember(track.id) { mutableStateOf<LyricsResult?>(null) }
 
-    LaunchedEffect(track.id, refreshTrigger) {
+    LaunchedEffect(track.id, track.artist, refreshTrigger) {
         isLoading = true
         lyricsResult = LyricsRepository.fetchLyrics(
             track = track,
@@ -634,156 +643,237 @@ private fun InteractiveSyncedLyricsPanel(
         isLoading = false
     }
 
-    val lines = lyricsResult?.syncedLines.orEmpty()
+    val lines = remember(lyricsResult, totalDurationMs) {
+        val res = lyricsResult ?: return@remember emptyList()
+        if (res.isTimeSynced) {
+            res.syncedLines
+        } else if (res.plainLines.isNotEmpty()) {
+            LyricsRepository.timePlainLines(res.plainLines, totalDurationMs)
+        } else {
+            res.syncedLines
+        }
+    }
+
     val activeIdx = remember(currentPositionMs, lines) {
-        if (lines.isEmpty()) 0
-        else lines.indexOfLast { currentPositionMs >= it.timestampMs }.coerceAtLeast(0)
+        if (lines.isEmpty()) -1
+        else lines.indexOfLast { currentPositionMs >= it.timestampMs }
     }
     val listState = rememberLazyListState()
 
     LaunchedEffect(activeIdx, lines.size) {
-        if (lines.isNotEmpty()) {
-            listState.animateScrollToItem((activeIdx - 1).coerceAtLeast(0))
+        if (lines.isNotEmpty() && activeIdx >= 0) {
+            listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0))
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        shape = RoundedCornerShape(22.dp),
-        color = Color(0x28000000),
-        border = BorderStroke(1.dp, Color(0x18FFFFFF))
+    val panelShape = RoundedCornerShape(24.dp)
+    val panelBorder = if (lyricsTheme.isGlassRim) {
+        BorderStroke(
+            1.dp,
+            Brush.verticalGradient(
+                listOf(
+                    lyricsTheme.borderColor(palette),
+                    Color(0x18FFFFFF),
+                    lyricsTheme.borderColor(palette).copy(alpha = 0.55f)
+                )
+            )
+        )
+    } else {
+        BorderStroke(1.dp, lyricsTheme.borderColor(palette))
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(panelShape)
+            .background(
+                Brush.verticalGradient(lyricsTheme.containerBrushColors(palette)),
+                shape = panelShape
+            )
+            .border(panelBorder, panelShape)
     ) {
-        when {
-            isLoading && lines.isEmpty() -> {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top bar: Provider status + Lyrics theme selector pills
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(28.dp),
-                            color = palette.accent,
-                            strokeWidth = 2.5.dp
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "Searching synced lyrics...",
-                            fontSize = 13.sp,
-                            color = palette.textSecondary
-                        )
+                    val res = lyricsResult
+                    val headerHint = when {
+                        isLoading && lines.isEmpty() -> "Searching lyrics..."
+                        res?.isTimeSynced == true -> "${res.provider} • Synced"
+                        res != null && res.found -> "${res.provider} • Auto-timed"
+                        else -> "Lyrics"
                     }
+                    Text(
+                        text = headerHint,
+                        fontSize = 11.sp,
+                        color = lyricsTheme.timestampActiveColor(palette),
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Refresh",
+                        fontSize = 11.sp,
+                        color = palette.textSecondary,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0x1FFFFFFF))
+                            .clickable { refreshTrigger++ }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
                 }
-            }
-            lines.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "No lyrics found for this track",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.textPrimary
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Checked LRCLIB synced database & Lyrics.ovh",
-                            fontSize = 12.sp,
-                            color = palette.textMuted
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Surface(
+                    items(LyricsThemes, key = { it.id }) { themeOption ->
+                        val selected = themeOption.id == lyricsTheme.id
+                        Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .clickable { refreshTrigger++ },
-                            shape = CircleShape,
-                            color = palette.accentContainer,
-                            border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.35f))
+                                .background(
+                                    if (selected) palette.accentContainer else Color(0x18FFFFFF)
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) palette.accent.copy(alpha = 0.7f) else Color(0x28FFFFFF),
+                                    CircleShape
+                                )
+                                .clickable { app.setLyricsTheme(themeOption.id) }
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = "Retry Search",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.accent,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                text = themeOption.label,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) palette.accent else palette.textSecondary
                             )
                         }
                     }
                 }
             }
-            else -> {
-                val res = lyricsResult
-                val headerHint = when {
-                    res?.isTimeSynced == true -> "${res.provider} • Tap any line to jump playback"
-                    res != null && res.found -> "${res.provider} • Tap any line to jump"
-                    else -> "Tap any line to jump playback"
-                }
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = headerHint,
-                                fontSize = 11.sp,
+
+            HorizontalDivider(thickness = 1.dp, color = Color(0x18FFFFFF))
+
+            when {
+                isLoading && lines.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
                                 color = palette.accent,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f)
+                                strokeWidth = 2.5.dp
                             )
+                            Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = "Refresh",
-                                fontSize = 11.sp,
-                                color = palette.textMuted,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { refreshTrigger++ }
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                text = "Searching synced lyrics...",
+                                fontSize = 13.sp,
+                                color = palette.textSecondary
                             )
                         }
                     }
-                    itemsIndexed(lines) { index, lyricLine ->
-                        val isCurrent = index == activeIdx
-                        val distance = kotlin.math.abs(index - activeIdx)
-                        val alpha = when {
-                            isCurrent -> 1f
-                            distance == 1 -> 0.56f
-                            else -> 0.30f
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (isCurrent) palette.accentContainer else Color.Transparent)
-                                .clickable { onSeek(lyricLine.timestampMs) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                }
+                lines.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "No lyrics found for this track",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Checked LRCLIB synced database & Lyrics.ovh",
+                                fontSize = 12.sp,
+                                color = palette.textMuted
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Surface(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { refreshTrigger++ },
+                                shape = CircleShape,
+                                color = palette.accentContainer,
+                                border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.35f))
+                            ) {
                                 Text(
-                                    text = lyricLine.text,
-                                    fontSize = if (isCurrent) 20.sp else 16.sp,
-                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                    color = Color.White.copy(alpha = alpha),
-                                    lineHeight = if (isCurrent) 26.sp else 22.sp
+                                    text = "Retry Search",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.accent,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                                 )
                             }
-                            if (res?.isTimeSynced == true || lyricLine.timestampMs > 0L) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = formatDurationMs(lyricLine.timestampMs),
-                                    fontSize = 11.sp,
-                                    color = if (isCurrent) palette.accent else palette.textMuted
-                                )
+                        }
+                    }
+                }
+                else -> {
+                    val res = lyricsResult
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        itemsIndexed(lines) { index, lyricLine ->
+                            val isCurrent = index == activeIdx
+                            val distance = if (activeIdx < 0) index + 1 else kotlin.math.abs(index - activeIdx)
+                            val alpha = when {
+                                isCurrent -> 1f
+                                distance == 1 -> 0.58f
+                                else -> lyricsTheme.inactiveOpacityFar
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (isCurrent) lyricsTheme.activePillColor(palette)
+                                        else Color.Transparent
+                                    )
+                                    .clickable { onSeek(lyricLine.timestampMs) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = lyricLine.text,
+                                        fontSize = if (isCurrent) lyricsTheme.activeTextSizeSp.sp else 16.sp,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        fontFamily = lyricsTheme.fontFamily,
+                                        color = lyricsTheme.activeTextColor(palette).copy(alpha = alpha),
+                                        lineHeight = if (isCurrent) (lyricsTheme.activeTextSizeSp + 7).sp else 22.sp
+                                    )
+                                }
+                                if (res?.isTimeSynced == true || lyricLine.timestampMs > 0L) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = formatDurationMs(lyricLine.timestampMs),
+                                        fontSize = 11.sp,
+                                        color = if (isCurrent) {
+                                            lyricsTheme.timestampActiveColor(palette)
+                                        } else {
+                                            palette.textMuted
+                                        }
+                                    )
+                                }
                             }
                         }
                     }

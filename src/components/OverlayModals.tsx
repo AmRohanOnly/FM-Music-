@@ -752,8 +752,8 @@ export function ThemeStudioModal({
           <div className="text-xs font-bold uppercase tracking-wider text-[var(--fm-text-muted)] mb-2">
             Surface Style
           </div>
-          <div className="space-y-2">
-            {THEMES.slice(0, 5).map((t) => {
+          <div className="space-y-2 max-h-[250px] overflow-y-auto pr-1">
+            {THEMES.map((t) => {
               const selected = t.id === currentThemeId;
               return (
                 <button

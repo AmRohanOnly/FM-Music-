@@ -161,6 +161,8 @@ class MusicAppTest {
         assertEquals("Kesariya", LyricsRepository.cleanTrackTitle("Kesariya (Official Video) [4K]"))
         assertEquals("Arijit Singh", LyricsRepository.cleanArtistName("Arijit Singh - Topic"))
         assertEquals("Diljit Dosanjh", LyricsRepository.cleanArtistName("Diljit Dosanjh, Karan Aujla"))
+        assertEquals("", LyricsRepository.cleanArtistName("Song"))
+        assertEquals("", LyricsRepository.cleanArtistName("FM Music Artist"))
 
         val sampleLrc = """
             [ti:Test]

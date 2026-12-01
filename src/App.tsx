@@ -451,11 +451,30 @@ export function App() {
       : 0;
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--fm-bg)] text-[var(--fm-text)] select-none">
+    <div className="relative h-screen w-screen overflow-hidden flex flex-col bg-[var(--fm-bg)] text-[var(--fm-text)] select-none">
+      {/* Ambient Liquid Mesh Orbs */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 overflow-hidden z-0 transition-opacity duration-500"
+        style={{ opacity: customization.ambientOrbsEnabled ? 'var(--fm-orb-opacity, 0.55)' : 0 }}
+      >
+        <div
+          className="fm-orb-animate absolute -top-28 -left-24 w-[420px] h-[420px] rounded-full blur-[96px]"
+          style={{ background: 'radial-gradient(circle, var(--fm-orb-1) 0%, transparent 72%)' }}
+        />
+        <div
+          className="fm-orb-animate absolute -bottom-32 -right-24 w-[460px] h-[460px] rounded-full blur-[110px]"
+          style={{
+            background: 'radial-gradient(circle, var(--fm-orb-2) 0%, transparent 72%)',
+            animationDelay: '-7s',
+          }}
+        />
+      </div>
+
       {/* Custom Windows Electron Drag Bar (hidden when native Win32 dark titlebar is used) */}
       {isElectron && !hasNativeTitleBar && (
         <div
-          className="h-9 shrink-0 px-4 flex items-center gap-2 border-b border-[var(--fm-glass-border)] bg-black"
+          className="relative z-10 h-9 shrink-0 px-4 flex items-center gap-2 border-b border-[var(--fm-glass-border)] bg-black/80 backdrop-blur-md"
           style={{ WebkitAppRegion: 'drag' } as any}
         >
           <img src="/app-icon.svg" alt="" className="w-4 h-4 rounded" />
@@ -466,7 +485,7 @@ export function App() {
       )}
 
       {/* Main Content Area */}
-      <main className="flex-1 min-h-0 overflow-hidden">
+      <main className="relative z-10 flex-1 min-h-0 overflow-hidden">
         {currentTab === 'home' && (
           <HomeView
             catalogTracks={CURATED_CATALOG}
@@ -545,14 +564,24 @@ export function App() {
         )}
       </main>
 
-      {/* Bottom Dock: Floating Mini-Player + 3-Tab Material 3 Navigation */}
-      <div className="shrink-0 bg-[var(--fm-bg)]">
+      {/* Bottom Dock: Floating Mini-Player + 3-Tab Material 3 / Liquid Glass Navigation */}
+      <div
+        className={`relative z-10 shrink-0 ${
+          themeId === 'apple-liquid-glass' ? 'bg-transparent' : 'bg-[var(--fm-bg)]'
+        }`}
+      >
         {playerState.currentTrack && (
           <div className="px-3 md:px-6 pb-1.5">
             <div
               onClick={() => setShowNowPlaying(true)}
-              className="rounded-[20px] border border-[var(--fm-glass-border)] shadow-2xl overflow-hidden cursor-pointer transition-colors"
-              style={{ backgroundColor: 'var(--fm-player-bg)' }}
+              className={`rounded-[22px] border border-[var(--fm-glass-border)] shadow-2xl overflow-hidden cursor-pointer transition ${
+                themeId === 'apple-liquid-glass' ? 'fm-liquid-glass' : 'glass-surface'
+              }`}
+              style={
+                themeId === 'apple-liquid-glass'
+                  ? undefined
+                  : { backgroundColor: 'var(--fm-player-bg)' }
+              }
             >
               <div className="flex items-center gap-3 px-3 py-2">
                 <TrackArtwork
@@ -627,8 +656,14 @@ export function App() {
           </div>
         )}
 
-        {/* Material 3 3-Tab Bottom Navigation Bar */}
-        <nav className="border-t border-[var(--fm-glass-border)] bg-[#0A0A0D] px-4 py-2 flex items-center justify-around">
+        {/* Material 3 / Liquid Glass 3-Tab Bottom Navigation Bar */}
+        <nav
+          className={
+            themeId === 'apple-liquid-glass'
+              ? 'mx-3 md:mx-6 mb-2.5 rounded-[24px] fm-liquid-glass px-4 py-2 flex items-center justify-around'
+              : 'border-t border-[var(--fm-glass-border)] bg-[var(--fm-header-bg)] backdrop-blur-xl px-4 py-2 flex items-center justify-around'
+          }
+        >
           {(
             [
               { id: 'home', label: 'Home', Icon: Home },

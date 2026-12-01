@@ -33,6 +33,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -392,13 +393,15 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             val bylineRuns = (renderer["longBylineText"] ?: renderer["shortBylineText"])
                 ?.jsonObject?.get("runs")?.jsonArray
 
-            val artist = bylineRuns?.getOrNull(0)
-                ?.jsonObject?.get("text")?.jsonPrimitive?.content
-                ?.trim()?.takeIf { it.isNotBlank() } ?: "YouTube Music"
+            val cleanBylineSegments = extractCleanMetadataSegments(bylineRuns)
+            val artist = cleanBylineSegments.firstOrNull()
+                ?: bylineRuns?.getOrNull(0)
+                    ?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+                    ?.trim()?.takeIf { it.isNotBlank() }
+                ?: "YouTube Music"
 
-            val album = bylineRuns?.getOrNull(2)
-                ?.jsonObject?.get("text")?.jsonPrimitive?.content
-                ?.trim()?.takeIf { it.isNotBlank() && !it.matches(Regex("^\\d{4}$")) }
+            val album = cleanBylineSegments.getOrNull(1)
+                ?.takeIf { it.isNotBlank() && !it.matches(Regex("^\\d{4}$")) }
                 ?: "Up Next Radio"
 
             val durationText = renderer["lengthText"]?.jsonObject
@@ -515,13 +518,13 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 ?.jsonObject?.get("runs")
                 ?.jsonArray
 
-            val artist = artistRuns?.getOrNull(0)
-                ?.jsonObject?.get("text")
-                ?.jsonPrimitive?.content ?: "FM Music Artist"
+            val cleanSegments = extractCleanMetadataSegments(artistRuns)
+            val artist = cleanSegments.firstOrNull() ?: "FM Music Artist"
+            val album = cleanSegments.getOrNull(1) ?: "YouTube Music"
 
             val durationText = artistRuns?.lastOrNull()
                 ?.jsonObject?.get("text")
-                ?.jsonPrimitive?.content
+                ?.jsonPrimitive?.contentOrNull
             val durationSeconds = parseDurationToSeconds(durationText)
 
             val thumbnails = renderer["thumbnail"]
@@ -532,13 +535,13 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
 
             val rawThumb = thumbnails?.lastOrNull()
                 ?.jsonObject?.get("url")
-                ?.jsonPrimitive?.content
+                ?.jsonPrimitive?.contentOrNull
 
             return MusicTrack(
                 id = videoId,
                 title = title,
                 artist = artist,
-                album = "YouTube Music",
+                album = album,
                 durationSeconds = durationSeconds,
                 vibe = "Search",
                 youtubeId = videoId,
@@ -547,6 +550,26 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             )
         } catch (_: Exception) {
             return null
+        }
+    }
+
+    private fun extractCleanMetadataSegments(runs: JsonArray?): List<String> {
+        if (runs == null) return emptyList()
+        val typeBadgeRegex = Regex("^(Song|Video|Single|EP|Album|Podcast|Episode|Audio)$", RegexOption.IGNORE_CASE)
+        val durationRegex = Regex("^\\d{1,2}:\\d{2}(?::\\d{2})?$")
+        val statsRegex = Regex("(?:views|plays|subscribers|\\b\\d+[KMB]\\b)", RegexOption.IGNORE_CASE)
+        return runs.mapNotNull { el ->
+            el.jsonObject["text"]?.jsonPrimitive?.contentOrNull?.trim()
+        }.filter { token ->
+            token.isNotBlank() &&
+                token != "•" &&
+                token != "·" &&
+                token != "," &&
+                token != "|" &&
+                token != "&" &&
+                !typeBadgeRegex.matches(token) &&
+                !durationRegex.matches(token) &&
+                !statsRegex.containsMatchIn(token)
         }
     }
 

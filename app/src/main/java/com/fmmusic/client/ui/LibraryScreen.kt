@@ -159,7 +159,7 @@ fun LibraryScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
+            .background(if (palette.isLiquidGlass) Color.Transparent else palette.background)
     ) {
         when {
             activeSmartKind != null -> {

@@ -6,22 +6,28 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
-import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.MediaStyleNotificationHelper
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.fmmusic.client.MainActivity
 import com.fmmusic.client.MusicApplication
 import com.fmmusic.client.R
+import com.fmmusic.client.ui.ArtworkPaletteCache
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -35,37 +41,36 @@ import kotlinx.coroutines.launch
 import java.util.IdentityHashMap
 
 /**
- * Media3 [MediaSessionService] managing background audio playback and publishing
- * a modern media notification ([Like] [Prev] [Play/Pause] [Next] [Shuffle])
- * in the notification shade, quick settings, and lock screen.
+ * Media3 [MediaSessionService] managing background audio playback, publishing a modern
+ * MediaStyle notification ([Like] [Prev] [Play/Pause] [Next] [Shuffle]) compatible with
+ * system media panels / lock screens / Live Alerts, and driving the Floating Dynamic Island pill.
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaSession: MediaSession? = null
+    private lateinit var dynamicIslandManager: FloatingDynamicIslandManager
+
+    private var cachedArtworkUrl: String? = null
+    private var cachedArtworkBitmap: Bitmap? = null
+    private var loadingArtworkUrl: String? = null
 
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannel()
 
-        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
-            .setChannelId(CHANNEL_ID)
-            .setChannelName(R.string.notification_channel_name)
-            .setNotificationId(NOTIFICATION_ID)
-            .build().apply {
-                setSmallIcon(R.drawable.ic_notification)
-            }
-        setMediaNotificationProvider(notificationProvider)
+        val app = MusicApplication.instance
+        val playbackManager = app.playbackManager
+        dynamicIslandManager = FloatingDynamicIslandManager(this, playbackManager)
+        val sessionPlayer = PlaybackSessionPlayer(playbackManager)
+
+        setMediaNotificationProvider(FmMediaNotificationProvider(app, playbackManager))
 
         setListener(object : Listener {
             override fun onForegroundServiceStartNotAllowedException() {
                 Log.w(TAG, "Foreground service start not allowed while app is backgrounded")
             }
         })
-
-        val app = MusicApplication.instance
-        val playbackManager = app.playbackManager
-        val sessionPlayer = PlaybackSessionPlayer(playbackManager)
 
         val activityIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -93,20 +98,78 @@ class PlaybackService : MediaSessionService() {
         mediaSession = session
         addSession(session)
 
+        // Sync media buttons, artwork, system notification panel, and Dynamic Island capsule
+        serviceScope.launch {
+            combine(
+                app.favorites,
+                playbackManager.state,
+                app.dynamicIslandEnabled
+            ) { favs, st, islandEnabled ->
+                Triple(favs, st, islandEnabled)
+            }.collect { (favs, st, islandEnabled) ->
+                val track = st.currentTrack
+                val thumbUrl = track?.resolvedThumbnailUrl.orEmpty()
+                if (thumbUrl.isNotBlank()) {
+                    ensureArtworkLoaded(thumbUrl)
+                } else {
+                    cachedArtworkUrl = null
+                    cachedArtworkBitmap = null
+                }
+
+                val isLiked = track?.id?.let { it in favs } == true
+                val artworkBmp = if (thumbUrl == cachedArtworkUrl) cachedArtworkBitmap else null
+                dynamicIslandManager.update(
+                    enabled = islandEnabled,
+                    state = st,
+                    isFavorite = isLiked,
+                    artworkBitmap = artworkBmp
+                )
+            }
+        }
+
         serviceScope.launch {
             combine(app.favorites, playbackManager.state) { favs, st ->
-                val isLiked = st.currentTrack?.id?.let { it in favs } == true
-                isLiked to st.isShuffled
+                val track = st.currentTrack
+                val isLiked = track?.id?.let { it in favs } == true
+                listOf(
+                    track?.id,
+                    track?.title,
+                    track?.artist,
+                    isLiked,
+                    st.isPlaying,
+                    st.isBuffering,
+                    st.isShuffled,
+                    st.queue.size,
+                    st.suggestedTracks.size
+                )
             }
                 .distinctUntilChanged()
-                .collect { (isLiked, isShuffled) ->
-                    val updated = buildMediaButtons(isLiked = isLiked, isShuffled = isShuffled)
+                .collect {
+                    val st = playbackManager.state.value
+                    val isLiked = st.currentTrack?.id?.let { it in app.favorites.value } == true
+                    val updated = buildMediaButtons(isLiked = isLiked, isShuffled = st.isShuffled)
                     mediaSession?.let { activeSession ->
                         activeSession.setMediaButtonPreferences(updated)
                         activeSession.setCustomLayout(updated)
                     }
+                    if (st.hasMedia) {
+                        runCatching { triggerNotificationUpdate() }
+                    }
                 }
         }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureNotificationChannel()
+        val requestForeground = intent?.getBooleanExtra(EXTRA_START_FOREGROUND, false) == true
+        val st = MusicApplication.instance.playbackManager.state.value
+        if (requestForeground || st.isPlaying || st.isBuffering) {
+            promoteToForegroundImmediately()
+        }
+        if (st.hasMedia) {
+            runCatching { triggerNotificationUpdate() }
+        }
+        return super.onStartCommand(intent, flags, startId)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -125,12 +188,236 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         serviceScope.cancel()
+        if (::dynamicIslandManager.isInitialized) {
+            dynamicIslandManager.hide()
+        }
         mediaSession?.let { session ->
             removeSession(session)
             session.release()
             mediaSession = null
         }
         super.onDestroy()
+    }
+
+    private fun promoteToForegroundImmediately() {
+        val session = mediaSession ?: return
+        val app = MusicApplication.instance
+        val st = app.playbackManager.state.value
+        val track = st.currentTrack
+        val title = track?.title?.takeIf { it.isNotBlank() } ?: "FM Music"
+        val artist = track?.artist?.takeIf { it.isNotBlank() } ?: "Preparing playback..."
+        val thumbUrl = track?.resolvedThumbnailUrl.orEmpty()
+        val artwork = if (thumbUrl.isNotBlank()) {
+            ArtworkPaletteCache.getCached(thumbUrl)?.androidBitmap
+                ?: if (thumbUrl == cachedArtworkUrl) cachedArtworkBitmap else null
+        } else {
+            null
+        }
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(artist)
+            .setSubText(track?.album?.takeIf { it.isNotBlank() } ?: "FM Music")
+            .setContentIntent(session.sessionActivity)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setOngoing(true)
+            .setShowWhen(false)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setStyle(MediaStyleNotificationHelper.MediaStyle(session))
+
+        if (artwork != null) {
+            builder.setLargeIcon(artwork)
+        }
+
+        runCatching {
+            val notification = builder.build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        }
+    }
+
+    private fun ensureArtworkLoaded(thumbUrl: String) {
+        if (thumbUrl.isBlank()) return
+        val cached = ArtworkPaletteCache.getCached(thumbUrl)
+        if (cached != null) {
+            val changed = cachedArtworkUrl != thumbUrl || cachedArtworkBitmap !== cached.androidBitmap
+            cachedArtworkUrl = thumbUrl
+            cachedArtworkBitmap = cached.androidBitmap
+            if (changed) {
+                runCatching { triggerNotificationUpdate() }
+            }
+            return
+        }
+        if (loadingArtworkUrl == thumbUrl) return
+        loadingArtworkUrl = thumbUrl
+        serviceScope.launch {
+            val entry = ArtworkPaletteCache.loadOrFetch(thumbUrl)
+            if (loadingArtworkUrl == thumbUrl) {
+                loadingArtworkUrl = null
+            }
+            if (entry != null) {
+                cachedArtworkUrl = thumbUrl
+                cachedArtworkBitmap = entry.androidBitmap
+                val app = MusicApplication.instance
+                val st = app.playbackManager.state.value
+                val isLiked = st.currentTrack?.id?.let { it in app.favorites.value } == true
+                dynamicIslandManager.update(
+                    enabled = app.dynamicIslandEnabled.value,
+                    state = st,
+                    isFavorite = isLiked,
+                    artworkBitmap = entry.androidBitmap
+                )
+                runCatching { triggerNotificationUpdate() }
+            }
+        }
+    }
+
+    private inner class FmMediaNotificationProvider(
+        private val app: MusicApplication,
+        private val playbackManager: ExoPlaybackManager
+    ) : MediaNotification.Provider {
+
+        override fun createNotification(
+            mediaSession: MediaSession,
+            customLayout: ImmutableList<CommandButton>,
+            actionFactory: MediaNotification.ActionFactory,
+            onNotificationChangedCallback: MediaNotification.Provider.Callback
+        ): MediaNotification {
+            ensureNotificationChannel()
+
+            val st = playbackManager.state.value
+            val track = st.currentTrack
+            val player = mediaSession.player
+            val metadata = player.mediaMetadata
+
+            val title = metadata.title?.toString()?.takeIf { it.isNotBlank() }
+                ?: track?.title?.takeIf { it.isNotBlank() }
+                ?: "FM Music"
+            val artist = metadata.artist?.toString()?.takeIf { it.isNotBlank() }
+                ?: track?.artist?.takeIf { it.isNotBlank() }
+                ?: "FM Music"
+            val thumbUrl = track?.resolvedThumbnailUrl.orEmpty()
+
+            if (thumbUrl.isNotBlank()) {
+                ensureArtworkLoaded(thumbUrl)
+            }
+            val artworkBitmap = if (thumbUrl.isNotBlank()) {
+                ArtworkPaletteCache.getCached(thumbUrl)?.androidBitmap
+                    ?: if (thumbUrl == cachedArtworkUrl) cachedArtworkBitmap else null
+            } else {
+                null
+            }
+
+            val isLiked = track?.id?.let { it in app.favorites.value } == true
+            val isShuffled = st.isShuffled
+            val showPause = player.playWhenReady || st.isPlaying || st.isBuffering
+
+            val likeAction = actionFactory.createCustomAction(
+                mediaSession,
+                IconCompat.createWithResource(
+                    this@PlaybackService,
+                    if (isLiked) R.drawable.ic_notif_heart_filled else R.drawable.ic_notif_heart_outline
+                ),
+                if (isLiked) "Remove favorite" else "Favorite",
+                ACTION_TOGGLE_LIKE,
+                Bundle.EMPTY
+            )
+
+            val prevAction = actionFactory.createMediaAction(
+                mediaSession,
+                IconCompat.createWithResource(this@PlaybackService, R.drawable.ic_notif_prev),
+                "Previous",
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
+            )
+
+            val playPauseAction = actionFactory.createMediaAction(
+                mediaSession,
+                IconCompat.createWithResource(
+                    this@PlaybackService,
+                    if (showPause) R.drawable.ic_notif_pause else R.drawable.ic_notif_play
+                ),
+                if (showPause) "Pause" else "Play",
+                Player.COMMAND_PLAY_PAUSE
+            )
+
+            val nextAction = actionFactory.createMediaAction(
+                mediaSession,
+                IconCompat.createWithResource(this@PlaybackService, R.drawable.ic_notif_next),
+                "Next",
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+            )
+
+            val shuffleAction = actionFactory.createCustomAction(
+                mediaSession,
+                IconCompat.createWithResource(
+                    this@PlaybackService,
+                    if (isShuffled) R.drawable.ic_notif_shuffle_on else R.drawable.ic_notif_shuffle_off
+                ),
+                if (isShuffled) "Shuffle on" else "Shuffle off",
+                ACTION_TOGGLE_SHUFFLE,
+                Bundle.EMPTY
+            )
+
+            val builder = NotificationCompat.Builder(this@PlaybackService, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText(artist)
+                .setSubText(track?.album?.takeIf { it.isNotBlank() } ?: "FM Music")
+                .setContentIntent(mediaSession.sessionActivity)
+                .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setOngoing(showPause)
+                .setShowWhen(false)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .addAction(likeAction)
+                .addAction(prevAction)
+                .addAction(playPauseAction)
+                .addAction(nextAction)
+                .addAction(shuffleAction)
+                .setStyle(
+                    MediaStyleNotificationHelper.MediaStyle(mediaSession)
+                        .setShowActionsInCompactView(1, 2, 3)
+                )
+
+            if (artworkBitmap != null) {
+                builder.setLargeIcon(artworkBitmap)
+            }
+
+            return MediaNotification(NOTIFICATION_ID, builder.build())
+        }
+
+        override fun handleCustomCommand(
+            session: MediaSession,
+            action: String,
+            extras: Bundle
+        ): Boolean {
+            when (action) {
+                ACTION_TOGGLE_LIKE -> {
+                    playbackManager.state.value.currentTrack?.let { app.toggleFavorite(it) }
+                    runCatching { triggerNotificationUpdate() }
+                    return true
+                }
+                ACTION_TOGGLE_SHUFFLE -> {
+                    playbackManager.toggleShuffle()
+                    runCatching { triggerNotificationUpdate() }
+                    return true
+                }
+            }
+            return false
+        }
     }
 
     private fun buildMediaButtons(
@@ -205,10 +492,12 @@ class PlaybackService : MediaSessionService() {
                     playbackManager.state.value.currentTrack?.let { track ->
                         app.toggleFavorite(track)
                     }
+                    runCatching { triggerNotificationUpdate() }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
                 ACTION_TOGGLE_SHUFFLE -> {
                     playbackManager.toggleShuffle()
+                    runCatching { triggerNotificationUpdate() }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
             }
@@ -218,17 +507,23 @@ class PlaybackService : MediaSessionService() {
 
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.notification_channel_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Shows currently playing music and playback controls"
-                setShowBadge(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.createNotificationChannel(channel)
+            val existing = manager.getNotificationChannel(CHANNEL_ID)
+            if (existing == null || existing.importance < NotificationManager.IMPORTANCE_LOW) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    getString(R.string.notification_channel_name),
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Shows active music playback controls on lock screen & shade"
+                    setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
+                    enableLights(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+                manager.createNotificationChannel(channel)
+            }
         }
     }
 
@@ -345,7 +640,8 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         private const val TAG = "PlaybackService"
-        const val CHANNEL_ID = "fm_music_playback_channel"
+        const val CHANNEL_ID = "fm_music_playback_channel_v2"
+        const val EXTRA_START_FOREGROUND = "extra_start_foreground"
         private const val NOTIFICATION_ID = 1001
         private const val ACTION_TOGGLE_LIKE = "com.fmmusic.client.TOGGLE_LIKE"
         private const val ACTION_TOGGLE_SHUFFLE = "com.fmmusic.client.TOGGLE_SHUFFLE"

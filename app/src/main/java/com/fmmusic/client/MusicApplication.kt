@@ -3,6 +3,8 @@ package com.fmmusic.client
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
+import android.provider.Settings
 import com.fmmusic.client.data.MusicCatalogData
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.UserPlaylist
@@ -68,7 +70,7 @@ class MusicApplication : Application() {
     private val mutableDownloading = MutableStateFlow<Set<String>>(emptySet())
     val downloading = mutableDownloading.asStateFlow()
 
-    private val mutableThemeId = MutableStateFlow("OLED_DYNAMIC")
+    private val mutableThemeId = MutableStateFlow("LIQUID_GLASS")
     val currentThemeId = mutableThemeId.asStateFlow()
 
     private val mutableAccentHex = MutableStateFlow("#B8C4FF")
@@ -82,6 +84,12 @@ class MusicApplication : Application() {
 
     private val mutableDynamicColorEnabled = MutableStateFlow(true)
     val dynamicColorEnabled = mutableDynamicColorEnabled.asStateFlow()
+
+    private val mutableLyricsThemeId = MutableStateFlow("LIQUID_GLASS")
+    val lyricsThemeId = mutableLyricsThemeId.asStateFlow()
+
+    private val mutableDynamicIslandEnabled = MutableStateFlow(false)
+    val dynamicIslandEnabled = mutableDynamicIslandEnabled.asStateFlow()
 
     override fun onCreate() {
         super.onCreate()
@@ -99,12 +107,14 @@ class MusicApplication : Application() {
 
     private fun loadPreferences() {
         try {
-            // Load theme & accent (defaulting cleanly to Material You OLED Dynamic + pastel periwinkle)
-            val savedTheme = prefs.getString(PREF_THEME_ID, "OLED_DYNAMIC") ?: "OLED_DYNAMIC"
+            // Load theme & accent (defaulting cleanly to Apple Liquid Glass + pastel periwinkle)
+            val savedTheme = prefs.getString(PREF_THEME_ID, "LIQUID_GLASS") ?: "LIQUID_GLASS"
             val savedAccent = prefs.getString(PREF_ACCENT_HEX, "#B8C4FF") ?: "#B8C4FF"
-            mutableThemeId.value = if (savedTheme == "YT_DARK") "OLED_DYNAMIC" else savedTheme
+            mutableThemeId.value = if (savedTheme == "YT_DARK") "LIQUID_GLASS" else savedTheme
             mutableAccentHex.value = if (savedAccent.equals("#FF0000", ignoreCase = true)) "#B8C4FF" else savedAccent
             mutableDynamicColorEnabled.value = prefs.getBoolean(PREF_DYNAMIC_COLOR, true)
+            mutableLyricsThemeId.value = prefs.getString(PREF_LYRICS_THEME, "LIQUID_GLASS") ?: "LIQUID_GLASS"
+            mutableDynamicIslandEnabled.value = prefs.getBoolean(PREF_DYNAMIC_ISLAND, false)
 
             // Load listening history
             val historyJson = prefs.getString(PREF_HISTORY, null)
@@ -255,6 +265,20 @@ class MusicApplication : Application() {
     fun setDynamicColorEnabled(enabled: Boolean) {
         mutableDynamicColorEnabled.value = enabled
         prefs.edit().putBoolean(PREF_DYNAMIC_COLOR, enabled).apply()
+    }
+
+    fun setLyricsTheme(themeId: String) {
+        mutableLyricsThemeId.value = themeId
+        prefs.edit().putString(PREF_LYRICS_THEME, themeId).apply()
+    }
+
+    fun setDynamicIslandEnabled(enabled: Boolean) {
+        mutableDynamicIslandEnabled.value = enabled
+        prefs.edit().putBoolean(PREF_DYNAMIC_ISLAND, enabled).apply()
+    }
+
+    fun hasOverlayPermission(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
     }
 
     fun recordTrackPlay(track: MusicTrack) {
@@ -499,6 +523,8 @@ class MusicApplication : Application() {
         private const val PREF_THEME_ID = "pref_theme_id"
         private const val PREF_ACCENT_HEX = "pref_accent_hex"
         private const val PREF_DYNAMIC_COLOR = "pref_dynamic_color"
+        private const val PREF_LYRICS_THEME = "pref_lyrics_theme_v1"
+        private const val PREF_DYNAMIC_ISLAND = "pref_dynamic_island_v1"
         private const val PREF_HISTORY = "pref_history_v1"
         private const val PREF_PLAY_COUNTS = "pref_play_counts_v1"
 

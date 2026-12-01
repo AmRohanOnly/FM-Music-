@@ -11,6 +11,7 @@ import {
    ========================================================================== */
 
 export type BaseThemeId =
+  | 'apple-liquid-glass'
   | 'oled-dynamic'
   | 'yt-dark'
   | 'ios-glass-dark'
@@ -471,6 +472,38 @@ const obsidianRoseVars: Record<string, string> = {
   '--fm-chip-border': 'rgba(255, 220, 230, 0.14)',
 };
 
+const appleLiquidGlassVars: Record<string, string> = {
+  '--fm-bg': '#05070E',
+  '--fm-bg-elevated': 'rgba(255, 255, 255, 0.08)',
+  '--fm-surface-card': 'rgba(255, 255, 255, 0.075)',
+  '--fm-surface-hover': 'rgba(255, 255, 255, 0.14)',
+  '--fm-header-bg': 'rgba(12, 16, 28, 0.42)',
+  '--fm-player-bg': 'rgba(20, 26, 44, 0.54)',
+  '--fm-text': '#F8FAFF',
+  '--fm-text-muted': '#B8C4DF',
+  '--fm-accent': '#7DD3FC',
+  '--fm-accent-fg': '#04131E',
+  '--fm-accent-rgb': '125, 211, 252',
+  '--fm-accent-subtle': 'rgba(125, 211, 252, 0.20)',
+  '--fm-accent-border': 'rgba(255, 255, 255, 0.34)',
+  '--fm-ambient-top': '#162442',
+  '--fm-ambient-mid': '#070B16',
+  '--fm-glass': 'rgba(255, 255, 255, 0.085)',
+  '--fm-glass-strong': 'rgba(26, 33, 54, 0.56)',
+  '--fm-glass-border': 'rgba(255, 255, 255, 0.24)',
+  '--fm-glass-highlight': 'rgba(255, 255, 255, 0.48)',
+  '--fm-glass-blur': '36px',
+  '--fm-glass-sat': '210%',
+  '--fm-glass-sheen': '1.4',
+  '--fm-orb-1': 'rgba(125, 211, 252, 0.28)',
+  '--fm-orb-2': 'rgba(167, 139, 250, 0.22)',
+  '--fm-orb-opacity': '1',
+  '--fm-input-bg': 'rgba(255, 255, 255, 0.09)',
+  '--fm-chip-bg': 'rgba(255, 255, 255, 0.10)',
+  '--fm-chip-text': '#F8FAFF',
+  '--fm-chip-border': 'rgba(255, 255, 255, 0.22)',
+};
+
 const amberVinylVars: Record<string, string> = {
   '--fm-bg': '#110E0A',
   '--fm-bg-elevated': 'rgba(34, 27, 19, 0.75)',
@@ -502,6 +535,16 @@ const amberVinylVars: Record<string, string> = {
 };
 
 export const THEMES: ThemeConfig[] = [
+  {
+    id: 'apple-liquid-glass',
+    name: 'Apple Liquid Glass',
+    subtitle: 'Pure translucent specular glass panes with ambient liquid highlights',
+    category: 'glass-dark',
+    isLight: false,
+    previewSwatches: ['#05070E', '#1A2136', '#7DD3FC'],
+    colors: appleLiquidGlassVars,
+    vars: appleLiquidGlassVars,
+  },
   {
     id: 'oled-dynamic',
     name: 'True OLED Material You',
@@ -627,14 +670,14 @@ export function getStoredTheme(): BaseThemeId {
     if (!localStorage.getItem(STORAGE_KEYS.OLED_MIGRATED)) {
       localStorage.setItem(STORAGE_KEYS.OLED_MIGRATED, '1');
       if (!val || val === 'yt-dark') {
-        localStorage.setItem(STORAGE_KEYS.THEME, 'oled-dynamic');
-        return 'oled-dynamic';
+        localStorage.setItem(STORAGE_KEYS.THEME, 'apple-liquid-glass');
+        return 'apple-liquid-glass';
       }
     }
     if (val === 'ios-frost') return 'ios-glass-light';
     if (val && THEMES.some((t) => t.id === val)) return val as BaseThemeId;
   } catch {}
-  return 'oled-dynamic';
+  return 'apple-liquid-glass';
 }
 
 export function setStoredTheme(themeId: BaseThemeId): void {

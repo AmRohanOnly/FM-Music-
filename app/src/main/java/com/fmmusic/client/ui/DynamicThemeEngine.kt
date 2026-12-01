@@ -28,11 +28,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.palette.graphics.Palette
@@ -55,7 +57,9 @@ data class AppThemeSpec(
     val textPrimary: Color,
     val textSecondary: Color,
     val textMuted: Color
-)
+) {
+    val isLiquidGlass: Boolean get() = id == "LIQUID_GLASS"
+}
 
 data class AccentPreset(
     val name: String,
@@ -89,11 +93,25 @@ data class AppResolvedPalette(
     val textPrimary: Color get() = theme.textPrimary
     val textSecondary: Color get() = theme.textSecondary
     val textMuted: Color get() = theme.textMuted
+    val isLiquidGlass: Boolean get() = theme.isLiquidGlass
 }
 
 val DefaultIdleAccent = Color(0xFFB8C4FF)
 
 val AppThemes: List<AppThemeSpec> = listOf(
+    AppThemeSpec(
+        id = "LIQUID_GLASS",
+        name = "Apple Liquid Glass",
+        subtitle = "Translucent frosted glass layers with specular rims & ambient glow",
+        background = Color(0xFF04060B),
+        surfaceLow = Color(0x1CFFFFFF),
+        surfaceCard = Color(0x22FFFFFF),
+        surfaceElevated = Color(0x30FFFFFF),
+        borderSubtle = Color(0x44FFFFFF),
+        textPrimary = Color(0xFFFFFFFF),
+        textSecondary = Color(0xD6EBF0FA),
+        textMuted = Color(0x9CBAC4DC)
+    ),
     AppThemeSpec(
         id = "OLED_DYNAMIC",
         name = "True OLED",
@@ -178,6 +196,7 @@ val LocalAppPalette = compositionLocalOf {
 
 data class CachedArtworkEntry(
     val imageBitmap: ImageBitmap,
+    val androidBitmap: Bitmap,
     val palette: ExtractedAlbumPalette
 )
 
@@ -203,6 +222,7 @@ object ArtworkPaletteCache {
             val extracted = extractPaletteFromBitmap(bitmap)
             val entry = CachedArtworkEntry(
                 imageBitmap = bitmap.asImageBitmap(),
+                androidBitmap = bitmap,
                 palette = extracted
             )
             synchronized(cache) {
@@ -318,10 +338,10 @@ fun DynamicThemeProvider(
     val useExtracted = dynamicColorEnabled && extracted.isExtracted
     val targetAccent = if (useExtracted) extracted.accent else manualAccent
     val targetOnAccent = if (targetAccent.luminance() > 0.34f) Color(0xFF0E111B) else Color.White
-    val targetMiniBg = if (useExtracted) {
-        extracted.containerTint
-    } else {
-        lerp(themeSpec.surfaceCard, targetAccent, 0.11f)
+    val targetMiniBg = when {
+        themeSpec.isLiquidGlass -> Color(0x2EFFFFFF)
+        useExtracted -> extracted.containerTint
+        else -> lerp(themeSpec.surfaceCard, targetAccent, 0.11f)
     }
     val targetAmbientTop = if (useExtracted) {
         extracted.ambientTop
@@ -354,6 +374,133 @@ fun DynamicThemeProvider(
     CompositionLocalProvider(LocalAppPalette provides resolved) {
         content()
     }
+}
+
+fun Modifier.liquidGlassSurface(
+    shape: Shape,
+    palette: AppResolvedPalette,
+    elevated: Boolean = false
+): Modifier {
+    return if (palette.isLiquidGlass) {
+        val topTint = if (elevated) Color(0x3CFFFFFF) else Color(0x28FFFFFF)
+        val bottomTint = if (elevated) Color(0x1CFFFFFF) else Color(0x12FFFFFF)
+        this
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(topTint, bottomTint)
+                ),
+                shape = shape
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0x78FFFFFF),
+                        Color(0x1CFFFFFF),
+                        Color(0x42FFFFFF)
+                    )
+                ),
+                shape = shape
+            )
+    } else {
+        this
+            .clip(shape)
+            .background(if (elevated) palette.surfaceElevated else palette.surfaceCard, shape = shape)
+            .border(1.dp, palette.borderSubtle, shape = shape)
+    }
+}
+
+data class LyricsThemeSpec(
+    val id: String,
+    val label: String,
+    val isGlassRim: Boolean,
+    val fontFamily: FontFamily,
+    val useAccentGlow: Boolean,
+    val activeTextSizeSp: Int,
+    val inactiveOpacityFar: Float,
+    val containerBrushColors: (AppResolvedPalette) -> List<Color>,
+    val borderColor: (AppResolvedPalette) -> Color,
+    val activePillColor: (AppResolvedPalette) -> Color,
+    val activeTextColor: (AppResolvedPalette) -> Color,
+    val timestampActiveColor: (AppResolvedPalette) -> Color
+)
+
+val LyricsThemes: List<LyricsThemeSpec> = listOf(
+    LyricsThemeSpec(
+        id = "LIQUID_GLASS",
+        label = "Liquid",
+        isGlassRim = true,
+        fontFamily = FontFamily.SansSerif,
+        useAccentGlow = true,
+        activeTextSizeSp = 21,
+        inactiveOpacityFar = 0.28f,
+        containerBrushColors = { listOf(Color(0x32FFFFFF), Color(0x14FFFFFF)) },
+        borderColor = { Color(0x68FFFFFF) },
+        activePillColor = { Color(0x2EFFFFFF) },
+        activeTextColor = { Color.White },
+        timestampActiveColor = { Color.White.copy(alpha = 0.9f) }
+    ),
+    LyricsThemeSpec(
+        id = "AMBIENT_GLOW",
+        label = "Dynamic",
+        isGlassRim = false,
+        fontFamily = FontFamily.SansSerif,
+        useAccentGlow = true,
+        activeTextSizeSp = 20,
+        inactiveOpacityFar = 0.30f,
+        containerBrushColors = { p -> listOf(p.ambientTop.copy(alpha = 0.55f), Color(0x38000000)) },
+        borderColor = { p -> p.accent.copy(alpha = 0.28f) },
+        activePillColor = { p -> p.accentContainer },
+        activeTextColor = { Color.White },
+        timestampActiveColor = { p -> p.accent }
+    ),
+    LyricsThemeSpec(
+        id = "KARAOKE",
+        label = "Karaoke",
+        isGlassRim = true,
+        fontFamily = FontFamily.SansSerif,
+        useAccentGlow = true,
+        activeTextSizeSp = 23,
+        inactiveOpacityFar = 0.22f,
+        containerBrushColors = { p -> listOf(p.accent.copy(alpha = 0.16f), Color(0x6006070B)) },
+        borderColor = { p -> p.accent.copy(alpha = 0.45f) },
+        activePillColor = { p -> p.accent.copy(alpha = 0.26f) },
+        activeTextColor = { p -> lerp(Color.White, p.accent, 0.28f) },
+        timestampActiveColor = { p -> p.accent }
+    ),
+    LyricsThemeSpec(
+        id = "AMOLED",
+        label = "AMOLED",
+        isGlassRim = false,
+        fontFamily = FontFamily.SansSerif,
+        useAccentGlow = false,
+        activeTextSizeSp = 20,
+        inactiveOpacityFar = 0.24f,
+        containerBrushColors = { listOf(Color(0xFF000000), Color(0xFF050507)) },
+        borderColor = { Color(0x22FFFFFF) },
+        activePillColor = { Color(0x1CFFFFFF) },
+        activeTextColor = { Color.White },
+        timestampActiveColor = { p -> p.accent }
+    ),
+    LyricsThemeSpec(
+        id = "EDITORIAL",
+        label = "Serif",
+        isGlassRim = false,
+        fontFamily = FontFamily.Serif,
+        useAccentGlow = false,
+        activeTextSizeSp = 21,
+        inactiveOpacityFar = 0.32f,
+        containerBrushColors = { listOf(Color(0xE016110D), Color(0xE00C0907)) },
+        borderColor = { Color(0x38FFD699) },
+        activePillColor = { Color(0x26FFD699) },
+        activeTextColor = { Color(0xFFFFF4E0) },
+        timestampActiveColor = { Color(0xFFFFD699) }
+    )
+)
+
+fun findLyricsThemeSpec(id: String): LyricsThemeSpec {
+    return LyricsThemes.firstOrNull { it.id == id } ?: LyricsThemes.first()
 }
 
 @Composable

@@ -18,6 +18,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -58,12 +59,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -101,6 +105,7 @@ import com.fmmusic.client.ui.ThemeCustomizationDialog
 import com.fmmusic.client.ui.TrackArtworkImage
 import com.fmmusic.client.ui.TrackOptionsSheet
 import com.fmmusic.client.ui.UpNextQueueSheet
+import com.fmmusic.client.ui.liquidGlassSurface
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.delay
 
@@ -114,14 +119,20 @@ class MainActivity : ComponentActivity() {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private val notificationPermissionGranted = mutableStateOf(true)
+    private val overlayPermissionGranted = mutableStateOf(true)
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        notificationPermissionGranted.value = granted
-        if (granted && (application as MusicApplication).playbackManager.state.value.hasMedia) {
+        notificationPermissionGranted.value = granted && isNotificationPermissionGranted()
+        if (notificationPermissionGranted.value && (application as MusicApplication).playbackManager.state.value.hasMedia) {
             try {
-                startService(Intent(this, PlaybackService::class.java))
+                ContextCompat.startForegroundService(
+                    this,
+                    Intent(this, PlaybackService::class.java).apply {
+                        putExtra(PlaybackService.EXTRA_START_FOREGROUND, true)
+                    }
+                )
             } catch (_: Exception) {}
         }
     }
@@ -132,7 +143,10 @@ class MainActivity : ComponentActivity() {
         val playbackManager = app.playbackManager
 
         notificationPermissionGranted.value = isNotificationPermissionGranted()
-        if (!notificationPermissionGranted.value && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        overlayPermissionGranted.value = app.hasOverlayPermission()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
@@ -142,6 +156,7 @@ class MainActivity : ComponentActivity() {
             val dynamicColorEnabled by app.dynamicColorEnabled.collectAsState()
             val playbackState by playbackManager.state.collectAsState()
             val notificationsAllowed by notificationPermissionGranted
+            val overlayAllowed by overlayPermissionGranted
 
             DynamicThemeProvider(
                 themeId = themeId,
@@ -169,13 +184,21 @@ class MainActivity : ComponentActivity() {
                         ModernMusicAppRoot(
                             playbackManager = playbackManager,
                             notificationsAllowed = notificationsAllowed,
+                            overlayAllowed = overlayAllowed,
                             onEnableNotifications = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
                                     shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
                                 ) {
                                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 } else {
                                     openAppNotificationSettings()
+                                }
+                            },
+                            onToggleDynamicIsland = { enabled ->
+                                app.setDynamicIslandEnabled(enabled)
+                                if (enabled && !app.hasOverlayPermission()) {
+                                    openOverlayPermissionSettings()
                                 }
                             }
                         )
@@ -183,17 +206,20 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        }
     }
 
     override fun onStart() {
         super.onStart()
         notificationPermissionGranted.value = isNotificationPermissionGranted()
+        overlayPermissionGranted.value = (application as MusicApplication).hasOverlayPermission()
         connectMediaController()
     }
 
     override fun onResume() {
         super.onResume()
         notificationPermissionGranted.value = isNotificationPermissionGranted()
+        overlayPermissionGranted.value = (application as MusicApplication).hasOverlayPermission()
     }
 
     override fun onStop() {
@@ -221,11 +247,29 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun isNotificationPermissionGranted(): Boolean {
+        val enabledInManager = runCatching {
+            NotificationManagerCompat.from(this).areNotificationsEnabled()
+        }.getOrDefault(true)
+        if (!enabledInManager) return false
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
         return ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun openOverlayPermissionSettings() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.fromParts("package", packageName, null)
+                )
+                startActivity(intent)
+            }
+        } catch (_: Exception) {
+            openAppNotificationSettings()
+        }
     }
 
     private fun openAppNotificationSettings() {
@@ -248,7 +292,9 @@ class MainActivity : ComponentActivity() {
 private fun ModernMusicAppRoot(
     playbackManager: ExoPlaybackManager,
     notificationsAllowed: Boolean,
-    onEnableNotifications: () -> Unit
+    overlayAllowed: Boolean,
+    onEnableNotifications: () -> Unit,
+    onToggleDynamicIsland: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val app = MusicApplication.instance
@@ -263,6 +309,7 @@ private fun ModernMusicAppRoot(
     val listeningHistory by app.listeningHistory.collectAsState()
     val playCounts by app.playCounts.collectAsState()
     val dynamicColorEnabled by app.dynamicColorEnabled.collectAsState()
+    val dynamicIslandEnabled by app.dynamicIslandEnabled.collectAsState()
     val themeId by app.currentThemeId.collectAsState()
     val accentHex by app.currentAccentHex.collectAsState()
     val sessionState by app.innerTubeService.sessionState.collectAsState()
@@ -374,14 +421,57 @@ private fun ModernMusicAppRoot(
         allKnownTracks.filter { downloads.contains(it.id) }
     }
 
-    Scaffold(
-        containerColor = palette.background,
-        bottomBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(palette.background)
-            ) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background)
+    ) {
+        if (palette.isLiquidGlass) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            palette.ambientTop.copy(alpha = 0.85f),
+                            palette.ambientMid.copy(alpha = 0.65f),
+                            Color(0xFF04060B)
+                        )
+                    )
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            palette.accent.copy(alpha = 0.24f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.18f, size.height * 0.14f),
+                        radius = size.width * 0.85f
+                    ),
+                    radius = size.width * 0.85f,
+                    center = Offset(size.width * 0.18f, size.height * 0.14f)
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF7FA6FF).copy(alpha = 0.16f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.88f, size.height * 0.72f),
+                        radius = size.width * 0.75f
+                    ),
+                    radius = size.width * 0.75f,
+                    center = Offset(size.width * 0.88f, size.height * 0.72f)
+                )
+            }
+        }
+
+        Scaffold(
+            containerColor = if (palette.isLiquidGlass) Color.Transparent else palette.background,
+            bottomBar = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (palette.isLiquidGlass) Color.Transparent else palette.background)
+                ) {
                 if (playbackState.hasMedia) {
                     FloatingMiniPlayerCard(
                         state = playbackState,
@@ -425,6 +515,8 @@ private fun ModernMusicAppRoot(
                             moodTracks = moodTracks,
                             isLoadingMood = isLoadingMood,
                             updateAvailable = updateState.availableUpdate != null,
+                            notificationsAllowed = notificationsAllowed,
+                            onEnableNotifications = onEnableNotifications,
                             bottomContentPadding = 16.dp,
                             onSelectMood = { selectedMood = it },
                             onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
@@ -494,6 +586,7 @@ private fun ModernMusicAppRoot(
                 }
             }
         }
+        }
     }
 
     // Full-Screen Now Playing Sheet
@@ -561,12 +654,15 @@ private fun ModernMusicAppRoot(
             downloadCount = downloads.size,
             dynamicColorEnabled = dynamicColorEnabled,
             notificationsAllowed = notificationsAllowed,
+            dynamicIslandEnabled = dynamicIslandEnabled,
+            overlayAllowed = overlayAllowed,
             updateState = updateState,
             onRefreshVisitorSession = { app.innerTubeService.startVisitorSession() },
             onToggleDynamicColor = { app.setDynamicColorEnabled(it) },
             onOpenThemePicker = { showCustomizationDialog = true },
             onOpenEqualizer = { showEqualizerSheet = true },
             onEnableNotifications = onEnableNotifications,
+            onToggleDynamicIsland = onToggleDynamicIsland,
             onOpenUpdatesDialog = { showUpdateDialog = true },
             onDismiss = { showProfileSheet = false }
         )
@@ -712,17 +808,24 @@ private fun FloatingMiniPlayerCard(
 ) {
     val palette = LocalAppPalette.current
     val track = state.currentTrack ?: return
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardShape = RoundedCornerShape(22.dp)
 
-    Surface(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
-            .shadow(12.dp, cardShape)
-            .clickable(onClick = onExpand),
-        shape = cardShape,
-        color = palette.miniPlayerBg,
-        border = BorderStroke(1.dp, palette.borderSubtle)
+            .shadow(14.dp, cardShape)
+            .then(
+                if (palette.isLiquidGlass) {
+                    Modifier.liquidGlassSurface(cardShape, palette, elevated = true)
+                } else {
+                    Modifier
+                        .clip(cardShape)
+                        .background(palette.miniPlayerBg, cardShape)
+                        .border(1.dp, palette.borderSubtle, cardShape)
+                }
+            )
+            .clickable(onClick = onExpand)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -830,6 +933,81 @@ private fun MaterialBottomNavBar(
     onSelectTab: (NavigationTab) -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val capsuleShape = RoundedCornerShape(28.dp)
+    if (palette.isLiquidGlass) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .liquidGlassSurface(capsuleShape, palette, elevated = true)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                NavigationTab.entries.forEach { tab ->
+                    val selected = tab == currentTab
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable { onSelectTab(tab) }
+                            .padding(vertical = 3.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(64.dp)
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (selected) Color(0x30FFFFFF) else Color.Transparent
+                                )
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(50))
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val iconTint = if (selected) Color.White else palette.textSecondary
+                            when (tab) {
+                                NavigationTab.HOME -> HomeIcon(
+                                    modifier = Modifier.size(21.dp),
+                                    tint = iconTint,
+                                    isFilled = selected
+                                )
+                                NavigationTab.SEARCH -> SearchIcon(
+                                    modifier = Modifier.size(21.dp),
+                                    tint = iconTint
+                                )
+                                NavigationTab.LIBRARY -> LibraryIcon(
+                                    modifier = Modifier.size(21.dp),
+                                    tint = iconTint,
+                                    isFilled = selected
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = tab.label,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Color.White else palette.textSecondary
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()

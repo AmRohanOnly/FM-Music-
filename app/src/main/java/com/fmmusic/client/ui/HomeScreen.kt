@@ -94,6 +94,8 @@ fun HomeScreen(
     moodTracks: List<MusicTrack>,
     isLoadingMood: Boolean,
     updateAvailable: Boolean,
+    notificationsAllowed: Boolean = true,
+    onEnableNotifications: () -> Unit = {},
     bottomContentPadding: Dp,
     onSelectMood: (String?) -> Unit,
     onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
@@ -150,7 +152,7 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
+            .background(if (palette.isLiquidGlass) Color.Transparent else palette.background)
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -164,6 +166,53 @@ fun HomeScreen(
                     onOpenCommunity = onOpenCommunity,
                     onOpenProfile = onOpenProfile
                 )
+            }
+
+            if (!notificationsAllowed) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp)
+                            .liquidGlassSurface(RoundedCornerShape(18.dp), palette, elevated = true)
+                            .clickable(onClick = onEnableNotifications)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Enable Media Notification Panel",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = "Tap to allow lock-screen & notification shade controls",
+                                    fontSize = 11.sp,
+                                    color = palette.textSecondary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palette.accent)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Allow",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.onAccent
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // 2. Horizontal Mood / Genre Filter Pills

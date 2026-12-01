@@ -72,7 +72,7 @@ fun SearchScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
+            .background(if (palette.isLiquidGlass) Color.Transparent else palette.background)
     ) {
         // Title + Pill Search Field
         Column(

@@ -313,12 +313,15 @@ fun ProfileSettingsSheet(
     downloadCount: Int,
     dynamicColorEnabled: Boolean,
     notificationsAllowed: Boolean,
+    dynamicIslandEnabled: Boolean = false,
+    overlayAllowed: Boolean = true,
     updateState: AppUpdateUiState,
     onRefreshVisitorSession: () -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onOpenThemePicker: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onEnableNotifications: () -> Unit,
+    onToggleDynamicIsland: (Boolean) -> Unit = {},
     onOpenUpdatesDialog: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -328,7 +331,7 @@ fun ProfileSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = palette.surfaceLow,
+        containerColor = if (palette.isLiquidGlass) Color(0xEB0E121B) else palette.surfaceLow,
         contentColor = palette.textPrimary
     ) {
         LazyColumn(
@@ -507,6 +510,44 @@ fun ProfileSettingsSheet(
                             subtitle = if (notificationsAllowed) "Media controls enabled" else "Tap to grant notification permission",
                             onClick = onEnableNotifications
                         )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.surfaceElevated)
+                                .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                                .clickable { onToggleDynamicIsland(!dynamicIslandEnabled) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Dynamic Island Capsule",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = when {
+                                        dynamicIslandEnabled && overlayAllowed -> "Active around front camera cutout"
+                                        dynamicIslandEnabled -> "Tap to grant Display Over Other Apps"
+                                        else -> "Floating Apple-style music capsule across apps"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = if (dynamicIslandEnabled && !overlayAllowed) palette.accent else palette.textSecondary
+                                )
+                            }
+                            Switch(
+                                checked = dynamicIslandEnabled,
+                                onCheckedChange = onToggleDynamicIsland,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = palette.onAccent,
+                                    checkedTrackColor = palette.accent
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -979,7 +1020,7 @@ fun ThemeCustomizationDialog(
     val palette = LocalAppPalette.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = palette.surfaceCard,
+        containerColor = if (palette.isLiquidGlass) Color(0xEB111622) else palette.surfaceCard,
         title = { Text("Theme & Color Engine", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -999,7 +1040,7 @@ fun ThemeCustomizationDialog(
                     )
                 }
 
-                Text("OLED Surface Style", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                Text("Surface Style", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                 AppThemes.forEach { themeSpec ->
                     val selected = themeSpec.id == currentThemeId
                     Row(

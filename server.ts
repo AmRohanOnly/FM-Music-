@@ -901,9 +901,28 @@ export async function startServer(
       .replace(/\s*-\s*(official|lyric|audio|video).*$/i, '')
       .trim();
 
-    const cleanArtist = rawArtist
-      .split(/,|&|\bft\.?\b|\bfeat\.?\b/i)[0]
-      .trim();
+    const GENERIC_ARTISTS = new Set([
+      'song',
+      'video',
+      'single',
+      'ep',
+      'track',
+      'album',
+      'fm music',
+      'fm music artist',
+      'youtube music',
+      'youtube music artist',
+      'unknown artist',
+      'various artists',
+    ]);
+
+    const cleanArtist = (() => {
+      const primary = rawArtist
+        .split(/,|&|\bft\.?\b|\bfeat\.?\b/i)[0]
+        .replace(/\s*-\s*topic$/i, '')
+        .trim();
+      return GENERIC_ARTISTS.has(primary.toLowerCase()) ? '' : primary;
+    })();
 
     const parseLrc = (lrcText: string): Array<{ time: number; text: string }> => {
       const lines: Array<{ time: number; text: string }> = [];
@@ -920,74 +939,125 @@ export async function startServer(
       return lines;
     };
 
+    const pickBestLrclibEntry = (arr: any[]) => {
+      const synced = arr.filter(
+        (entry: any) => typeof entry?.syncedLyrics === 'string' && entry.syncedLyrics.trim()
+      );
+      if (synced.length > 0) {
+        if (duration > 0) {
+          synced.sort((a: any, b: any) => {
+            const da = typeof a?.duration === 'number' ? Math.abs(a.duration - duration) : 9999;
+            const db = typeof b?.duration === 'number' ? Math.abs(b.duration - duration) : 9999;
+            return da - db;
+          });
+        }
+        return synced[0];
+      }
+      return arr.find((entry: any) => typeof entry?.plainLyrics === 'string' && entry.plainLyrics.trim());
+    };
+
+    const toLyricsPayload = (item: any) => {
+      if (!item) return null;
+      const syncedLines = typeof item?.syncedLyrics === 'string' ? parseLrc(item.syncedLyrics) : [];
+      const plainLines =
+        typeof item?.plainLyrics === 'string'
+          ? item.plainLyrics.split(/\r?\n/).map((l: string) => l.trim()).filter(Boolean)
+          : [];
+      if (syncedLines.length === 0 && plainLines.length === 0) return null;
+      return {
+        found: true,
+        provider: syncedLines.length > 0 ? 'LRCLIB (Synced)' : 'LRCLIB',
+        syncedLines,
+        plainLines: plainLines.length > 0 ? plainLines : syncedLines.map((l) => l.text),
+      };
+    };
+
     const tryLrclib = async () => {
       const headers = { 'User-Agent': 'FM-Music-Player/1.0 (https://github.com/fm-music)' };
+      const targetTitle = cleanTitle || rawTitle;
 
-      // Direct /api/get first when artist & title are present
+      // 1. Direct /api/get (first with duration, then without duration for MV offsets)
       if (cleanArtist) {
+        const getAttempts: URLSearchParams[] = [];
+        if (duration > 0) {
+          getAttempts.push(
+            new URLSearchParams({
+              track_name: targetTitle,
+              artist_name: cleanArtist,
+              duration: String(Math.round(duration)),
+            })
+          );
+        }
+        getAttempts.push(
+          new URLSearchParams({
+            track_name: targetTitle,
+            artist_name: cleanArtist,
+          })
+        );
+
+        for (const params of getAttempts) {
+          try {
+            const r = await fetch(`https://lrclib.net/api/get?${params.toString()}`, {
+              headers,
+              signal: AbortSignal.timeout(4500),
+            });
+            if (r.ok) {
+              const payload = toLyricsPayload(await r.json());
+              if (payload) return payload;
+            }
+          } catch {
+            // continue to next attempt
+          }
+        }
+
+        // 2. Structured field search
         try {
-          const getParams = new URLSearchParams({
-            track_name: cleanTitle || rawTitle,
+          const sp = new URLSearchParams({
+            track_name: targetTitle,
             artist_name: cleanArtist,
           });
-          if (duration > 0) getParams.set('duration', String(Math.round(duration)));
-          const r = await fetch(`https://lrclib.net/api/get?${getParams.toString()}`, {
+          const r = await fetch(`https://lrclib.net/api/search?${sp.toString()}`, {
             headers,
             signal: AbortSignal.timeout(4500),
           });
           if (r.ok) {
-            const item = await r.json();
-            const syncedLines = typeof item?.syncedLyrics === 'string' ? parseLrc(item.syncedLyrics) : [];
-            const plainLines =
-              typeof item?.plainLyrics === 'string'
-                ? item.plainLyrics.split(/\r?\n/).map((l: string) => l.trim()).filter(Boolean)
-                : [];
-            if (syncedLines.length > 0 || plainLines.length > 0) {
-              return {
-                found: true,
-                provider: syncedLines.length > 0 ? 'LRCLIB (Synced)' : 'LRCLIB',
-                syncedLines,
-                plainLines: plainLines.length > 0 ? plainLines : syncedLines.map((l) => l.text),
-              };
+            const arr = await r.json();
+            if (Array.isArray(arr) && arr.length > 0) {
+              const payload = toLyricsPayload(pickBestLrclibEntry(arr));
+              if (payload) return payload;
             }
           }
         } catch {
-          // fall through to LRCLIB search
+          // fall through to generic search
         }
       }
 
-      // Fuzzy /api/search
-      try {
-        const q = `${cleanTitle || rawTitle} ${cleanArtist}`.trim();
-        const r = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`, {
-          headers,
-          signal: AbortSignal.timeout(4500),
-        });
-        if (r.ok) {
-          const arr = await r.json();
-          if (Array.isArray(arr) && arr.length > 0) {
-            const best =
-              arr.find((entry: any) => typeof entry?.syncedLyrics === 'string' && entry.syncedLyrics.trim()) ||
-              arr.find((entry: any) => typeof entry?.plainLyrics === 'string' && entry.plainLyrics.trim());
-            if (best) {
-              const syncedLines = typeof best.syncedLyrics === 'string' ? parseLrc(best.syncedLyrics) : [];
-              const plainLines =
-                typeof best.plainLyrics === 'string'
-                  ? best.plainLyrics.split(/\r?\n/).map((l: string) => l.trim()).filter(Boolean)
-                  : [];
-              if (syncedLines.length > 0 || plainLines.length > 0) {
-                return {
-                  found: true,
-                  provider: syncedLines.length > 0 ? 'LRCLIB (Synced)' : 'LRCLIB',
-                  syncedLines,
-                  plainLines: plainLines.length > 0 ? plainLines : syncedLines.map((l) => l.text),
-                };
-              }
+      // 3. Fuzzy /api/search with artist+title, then title-only fallback
+      const queries = Array.from(
+        new Set(
+          [
+            `${targetTitle} ${cleanArtist}`.trim(),
+            targetTitle,
+          ].filter(Boolean)
+        )
+      );
+
+      for (const q of queries) {
+        try {
+          const r = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`, {
+            headers,
+            signal: AbortSignal.timeout(4500),
+          });
+          if (r.ok) {
+            const arr = await r.json();
+            if (Array.isArray(arr) && arr.length > 0) {
+              const payload = toLyricsPayload(pickBestLrclibEntry(arr));
+              if (payload) return payload;
             }
           }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
       }
 
       return null;

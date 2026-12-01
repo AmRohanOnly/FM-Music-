@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -477,11 +478,20 @@ class ExoPlaybackManager(context: Context) {
         return builder.build()
     }
 
-    private fun ensurePlaybackServiceStarted() {
+    private fun ensurePlaybackServiceStarted(allowForeground: Boolean = !lastAdvanceWasAutomatic) {
+        val intent = Intent(appContext, PlaybackService::class.java).apply {
+            putExtra(PlaybackService.EXTRA_START_FOREGROUND, allowForeground)
+        }
         try {
-            appContext.startService(Intent(appContext, PlaybackService::class.java))
+            if (allowForeground) {
+                ContextCompat.startForegroundService(appContext, intent)
+            } else {
+                appContext.startService(intent)
+            }
         } catch (_: Exception) {
-            // Ignored if OS restricts background start; MediaController binding or active foreground service handles it.
+            try {
+                appContext.startService(Intent(appContext, PlaybackService::class.java))
+            } catch (_: Exception) {}
         }
     }
 
@@ -511,7 +521,7 @@ class ExoPlaybackManager(context: Context) {
         if (player.isPlaying) {
             player.pause()
         } else if (player.mediaItemCount > 0 && mutableState.value.errorMessage.isNullOrBlank()) {
-            ensurePlaybackServiceStarted()
+            ensurePlaybackServiceStarted(allowForeground = true)
             player.play()
         } else {
             retryCurrentTrack()
@@ -796,7 +806,7 @@ class ExoPlaybackManager(context: Context) {
                     }
                     maybePrefetchNextTrack(pos, dur)
                 }
-                delay(400L)
+                delay(150L)
             }
         }
     }

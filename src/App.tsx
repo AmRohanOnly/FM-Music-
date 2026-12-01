@@ -77,6 +77,8 @@ type NavTab = 'home' | 'search' | 'library';
 export function App() {
   const isElectron =
     typeof window !== 'undefined' && Boolean((window as any)?.fmDesktop?.isElectron);
+  const hasNativeTitleBar =
+    typeof window !== 'undefined' && Boolean((window as any)?.fmDesktop?.hasNativeTitleBar);
 
   const [playerState, setPlayerState] = useState<InAppPlayerState>(() => inAppPlayer.getState());
   const [sessionState, setSessionState] = useState<VisitorSessionState>(() =>
@@ -450,8 +452,8 @@ export function App() {
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--fm-bg)] text-[var(--fm-text)] select-none">
-      {/* Custom Windows Electron Drag Bar */}
-      {isElectron && (
+      {/* Custom Windows Electron Drag Bar (hidden when native Win32 dark titlebar is used) */}
+      {isElectron && !hasNativeTitleBar && (
         <div
           className="h-9 shrink-0 px-4 flex items-center gap-2 border-b border-[var(--fm-glass-border)] bg-black"
           style={{ WebkitAppRegion: 'drag' } as any}

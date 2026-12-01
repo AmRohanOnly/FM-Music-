@@ -180,8 +180,16 @@ export function NowPlayingModal({
           'linear-gradient(180deg, var(--fm-ambient-top, #161A2C) 0%, var(--fm-ambient-mid, #090A10) 46%, #000000 100%)',
       }}
     >
-      {/* Safe top inset for Electron hidden title bar */}
-      <div className="pt-10 px-6 md:px-10 max-w-2xl w-full mx-auto flex flex-col h-full pb-5">
+      {/* Safe top inset only when custom frameless title bar overlaps content */}
+      <div
+        className={`${
+          typeof window !== 'undefined' &&
+          Boolean((window as any)?.fmDesktop?.isElectron) &&
+          !(window as any)?.fmDesktop?.hasNativeTitleBar
+            ? 'pt-10'
+            : 'pt-5'
+        } px-6 md:px-10 max-w-2xl w-full mx-auto flex flex-col h-full pb-5`}
+      >
         {/* 1. Top Bar */}
         <div className="flex items-center justify-between">
           <button

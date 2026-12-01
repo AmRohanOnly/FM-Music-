@@ -1,26 +1,10 @@
-name: Build & Publish Windows EXE to GitHub Releases
+name: Build & Publish Windows Setup EXE
 
 on:
-  push:
-    branches:
-      - main
-      - master
-    paths:
-      - 'package.json'
-      - 'package-lock.json'
-      - 'index.html'
-      - 'vite.config.ts'
-      - 'tsconfig.json'
-      - 'server.ts'
-      - 'src/**'
-      - 'public/**'
-      - 'electron/**'
-      - 'scripts/build-electron.mjs'
-      - '.github/workflows/windows-exe-release.yml'
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Windows release version (e.g. 1.0.1 or leave blank for auto)'
+        description: 'Windows release version (e.g. 1.0.38 or leave blank for auto)'
         required: false
         default: ''
 
@@ -29,7 +13,7 @@ permissions:
 
 jobs:
   build-windows-exe:
-    name: Build Windows Installer & Portable EXE
+    name: Build Lightweight Windows Setup EXE
     runs-on: windows-latest
 
     steps:
@@ -57,43 +41,68 @@ jobs:
 
       - name: Install Dependencies
         shell: pwsh
-        run: |
-          npm ci
-          node node_modules/electron/install.js
+        run: npm ci --ignore-scripts
 
-      - name: Stamp Version & Build Web + Electron Bundles
+      - name: Stamp Version & Build Web + Server Bundles
         shell: pwsh
         run: |
           npm version "${{ steps.meta.outputs.version_name }}" --no-git-tag-version
           npm run build
-          npm run build:electron
+          npm run build:server
 
-      - name: Package Windows Installer & Portable EXE
+      - name: Download Edge WebView2 Native SDK Package
         shell: pwsh
         run: |
-          npx electron-builder --win --publish never
+          New-Item -ItemType Directory -Force -Path "desktop-win\packages" | Out-Null
+          Invoke-WebRequest -UseBasicParsing -Uri "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2" -OutFile "desktop-win\webview2.zip"
+          Expand-Archive -Path "desktop-win\webview2.zip" -DestinationPath "desktop-win\packages\Microsoft.Web.WebView2" -Force
+
+      - name: Compile Native Win32 WebView2 Launcher & Stage Files
+        shell: pwsh
+        run: |
           $ver = "${{ steps.meta.outputs.version_name }}"
-          Copy-Item "dist-win/FM-Music-Setup-$ver.exe" "dist-win/FM-Music-Setup-latest.exe" -Force
-          Copy-Item "dist-win/FM-Music-Portable-$ver.exe" "dist-win/FM-Music-Portable-latest.exe" -Force
-          Get-ChildItem dist-win/*.exe | Select-Object Name, Length
+          New-Item -ItemType Directory -Force -Path "dist-win-stage\app\dist", "dist-win-stage\runtime", "dist-win" | Out-Null
+
+          $vsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "Visual Studio C++ build tools not found." }
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+
+          Set-Content -Path "desktop-win\version.h" -Value "#pragma once`n#define FM_APP_VERSION `"$ver`""
+
+          $cmd = "`"$vcvars`" && rc.exe /nologo /fo desktop-win\app.res desktop-win\app.rc && cl.exe /nologo /std:c++17 /EHsc /MT /O2 /DUNICODE /D_UNICODE /I desktop-win\packages\Microsoft.Web.WebView2\build\native\include desktop-win\src\main.cpp desktop-win\app.res /link desktop-win\packages\Microsoft.Web.WebView2\build\native\x64\WebView2LoaderStatic.lib user32.lib gdi32.lib dwmapi.lib shell32.lib ole32.lib oleaut32.lib shlwapi.lib advapi32.lib version.lib /SUBSYSTEM:WINDOWS `"/OUT:dist-win-stage\FM Music.exe`""
+          cmd.exe /c $cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $nodePath = (node -p "process.execPath").Trim()
+          Copy-Item $nodePath "dist-win-stage\runtime\node.exe" -Force
+          Copy-Item "dist-server\server.cjs" "dist-win-stage\app\server.cjs" -Force
+          Copy-Item "dist\*" "dist-win-stage\app\dist\" -Recurse -Force
+
+      - name: Package Lightweight NSIS Windows Setup EXE
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version_name }}"
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          & $makensis "/DAPP_VERSION=$ver" "/DOUT_FILE=..\dist-win\FM-Music-Setup-$ver.exe" "desktop-win\installer.nsi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "dist-win\FM-Music-Setup-$ver.exe" "dist-win\FM-Music-Setup-latest.exe" -Force
+          Get-ChildItem dist-win\*.exe | Select-Object Name, Length
 
       - name: Publish Windows GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag_name }}
           name: "FM Music Windows v${{ steps.meta.outputs.version_name }}"
-          make_latest: false
+          make_latest: true
           body: |
             ### FM Music for Windows v${{ steps.meta.outputs.version_name }}
 
-            Desktop OLED Material You build for Windows 10/11 (x64):
-            - **Installer**: `FM-Music-Setup-${{ steps.meta.outputs.version_name }}.exe`
-            - **Portable**: `FM-Music-Portable-${{ steps.meta.outputs.version_name }}.exe`
+            Lightweight native Edge WebView2 setup for Windows 10/11 (x64):
+            - **Setup Installer**: `FM-Music-Setup-${{ steps.meta.outputs.version_name }}.exe`
           files: |
             dist-win/FM-Music-Setup-${{ steps.meta.outputs.version_name }}.exe
-            dist-win/FM-Music-Portable-${{ steps.meta.outputs.version_name }}.exe
             dist-win/FM-Music-Setup-latest.exe
-            dist-win/FM-Music-Portable-latest.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

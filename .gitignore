@@ -12,5 +12,9 @@ local.properties
 node_modules/
 dist/
 dist-electron/
+dist-server/
 dist-win/
+dist-win-stage/
+desktop-win/packages/
+desktop-win/*.res
 

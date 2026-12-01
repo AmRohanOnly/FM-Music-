@@ -3,6 +3,7 @@ package com.fmmusic.client.playback
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.PowerManager
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -17,6 +18,7 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.fmmusic.client.MusicApplication
+import com.fmmusic.client.data.MusicCatalogData
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
 import com.fmmusic.client.model.RepeatMode
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(UnstableApi::class)
 class ExoPlaybackManager(context: Context) {
@@ -74,13 +77,29 @@ class ExoPlaybackManager(context: Context) {
     private var sleepTimerJob: Job? = null
     private var loadTrackJob: Job? = null
     private var suggestionsJob: Job? = null
+    private var prefetchJob: Job? = null
+    private var prefetchedTrackId: String? = null
     private val failedSourcesForTrack = mutableSetOf<String>()
     private var retryCountForTrack = 0
+    private var consecutiveTrackFailures = 0
+    private var lastAdvanceWasAutomatic = false
     private var isSeeking = false
+
+    private val resolveWakeLock: PowerManager.WakeLock? by lazy {
+        (appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "FM_Music:StreamResolve"
+        )?.apply {
+            setReferenceCounted(false)
+        }
+    }
 
     init {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    consecutiveTrackFailures = 0
+                }
                 mutableState.update { it.copy(isPlaying = isPlaying) }
                 if (isPlaying) {
                     startProgressTracker()
@@ -91,6 +110,9 @@ class ExoPlaybackManager(context: Context) {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 val isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY && player.playWhenReady) {
+                    consecutiveTrackFailures = 0
+                }
                 val duration = if (player.duration > 0) player.duration else mutableState.value.durationMs
                 mutableState.update {
                     it.copy(
@@ -119,6 +141,14 @@ class ExoPlaybackManager(context: Context) {
             override fun onPlayerError(error: PlaybackException) {
                 val track = mutableState.value.currentTrack
                 val currentPos = player.currentPosition.coerceAtLeast(mutableState.value.currentPositionMs)
+                val totalDur = player.duration.takeIf { it > 0 } ?: mutableState.value.durationMs
+
+                // If stream failed within the final 3 seconds, treat it as track completion rather than aborting.
+                if (track != null && totalDur > 15_000L && currentPos >= (totalDur - 3_000L)) {
+                    handleTrackEnded()
+                    return
+                }
+
                 val failedSource = mutableState.value.streamSource
                 if (!failedSource.isNullOrBlank()) {
                     failedSourcesForTrack.add(failedSource)
@@ -134,8 +164,13 @@ class ExoPlaybackManager(context: Context) {
                         isRetry = true,
                         forceAlternative = true,
                         initialPositionMs = currentPos,
-                        excludedSources = failedSourcesForTrack.toSet()
+                        excludedSources = failedSourcesForTrack.toSet(),
+                        isAutoAdvance = lastAdvanceWasAutomatic
                     )
+                    return
+                }
+
+                if (tryAdvancePastFailedTrack()) {
                     return
                 }
 
@@ -150,19 +185,44 @@ class ExoPlaybackManager(context: Context) {
         })
     }
 
+    private fun acquireResolveWakeLock() {
+        try {
+            val wl = resolveWakeLock ?: return
+            if (!wl.isHeld) {
+                wl.acquire(20_000L)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseResolveWakeLock() {
+        try {
+            val wl = resolveWakeLock ?: return
+            if (wl.isHeld) {
+                wl.release()
+            }
+        } catch (_: Exception) {}
+    }
+
     fun playTrack(
         track: MusicTrack,
         queueList: List<MusicTrack>? = null,
         isRetry: Boolean = false,
         forceAlternative: Boolean = false,
         initialPositionMs: Long = 0L,
-        excludedSources: Set<String> = emptySet()
+        excludedSources: Set<String> = emptySet(),
+        isAutoAdvance: Boolean = false
     ) {
+        lastAdvanceWasAutomatic = isAutoAdvance
         if (!isRetry) {
             failedSourcesForTrack.clear()
             retryCountForTrack = 0
+            if (!isAutoAdvance) {
+                consecutiveTrackFailures = 0
+            }
         }
         loadTrackJob?.cancel()
+        prefetchJob?.cancel()
+        prefetchedTrackId = null
         ensurePlaybackServiceStarted()
 
         val incomingQueue = queueList ?: if (mutableState.value.queue.any { it.id == track.id }) {
@@ -237,8 +297,12 @@ class ExoPlaybackManager(context: Context) {
         }
 
         loadTrackJob = scope.launch {
+            acquireResolveWakeLock()
             try {
                 val videoId = track.youtubeId.ifBlank { track.id }
+                if (isRetry && retryCountForTrack >= 2) {
+                    MusicApplication.instance.innerTubeService.refreshVisitorData()
+                }
                 val streamInfo = MusicApplication.instance.innerTubeService.extractPlayerStream(
                     videoId = videoId,
                     allowFallback = false,
@@ -269,11 +333,15 @@ class ExoPlaybackManager(context: Context) {
 
                 val trackUpstreamFactory = DefaultDataSource.Factory(appContext, trackHttpFactory)
                 val trackBoundedFactory = BoundedRangeDataSourceFactory(trackUpstreamFactory)
-                val trackCacheFactory = CacheDataSource.Factory()
-                    .setCache(MusicApplication.instance.mediaCache)
-                    .setUpstreamDataSourceFactory(trackBoundedFactory)
-                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-                val mediaSourceFactory = DefaultMediaSourceFactory(trackCacheFactory)
+                val dataSourceFactory = if (isRetry) {
+                    trackBoundedFactory
+                } else {
+                    CacheDataSource.Factory()
+                        .setCache(MusicApplication.instance.mediaCache)
+                        .setUpstreamDataSourceFactory(trackBoundedFactory)
+                        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                }
+                val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
                 val mediaSource = mediaSourceFactory.createMediaSource(mediaItem)
 
                 player.repeatMode = if (mutableState.value.repeatMode == RepeatMode.ONE) {
@@ -301,6 +369,9 @@ class ExoPlaybackManager(context: Context) {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (tryAdvancePastFailedTrack()) {
+                    return@launch
+                }
                 mutableState.update {
                     it.copy(
                         isPlaying = false,
@@ -309,6 +380,8 @@ class ExoPlaybackManager(context: Context) {
                         errorMessage = e.message ?: "Unable to fetch playable audio stream."
                     )
                 }
+            } finally {
+                releaseResolveWakeLock()
             }
         }
     }
@@ -347,7 +420,7 @@ class ExoPlaybackManager(context: Context) {
         }
     }
 
-    fun playSuggestedTrack(track: MusicTrack) {
+    fun playSuggestedTrack(track: MusicTrack, isAutoAdvance: Boolean = false) {
         val currentQueue = mutableState.value.queue.toMutableList()
         val existingIdx = currentQueue.indexOfFirst { it.id == track.id }
         val targetQueue = if (existingIdx >= 0) {
@@ -360,7 +433,7 @@ class ExoPlaybackManager(context: Context) {
         mutableState.update { state ->
             state.copy(suggestedTracks = state.suggestedTracks.filterNot { it.id == track.id })
         }
-        playTrack(track, targetQueue)
+        playTrack(track, targetQueue, isAutoAdvance = isAutoAdvance)
     }
 
     fun enqueueSuggestion(track: MusicTrack) {
@@ -459,20 +532,29 @@ class ExoPlaybackManager(context: Context) {
         }
     }
 
-    fun next() {
+    fun next(fromAutoAdvance: Boolean = false) {
         val stateVal = mutableState.value
         val q = stateVal.queue
         if (q.isEmpty()) {
-            val firstSug = stateVal.suggestedTracks.firstOrNull() ?: return
-            playSuggestedTrack(firstSug)
+            val firstSug = stateVal.suggestedTracks.firstOrNull()
+            if (firstSug != null) {
+                playSuggestedTrack(firstSug, isAutoAdvance = fromAutoAdvance)
+            } else if (stateVal.autoplayEnabled) {
+                advanceWithAutoplayAsync(isAutoAdvance = fromAutoAdvance)
+            }
             return
         }
         if (stateVal.queueIndex in 0 until q.lastIndex) {
-            playTrack(q[stateVal.queueIndex + 1])
+            playTrack(q[stateVal.queueIndex + 1], isAutoAdvance = fromAutoAdvance)
             return
         }
-        if (stateVal.autoplayEnabled && stateVal.suggestedTracks.isNotEmpty() && stateVal.repeatMode != RepeatMode.ALL) {
-            playSuggestedTrack(stateVal.suggestedTracks.first())
+        if (stateVal.autoplayEnabled && stateVal.repeatMode != RepeatMode.ALL) {
+            val firstSug = stateVal.suggestedTracks.firstOrNull()
+            if (firstSug != null) {
+                playSuggestedTrack(firstSug, isAutoAdvance = fromAutoAdvance)
+            } else {
+                advanceWithAutoplayAsync(isAutoAdvance = fromAutoAdvance)
+            }
             return
         }
         if (q.size == 1 && stateVal.repeatMode == RepeatMode.ALL) {
@@ -481,7 +563,7 @@ class ExoPlaybackManager(context: Context) {
             return
         }
         val nextIdx = (stateVal.queueIndex + 1) % q.size
-        playTrack(q[nextIdx])
+        playTrack(q[nextIdx], isAutoAdvance = fromAutoAdvance)
     }
 
     fun prev() {
@@ -570,6 +652,105 @@ class ExoPlaybackManager(context: Context) {
 
     fun cancelSleepTimer() = setSleepTimer(null)
 
+    private fun nextCandidateTrack(stateVal: PlaybackUiState): MusicTrack? {
+        val q = stateVal.queue
+        if (stateVal.queueIndex in 0 until q.lastIndex) {
+            return q[stateVal.queueIndex + 1]
+        }
+        if (stateVal.autoplayEnabled && stateVal.suggestedTracks.isNotEmpty() && stateVal.repeatMode != RepeatMode.ALL) {
+            return stateVal.suggestedTracks.first()
+        }
+        if (q.size > 1 && stateVal.repeatMode == RepeatMode.ALL) {
+            val nextIdx = (stateVal.queueIndex + 1) % q.size
+            return q.getOrNull(nextIdx)
+        }
+        return null
+    }
+
+    private fun tryAdvancePastFailedTrack(): Boolean {
+        if (consecutiveTrackFailures >= MAX_CONSECUTIVE_TRACK_SKIPS) {
+            return false
+        }
+        val stateVal = mutableState.value
+        val canAutoAdvance = lastAdvanceWasAutomatic ||
+            stateVal.queueIndex in 0 until stateVal.queue.lastIndex ||
+            (stateVal.autoplayEnabled && stateVal.suggestedTracks.isNotEmpty())
+        if (!canAutoAdvance) {
+            return false
+        }
+
+        val q = stateVal.queue
+        if (stateVal.queueIndex in 0 until q.lastIndex) {
+            consecutiveTrackFailures++
+            playTrack(q[stateVal.queueIndex + 1], isAutoAdvance = true)
+            return true
+        }
+        if (stateVal.autoplayEnabled && stateVal.suggestedTracks.isNotEmpty()) {
+            consecutiveTrackFailures++
+            playSuggestedTrack(stateVal.suggestedTracks.first(), isAutoAdvance = true)
+            return true
+        }
+        return false
+    }
+
+    private fun advanceWithAutoplayAsync(isAutoAdvance: Boolean) {
+        val cur = mutableState.value.currentTrack
+        loadTrackJob?.cancel()
+        loadTrackJob = scope.launch {
+            acquireResolveWakeLock()
+            try {
+                mutableState.update { it.copy(isBuffering = true, errorMessage = null) }
+                withTimeoutOrNull(4500L) {
+                    suggestionsJob?.join()
+                }
+                val fromState = mutableState.value.suggestedTracks.firstOrNull { it.id != cur?.id }
+                val picked = fromState ?: run {
+                    val vid = cur?.youtubeId?.ifBlank { cur.id }.orEmpty()
+                    val fetched = if (vid.isNotBlank()) {
+                        MusicApplication.instance.innerTubeService.fetchUpNextSuggestions(
+                            videoId = vid,
+                            seedTrack = cur
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    fetched.firstOrNull { it.id != cur?.id }
+                        ?: MusicCatalogData.curatedTracks.firstOrNull { it.id != cur?.id }
+                }
+                if (picked != null) {
+                    playSuggestedTrack(picked, isAutoAdvance = isAutoAdvance)
+                } else {
+                    player.pause()
+                    player.seekTo(0L)
+                    mutableState.update { it.copy(isPlaying = false, isBuffering = false, currentPositionMs = 0L) }
+                }
+            } finally {
+                releaseResolveWakeLock()
+            }
+        }
+    }
+
+    private fun maybePrefetchNextTrack(posMs: Long, durMs: Long) {
+        if (durMs <= 15_000L || posMs < 5_000L || (durMs - posMs) !in 1_000L..25_000L) {
+            return
+        }
+        val upcoming = nextCandidateTrack(mutableState.value) ?: return
+        if (prefetchedTrackId == upcoming.id) return
+        if (MusicApplication.instance.getLocalTrackFile(upcoming.id) != null) return
+
+        val vid = upcoming.youtubeId.ifBlank { upcoming.id }.trim()
+        if (vid.isBlank() || MusicApplication.instance.innerTubeService.hasValidCachedStream(vid)) {
+            prefetchedTrackId = upcoming.id
+            return
+        }
+
+        prefetchedTrackId = upcoming.id
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch(Dispatchers.IO) {
+            MusicApplication.instance.innerTubeService.prefetchStream(vid)
+        }
+    }
+
     private fun handleTrackEnded() {
         val stateVal = mutableState.value
         when (stateVal.repeatMode) {
@@ -578,14 +759,19 @@ class ExoPlaybackManager(context: Context) {
                 player.play()
             }
             RepeatMode.ALL -> {
-                next()
+                next(fromAutoAdvance = true)
             }
             RepeatMode.OFF -> {
                 val q = stateVal.queue
                 if (stateVal.queueIndex in 0 until q.lastIndex) {
-                    next()
-                } else if (stateVal.autoplayEnabled && stateVal.suggestedTracks.isNotEmpty()) {
-                    playSuggestedTrack(stateVal.suggestedTracks.first())
+                    next(fromAutoAdvance = true)
+                } else if (stateVal.autoplayEnabled) {
+                    val firstSug = stateVal.suggestedTracks.firstOrNull()
+                    if (firstSug != null) {
+                        playSuggestedTrack(firstSug, isAutoAdvance = true)
+                    } else {
+                        advanceWithAutoplayAsync(isAutoAdvance = true)
+                    }
                 } else {
                     player.pause()
                     player.seekTo(0L)
@@ -608,6 +794,7 @@ class ExoPlaybackManager(context: Context) {
                             durationMs = dur
                         )
                     }
+                    maybePrefetchNextTrack(pos, dur)
                 }
                 delay(400L)
             }
@@ -622,13 +809,16 @@ class ExoPlaybackManager(context: Context) {
     fun release() {
         loadTrackJob?.cancel()
         suggestionsJob?.cancel()
+        prefetchJob?.cancel()
         stopProgressTracker()
         sleepTimerJob?.cancel()
+        releaseResolveWakeLock()
         player.release()
     }
 
     companion object {
         private const val MAX_STREAM_RETRIES = 4
+        private const val MAX_CONSECUTIVE_TRACK_SKIPS = 3
         private const val DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
     }

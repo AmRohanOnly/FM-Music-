@@ -1358,12 +1358,22 @@ export async function startServer(
 
       const tagName = String(release?.tag_name || '');
       const latestVersion =
-        String(manifestData?.versionName || '').trim() ||
-        tagName.replace(/^win-/i, '').replace(/^v/i, '').trim() ||
-        currentVersion;
+        targetPlatform === 'windows'
+          ? tagName.replace(/^win-/i, '').replace(/^v/i, '').trim() ||
+            String(manifestData?.versionName || '').trim() ||
+            currentVersion
+          : String(manifestData?.versionName || '').trim() ||
+            tagName.replace(/^win-/i, '').replace(/^v/i, '').trim() ||
+            currentVersion;
       const versionCode = typeof manifestData?.versionCode === 'number' ? manifestData.versionCode : null;
-      const apkDownloadUrl = manifestData?.apkUrl || installerAsset?.browser_download_url || null;
-      const sizeBytes = Number(manifestData?.sizeBytes || installerAsset?.size || 0);
+      const apkDownloadUrl =
+        targetPlatform === 'windows'
+          ? installerAsset?.browser_download_url || null
+          : manifestData?.apkUrl || installerAsset?.browser_download_url || null;
+      const sizeBytes =
+        targetPlatform === 'windows'
+          ? Number(installerAsset?.size || 0)
+          : Number(manifestData?.sizeBytes || installerAsset?.size || 0);
       const releaseNotes = String(manifestData?.releaseNotes || release?.body || '').trim();
       const publishedAt = String(manifestData?.publishedAt || release?.published_at || '');
       const releasePageUrl = String(release?.html_url || fallbackReleasePage);
@@ -1394,10 +1404,16 @@ export async function startServer(
   });
 
   // Vite middleware in dev or static serving in production
-  const isProd = options.forceProdStatic || process.env.NODE_ENV === 'production';
-  const distPath = options.staticDistDir || path.join(currentDir, 'dist');
+  const isProd =
+    options.forceProdStatic ||
+    process.env.FM_FORCE_STATIC === '1' ||
+    process.env.NODE_ENV === 'production';
+  const distPath =
+    options.staticDistDir ||
+    process.env.FM_STATIC_DIST_DIR ||
+    path.join(currentDir, 'dist');
 
-  if (!isProd && !options.forceProdStatic) {
+  if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -1416,8 +1432,12 @@ export async function startServer(
   const requestedPort =
     options.port !== undefined
       ? options.port
-      : (Number.isFinite(cliPort) && cliPort > 0 ? cliPort : Number(process.env.PORT)) || 3000;
-  const listenHost = options.host || '0.0.0.0';
+      : Number.isFinite(cliPort) && cliPort >= 0 && portArgIdx !== -1
+        ? cliPort
+        : process.env.PORT !== undefined && process.env.PORT !== ''
+          ? Number(process.env.PORT)
+          : 3000;
+  const listenHost = options.host || process.env.HOST || '0.0.0.0';
 
   const server = await new Promise<Server>((resolve, reject) => {
     const s = app.listen(requestedPort, listenHost, () => {

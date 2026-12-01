@@ -1,5 +1,7 @@
 package com.fmmusic.client.ui
 
+import com.fmmusic.client.network.LyricsRepository
+import com.fmmusic.client.network.LyricsResult
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -618,16 +620,31 @@ private fun InteractiveSyncedLyricsPanel(
     onSeek: (Long) -> Unit
 ) {
     val palette = LocalAppPalette.current
-    val lines = remember(track.id, track.lyrics, totalDurationMs) {
-        buildSyncedLyrics(track, totalDurationMs)
+    var refreshTrigger by remember(track.id) { mutableStateOf(0) }
+    var isLoading by remember(track.id) { mutableStateOf(true) }
+    var lyricsResult by remember(track.id) { mutableStateOf<LyricsResult?>(null) }
+
+    LaunchedEffect(track.id, refreshTrigger) {
+        isLoading = true
+        lyricsResult = LyricsRepository.fetchLyrics(
+            track = track,
+            totalDurationMs = totalDurationMs,
+            forceRefresh = refreshTrigger > 0
+        )
+        isLoading = false
     }
+
+    val lines = lyricsResult?.syncedLines.orEmpty()
     val activeIdx = remember(currentPositionMs, lines) {
-        lines.indexOfLast { currentPositionMs >= it.timestampMs }.coerceAtLeast(0)
+        if (lines.isEmpty()) 0
+        else lines.indexOfLast { currentPositionMs >= it.timestampMs }.coerceAtLeast(0)
     }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(activeIdx) {
-        listState.animateScrollToItem((activeIdx - 1).coerceAtLeast(0))
+    LaunchedEffect(activeIdx, lines.size) {
+        if (lines.isNotEmpty()) {
+            listState.animateScrollToItem((activeIdx - 1).coerceAtLeast(0))
+        }
     }
 
     Surface(
@@ -636,52 +653,140 @@ private fun InteractiveSyncedLyricsPanel(
         color = Color(0x28000000),
         border = BorderStroke(1.dp, Color(0x18FFFFFF))
     ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            item {
-                Text(
-                    text = "Tap any line to jump playback",
-                    fontSize = 11.sp,
-                    color = palette.accent,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            itemsIndexed(lines) { index, lyricLine ->
-                val isCurrent = index == activeIdx
-                val distance = kotlin.math.abs(index - activeIdx)
-                val alpha = when {
-                    isCurrent -> 1f
-                    distance == 1 -> 0.56f
-                    else -> 0.30f
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (isCurrent) palette.accentContainer else Color.Transparent)
-                        .clickable { onSeek(lyricLine.timestampMs) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        when {
+            isLoading && lines.isEmpty() -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            color = palette.accent,
+                            strokeWidth = 2.5.dp
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = lyricLine.text,
-                            fontSize = if (isCurrent) 20.sp else 16.sp,
-                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                            color = Color.White.copy(alpha = alpha),
-                            lineHeight = if (isCurrent) 26.sp else 22.sp
+                            text = "Searching synced lyrics...",
+                            fontSize = 13.sp,
+                            color = palette.textSecondary
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = formatDurationMs(lyricLine.timestampMs),
-                        fontSize = 11.sp,
-                        color = if (isCurrent) palette.accent else palette.textMuted
-                    )
+                }
+            }
+            lines.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "No lyrics found for this track",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Checked LRCLIB synced database & Lyrics.ovh",
+                            fontSize = 12.sp,
+                            color = palette.textMuted
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Surface(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { refreshTrigger++ },
+                            shape = CircleShape,
+                            color = palette.accentContainer,
+                            border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = "Retry Search",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.accent,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            else -> {
+                val res = lyricsResult
+                val headerHint = when {
+                    res?.isTimeSynced == true -> "${res.provider} • Tap any line to jump playback"
+                    res != null && res.found -> "${res.provider} • Tap any line to jump"
+                    else -> "Tap any line to jump playback"
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = headerHint,
+                                fontSize = 11.sp,
+                                color = palette.accent,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Refresh",
+                                fontSize = 11.sp,
+                                color = palette.textMuted,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { refreshTrigger++ }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    itemsIndexed(lines) { index, lyricLine ->
+                        val isCurrent = index == activeIdx
+                        val distance = kotlin.math.abs(index - activeIdx)
+                        val alpha = when {
+                            isCurrent -> 1f
+                            distance == 1 -> 0.56f
+                            else -> 0.30f
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isCurrent) palette.accentContainer else Color.Transparent)
+                                .clickable { onSeek(lyricLine.timestampMs) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = lyricLine.text,
+                                    fontSize = if (isCurrent) 20.sp else 16.sp,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                    color = Color.White.copy(alpha = alpha),
+                                    lineHeight = if (isCurrent) 26.sp else 22.sp
+                                )
+                            }
+                            if (res?.isTimeSynced == true || lyricLine.timestampMs > 0L) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = formatDurationMs(lyricLine.timestampMs),
+                                    fontSize = 11.sp,
+                                    color = if (isCurrent) palette.accent else palette.textMuted
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

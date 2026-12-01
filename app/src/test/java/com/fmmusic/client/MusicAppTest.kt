@@ -3,6 +3,7 @@ package com.fmmusic.client
 import com.fmmusic.client.data.MusicCatalogData
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.network.InnerTubeClientService
+import com.fmmusic.client.network.LyricsRepository
 import com.fmmusic.client.update.AppUpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -153,5 +154,30 @@ class MusicAppTest {
             "owner/fm-music",
             AppUpdateManager.sanitizeRepoSlug("https://github.com/owner/fm-music.git")
         )
+    }
+
+    @Test
+    fun testLyricsLrcParsingAndCleaning() {
+        assertEquals("Kesariya", LyricsRepository.cleanTrackTitle("Kesariya (Official Video) [4K]"))
+        assertEquals("Arijit Singh", LyricsRepository.cleanArtistName("Arijit Singh - Topic"))
+        assertEquals("Diljit Dosanjh", LyricsRepository.cleanArtistName("Diljit Dosanjh, Karan Aujla"))
+
+        val sampleLrc = """
+            [ti:Test]
+            [00:05.50]First line
+            [00:12.250][01:02.00]Repeated chorus
+        """.trimIndent()
+        val parsed = LyricsRepository.parseLrc(sampleLrc)
+        assertEquals(3, parsed.size)
+        assertEquals(5500L, parsed[0].timestampMs)
+        assertEquals("First line", parsed[0].text)
+        assertEquals(12250L, parsed[1].timestampMs)
+        assertEquals("Repeated chorus", parsed[1].text)
+        assertEquals(62000L, parsed[2].timestampMs)
+        assertEquals("Repeated chorus", parsed[2].text)
+
+        val timedPlain = LyricsRepository.timePlainLines(listOf("Line one", "Line two"), 180_000L)
+        assertEquals(2, timedPlain.size)
+        assertTrue(timedPlain[1].timestampMs > timedPlain[0].timestampMs)
     }
 }

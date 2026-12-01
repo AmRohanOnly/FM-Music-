@@ -9,6 +9,7 @@
     "start": "tsx server.ts",
     "build": "tsc && vite build",
     "build:electron": "node scripts/build-electron.mjs",
+    "build:server": "node scripts/build-desktop-server.mjs",
     "preview": "vite preview --port 3000",
     "electron:start": "npm run build && npm run build:electron && electron .",
     "dist:win": "npm run build && npm run build:electron && electron-builder --win"

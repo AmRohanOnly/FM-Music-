@@ -576,6 +576,41 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         }
     }
 
+    fun hasValidCachedStream(videoId: String): Boolean {
+        val cleanId = videoId.trim()
+        if (cleanId.isBlank()) return false
+        val cached = streamCache[cleanId] ?: return false
+        return !cached.isExpired && cached.streamUrl.startsWith("http")
+    }
+
+    suspend fun prefetchStream(videoId: String) {
+        val cleanId = videoId.trim()
+        if (cleanId.isBlank() || hasValidCachedStream(cleanId)) return
+        runCatching {
+            extractPlayerStream(videoId = cleanId, allowFallback = false)
+        }
+    }
+
+    suspend fun refreshVisitorData(): String? = withContext(Dispatchers.IO) {
+        hasVerifiedVisitorData = false
+        try {
+            val fresh = withTimeoutOrNull(4500L) {
+                innerTube.fetchFreshVisitorData()
+            }
+            if (!fresh.isNullOrBlank()) {
+                hasVerifiedVisitorData = true
+                mutableVisitorData.value = fresh
+                innerTube.visitorData = fresh
+                mutableSessionState.value = mutableSessionState.value.copy(
+                    visitorData = fresh,
+                    statusMessage = "Visitor session refreshed"
+                )
+                return@withContext fresh
+            }
+        } catch (_: Exception) {}
+        mutableVisitorData.value
+    }
+
     /**
      * Resolves a direct playable audio stream URL + required HTTP headers for ExoPlayer.
      *

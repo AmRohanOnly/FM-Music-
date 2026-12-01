@@ -178,10 +178,14 @@ export function evaluateGithubReleasePayload(
   const latestVersion = tagName.replace(/^v/i, '').trim() || currentVersion;
   const assets = Array.isArray(release?.assets) ? release.assets : [];
 
-  const apkAsset =
-    assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('-latest.apk')) ||
-    assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk')) ||
-    null;
+  const isWinDesktop = typeof window !== 'undefined' && Boolean((window as any)?.fmDesktop?.isElectron);
+  const apkAsset = isWinDesktop
+    ? assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().includes('setup') && a.name.toLowerCase().endsWith('.exe')) ||
+      assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.exe')) ||
+      null
+    : assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('-latest.apk')) ||
+      assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk')) ||
+      null;
 
   return {
     repo,

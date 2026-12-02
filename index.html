@@ -18,9 +18,9 @@
     <script>
       (function() {
         try {
-          var savedTheme = localStorage.getItem('fm_theme_id') || 'oled-dynamic';
+          var savedTheme = localStorage.getItem('fm_theme_id') || 'apple-liquid-glass';
           if (savedTheme === 'yt-dark' && !localStorage.getItem('fm_oled_v1_migrated')) {
-            savedTheme = 'oled-dynamic';
+            savedTheme = 'apple-liquid-glass';
           }
           document.documentElement.setAttribute('data-theme', savedTheme);
           if (savedTheme.indexOf('light') !== -1 || savedTheme === 'clean-light' || savedTheme === 'ios-frost') {

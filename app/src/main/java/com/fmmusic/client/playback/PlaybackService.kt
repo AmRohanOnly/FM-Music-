@@ -8,14 +8,21 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
+import androidx.media3.common.C
+import androidx.media3.common.FlagSet
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaNotification
@@ -31,6 +38,7 @@ import com.fmmusic.client.ui.ArtworkPaletteCache
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,7 +46,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
 import java.util.IdentityHashMap
+import java.util.concurrent.CopyOnWriteArraySet
 
 /**
  * Media3 [MediaSessionService] managing background audio playback, publishing a modern
@@ -53,7 +63,9 @@ class PlaybackService : MediaSessionService() {
 
     private var cachedArtworkUrl: String? = null
     private var cachedArtworkBitmap: Bitmap? = null
+    private var cachedArtworkBytes: ByteArray? = null
     private var loadingArtworkUrl: String? = null
+    private var sessionPlayerRef: PlaybackSessionPlayer? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -63,6 +75,7 @@ class PlaybackService : MediaSessionService() {
         val playbackManager = app.playbackManager
         dynamicIslandManager = FloatingDynamicIslandManager(this, playbackManager)
         val sessionPlayer = PlaybackSessionPlayer(playbackManager)
+        sessionPlayerRef = sessionPlayer
 
         setMediaNotificationProvider(FmMediaNotificationProvider(app, playbackManager))
 
@@ -91,6 +104,7 @@ class PlaybackService : MediaSessionService() {
 
         val session = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(pendingIntent)
+            .setBitmapLoader(FmBitmapLoader())
             .setCallback(PlaybackSessionCallback(app, playbackManager))
             .setMediaButtonPreferences(initialButtons)
             .build()
@@ -114,6 +128,7 @@ class PlaybackService : MediaSessionService() {
                 } else {
                     cachedArtworkUrl = null
                     cachedArtworkBitmap = null
+                    cachedArtworkBytes = null
                 }
 
                 val isLiked = track?.id?.let { it in favs } == true
@@ -135,6 +150,9 @@ class PlaybackService : MediaSessionService() {
                     track?.id,
                     track?.title,
                     track?.artist,
+                    track?.album,
+                    track?.resolvedThumbnailUrl,
+                    st.durationMs,
                     isLiked,
                     st.isPlaying,
                     st.isBuffering,
@@ -152,6 +170,7 @@ class PlaybackService : MediaSessionService() {
                         activeSession.setMediaButtonPreferences(updated)
                         activeSession.setCustomLayout(updated)
                     }
+                    sessionPlayerRef?.notifyMetadataChanged()
                     if (st.hasMedia) {
                         runCatching { triggerNotificationUpdate() }
                     }
@@ -247,6 +266,15 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun compressBitmapToJpeg(bmp: Bitmap): ByteArray? {
+        return runCatching {
+            ByteArrayOutputStream().use { out ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                out.toByteArray()
+            }
+        }.getOrNull()
+    }
+
     private fun ensureArtworkLoaded(thumbUrl: String) {
         if (thumbUrl.isBlank()) return
         val cached = ArtworkPaletteCache.getCached(thumbUrl)
@@ -254,7 +282,9 @@ class PlaybackService : MediaSessionService() {
             val changed = cachedArtworkUrl != thumbUrl || cachedArtworkBitmap !== cached.androidBitmap
             cachedArtworkUrl = thumbUrl
             cachedArtworkBitmap = cached.androidBitmap
-            if (changed) {
+            if (changed || cachedArtworkBytes == null) {
+                cachedArtworkBytes = compressBitmapToJpeg(cached.androidBitmap)
+                sessionPlayerRef?.notifyMetadataChanged()
                 runCatching { triggerNotificationUpdate() }
             }
             return
@@ -269,6 +299,7 @@ class PlaybackService : MediaSessionService() {
             if (entry != null) {
                 cachedArtworkUrl = thumbUrl
                 cachedArtworkBitmap = entry.androidBitmap
+                cachedArtworkBytes = compressBitmapToJpeg(entry.androidBitmap)
                 val app = MusicApplication.instance
                 val st = app.playbackManager.state.value
                 val isLiked = st.currentTrack?.id?.let { it in app.favorites.value } == true
@@ -278,6 +309,7 @@ class PlaybackService : MediaSessionService() {
                     isFavorite = isLiked,
                     artworkBitmap = entry.androidBitmap
                 )
+                sessionPlayerRef?.notifyMetadataChanged()
                 runCatching { triggerNotificationUpdate() }
             }
         }
@@ -472,7 +504,11 @@ class PlaybackService : MediaSessionService() {
                     Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                     Player.COMMAND_SEEK_TO_PREVIOUS,
                     Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-                    Player.COMMAND_SET_SHUFFLE_MODE
+                    Player.COMMAND_SET_SHUFFLE_MODE,
+                    Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                    Player.COMMAND_GET_METADATA,
+                    Player.COMMAND_GET_TIMELINE,
+                    Player.COMMAND_GET_TEXT
                 )
                 .build()
 
@@ -534,10 +570,191 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private class PlaybackSessionPlayer(
+    private inner class FmBitmapLoader : BitmapLoader {
+        override fun supportsMimeType(mimeType: String): Boolean {
+            return mimeType.startsWith("image/", ignoreCase = true)
+        }
+
+        override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> {
+            val future = SettableFuture.create<Bitmap>()
+            serviceScope.launch(Dispatchers.IO) {
+                try {
+                    val bmp = BitmapFactory.decodeByteArray(data, 0, data.size)
+                    if (bmp != null) {
+                        future.set(bmp)
+                    } else {
+                        future.setException(IllegalStateException("Failed to decode artwork bytes"))
+                    }
+                } catch (t: Throwable) {
+                    future.setException(t)
+                }
+            }
+            return future
+        }
+
+        override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
+            val url = uri.toString()
+            val cached = ArtworkPaletteCache.getCached(url)?.androidBitmap
+                ?: if (url == cachedArtworkUrl) cachedArtworkBitmap else null
+            if (cached != null) {
+                return Futures.immediateFuture(cached)
+            }
+            val future = SettableFuture.create<Bitmap>()
+            serviceScope.launch {
+                try {
+                    val entry = ArtworkPaletteCache.loadOrFetch(url)
+                    if (entry != null) {
+                        future.set(entry.androidBitmap)
+                    } else {
+                        future.setException(IllegalStateException("Artwork load returned null"))
+                    }
+                } catch (t: Throwable) {
+                    future.setException(t)
+                }
+            }
+            return future
+        }
+    }
+
+    private inner class PlaybackSessionPlayer(
         private val playbackManager: ExoPlaybackManager
     ) : ForwardingPlayer(playbackManager.exoPlayer) {
         private val listeners = IdentityHashMap<Player.Listener, Player.Listener>()
+        private val sessionListeners = CopyOnWriteArraySet<Player.Listener>()
+
+        private fun buildEffectiveMediaMetadata(base: MediaMetadata): MediaMetadata {
+            val st = playbackManager.state.value
+            val track = st.currentTrack ?: return base
+
+            val safeTitle = track.title.trim()
+                .ifBlank { base.title?.toString().orEmpty().trim() }
+                .ifBlank { "FM Music" }
+            val safeArtist = track.artist.trim()
+                .ifBlank { base.artist?.toString().orEmpty().trim() }
+                .ifBlank { "FM Music" }
+            val safeAlbum = track.album.trim()
+                .ifBlank { base.albumTitle?.toString().orEmpty().trim() }
+            val durMs = super.getDuration().takeIf { it > 0L && it != C.TIME_UNSET }
+                ?: st.durationMs.takeIf { it > 0L }
+                ?: track.durationSeconds.takeIf { it > 0L }?.times(1000L)
+            val thumbUrl = track.resolvedThumbnailUrl
+
+            val builder = base.buildUpon()
+                .setTitle(safeTitle)
+                .setDisplayTitle(safeTitle)
+                .setArtist(safeArtist)
+                .setSubtitle(safeArtist)
+                .setAlbumTitle(safeAlbum)
+                .setDescription(safeAlbum)
+                .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                .setIsPlayable(true)
+
+            if (durMs != null && durMs > 0L) {
+                builder.setDurationMs(durMs)
+            }
+
+            if (thumbUrl.isNotBlank()) {
+                builder.setArtworkUri(Uri.parse(thumbUrl))
+                val artBytes = if (thumbUrl == cachedArtworkUrl) {
+                    cachedArtworkBytes
+                } else {
+                    ArtworkPaletteCache.getCached(thumbUrl)?.androidBitmap?.let { bmp ->
+                        compressBitmapToJpeg(bmp)
+                    }
+                }
+                if (artBytes != null) {
+                    builder.setArtworkData(artBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                }
+            }
+            return builder.build()
+        }
+
+        override fun getMediaMetadata(): MediaMetadata {
+            return buildEffectiveMediaMetadata(super.getMediaMetadata())
+        }
+
+        override fun getPlaylistMetadata(): MediaMetadata {
+            return buildEffectiveMediaMetadata(super.getPlaylistMetadata())
+        }
+
+        override fun getCurrentMediaItem(): MediaItem? {
+            val baseItem = super.getCurrentMediaItem()
+            val track = playbackManager.state.value.currentTrack
+            if (baseItem != null) {
+                return baseItem.buildUpon()
+                    .setMediaMetadata(buildEffectiveMediaMetadata(baseItem.mediaMetadata))
+                    .build()
+            }
+            if (track == null) return null
+            return MediaItem.Builder()
+                .setMediaId(track.id)
+                .setMediaMetadata(buildEffectiveMediaMetadata(MediaMetadata.EMPTY))
+                .build()
+        }
+
+        override fun getMediaItemCount(): Int {
+            val count = super.getMediaItemCount()
+            return if (count > 0) count else if (playbackManager.state.value.hasMedia) 1 else 0
+        }
+
+        override fun getMediaItemAt(index: Int): MediaItem {
+            val count = super.getMediaItemCount()
+            if (count > 0 && index in 0 until count) {
+                val item = super.getMediaItemAt(index)
+                return if (index == currentMediaItemIndex) {
+                    item.buildUpon()
+                        .setMediaMetadata(buildEffectiveMediaMetadata(item.mediaMetadata))
+                        .build()
+                } else {
+                    item
+                }
+            }
+            return currentMediaItem ?: MediaItem.EMPTY
+        }
+
+        override fun getDuration(): Long {
+            val playerDur = super.getDuration()
+            if (playerDur > 0L && playerDur != C.TIME_UNSET) {
+                return playerDur
+            }
+            val st = playbackManager.state.value
+            val fallbackDur = st.durationMs.takeIf { it > 0L }
+                ?: st.currentTrack?.durationSeconds?.takeIf { it > 0L }?.times(1000L)
+            return fallbackDur ?: C.TIME_UNSET
+        }
+
+        override fun getCurrentPosition(): Long {
+            return if (super.getMediaItemCount() > 0) {
+                super.getCurrentPosition().coerceAtLeast(0L)
+            } else {
+                playbackManager.state.value.currentPositionMs.coerceAtLeast(0L)
+            }
+        }
+
+        fun notifyMetadataChanged() {
+            val md = mediaMetadata
+            val item = currentMediaItem
+            val cmds = availableCommands
+            val events = Player.Events(
+                FlagSet.Builder()
+                    .addAll(
+                        Player.EVENT_AVAILABLE_COMMANDS_CHANGED,
+                        Player.EVENT_MEDIA_METADATA_CHANGED,
+                        Player.EVENT_MEDIA_ITEM_TRANSITION
+                    )
+                    .build()
+            )
+            sessionListeners.forEach { l ->
+                runCatching {
+                    l.onAvailableCommandsChanged(cmds)
+                    l.onMediaMetadataChanged(md)
+                    if (item != null) {
+                        l.onMediaItemTransition(item, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
+                    }
+                    l.onEvents(this, events)
+                }
+            }
+        }
 
         override fun getAvailableCommands(): Player.Commands {
             return augmentCommands(super.getAvailableCommands())
@@ -551,7 +768,11 @@ class PlaybackService : MediaSessionService() {
                 Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                 Player.COMMAND_SEEK_TO_PREVIOUS,
                 Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-                Player.COMMAND_SET_SHUFFLE_MODE -> true
+                Player.COMMAND_SET_SHUFFLE_MODE,
+                Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                Player.COMMAND_GET_METADATA,
+                Player.COMMAND_GET_TIMELINE,
+                Player.COMMAND_GET_TEXT -> true
                 else -> super.isCommandAvailable(command)
             }
         }
@@ -575,7 +796,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun play() {
-            if (mediaItemCount > 0) {
+            if (super.getMediaItemCount() > 0) {
                 super.play()
             } else {
                 playbackManager.retryCurrentTrack()
@@ -611,10 +832,24 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun addListener(listener: Player.Listener) {
+            sessionListeners.add(listener)
             val wrapped = listeners.getOrPut(listener) {
                 object : Player.Listener by listener {
                     override fun onEvents(player: Player, events: Player.Events) {
                         listener.onEvents(this@PlaybackSessionPlayer, events)
+                    }
+
+                    override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                        listener.onMediaMetadataChanged(buildEffectiveMediaMetadata(mediaMetadata))
+                    }
+
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        val safeItem = mediaItem?.let {
+                            it.buildUpon()
+                                .setMediaMetadata(buildEffectiveMediaMetadata(it.mediaMetadata))
+                                .build()
+                        } ?: currentMediaItem
+                        listener.onMediaItemTransition(safeItem, reason)
                     }
 
                     override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
@@ -626,6 +861,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun removeListener(listener: Player.Listener) {
+            sessionListeners.remove(listener)
             val wrapped = listeners.remove(listener) ?: listener
             super.removeListener(wrapped)
         }
@@ -639,7 +875,11 @@ class PlaybackService : MediaSessionService() {
                     Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                     Player.COMMAND_SEEK_TO_PREVIOUS,
                     Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-                    Player.COMMAND_SET_SHUFFLE_MODE
+                    Player.COMMAND_SET_SHUFFLE_MODE,
+                    Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                    Player.COMMAND_GET_METADATA,
+                    Player.COMMAND_GET_TIMELINE,
+                    Player.COMMAND_GET_TEXT
                 )
                 .build()
         }

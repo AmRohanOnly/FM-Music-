@@ -462,18 +462,31 @@ class ExoPlaybackManager(context: Context) {
     }
 
     private fun buildMediaMetadata(track: MusicTrack): MediaMetadata {
+        val safeTitle = track.title.trim().ifBlank { "FM Music" }
+        val safeArtist = track.artist.trim().ifBlank { "FM Music" }
         val builder = MediaMetadata.Builder()
-            .setTitle(track.title)
-            .setArtist(track.artist)
-            .setAlbumTitle(track.album)
-            .setDisplayTitle(track.title)
-            .setSubtitle(track.artist)
-            .setDescription(track.album)
+            .setTitle(safeTitle)
+            .setArtist(safeArtist)
+            .setAlbumTitle(track.album.trim())
+            .setDisplayTitle(safeTitle)
+            .setSubtitle(safeArtist)
+            .setDescription(track.album.trim())
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+        if (track.durationSeconds > 0L) {
+            builder.setDurationMs(track.durationSeconds * 1000L)
+        }
         val thumb = track.resolvedThumbnailUrl
         if (thumb.isNotBlank()) {
             builder.setArtworkUri(Uri.parse(thumb))
+            com.fmmusic.client.ui.ArtworkPaletteCache.getCached(thumb)?.androidBitmap?.let { bmp ->
+                runCatching {
+                    java.io.ByteArrayOutputStream().use { out ->
+                        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
+                        builder.setArtworkData(out.toByteArray(), MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    }
+                }
+            }
         }
         return builder.build()
     }

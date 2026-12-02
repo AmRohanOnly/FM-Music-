@@ -1,6 +1,12 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WM_DPICHANGED
+#define WM_DPICHANGED 0x02E0
+#endif
 
 #include <windows.h>
 #include <dwmapi.h>
@@ -10,6 +16,7 @@
 #include <wrl.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <iterator>
 #include <string>
 #include <thread>
@@ -64,6 +71,20 @@ std::wstring GetLocalAppDataDir() {
         return std::wstring(path) + L"\\FM Music\\WebView2Data";
     }
     return GetExeDirectory() + L"\\WebView2Data";
+}
+
+void EnableDpiAwareness() {
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (user32) {
+        using SetDpiCtxFn = BOOL(WINAPI*)(HANDLE);
+        auto fn = reinterpret_cast<SetDpiCtxFn>(
+            GetProcAddress(user32, "SetProcessDpiAwarenessContext")
+        );
+        if (fn && fn(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4)))) {
+            return;
+        }
+    }
+    SetProcessDPIAware();
 }
 
 void ApplyDarkWindowFrame(HWND hwnd) {
@@ -253,6 +274,15 @@ void InitializeWebView(HWND hwnd) {
                     Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                         [hwnd](HRESULT ctrlResult, ICoreWebView2Controller* controller) -> HRESULT {
                             if (FAILED(ctrlResult) || !controller) {
+                                int choice = MessageBoxW(
+                                    hwnd,
+                                    L"Unable to initialize the embedded Edge WebView2 view.\n\nClick OK to open FM Music in your default browser.",
+                                    L"FM Music",
+                                    MB_OKCANCEL | MB_ICONWARNING
+                                );
+                                if (choice == IDOK && !g_appUrl.empty()) {
+                                    OpenExternalBrowser(g_appUrl);
+                                }
                                 return ctrlResult;
                             }
 
@@ -354,13 +384,41 @@ void InitializeWebView(HWND hwnd) {
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_SIZE:
-            ResizeWebView();
+            if (wParam != SIZE_MINIMIZED) {
+                ResizeWebView();
+            }
             return 0;
 
+        case WM_DPICHANGED: {
+            const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
+            if (suggested) {
+                SetWindowPos(
+                    hwnd,
+                    nullptr,
+                    suggested->left,
+                    suggested->top,
+                    suggested->right - suggested->left,
+                    suggested->bottom - suggested->top,
+                    SWP_NOZORDER | SWP_NOACTIVATE
+                );
+            }
+            ResizeWebView();
+            return 0;
+        }
+
         case WM_GETMINMAXINFO: {
+            RECT wa{};
+            int minW = 720;
+            int minH = 520;
+            if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
+                int workW = wa.right - wa.left;
+                int workH = wa.bottom - wa.top;
+                minW = (std::min)(820, (std::max)(480, workW - 32));
+                minH = (std::min)(580, (std::max)(400, workH - 32));
+            }
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
-            mmi->ptMinTrackSize.x = 880;
-            mmi->ptMinTrackSize.y = 620;
+            mmi->ptMinTrackSize.x = minW;
+            mmi->ptMinTrackSize.y = minH;
             return 0;
         }
 
@@ -394,11 +452,17 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
+    EnableDpiAwareness();
+
     HANDLE mutex = CreateMutexW(nullptr, TRUE, kSingleInstanceMutex);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND existing = FindWindowW(kWindowClass, nullptr);
         if (existing) {
-            if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
+            if (IsIconic(existing)) {
+                ShowWindow(existing, SW_RESTORE);
+            } else if (!IsWindowVisible(existing)) {
+                ShowWindow(existing, SW_SHOWNORMAL);
+            }
             SetForegroundWindow(existing);
         }
         if (mutex) CloseHandle(mutex);
@@ -434,20 +498,22 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     wc.lpszClassName = kWindowClass;
     RegisterClassExW(&wc);
 
-    int width = 1260;
-    int height = 840;
-    int screenW = GetSystemMetrics(SM_CXSCREEN);
-    int screenH = GetSystemMetrics(SM_CYSCREEN);
-    int x = (screenW - width) / 2;
-    int y = (screenH - height) / 2;
+    RECT workArea{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
+    int workW = static_cast<int>((std::max)(640L, workArea.right - workArea.left));
+    int workH = static_cast<int>((std::max)(480L, workArea.bottom - workArea.top));
+    int width = (std::min)(1240, (std::max)(640, workW - 40));
+    int height = (std::min)(820, (std::max)(480, workH - 40));
+    int x = static_cast<int>(workArea.left) + (std::max)(0, (workW - width) / 2);
+    int y = static_cast<int>(workArea.top) + (std::max)(0, (workH - height) / 2);
 
     g_hwnd = CreateWindowExW(
         0,
         kWindowClass,
         L"FM Music",
-        WS_OVERLAPPEDWINDOW,
-        x > 0 ? x : CW_USEDEFAULT,
-        y > 0 ? y : CW_USEDEFAULT,
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        x,
+        y,
         width,
         height,
         nullptr,
@@ -464,8 +530,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     }
 
     ApplyDarkWindowFrame(g_hwnd);
-    ShowWindow(g_hwnd, nCmdShow);
+    int showCmd = (nCmdShow == SW_HIDE || nCmdShow == SW_SHOWMINIMIZED || nCmdShow == SW_SHOWMINNOACTIVE)
+        ? SW_SHOWNORMAL
+        : nCmdShow;
+    ShowWindow(g_hwnd, showCmd);
     UpdateWindow(g_hwnd);
+    SetForegroundWindow(g_hwnd);
     InitializeWebView(g_hwnd);
 
     MSG msg{};

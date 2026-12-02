@@ -1,5 +1,8 @@
 package com.fmmusic.client.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +31,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -42,11 +46,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,9 +60,12 @@ import androidx.compose.ui.unit.sp
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
 import com.fmmusic.client.model.UserPlaylist
+import com.fmmusic.client.network.ImportedPlaylistResult
+import com.fmmusic.client.network.PlaylistImportRepository
 import com.fmmusic.client.network.VisitorSessionState
 import com.fmmusic.client.update.AppUpdateUiState
 import com.fmmusic.client.update.ReleaseUpdateInfo
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -322,6 +331,7 @@ fun ProfileSettingsSheet(
     onOpenEqualizer: () -> Unit,
     onEnableNotifications: () -> Unit,
     onToggleDynamicIsland: (Boolean) -> Unit = {},
+    onOpenImportPlaylist: () -> Unit = {},
     onOpenUpdatesDialog: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -502,6 +512,15 @@ fun ProfileSettingsSheet(
                             onClick = {
                                 onDismiss()
                                 onOpenEqualizer()
+                            }
+                        )
+
+                        ProfileActionRow(
+                            title = "Import Spotify & Playlists",
+                            subtitle = "Import from Spotify, YouTube Music, Apple Music, CSV or M3U",
+                            onClick = {
+                                onDismiss()
+                                onOpenImportPlaylist()
                             }
                         )
 
@@ -1126,6 +1145,194 @@ fun CreatePlaylistDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel", color = palette.textSecondary) }
+        }
+    )
+}
+
+@Composable
+fun ImportPlaylistDialog(
+    onImported: (ImportedPlaylistResult) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var sourceInput by remember { mutableStateOf("") }
+    var customName by remember { mutableStateOf("") }
+    var isImporting by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                    reader.readText()
+                }.orEmpty()
+            }.onSuccess { text ->
+                if (text.isNotBlank()) {
+                    sourceInput = text
+                    errorMessage = null
+                    statusText = "File loaded. Tap Import to match tracks."
+                } else {
+                    errorMessage = "Selected file is empty."
+                }
+            }.onFailure { err ->
+                errorMessage = err.message ?: "Unable to read selected file."
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isImporting) onDismiss() },
+        containerColor = palette.surfaceCard,
+        title = {
+            Text(
+                text = "Import Playlist",
+                color = palette.textPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Paste a public Spotify, YouTube Music, or Apple Music playlist link, Exportify CSV, M3U, or 'Song - Artist' lines.",
+                    fontSize = 12.sp,
+                    color = palette.textSecondary,
+                    lineHeight = 17.sp
+                )
+
+                OutlinedTextField(
+                    value = customName,
+                    onValueChange = { if (!isImporting) customName = it },
+                    placeholder = { Text("Custom playlist name (optional)", color = palette.textMuted, fontSize = 13.sp) },
+                    singleLine = true,
+                    enabled = !isImporting,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.borderSubtle
+                    )
+                )
+
+                OutlinedTextField(
+                    value = sourceInput,
+                    onValueChange = {
+                        if (!isImporting) {
+                            sourceInput = it
+                            errorMessage = null
+                        }
+                    },
+                    placeholder = {
+                        Text(
+                            text = "https://open.spotify.com/playlist/...\nor paste Song - Artist lines",
+                            color = palette.textMuted,
+                            fontSize = 12.sp
+                        )
+                    },
+                    minLines = 3,
+                    maxLines = 5,
+                    enabled = !isImporting,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.borderSubtle
+                    )
+                )
+
+                OutlinedButton(
+                    onClick = {
+                        filePicker.launch(arrayOf("text/*", "application/json", "audio/x-mpegurl", "*/*"))
+                    },
+                    enabled = !isImporting,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Choose File (.csv, .m3u, .txt, .json)",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.accent
+                    )
+                }
+
+                if (isImporting) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(50)),
+                        color = palette.accent,
+                        trackColor = palette.surfaceElevated
+                    )
+                }
+
+                if (!statusText.isNullOrBlank()) {
+                    Text(
+                        text = statusText!!,
+                        fontSize = 11.sp,
+                        color = palette.accent,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage!!,
+                        fontSize = 12.sp,
+                        color = Color(0xFFFF7B89)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = sourceInput.trim()
+                    if (trimmed.isEmpty() || isImporting) return@Button
+                    isImporting = true
+                    errorMessage = null
+                    statusText = "Reading playlist..."
+                    scope.launch {
+                        runCatching {
+                            PlaylistImportRepository.importPlaylist(
+                                rawUrlOrText = trimmed,
+                                customName = customName.trim(),
+                                onStatus = { msg -> statusText = msg }
+                            )
+                        }.onSuccess { result ->
+                            isImporting = false
+                            onImported(result)
+                        }.onFailure { err ->
+                            isImporting = false
+                            statusText = null
+                            errorMessage = err.message ?: "Failed to import playlist."
+                        }
+                    }
+                },
+                enabled = !isImporting && sourceInput.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.accent,
+                    contentColor = palette.onAccent
+                )
+            ) {
+                Text(if (isImporting) "Importing..." else "Import")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = { if (!isImporting) onDismiss() },
+                enabled = !isImporting
+            ) {
+                Text("Cancel", color = palette.textSecondary)
+            }
         }
     )
 }

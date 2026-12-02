@@ -22,7 +22,7 @@ import {
   THEMES,
 } from '../services/libraryStore';
 import { BUILTIN_EQ_PROFILES, EqualizerConfig } from '../services/webAudioEqualizer';
-import { AppUpdateCheckResult, formatApkSize } from '../services/appUpdateService';
+import { AppUpdateCheckResult, canUseNativeWindowsUpdater, formatApkSize, WindowsUpdateInstallProgress } from '../services/appUpdateService';
 import { TrackArtwork } from './TrackArtwork';
 
 function ModalBackdrop({
@@ -329,10 +329,12 @@ export function ProfileSettingsModal({
   eqProfileName,
   appVersion,
   updateResult,
+  updateInstallProgress,
   isCheckingUpdate,
   githubRepo,
   onSaveGithubRepo,
   onCheckUpdates,
+  onInstallWindowsUpdate,
   onOpenReleaseDownload,
   onRefreshVisitorSession,
   onToggleDynamicColor,
@@ -351,10 +353,12 @@ export function ProfileSettingsModal({
   eqProfileName: string;
   appVersion: string;
   updateResult: AppUpdateCheckResult | null;
+  updateInstallProgress?: WindowsUpdateInstallProgress | null;
   isCheckingUpdate: boolean;
   githubRepo: string;
   onSaveGithubRepo: (repo: string) => void;
   onCheckUpdates: () => void;
+  onInstallWindowsUpdate?: (url: string, version: string) => void;
   onOpenReleaseDownload: (url: string) => void;
   onRefreshVisitorSession: () => void;
   onToggleDynamicColor: (enabled: boolean) => void;
@@ -516,25 +520,67 @@ export function ProfileSettingsModal({
             <div className="text-xs text-rose-400">{updateResult.error}</div>
           )}
           {updateResult && !updateResult.error && (
-            <div className="rounded-[14px] bg-[var(--fm-bg-elevated)] p-3 text-xs space-y-1.5">
+            <div className="rounded-[14px] bg-[var(--fm-bg-elevated)] p-3 text-xs space-y-2">
               {updateResult.updateAvailable ? (
                 <>
                   <div className="font-bold text-[var(--fm-accent)]">
                     Update Available: {updateResult.releaseTitle} (
                     {formatApkSize(updateResult.sizeBytes)})
                   </div>
-                  <div className="flex gap-2 pt-1">
+                  {updateInstallProgress &&
+                    (updateInstallProgress.phase === 'downloading' ||
+                      updateInstallProgress.phase === 'verifying' ||
+                      updateInstallProgress.phase === 'installing') && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] text-[var(--fm-text-muted)]">
+                          <span>
+                            {updateInstallProgress.phase === 'downloading'
+                              ? 'Downloading update...'
+                              : updateInstallProgress.phase === 'verifying'
+                              ? 'Verifying installer...'
+                              : 'Installing silently & restarting...'}
+                          </span>
+                          <span>{updateInstallProgress.percent}%</span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                          <div
+                            className="h-full bg-[var(--fm-accent)] transition-all"
+                            style={{ width: `${updateInstallProgress.percent}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  {updateInstallProgress?.phase === 'error' && updateInstallProgress.error && (
+                    <div className="text-[11px] text-rose-400">{updateInstallProgress.error}</div>
+                  )}
+                  <div className="flex flex-wrap gap-2 pt-1">
                     {updateResult.apkDownloadUrl && (
                       <button
-                        onClick={() => onOpenReleaseDownload(updateResult.apkDownloadUrl!)}
-                        className="px-3.5 py-1.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold"
+                        disabled={
+                          updateInstallProgress?.phase === 'downloading' ||
+                          updateInstallProgress?.phase === 'verifying' ||
+                          updateInstallProgress?.phase === 'installing'
+                        }
+                        onClick={() => {
+                          if (canUseNativeWindowsUpdater() && onInstallWindowsUpdate) {
+                            onInstallWindowsUpdate(
+                              updateResult.apkDownloadUrl!,
+                              updateResult.latestVersion
+                            );
+                          } else {
+                            onOpenReleaseDownload(updateResult.apkDownloadUrl!);
+                          }
+                        }}
+                        className="px-3.5 py-1.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold disabled:opacity-60 cursor-pointer"
                       >
-                        Download Installer
+                        {canUseNativeWindowsUpdater()
+                          ? 'Update & Restart Now'
+                          : 'Download Installer'}
                       </button>
                     )}
                     <button
                       onClick={() => onOpenReleaseDownload(updateResult.releasePageUrl)}
-                      className="px-3 py-1.5 rounded-full bg-[var(--fm-surface-card)] text-[var(--fm-text)]"
+                      className="px-3 py-1.5 rounded-full bg-[var(--fm-surface-card)] text-[var(--fm-text)] cursor-pointer"
                     >
                       Release Notes
                     </button>
@@ -893,6 +939,151 @@ export function CreatePlaylistModal({
             className="px-5 py-2 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold disabled:opacity-50"
           >
             Create
+          </button>
+        </div>
+      </form>
+    </ModalBackdrop>
+  );
+}
+
+export function ImportPlaylistModal({
+  onImportComplete,
+  onClose,
+}: {
+  onImportComplete: (playlistName: string, tracks: Track[], sourcePlatform: string) => void;
+  onClose: () => void;
+}) {
+  const [urlInput, setUrlInput] = useState('');
+  const [textInput, setTextInput] = useState('');
+  const [customName, setCustomName] = useState('');
+  const [isImporting, setIsImporting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const content = await file.text();
+      setTextInput(content);
+      if (!customName.trim()) {
+        setCustomName(file.name.replace(/\.(csv|m3u8?|txt|json)$/i, ''));
+      }
+      setErrorMsg(null);
+    } catch {
+      setErrorMsg('Unable to read selected file.');
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!urlInput.trim() && !textInput.trim()) {
+      setErrorMsg('Paste a Spotify / YouTube / Apple Music playlist link or upload a CSV / M3U / song list.');
+      return;
+    }
+    setIsImporting(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch('/api/playlists/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: urlInput.trim(),
+          rawText: textInput.trim(),
+          name: customName.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !Array.isArray(data?.tracks) || data.tracks.length === 0) {
+        throw new Error(data?.error || 'No playable tracks could be extracted.');
+      }
+      onImportComplete(
+        String(data.playlistName || customName.trim() || 'Imported Playlist'),
+        data.tracks as Track[],
+        String(data.sourcePlatform || 'External App')
+      );
+      onClose();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Playlist import failed.');
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
+  return (
+    <ModalBackdrop
+      title="Import Playlist"
+      subtitle="Spotify, YouTube Music, Apple Music, Exportify CSV, M3U, or text list"
+      onClose={onClose}
+    >
+      <form onSubmit={handleSubmit} className="space-y-3">
+        <div>
+          <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--fm-text-muted)] block mb-1">
+            Playlist Link (Spotify / YouTube / Apple Music)
+          </label>
+          <input
+            type="url"
+            value={urlInput}
+            onChange={(e) => setUrlInput(e.target.value)}
+            placeholder="https://open.spotify.com/playlist/..."
+            className="w-full rounded-[14px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] px-3.5 py-2.5 text-xs text-[var(--fm-text)] placeholder:text-[var(--fm-text-muted)] focus:outline-none focus:border-[var(--fm-accent)]"
+          />
+        </div>
+
+        <div>
+          <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--fm-text-muted)] block mb-1">
+            Or Paste Song List / CSV / M3U
+          </label>
+          <textarea
+            rows={4}
+            value={textInput}
+            onChange={(e) => setTextInput(e.target.value)}
+            placeholder={'Kesariya - Arijit Singh\nSoftly - Karan Aujla'}
+            className="w-full rounded-[14px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] px-3.5 py-2.5 text-xs text-[var(--fm-text)] placeholder:text-[var(--fm-text-muted)] focus:outline-none focus:border-[var(--fm-accent)]"
+          />
+          <label className="mt-1.5 inline-flex items-center gap-2 text-[11px] font-semibold text-[var(--fm-accent)] cursor-pointer hover:underline">
+            <span>Upload .csv / .m3u / .txt / .json file</span>
+            <input
+              type="file"
+              accept=".csv,.m3u,.m3u8,.txt,.json"
+              onChange={handleFileUpload}
+              className="hidden"
+            />
+          </label>
+        </div>
+
+        <div>
+          <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--fm-text-muted)] block mb-1">
+            Playlist Name (Optional)
+          </label>
+          <input
+            type="text"
+            value={customName}
+            onChange={(e) => setCustomName(e.target.value)}
+            placeholder="Auto-detected from link"
+            className="w-full rounded-[14px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] px-3.5 py-2 text-xs text-[var(--fm-text)] placeholder:text-[var(--fm-text-muted)] focus:outline-none focus:border-[var(--fm-accent)]"
+          />
+        </div>
+
+        {errorMsg && (
+          <div className="rounded-[12px] bg-rose-500/15 border border-rose-500/35 px-3 py-2 text-xs text-rose-300">
+            {errorMsg}
+          </div>
+        )}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-full text-xs font-semibold text-[var(--fm-text-muted)]"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={isImporting}
+            className="px-5 py-2 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold disabled:opacity-60 cursor-pointer"
+          >
+            {isImporting ? 'Importing & Matching...' : 'Import Playlist'}
           </button>
         </div>
       </form>

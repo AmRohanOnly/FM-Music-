@@ -88,6 +88,9 @@ class MusicApplication : Application() {
     private val mutableLyricsThemeId = MutableStateFlow("LIQUID_GLASS")
     val lyricsThemeId = mutableLyricsThemeId.asStateFlow()
 
+    private val mutableLyricsLanguageId = MutableStateFlow("ORIGINAL")
+    val lyricsLanguageId = mutableLyricsLanguageId.asStateFlow()
+
     private val mutableDynamicIslandEnabled = MutableStateFlow(false)
     val dynamicIslandEnabled = mutableDynamicIslandEnabled.asStateFlow()
 
@@ -114,6 +117,7 @@ class MusicApplication : Application() {
             mutableAccentHex.value = if (savedAccent.equals("#FF0000", ignoreCase = true)) "#B8C4FF" else savedAccent
             mutableDynamicColorEnabled.value = prefs.getBoolean(PREF_DYNAMIC_COLOR, true)
             mutableLyricsThemeId.value = prefs.getString(PREF_LYRICS_THEME, "LIQUID_GLASS") ?: "LIQUID_GLASS"
+            mutableLyricsLanguageId.value = prefs.getString(PREF_LYRICS_LANG, "ORIGINAL") ?: "ORIGINAL"
             mutableDynamicIslandEnabled.value = prefs.getBoolean(PREF_DYNAMIC_ISLAND, false)
 
             // Load listening history
@@ -272,6 +276,11 @@ class MusicApplication : Application() {
         prefs.edit().putString(PREF_LYRICS_THEME, themeId).apply()
     }
 
+    fun setLyricsLanguageId(langId: String) {
+        mutableLyricsLanguageId.value = langId
+        prefs.edit().putString(PREF_LYRICS_LANG, langId).apply()
+    }
+
     fun setDynamicIslandEnabled(enabled: Boolean) {
         mutableDynamicIslandEnabled.value = enabled
         prefs.edit().putBoolean(PREF_DYNAMIC_ISLAND, enabled).apply()
@@ -327,6 +336,19 @@ class MusicApplication : Application() {
             createdAt = System.currentTimeMillis()
         )
         mutablePlaylists.update { it + newPl }
+        savePlaylists()
+        return newPl
+    }
+
+    fun createPlaylistWithTracks(name: String, tracks: List<MusicTrack>): UserPlaylist {
+        val trimmed = name.trim().ifBlank { "Imported Playlist" }
+        val newPl = UserPlaylist(
+            id = UUID.randomUUID().toString(),
+            name = trimmed,
+            tracks = tracks.distinctBy { it.id },
+            createdAt = System.currentTimeMillis()
+        )
+        mutablePlaylists.update { listOf(newPl) + it }
         savePlaylists()
         return newPl
     }
@@ -524,6 +546,7 @@ class MusicApplication : Application() {
         private const val PREF_ACCENT_HEX = "pref_accent_hex"
         private const val PREF_DYNAMIC_COLOR = "pref_dynamic_color"
         private const val PREF_LYRICS_THEME = "pref_lyrics_theme_v1"
+        private const val PREF_LYRICS_LANG = "pref_lyrics_lang_v1"
         private const val PREF_DYNAMIC_ISLAND = "pref_dynamic_island_v1"
         private const val PREF_HISTORY = "pref_history_v1"
         private const val PREF_PLAY_COUNTS = "pref_play_counts_v1"

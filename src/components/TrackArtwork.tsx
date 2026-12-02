@@ -22,10 +22,13 @@ export function TrackArtwork({
     setHasError(false);
   }, [src]);
 
+  const hasExplicitSize = /\b(?:w|h|size)-(?:\d+|\[|auto|px|screen|fit|min|max)\b/.test(className);
+  const sizeClass = imgClassName || (hasExplicitSize ? '' : 'w-full h-full');
+
   if (!src || hasError) {
     return (
       <div
-        className={`flex items-center justify-center bg-[var(--fm-glass)] text-[var(--fm-accent)] ${className}`}
+        className={`flex items-center justify-center bg-[var(--fm-glass)] text-[var(--fm-accent)] ${hasExplicitSize ? '' : 'w-full h-full'} ${className}`}
         aria-label={alt}
       >
         <Disc3 className={iconClassName} />
@@ -39,7 +42,7 @@ export function TrackArtwork({
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}
-      className={`object-cover ${imgClassName || 'w-full h-full'} ${className}`}
+      className={`object-cover block ${sizeClass} ${className}`}
     />
   );
 }

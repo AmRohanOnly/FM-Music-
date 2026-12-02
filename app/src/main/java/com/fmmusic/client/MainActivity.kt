@@ -1,6 +1,7 @@
 package com.fmmusic.client
 
 import android.Manifest
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -10,12 +11,16 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -35,6 +40,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,6 +58,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -82,6 +90,8 @@ import com.fmmusic.client.ui.AppUpdateSettingsDialog
 import com.fmmusic.client.ui.AutoUpdatePromptDialog
 import com.fmmusic.client.ui.CommunitySocialSheet
 import com.fmmusic.client.ui.CreatePlaylistDialog
+import com.fmmusic.client.ui.ImportPlaylistDialog
+import com.fmmusic.client.ui.MusicNoteLogo
 import com.fmmusic.client.ui.DynamicThemeProvider
 import com.fmmusic.client.ui.EqualizerSheet
 import com.fmmusic.client.ui.HeartIcon
@@ -336,9 +346,71 @@ private fun ModernMusicAppRoot(
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
+    var showImportPlaylistDialog by remember { mutableStateOf(false) }
     var playlistToRename by remember { mutableStateOf<UserPlaylist?>(null) }
     var addToPlaylistTrack by remember { mutableStateOf<MusicTrack?>(null) }
     var optionsSheetTrack by remember { mutableStateOf<MusicTrack?>(null) }
+
+    val tabBackStack = remember { mutableStateListOf<NavigationTab>() }
+    var lastBackPressAtMs by remember { mutableLongStateOf(0L) }
+    var bottomPillMessage by remember { mutableStateOf<String?>(null) }
+    val rootContext = LocalContext.current
+
+    val navigateToTab: (NavigationTab) -> Unit = { target ->
+        if (target != currentTab) {
+            if (tabBackStack.lastOrNull() != currentTab) {
+                tabBackStack.add(currentTab)
+            }
+            if (tabBackStack.size > 16) {
+                tabBackStack.removeAt(0)
+            }
+            currentTab = target
+        }
+    }
+
+    LaunchedEffect(bottomPillMessage) {
+        if (bottomPillMessage != null) {
+            delay(2200L)
+            bottomPillMessage = null
+            lastBackPressAtMs = 0L
+        }
+    }
+
+    BackHandler(enabled = true) {
+        when {
+            showImportPlaylistDialog -> showImportPlaylistDialog = false
+            showCustomizationDialog -> showCustomizationDialog = false
+            showUpdateDialog -> showUpdateDialog = false
+            addToPlaylistTrack != null -> addToPlaylistTrack = null
+            playlistToRename != null -> playlistToRename = null
+            showNewPlaylistDialog -> showNewPlaylistDialog = false
+            showSleepTimerDialog -> showSleepTimerDialog = false
+            showEqualizerSheet -> showEqualizerSheet = false
+            showQueueSheet -> showQueueSheet = false
+            optionsSheetTrack != null -> optionsSheetTrack = null
+            showProfileSheet -> showProfileSheet = false
+            showCommunitySheet -> showCommunitySheet = false
+            showHistorySheet -> showHistorySheet = false
+            showNowPlayingSheet -> showNowPlayingSheet = false
+            currentTab == NavigationTab.SEARCH && searchQuery.isNotBlank() -> searchQuery = ""
+            currentTab == NavigationTab.HOME && selectedMood != null -> selectedMood = null
+            tabBackStack.isNotEmpty() -> {
+                currentTab = tabBackStack.removeAt(tabBackStack.lastIndex)
+            }
+            currentTab != NavigationTab.HOME -> {
+                currentTab = NavigationTab.HOME
+            }
+            else -> {
+                val now = System.currentTimeMillis()
+                if (lastBackPressAtMs > 0L && now - lastBackPressAtMs <= 2200L) {
+                    (rootContext as? Activity)?.finish()
+                } else {
+                    lastBackPressAtMs = now
+                    bottomPillMessage = "Press back again to exit"
+                }
+            }
+        }
+    }
 
     // Bind equalizer to ExoPlayer audio session whenever playback starts/switches
     LaunchedEffect(playbackState.currentTrack?.id, playbackState.isPlaying) {
@@ -486,7 +558,7 @@ private fun ModernMusicAppRoot(
 
                 MaterialBottomNavBar(
                     currentTab = currentTab,
-                    onSelectTab = { currentTab = it }
+                    onSelectTab = navigateToTab
                 )
             }
         }
@@ -540,7 +612,7 @@ private fun ModernMusicAppRoot(
                             onOpenProfile = { showProfileSheet = true },
                             onRunMoodSearch = { query ->
                                 searchQuery = query
-                                currentTab = NavigationTab.SEARCH
+                                navigateToTab(NavigationTab.SEARCH)
                             }
                         )
                     }
@@ -577,6 +649,29 @@ private fun ModernMusicAppRoot(
                             onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
                             onOpenTrackOptions = { optionsSheetTrack = it },
                             onCreatePlaylistClick = { showNewPlaylistDialog = true },
+                            onImportPlaylistClick = { showImportPlaylistDialog = true },
+                            onExportPlaylistClick = { pl ->
+                                val exportLines = buildString {
+                                    appendLine("#EXTM3U")
+                                    appendLine("#PLAYLIST:${pl.name}")
+                                    pl.tracks.forEach { t ->
+                                        appendLine("#EXTINF:${t.durationSeconds},${t.artist} - ${t.title}")
+                                        if (t.youtubeId.isNotBlank()) {
+                                            appendLine("https://music.youtube.com/watch?v=${t.youtubeId}")
+                                        } else {
+                                            appendLine("${t.title} - ${t.artist}")
+                                        }
+                                    }
+                                }.trim()
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "${pl.name} - FM Music Playlist")
+                                    putExtra(Intent.EXTRA_TEXT, exportLines)
+                                }
+                                rootContext.startActivity(
+                                    Intent.createChooser(shareIntent, "Export Playlist (${pl.name})")
+                                )
+                            },
                             onRenamePlaylistClick = { playlistToRename = it },
                             onDeletePlaylistClick = { app.deletePlaylist(it.id) },
                             onOpenSettingsClick = { showProfileSheet = true }
@@ -585,6 +680,50 @@ private fun ModernMusicAppRoot(
                 }
             }
         }
+        }
+
+        AnimatedVisibility(
+            visible = bottomPillMessage != null,
+            enter = fadeIn(animationSpec = tween(180)) + slideInVertically { it / 2 },
+            exit = fadeOut(animationSpec = tween(180)) + slideOutVertically { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 88.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0xEE232429),
+                border = BorderStroke(1.dp, Color(0x28FFFFFF)),
+                shadowElevation = 14.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(palette.accent.copy(alpha = 0.25f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        MusicNoteLogo(
+                            modifier = Modifier.size(14.dp),
+                            tint = palette.accent
+                        )
+                    }
+                    Text(
+                        text = bottomPillMessage.orEmpty(),
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 
@@ -646,6 +785,7 @@ private fun ModernMusicAppRoot(
 
     if (showProfileSheet) {
         ProfileSettingsSheet(
+            onOpenImportPlaylist = { showImportPlaylistDialog = true },
             sessionState = sessionState,
             historyCount = listeningHistory.size,
             totalPlays = playCounts.values.sum(),
@@ -791,6 +931,18 @@ private fun ModernMusicAppRoot(
                 addToPlaylistTrack = null
             },
             onDismiss = { addToPlaylistTrack = null }
+        )
+    }
+
+    if (showImportPlaylistDialog) {
+        ImportPlaylistDialog(
+            onImported = { res ->
+                app.createPlaylistWithTracks(res.playlistName, res.tracks)
+                showImportPlaylistDialog = false
+                navigateToTab(NavigationTab.LIBRARY)
+                bottomPillMessage = "Imported ${res.tracks.size} songs to ${res.playlistName}"
+            },
+            onDismiss = { showImportPlaylistDialog = false }
         )
     }
 }

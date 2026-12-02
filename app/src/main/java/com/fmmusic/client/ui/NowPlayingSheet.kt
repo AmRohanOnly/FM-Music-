@@ -1,6 +1,8 @@
 package com.fmmusic.client.ui
 
+import androidx.activity.compose.BackHandler
 import com.fmmusic.client.MusicApplication
+import com.fmmusic.client.network.LyricsLanguageMode
 import com.fmmusic.client.network.LyricsRepository
 import com.fmmusic.client.network.LyricsResult
 import androidx.compose.animation.AnimatedContent
@@ -98,6 +100,10 @@ fun NowPlayingExpandedSheet(
     var mediaMode by remember { mutableStateOf(NowPlayingMediaMode.AUDIO) }
     var showSyncedLyrics by remember { mutableStateOf(false) }
 
+    BackHandler(enabled = showSyncedLyrics) {
+        showSyncedLyrics = false
+    }
+
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
 
@@ -105,7 +111,13 @@ fun NowPlayingExpandedSheet(
     val sliderFraction = if (isScrubbing) scrubFraction else state.progressFraction
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (showSyncedLyrics && sheetState.isVisible) {
+                showSyncedLyrics = false
+            } else {
+                onDismiss()
+            }
+        },
         sheetState = sheetState,
         containerColor = Color.Black,
         contentColor = palette.textPrimary,
@@ -628,16 +640,19 @@ private fun InteractiveSyncedLyricsPanel(
     val palette = LocalAppPalette.current
     val lyricsThemeId by app.lyricsThemeId.collectAsState()
     val lyricsTheme = remember(lyricsThemeId) { findLyricsThemeSpec(lyricsThemeId) }
+    val lyricsLangId by app.lyricsLanguageId.collectAsState()
+    val lyricsLang = remember(lyricsLangId) { LyricsLanguageMode.fromId(lyricsLangId) }
 
     var refreshTrigger by remember(track.id) { mutableStateOf(0) }
     var isLoading by remember(track.id) { mutableStateOf(true) }
     var lyricsResult by remember(track.id) { mutableStateOf<LyricsResult?>(null) }
 
-    LaunchedEffect(track.id, track.artist, refreshTrigger) {
+    LaunchedEffect(track.id, track.artist, lyricsLangId, refreshTrigger) {
         isLoading = true
         lyricsResult = LyricsRepository.fetchLyrics(
             track = track,
             totalDurationMs = totalDurationMs,
+            languageMode = lyricsLang,
             forceRefresh = refreshTrigger > 0
         )
         isLoading = false
@@ -730,6 +745,44 @@ private fun InteractiveSyncedLyricsPanel(
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
+
+                // Language Mode Selector: Original / Hinglish / Hindi / English
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(LyricsLanguageMode.entries, key = { it.id }) { langOption ->
+                        val isSelected = langOption.id == lyricsLang.id
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (isSelected) {
+                                lyricsTheme.accentColor.copy(alpha = 0.26f)
+                            } else {
+                                Color.White.copy(alpha = 0.08f)
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isSelected) {
+                                    lyricsTheme.accentColor
+                                } else {
+                                    Color.White.copy(alpha = 0.14f)
+                                }
+                            ),
+                            modifier = Modifier.clickable {
+                                app.setLyricsLanguageId(langOption.id)
+                            }
+                        ) {
+                            Text(
+                                text = langOption.label,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.74f),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
 
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

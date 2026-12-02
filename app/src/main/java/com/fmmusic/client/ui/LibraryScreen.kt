@@ -1,5 +1,7 @@
 package com.fmmusic.client.ui
 
+import androidx.activity.compose.BackHandler
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -108,6 +110,8 @@ fun LibraryScreen(
     onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
     onOpenTrackOptions: (MusicTrack) -> Unit,
     onCreatePlaylistClick: () -> Unit,
+    onImportPlaylistClick: () -> Unit = {},
+    onExportPlaylistClick: (UserPlaylist) -> Unit = {},
     onRenamePlaylistClick: (UserPlaylist) -> Unit,
     onDeletePlaylistClick: (UserPlaylist) -> Unit,
     onOpenSettingsClick: () -> Unit
@@ -122,6 +126,23 @@ fun LibraryScreen(
 
     var activeSmartKind by remember { mutableStateOf<SmartCollectionKind?>(null) }
     var activeUserPlaylistId by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(
+        enabled = activeSmartKind != null ||
+            activeUserPlaylistId != null ||
+            showInlineSearch ||
+            selectedFilter != null
+    ) {
+        when {
+            activeSmartKind != null -> activeSmartKind = null
+            activeUserPlaylistId != null -> activeUserPlaylistId = null
+            showInlineSearch -> {
+                showInlineSearch = false
+                inlineQuery = ""
+            }
+            selectedFilter != null -> selectedFilter = null
+        }
+    }
 
     val top100Tracks = remember(allKnownTracks, playCounts, listeningHistory) {
         val ranked = allKnownTracks.sortedByDescending { playCounts[it.id] ?: 0 }
@@ -511,24 +532,37 @@ fun LibraryScreen(
                                             )
                                         }
                                         Text(
+                                            text = "Export",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(palette.surfaceElevated)
+                                                .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
+                                                .clickable { onExportPlaylistClick(playlist) }
+                                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
                                             text = "Edit",
-                                            fontSize = 12.sp,
+                                            fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = palette.accent,
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(50))
                                                 .background(palette.accentContainer)
                                                 .clickable { onRenamePlaylistClick(playlist) }
-                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                                .padding(horizontal = 9.dp, vertical = 5.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = "Remove",
-                                            fontSize = 12.sp,
+                                            fontSize = 11.sp,
                                             color = palette.textMuted,
                                             modifier = Modifier
                                                 .clickable { onDeletePlaylistClick(playlist) }
-                                                .padding(horizontal = 6.dp, vertical = 5.dp)
+                                                .padding(horizontal = 4.dp, vertical = 5.dp)
                                         )
                                     }
                                 }
@@ -658,27 +692,54 @@ fun LibraryScreen(
             }
         }
 
-        // Floating "+ New playlist" pill anchored above mini-player on the right
-        Box(
+        // Floating "Import" + "+ New playlist" pills anchored above mini-player on the right
+        Row(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = bottomContentPadding + 14.dp)
-                .shadow(12.dp, RoundedCornerShape(50))
-                .clip(RoundedCornerShape(50))
-                .background(palette.accent)
-                .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(50))
-                .clickable(onClick = onCreatePlaylistClick)
-                .padding(horizontal = 18.dp, vertical = 13.dp)
+                .padding(end = 20.dp, bottom = bottomContentPadding + 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                PlusIcon(modifier = Modifier.size(16.dp), tint = palette.onAccent)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "New playlist",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.onAccent
-                )
+            Box(
+                modifier = Modifier
+                    .shadow(10.dp, RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(50))
+                    .background(palette.surfaceCard)
+                    .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                    .clickable(onClick = onImportPlaylistClick)
+                    .padding(horizontal = 15.dp, vertical = 13.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CloudUploadIcon(modifier = Modifier.size(16.dp), tint = palette.accent)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Import",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .shadow(12.dp, RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(50))
+                    .background(palette.accent)
+                    .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(50))
+                    .clickable(onClick = onCreatePlaylistClick)
+                    .padding(horizontal = 18.dp, vertical = 13.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PlusIcon(modifier = Modifier.size(16.dp), tint = palette.onAccent)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "New playlist",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.onAccent
+                    )
+                }
             }
         }
     }

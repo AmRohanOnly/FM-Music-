@@ -3,6 +3,7 @@ package com.fmmusic.client
 import com.fmmusic.client.data.MusicCatalogData
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.network.InnerTubeClientService
+import com.fmmusic.client.network.LyricsLanguageMode
 import com.fmmusic.client.network.LyricsRepository
 import com.fmmusic.client.update.AppUpdateManager
 import kotlinx.coroutines.CoroutineScope
@@ -181,5 +182,25 @@ class MusicAppTest {
         val timedPlain = LyricsRepository.timePlainLines(listOf("Line one", "Line two"), 180_000L)
         assertEquals(2, timedPlain.size)
         assertTrue(timedPlain[1].timestampMs > timedPlain[0].timestampMs)
+    }
+
+    @Test
+    fun testIndicRomanizationAndLyricsLanguageModes() {
+        assertEquals(LyricsLanguageMode.ORIGINAL, LyricsLanguageMode.fromId(null))
+        assertEquals(LyricsLanguageMode.HINGLISH, LyricsLanguageMode.fromId("hinglish"))
+        assertEquals(LyricsLanguageMode.HINDI, LyricsLanguageMode.fromId("HINDI"))
+        assertEquals(LyricsLanguageMode.ENGLISH, LyricsLanguageMode.fromId("english"))
+
+        val hindiLine = "मुझको इतना बताये कोई"
+        val romanHindi = LyricsRepository.romanizeIndicToHinglish(hindiLine)
+        assertFalse("Expected Devanagari removed", romanHindi.any { it in '\u0900'..'\u097F' })
+        assertTrue("Expected phonetic output", romanHindi.contains("mujha", ignoreCase = true))
+
+        val punjabiWord = "ਤੇਰਾ"
+        val romanPunjabi = LyricsRepository.romanizeIndicToHinglish(punjabiWord)
+        assertFalse("Expected Gurmukhi removed", romanPunjabi.any { it in '\u0A00'..'\u0A7F' })
+        assertEquals("teraa", romanPunjabi)
+
+        assertEquals("Hello world", LyricsRepository.romanizeIndicToHinglish("Hello world"))
     }
 }

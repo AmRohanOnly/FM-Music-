@@ -4,6 +4,7 @@ import {
   Clock,
   Headphones,
   Heart,
+  Languages,
   ListMusic,
   Loader2,
   MessageSquareQuote,
@@ -21,7 +22,7 @@ import {
 } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
 import { formatAudioQualityLabel, InAppPlayerState } from '../services/inAppPlayerManager';
-import { fetchTrackLyrics, LyricsResult } from '../services/lyricsService';
+import { fetchTrackLyrics, LyricsLanguageMode, LyricsResult } from '../services/lyricsService';
 import { TrackArtwork } from './TrackArtwork';
 
 type LyricsThemeId = 'liquid-glass' | 'ambient-glow' | 'karaoke' | 'amoled' | 'editorial';
@@ -39,7 +40,15 @@ const LYRICS_THEMES: LyricsThemeSpec[] = [
   { id: 'editorial', label: 'Editorial' },
 ];
 
+const LYRICS_LANGUAGES: Array<{ id: LyricsLanguageMode; label: string }> = [
+  { id: 'original', label: 'Original' },
+  { id: 'hinglish', label: 'Hinglish' },
+  { id: 'hindi', label: 'Hindi' },
+  { id: 'english', label: 'English' },
+];
+
 const LYRICS_THEME_KEY = 'fm_lyrics_theme_v1';
+const LYRICS_LANG_KEY = 'fm_lyrics_lang_v1';
 
 function loadLyricsTheme(): LyricsThemeId {
   try {
@@ -47,6 +56,14 @@ function loadLyricsTheme(): LyricsThemeId {
     if (raw && LYRICS_THEMES.some((t) => t.id === raw)) return raw;
   } catch {}
   return 'liquid-glass';
+}
+
+function loadLyricsLang(): LyricsLanguageMode {
+  try {
+    const raw = localStorage.getItem(LYRICS_LANG_KEY) as LyricsLanguageMode | null;
+    if (raw && LYRICS_LANGUAGES.some((l) => l.id === raw)) return raw;
+  } catch {}
+  return 'original';
 }
 
 interface SyncedDisplayLine {
@@ -132,15 +149,35 @@ export function NowPlayingModal({
   const [mediaMode, setMediaMode] = useState<'audio' | 'video'>('audio');
   const [showSyncedLyrics, setShowSyncedLyrics] = useState(false);
   const [lyricsTheme, setLyricsTheme] = useState<LyricsThemeId>(() => loadLyricsTheme());
+  const [lyricsLang, setLyricsLang] = useState<LyricsLanguageMode>(() => loadLyricsLang());
+  const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricsData, setLyricsData] = useState<LyricsResult | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubSec, setScrubSec] = useState(0);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onDismiss();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onDismiss]);
+
   const handleSelectLyricsTheme = (id: LyricsThemeId) => {
     setLyricsTheme(id);
     try {
       localStorage.setItem(LYRICS_THEME_KEY, id);
+    } catch {}
+  };
+
+  const handleSelectLyricsLang = (langId: LyricsLanguageMode) => {
+    setLyricsLang(langId);
+    try {
+      localStorage.setItem(LYRICS_LANG_KEY, langId);
     } catch {}
   };
 
@@ -150,19 +187,25 @@ export function NowPlayingModal({
   useEffect(() => {
     if (!track) return;
     let cancelled = false;
-    setLyricsData(null);
+    setLyricsLoading(true);
     fetchTrackLyrics({
       title: track.title,
       artist: track.artist,
+      videoId: track.youtubeId,
       duration: track.duration || Math.round(state.duration || 0),
+      lang: lyricsLang,
       fallbackLyrics: track.lyrics,
-    }).then((res) => {
-      if (!cancelled) setLyricsData(res);
-    });
+    })
+      .then((res) => {
+        if (!cancelled) setLyricsData(res);
+      })
+      .finally(() => {
+        if (!cancelled) setLyricsLoading(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, [track?.id]);
+  }, [track?.id, lyricsLang]);
 
   const isTrueSynced = Boolean(lyricsData?.found && lyricsData.syncedLines.length > 0);
 
@@ -197,7 +240,7 @@ export function NowPlayingModal({
   }, [state.currentTime, syncedLines]);
 
   useEffect(() => {
-    if (showSyncedLyrics && activeLineIdx >= 0 && activeLineRef.current) {
+    if (activeLineIdx >= 0 && activeLineRef.current) {
       activeLineRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }, [activeLineIdx, showSyncedLyrics]);
@@ -210,38 +253,192 @@ export function NowPlayingModal({
   const nextCount = state.queue.length + uniqueSugCount;
   const pct = Math.max(0, Math.min(100, (displayTime / effectiveDuration) * 100));
 
+  const renderLyricsCard = (desktopSidePane: boolean) => (
+    <div
+      className={`w-full ${
+        desktopSidePane ? 'h-full min-h-[320px] max-h-[calc(100vh-140px)]' : 'h-full min-h-[240px] max-h-[380px]'
+      } rounded-[24px] p-4 md:p-5 flex flex-col gap-3 transition-all ${
+        lyricsTheme === 'liquid-glass'
+          ? 'fm-liquid-glass'
+          : lyricsTheme === 'amoled'
+          ? 'bg-black border border-white/15'
+          : lyricsTheme === 'editorial'
+          ? 'bg-[#121014]/90 border border-white/10 font-serif'
+          : lyricsTheme === 'karaoke'
+          ? 'bg-black/45 border border-[var(--fm-accent-border)] backdrop-blur-2xl'
+          : 'bg-black/30 border border-white/10 backdrop-blur-xl'
+      }`}
+      style={
+        lyricsTheme === 'ambient-glow'
+          ? {
+              boxShadow:
+                'inset 0 0 60px rgba(var(--fm-accent-rgb), 0.16), 0 24px 60px rgba(0, 0, 0, 0.45)',
+            }
+          : undefined
+      }
+    >
+      {/* Header + Provider + Language & Lyrics Theme Pickers */}
+      <div className="flex flex-col gap-2 shrink-0">
+        <div className="flex items-center justify-between text-[11px] font-semibold">
+          <span className="text-[var(--fm-accent)]">
+            {isTrueSynced ? 'Time-synced • Click line to jump' : 'Auto-timed • Click line to jump'}
+          </span>
+          <div className="flex items-center gap-2 text-white/65">
+            {lyricsLoading && <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--fm-accent)]" />}
+            <span>{lyricsData?.provider || (lyricsLoading ? 'Searching providers...' : '')}</span>
+          </div>
+        </div>
+
+        {/* Language Pills: Original / Hinglish / Hindi / English */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/55 pr-1 shrink-0">
+            <Languages className="w-3 h-3 text-[var(--fm-accent)]" />
+            Lang
+          </span>
+          {LYRICS_LANGUAGES.map((lItem) => {
+            const active = lyricsLang === lItem.id;
+            return (
+              <button
+                key={lItem.id}
+                type="button"
+                onClick={() => handleSelectLyricsLang(lItem.id)}
+                className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                  active
+                    ? 'bg-white text-black border-white shadow-sm'
+                    : 'bg-white/8 text-white/75 border-white/15 hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                {lItem.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Lyrics Theme Pills */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          {LYRICS_THEMES.map((themeItem) => {
+            const activeTheme = lyricsTheme === themeItem.id;
+            return (
+              <button
+                key={themeItem.id}
+                type="button"
+                onClick={() => handleSelectLyricsTheme(themeItem.id)}
+                className={`shrink-0 px-3 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                  activeTheme
+                    ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] border-transparent shadow-sm'
+                    : 'bg-white/8 text-white/75 border-white/12 hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                {themeItem.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Scrollable Synced Lines */}
+      <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1">
+        {activeLineIdx === -1 && syncedLines.length > 0 && (
+          <div className="px-3 py-1.5 text-xs font-medium tracking-widest text-[var(--fm-accent)]/85">
+            • • • Instrumental intro
+          </div>
+        )}
+
+        {syncedLines.map((line, idx) => {
+          const isCurrent = idx === activeLineIdx;
+          const dist = activeLineIdx >= 0 ? Math.abs(idx - activeLineIdx) : idx + 1;
+          const opacity = isCurrent ? 1 : dist === 1 ? 0.65 : 0.36;
+
+          const activeContainerClass =
+            lyricsTheme === 'karaoke'
+              ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-lg'
+              : lyricsTheme === 'liquid-glass'
+              ? 'bg-white/15 border border-white/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]'
+              : lyricsTheme === 'amoled'
+              ? 'bg-white/12 border border-white/20'
+              : lyricsTheme === 'editorial'
+              ? 'border-l-2 border-[var(--fm-accent)] pl-3.5 bg-white/5'
+              : 'bg-[var(--fm-accent-subtle)] border border-[var(--fm-accent-border)]';
+
+          const activeTextClass =
+            lyricsTheme === 'karaoke'
+              ? 'text-[18px] font-extrabold text-[var(--fm-accent-fg)]'
+              : lyricsTheme === 'editorial'
+              ? 'text-[19px] font-bold text-white tracking-wide'
+              : 'text-[18px] font-bold text-white';
+
+          return (
+            <button
+              key={`${line.timeSec}_${idx}`}
+              ref={isCurrent ? activeLineRef : undefined}
+              onClick={() => onSeek(line.timeSec, true)}
+              className={`w-full text-left flex items-center justify-between gap-3 px-3.5 py-2 rounded-[14px] transition-all cursor-pointer ${
+                isCurrent ? activeContainerClass : 'hover:bg-white/5 border border-transparent'
+              }`}
+            >
+              <span
+                style={{ opacity }}
+                className={`leading-snug transition-all ${
+                  isCurrent
+                    ? activeTextClass
+                    : lyricsTheme === 'editorial'
+                    ? 'text-[15px] font-normal text-white'
+                    : 'text-[14px] font-medium text-white'
+                }`}
+              >
+                {line.text}
+              </span>
+              <span
+                className={`text-[11px] shrink-0 ${
+                  isCurrent
+                    ? lyricsTheme === 'karaoke'
+                      ? 'text-[var(--fm-accent-fg)]/80 font-bold'
+                      : 'text-[var(--fm-accent)] font-semibold'
+                    : 'text-white/40'
+                }`}
+              >
+                {formatTimeSec(line.timeSec)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden"
+      className="fixed inset-0 z-50 flex flex-col overflow-hidden"
       style={{
         background:
-          'linear-gradient(180deg, var(--fm-ambient-top, #161A2C) 0%, var(--fm-ambient-mid, #090A10) 46%, #000000 100%)',
+          'linear-gradient(155deg, rgba(var(--fm-accent-rgb), 0.28) 0%, var(--fm-ambient-top, #161A2C) 32%, var(--fm-ambient-mid, #090A10) 70%, #000000 100%)',
       }}
     >
-      {/* Safe top inset only when custom frameless title bar overlaps content */}
       <div
         className={`${
           typeof window !== 'undefined' &&
           Boolean((window as any)?.fmDesktop?.isElectron) &&
           !(window as any)?.fmDesktop?.hasNativeTitleBar
-            ? 'pt-10'
-            : 'pt-5'
-        } px-6 md:px-10 max-w-2xl w-full mx-auto flex flex-col h-full pb-5`}
+            ? 'pt-9'
+            : 'pt-3 md:pt-4'
+        } px-4 md:px-8 max-w-6xl w-full mx-auto flex flex-col h-full pb-3 md:pb-5`}
       >
-        {/* 1. Top Bar */}
-        <div className="flex items-center justify-between">
+        {/* 1. Pinned Top Bar (Never pushed offscreen) */}
+        <div className="shrink-0 flex items-center justify-between gap-3 pb-3">
           <button
             onClick={onDismiss}
-            className="w-10 h-10 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 transition"
+            title="Back to Home (Esc)"
+            className="flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-white/12 border border-white/15 text-xs font-bold text-white hover:bg-white/20 transition cursor-pointer"
           >
-            <ChevronDown className="w-5 h-5" />
+            <ChevronDown className="w-4 h-4" />
+            <span>Back to Home</span>
           </button>
 
           {/* Audio / Video Mode Switcher Pill */}
           <div className="flex items-center rounded-full bg-white/10 border border-white/10 p-1">
             <button
               onClick={() => setMediaMode('audio')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition cursor-pointer ${
                 mediaMode === 'audio'
                   ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                   : 'text-white/75 hover:text-white'
@@ -255,7 +452,7 @@ export function NowPlayingModal({
                 setMediaMode('video');
                 setShowSyncedLyrics(false);
               }}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition cursor-pointer ${
                 mediaMode === 'video'
                   ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                   : 'text-white/75 hover:text-white'
@@ -268,351 +465,251 @@ export function NowPlayingModal({
 
           <button
             onClick={() => onOpenOverflowMenu(track)}
-            className="w-10 h-10 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 transition"
+            className="w-9 h-9 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 transition cursor-pointer"
           >
-            <MoreVertical className="w-[18px] h-[18px]" />
+            <MoreVertical className="w-4 h-4" />
           </button>
         </div>
 
-        {/* 2. Centerpiece Artwork <-> Interactive Synced Lyrics */}
-        <div className="flex-1 min-h-0 flex items-center justify-center my-5">
-          {showSyncedLyrics ? (
-            <div
-              className={`w-full h-full max-h-[430px] rounded-[24px] p-4 md:p-5 flex flex-col gap-3 transition-all ${
-                lyricsTheme === 'liquid-glass'
-                  ? 'fm-liquid-glass'
-                  : lyricsTheme === 'amoled'
-                  ? 'bg-black border border-white/15'
-                  : lyricsTheme === 'editorial'
-                  ? 'bg-[#121014]/90 border border-white/10 font-serif'
-                  : lyricsTheme === 'karaoke'
-                  ? 'bg-black/45 border border-[var(--fm-accent-border)] backdrop-blur-2xl'
-                  : 'bg-black/30 border border-white/10 backdrop-blur-xl'
-              }`}
-              style={
-                lyricsTheme === 'ambient-glow'
-                  ? {
-                      boxShadow:
-                        'inset 0 0 60px rgba(var(--fm-accent-rgb), 0.16), 0 24px 60px rgba(0, 0, 0, 0.45)',
-                    }
-                  : undefined
-              }
-            >
-              {/* Header + Lyrics Theme Picker */}
-              <div className="flex flex-col gap-2 shrink-0">
-                <div className="flex items-center justify-between text-[11px] font-semibold">
-                  <span className="text-[var(--fm-accent)]">
-                    {isTrueSynced ? 'Time-synced • Tap line to seek' : 'Auto-timed • Tap line to seek'}
-                  </span>
-                  {lyricsData?.provider && (
-                    <span className="text-white/60">{lyricsData.provider}</span>
-                  )}
-                </div>
+        {/* 2. Responsive Stage: 2-Column on Windows Desktop, Scroll-Safe Single Column on Small Screens */}
+        <div className="flex-1 min-h-0 overflow-y-auto md:overflow-hidden grid grid-cols-1 md:grid-cols-[minmax(310px,430px)_1fr] gap-5 md:gap-8 items-center">
+          {/* Left Column: Bounded Artwork + Controls */}
+          <div className="flex flex-col items-center justify-between w-full max-w-md mx-auto">
+            <div className="w-full flex items-center justify-center my-1 md:my-2">
+              {showSyncedLyrics ? (
+                <div className="w-full md:hidden">{renderLyricsCard(false)}</div>
+              ) : null}
 
-                <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
-                  {LYRICS_THEMES.map((themeItem) => {
-                    const activeTheme = lyricsTheme === themeItem.id;
-                    return (
-                      <button
-                        key={themeItem.id}
-                        type="button"
-                        onClick={() => handleSelectLyricsTheme(themeItem.id)}
-                        className={`shrink-0 px-3 py-1 rounded-full text-[11px] font-semibold border transition ${
-                          activeTheme
-                            ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] border-transparent shadow-sm'
-                            : 'bg-white/8 text-white/75 border-white/12 hover:bg-white/15 hover:text-white'
-                        }`}
-                      >
-                        {themeItem.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Scrollable Lines */}
-              <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1">
-                {activeLineIdx === -1 && syncedLines.length > 0 && (
-                  <div className="px-3 py-1.5 text-xs font-medium tracking-widest text-[var(--fm-accent)]/80">
-                    • • •  Instrumental intro
+              {(!showSyncedLyrics || typeof window === 'undefined') && mediaMode === 'video' ? (
+                <div className="w-full max-w-[420px] rounded-[22px] overflow-hidden bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] shadow-2xl">
+                  <div className="relative aspect-video w-full">
+                    <TrackArtwork src={track.thumbnail} alt={track.title} className="w-full h-full" />
+                    <div
+                      className="absolute inset-0"
+                      style={{
+                        background:
+                          'linear-gradient(180deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.78) 100%)',
+                      }}
+                    />
+                    <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-black/70 text-[10px] font-bold tracking-wider text-[var(--fm-accent)]">
+                      {state.isPlaying ? 'AUDIO-VIDEO SYNC' : 'VIDEO PAUSED'}
+                    </span>
+                    <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between text-xs text-white/90">
+                      <span>{formatAudioQualityLabel(state.streamMimeType, state.streamBitrate)}</span>
+                      <span className="text-white/60">{state.streamSource || 'Adaptive'}</span>
+                    </div>
                   </div>
-                )}
-
-                {syncedLines.map((line, idx) => {
-                  const isCurrent = idx === activeLineIdx;
-                  const dist = activeLineIdx >= 0 ? Math.abs(idx - activeLineIdx) : idx + 1;
-                  const opacity = isCurrent ? 1 : dist === 1 ? 0.62 : 0.34;
-
-                  const activeContainerClass =
-                    lyricsTheme === 'karaoke'
-                      ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-lg'
-                      : lyricsTheme === 'liquid-glass'
-                      ? 'bg-white/14 border border-white/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]'
-                      : lyricsTheme === 'amoled'
-                      ? 'bg-white/10 border border-white/20'
-                      : lyricsTheme === 'editorial'
-                      ? 'border-l-2 border-[var(--fm-accent)] pl-3.5 bg-white/5'
-                      : 'bg-[var(--fm-accent-subtle)] border border-[var(--fm-accent-border)]';
-
-                  const activeTextClass =
-                    lyricsTheme === 'karaoke'
-                      ? 'text-[19px] font-extrabold text-[var(--fm-accent-fg)]'
-                      : lyricsTheme === 'editorial'
-                      ? 'text-[20px] font-bold text-white tracking-wide'
-                      : 'text-[19px] font-bold text-white';
-
-                  return (
-                    <button
-                      key={`${line.timeSec}_${idx}`}
-                      ref={isCurrent ? activeLineRef : undefined}
-                      onClick={() => onSeek(line.timeSec, true)}
-                      className={`w-full text-left flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[14px] transition-all ${
-                        isCurrent ? activeContainerClass : 'hover:bg-white/5 border border-transparent'
-                      }`}
-                    >
-                      <span
-                        style={{ opacity }}
-                        className={`leading-snug transition-all ${
-                          isCurrent
-                            ? activeTextClass
-                            : lyricsTheme === 'editorial'
-                            ? 'text-[16px] font-normal text-white'
-                            : 'text-[15px] font-medium text-white'
-                        }`}
-                      >
-                        {line.text}
-                      </span>
-                      <span
-                        className={`text-[11px] shrink-0 ${
-                          isCurrent
-                            ? lyricsTheme === 'karaoke'
-                              ? 'text-[var(--fm-accent-fg)]/80 font-bold'
-                              : 'text-[var(--fm-accent)] font-semibold'
-                            : 'text-white/40'
-                        }`}
-                      >
-                        {formatTimeSec(line.timeSec)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ) : mediaMode === 'video' ? (
-            <div className="w-full max-w-[460px] rounded-[22px] overflow-hidden bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] shadow-2xl">
-              <div className="relative aspect-video w-full">
-                <TrackArtwork src={track.thumbnail} alt={track.title} className="w-full h-full" />
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.78) 100%)',
-                  }}
-                />
-                <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-black/70 text-[10px] font-bold tracking-wider text-[var(--fm-accent)]">
-                  {state.isPlaying ? 'AUDIO-VIDEO SYNC' : 'VIDEO PAUSED'}
-                </span>
-                <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between text-xs text-white/90">
-                  <span>{formatAudioQualityLabel(state.streamMimeType, state.streamBitrate)}</span>
-                  <span className="text-white/60">{state.streamSource || 'Adaptive'}</span>
                 </div>
+              ) : !showSyncedLyrics ? (
+                <div
+                  className="aspect-square rounded-[22px] overflow-hidden shadow-2xl border border-white/15 shrink-0"
+                  style={{
+                    width: 'min(320px, 38vh, 78vw)',
+                    height: 'min(320px, 38vh, 78vw)',
+                  }}
+                >
+                  <TrackArtwork src={track.thumbnail} alt={track.title} className="w-full h-full" />
+                </div>
+              ) : (
+                <div
+                  className="hidden md:block aspect-square rounded-[22px] overflow-hidden shadow-2xl border border-white/15 shrink-0"
+                  style={{
+                    width: 'min(320px, 38vh, 34vw)',
+                    height: 'min(320px, 38vh, 34vw)',
+                  }}
+                >
+                  <TrackArtwork src={track.thumbnail} alt={track.title} className="w-full h-full" />
+                </div>
+              )}
+            </div>
+
+            {state.errorMessage && (
+              <div className="w-full my-2 rounded-[16px] bg-rose-500/20 border border-rose-500/40 px-4 py-2 flex items-center justify-between gap-3">
+                <span className="text-xs text-white truncate">{state.errorMessage}</span>
+                <button
+                  onClick={onRetryTrack}
+                  className="shrink-0 px-3 py-1 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {/* Track Info & Favorite / Share */}
+            <div className="w-full flex items-center justify-between gap-3 my-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-xl font-bold text-white truncate">{track.title}</div>
+                <div className="text-sm text-[var(--fm-text-muted)] truncate">{track.artist}</div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={() => onShareTrack(track)}
+                  className="px-3 py-2 rounded-full bg-white/10 border border-white/10 text-white hover:bg-white/20 transition cursor-pointer"
+                  title="Share"
+                >
+                  <Share2 className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={onToggleFavorite}
+                  className={`px-3.5 py-2 rounded-full border transition cursor-pointer ${
+                    isFavorite
+                      ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
+                      : 'bg-white/10 border-white/10 text-white hover:bg-white/20'
+                  }`}
+                  title="Favorite"
+                >
+                  <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
+                </button>
               </div>
             </div>
-          ) : (
-            <div className="w-full max-w-[330px] md:max-w-[360px] aspect-square rounded-[22px] overflow-hidden shadow-2xl border border-white/10">
-              <TrackArtwork src={track.thumbnail} alt={track.title} className="w-full h-full" />
+
+            {/* Interactive Seekbar */}
+            <div className="w-full mb-2.5">
+              <input
+                type="range"
+                min={0}
+                max={effectiveDuration}
+                step={1}
+                value={displayTime}
+                onMouseDown={() => setIsScrubbing(true)}
+                onTouchStart={() => setIsScrubbing(true)}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setScrubSec(v);
+                  setIsScrubbing(true);
+                  onSeek(v, false);
+                }}
+                onMouseUp={(e) => {
+                  const v = Number((e.target as HTMLInputElement).value);
+                  setIsScrubbing(false);
+                  onSeek(v, true);
+                }}
+                onTouchEnd={(e) => {
+                  const v = Number((e.target as HTMLInputElement).value);
+                  setIsScrubbing(false);
+                  onSeek(v, true);
+                }}
+                className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-white/20 accent-[var(--fm-accent)]"
+                style={{
+                  background: `linear-gradient(to right, var(--fm-accent) ${pct}%, rgba(255,255,255,0.2) ${pct}%)`,
+                }}
+              />
+              <div className="flex items-center justify-between text-xs text-[var(--fm-text-muted)] mt-1">
+                <span>{formatTimeSec(displayTime)}</span>
+                <span>{formatTimeSec(effectiveDuration)}</span>
+              </div>
             </div>
-          )}
-        </div>
 
-        {/* Inline Error Recovery Banner */}
-        {state.errorMessage && (
-          <div className="mb-3 rounded-[16px] bg-rose-500/20 border border-rose-500/40 px-4 py-2.5 flex items-center justify-between gap-3">
-            <span className="text-xs text-white truncate">{state.errorMessage}</span>
-            <button
-              onClick={onRetryTrack}
-              className="shrink-0 px-3 py-1 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold"
-            >
-              Retry
-            </button>
-          </div>
-        )}
+            {/* Expressive Hero Playback Controls */}
+            <div className="flex items-center justify-center gap-4 mb-3">
+              <button
+                onClick={onPrev}
+                className="w-12 h-12 rounded-[16px] bg-white/12 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 active:scale-95 transition cursor-pointer"
+              >
+                <SkipBack className="w-5 h-5 fill-current" />
+              </button>
 
-        {/* 3. Track Title, Artist + Share & Favorite Pills */}
-        <div className="flex items-center justify-between gap-4 mb-4">
-          <div className="min-w-0 flex-1">
-            <div className="text-[22px] font-bold text-white truncate">{track.title}</div>
-            <div className="text-[15px] text-[var(--fm-text-muted)] truncate mt-0.5">
-              {track.artist}
+              <button
+                onClick={onTogglePlay}
+                className="w-[84px] h-14 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-xl flex items-center justify-center hover:brightness-105 active:scale-95 transition cursor-pointer"
+              >
+                {state.isBuffering ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : state.isPlaying ? (
+                  <Pause className="w-6 h-6 fill-current" />
+                ) : (
+                  <Play className="w-6 h-6 fill-current ml-0.5" />
+                )}
+              </button>
+
+              <button
+                onClick={onNext}
+                className="w-12 h-12 rounded-[16px] bg-white/12 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 active:scale-95 transition cursor-pointer"
+              >
+                <SkipForward className="w-5 h-5 fill-current" />
+              </button>
             </div>
-          </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+            {/* Utility Row + Up Next Pill */}
+            <div className="flex items-center justify-between w-full max-w-sm mx-auto mb-2">
+              <button
+                onClick={onOpenEqualizer}
+                title="Equalizer"
+                className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition cursor-pointer ${
+                  eqActive
+                    ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
+                    : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
+                }`}
+              >
+                <Sliders className="w-4 h-4" />
+              </button>
+
+              <button
+                onClick={onOpenSleepTimer}
+                title="Sleep Timer"
+                className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition cursor-pointer ${
+                  state.sleepTimerRemainingSec !== null
+                    ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
+                    : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
+                }`}
+              >
+                <Clock className="w-4 h-4" />
+              </button>
+
+              <button
+                onClick={onToggleShuffle}
+                title="Shuffle"
+                className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition cursor-pointer ${
+                  state.isShuffle
+                    ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
+                    : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
+                }`}
+              >
+                <Shuffle className="w-4 h-4" />
+              </button>
+
+              <button
+                onClick={() => setShowSyncedLyrics((v) => !v)}
+                title="Synced Lyrics"
+                className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition cursor-pointer ${
+                  showSyncedLyrics
+                    ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
+                    : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
+                }`}
+              >
+                <MessageSquareQuote className="w-4 h-4" />
+              </button>
+
+              <button
+                onClick={onCycleRepeat}
+                title="Repeat"
+                className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition cursor-pointer ${
+                  state.repeatMode !== 'off'
+                    ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
+                    : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
+                }`}
+              >
+                {state.repeatMode === 'one' ? (
+                  <Repeat1 className="w-4 h-4" />
+                ) : (
+                  <Repeat className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+
             <button
-              onClick={() => onShareTrack(track)}
-              className="px-3.5 py-2.5 rounded-full bg-white/10 border border-white/10 text-white hover:bg-white/20 transition"
-              title="Share"
+              onClick={onOpenQueue}
+              className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 border border-white/10 text-xs font-medium text-[var(--fm-text)] hover:bg-white/15 transition cursor-pointer"
             >
-              <Share2 className="w-[18px] h-[18px]" />
-            </button>
-            <button
-              onClick={onToggleFavorite}
-              className={`px-4 py-2.5 rounded-full border transition ${
-                isFavorite
-                  ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
-                  : 'bg-white/10 border-white/10 text-white hover:bg-white/20'
-              }`}
-              title="Favorite"
-            >
-              <Heart className={`w-[18px] h-[18px] ${isFavorite ? 'fill-current' : ''}`} />
+              <ListMusic className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
+              <span>Up Next ({nextCount})</span>
             </button>
           </div>
-        </div>
 
-        {/* 4. Interactive Seekbar */}
-        <div className="mb-4">
-          <div className="relative flex items-center">
-            <input
-              type="range"
-              min={0}
-              max={effectiveDuration}
-              step={1}
-              value={displayTime}
-              onMouseDown={() => setIsScrubbing(true)}
-              onTouchStart={() => setIsScrubbing(true)}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setScrubSec(v);
-                setIsScrubbing(true);
-                onSeek(v, false);
-              }}
-              onMouseUp={(e) => {
-                const v = Number((e.target as HTMLInputElement).value);
-                setIsScrubbing(false);
-                onSeek(v, true);
-              }}
-              onTouchEnd={(e) => {
-                const v = Number((e.target as HTMLInputElement).value);
-                setIsScrubbing(false);
-                onSeek(v, true);
-              }}
-              className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-white/20 accent-[var(--fm-accent)]"
-              style={{
-                background: `linear-gradient(to right, var(--fm-accent) ${pct}%, rgba(255,255,255,0.2) ${pct}%)`,
-              }}
-            />
+          {/* Right Column (Always Shown Live Lyrics Stage on Desktop) */}
+          <div className="hidden md:flex flex-col h-full min-h-0 justify-center">
+            {renderLyricsCard(true)}
           </div>
-          <div className="flex items-center justify-between text-xs text-[var(--fm-text-muted)] mt-1.5">
-            <span>{formatTimeSec(displayTime)}</span>
-            <span>{formatTimeSec(effectiveDuration)}</span>
-          </div>
-        </div>
-
-        {/* 5. Expressive Hero Playback Controls */}
-        <div className="flex items-center justify-center gap-5 mb-5">
-          <button
-            onClick={onPrev}
-            className="w-14 h-14 rounded-[18px] bg-white/12 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 active:scale-95 transition"
-          >
-            <SkipBack className="w-6 h-6 fill-current" />
-          </button>
-
-          <button
-            onClick={onTogglePlay}
-            className="w-[92px] h-16 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-xl flex items-center justify-center hover:brightness-105 active:scale-95 transition"
-          >
-            {state.isBuffering ? (
-              <Loader2 className="w-6 h-6 animate-spin" />
-            ) : state.isPlaying ? (
-              <Pause className="w-7 h-7 fill-current" />
-            ) : (
-              <Play className="w-7 h-7 fill-current ml-0.5" />
-            )}
-          </button>
-
-          <button
-            onClick={onNext}
-            className="w-14 h-14 rounded-[18px] bg-white/12 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 active:scale-95 transition"
-          >
-            <SkipForward className="w-6 h-6 fill-current" />
-          </button>
-        </div>
-
-        {/* 6. Utility Row + Up Next Pill */}
-        <div className="flex items-center justify-between max-w-md w-full mx-auto mb-3">
-          <button
-            onClick={onOpenEqualizer}
-            title="Equalizer"
-            className={`w-11 h-11 rounded-[14px] border flex items-center justify-center transition ${
-              eqActive
-                ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
-                : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
-            }`}
-          >
-            <Sliders className="w-5 h-5" />
-          </button>
-
-          <button
-            onClick={onOpenSleepTimer}
-            title="Sleep Timer"
-            className={`w-11 h-11 rounded-[14px] border flex items-center justify-center transition ${
-              state.sleepTimerRemainingSec !== null
-                ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
-                : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
-            }`}
-          >
-            <Clock className="w-5 h-5" />
-          </button>
-
-          <button
-            onClick={onToggleShuffle}
-            title="Shuffle"
-            className={`w-11 h-11 rounded-[14px] border flex items-center justify-center transition ${
-              state.isShuffle
-                ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
-                : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
-            }`}
-          >
-            <Shuffle className="w-5 h-5" />
-          </button>
-
-          <button
-            onClick={() => setShowSyncedLyrics((v) => !v)}
-            title="Synced Lyrics"
-            className={`w-11 h-11 rounded-[14px] border flex items-center justify-center transition ${
-              showSyncedLyrics
-                ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
-                : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
-            }`}
-          >
-            <MessageSquareQuote className="w-5 h-5" />
-          </button>
-
-          <button
-            onClick={onCycleRepeat}
-            title="Repeat"
-            className={`w-11 h-11 rounded-[14px] border flex items-center justify-center transition ${
-              state.repeatMode !== 'off'
-                ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
-                : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
-            }`}
-          >
-            {state.repeatMode === 'one' ? (
-              <Repeat1 className="w-5 h-5" />
-            ) : (
-              <Repeat className="w-5 h-5" />
-            )}
-          </button>
-        </div>
-
-        <div className="flex justify-center">
-          <button
-            onClick={onOpenQueue}
-            className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 border border-white/10 text-xs font-medium text-[var(--fm-text)] hover:bg-white/15 transition"
-          >
-            <ListMusic className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
-            <span>Up Next ({nextCount})</span>
-          </button>
         </div>
       </div>
     </div>

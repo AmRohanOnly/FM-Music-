@@ -46,8 +46,11 @@ import {
 import {
   AppUpdateCheckResult,
   CURRENT_APP_VERSION,
+  WindowsUpdateInstallProgress,
+  canUseNativeWindowsUpdater,
   checkAppUpdate,
   fetchDefaultUpdateRepo,
+  installWindowsUpdateInApp,
   loadStoredGithubRepo,
   saveStoredGithubRepo,
 } from './services/appUpdateService';
@@ -61,6 +64,7 @@ import {
   CommunityModal,
   CreatePlaylistModal,
   EqualizerModal,
+  ImportPlaylistModal,
   ListeningHistoryModal,
   ProfileSettingsModal,
   SleepTimerModal,
@@ -120,6 +124,7 @@ export function App() {
   const [showThemeStudio, setShowThemeStudio] = useState(false);
   const [showSleepTimer, setShowSleepTimer] = useState(false);
   const [showCreatePlaylist, setShowCreatePlaylist] = useState(false);
+  const [showImportPlaylist, setShowImportPlaylist] = useState(false);
   const [showBackupSettings, setShowBackupSettings] = useState(false);
 
   const [optionsTrack, setOptionsTrack] = useState<Track | null>(null);
@@ -134,6 +139,9 @@ export function App() {
   const [updateResult, setUpdateResult] = useState<AppUpdateCheckResult | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const [updateInstallProgress, setUpdateInstallProgress] =
+    useState<WindowsUpdateInstallProgress | null>(null);
+  const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
   const [dynamicAccentHex, setDynamicAccentHex] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -373,6 +381,34 @@ export function App() {
     showToast(`Created "${name}"`);
   };
 
+  const handleImportPlaylistComplete = (
+    playlistName: string,
+    importedTracks: Track[],
+    sourcePlatform: string
+  ) => {
+    const now = Date.now();
+    const pl: UserPlaylist = {
+      id: `pl_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      name: playlistName,
+      createdAt: now,
+      updatedAt: now,
+      tracks: importedTracks,
+    };
+    setPlaylists((prev) => {
+      const next = [pl, ...prev];
+      savePlaylists(next);
+      return next;
+    });
+    setCurrentTab('library');
+    showToast(`Imported "${playlistName}" (${importedTracks.length} from ${sourcePlatform})`);
+  };
+
+  const handleInstallWindowsUpdate = (downloadUrl: string, version: string) => {
+    installWindowsUpdateInApp(downloadUrl, version, setUpdateInstallProgress).catch((e) => {
+      showToast(e instanceof Error ? e.message : 'Update installation failed');
+    });
+  };
+
   const handleToggleTrackInPlaylist = (playlistId: string, track: Track) => {
     setPlaylists((prev) => {
       const next = prev.map((pl) => {
@@ -493,6 +529,7 @@ export function App() {
             listeningHistory={listeningHistory}
             suggestedTracks={playerState.suggestedTracks}
             currentTrack={playerState.currentTrack}
+            isPlaying={playerState.isPlaying}
             autoplayEnabled={playerState.autoplayEnabled}
             selectedMood={selectedMood}
             moodTracks={moodTracks}
@@ -510,6 +547,8 @@ export function App() {
                 inAppPlayer.playTrack(mix[0], mix);
               }
             }}
+            onOpenNowPlaying={() => setShowNowPlaying(true)}
+            onOpenImportPlaylist={() => setShowImportPlaylist(true)}
             onOpenTrackOptions={setOptionsTrack}
             onOpenHistory={() => setShowHistory(true)}
             onOpenCommunity={() => setShowCommunity(true)}
@@ -550,6 +589,7 @@ export function App() {
             onPlayTrack={(track, queue) => inAppPlayer.playTrack(track, queue)}
             onOpenTrackOptions={setOptionsTrack}
             onCreatePlaylistClick={() => setShowCreatePlaylist(true)}
+            onImportPlaylistClick={() => setShowImportPlaylist(true)}
             onRenamePlaylistClick={setRenameTarget}
             onDeletePlaylistClick={(pl) => {
               setPlaylists((prev) => {
@@ -772,6 +812,7 @@ export function App() {
           eqProfileName={activeEqName}
           appVersion={CURRENT_APP_VERSION}
           updateResult={updateResult}
+          updateInstallProgress={updateInstallProgress}
           isCheckingUpdate={isCheckingUpdate}
           githubRepo={githubRepo}
           onSaveGithubRepo={(r) => {
@@ -779,6 +820,7 @@ export function App() {
             setGithubRepo(r);
           }}
           onCheckUpdates={() => handleCheckUpdates()}
+          onInstallWindowsUpdate={handleInstallWindowsUpdate}
           onOpenReleaseDownload={handleOpenExternal}
           onRefreshVisitorSession={() => setSessionState(musicNetworkClient.startVisitorSession())}
           onToggleDynamicColor={(enabled) =>
@@ -859,6 +901,13 @@ export function App() {
         />
       )}
 
+      {showImportPlaylist && (
+        <ImportPlaylistModal
+          onImportComplete={handleImportPlaylistComplete}
+          onClose={() => setShowImportPlaylist(false)}
+        />
+      )}
+
       <PlaylistPickerModal
         track={playlistPickerTrack}
         playlists={playlists}
@@ -934,9 +983,71 @@ export function App() {
         isCheckingUpdate={isCheckingUpdate}
         onCheckForUpdates={handleCheckUpdates}
         onOpenUpdatePrompt={() => {
-          if (updateResult?.apkDownloadUrl) handleOpenExternal(updateResult.apkDownloadUrl);
+          if (updateResult?.apkDownloadUrl) {
+            if (canUseNativeWindowsUpdater()) {
+              handleInstallWindowsUpdate(updateResult.apkDownloadUrl, updateResult.latestVersion);
+            } else {
+              handleOpenExternal(updateResult.apkDownloadUrl);
+            }
+          }
         }}
       />
+
+      {updateResult?.updateAvailable && !dismissedUpdateBanner && canUseNativeWindowsUpdater() && (
+        <div className="fixed top-4 right-4 z-[55] max-w-xs rounded-[18px] fm-liquid-glass border border-[var(--fm-accent-border)] p-3.5 shadow-2xl space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-[var(--fm-accent)]">
+                FM Music v{updateResult.latestVersion} Ready
+              </div>
+              <div className="text-[11px] text-[var(--fm-text-muted)]">
+                1-click silent update without browser downloads
+              </div>
+            </div>
+            <button
+              onClick={() => setDismissedUpdateBanner(true)}
+              className="text-xs text-[var(--fm-text-muted)] hover:text-white px-1"
+              title="Dismiss"
+            >
+              ✕
+            </button>
+          </div>
+          {updateInstallProgress &&
+          (updateInstallProgress.phase === 'downloading' ||
+            updateInstallProgress.phase === 'verifying' ||
+            updateInstallProgress.phase === 'installing') ? (
+            <div className="space-y-1">
+              <div className="text-[11px] text-[var(--fm-text)]">
+                {updateInstallProgress.phase === 'downloading'
+                  ? `Downloading... ${updateInstallProgress.percent}%`
+                  : updateInstallProgress.phase === 'verifying'
+                  ? 'Verifying...'
+                  : 'Installing & restarting...'}
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-[var(--fm-accent)] transition-all"
+                  style={{ width: `${updateInstallProgress.percent}%` }}
+                />
+              </div>
+            </div>
+          ) : (
+            updateResult.apkDownloadUrl && (
+              <button
+                onClick={() =>
+                  handleInstallWindowsUpdate(
+                    updateResult.apkDownloadUrl!,
+                    updateResult.latestVersion
+                  )
+                }
+                className="w-full py-1.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold hover:brightness-105 transition cursor-pointer"
+              >
+                Update & Restart Now
+              </button>
+            )
+          )}
+        </div>
+      )}
 
       {toastMsg && (
         <div className="fixed top-12 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full bg-[var(--fm-surface-hover)] border border-[var(--fm-glass-border)] text-xs font-semibold text-[var(--fm-text)] shadow-xl">

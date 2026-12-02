@@ -116,12 +116,104 @@ std::wstring ExtractJsonField(const std::wstring& json, const std::wstring& key)
     if (pos == std::wstring::npos) return {};
     pos = json.find(L'"', pos + 1);
     if (pos == std::wstring::npos) return {};
-    size_t end = json.find(L'"', pos + 1);
-    while (end != std::wstring::npos && end > pos && json[end - 1] == L'\\') {
-        end = json.find(L'"', end + 1);
+    std::wstring value;
+    for (size_t i = pos + 1; i < json.size(); ++i) {
+        wchar_t ch = json[i];
+        if (ch == L'\\' && i + 1 < json.size()) {
+            wchar_t nxt = json[++i];
+            if (nxt == L'"' || nxt == L'\\' || nxt == L'/') {
+                value.push_back(nxt);
+            } else if (nxt == L'n') {
+                value.push_back(L'\n');
+            } else if (nxt == L'r') {
+                value.push_back(L'\r');
+            } else if (nxt == L't') {
+                value.push_back(L'\t');
+            } else {
+                value.push_back(nxt);
+            }
+        } else if (ch == L'"') {
+            return value;
+        } else {
+            value.push_back(ch);
+        }
     }
-    if (end == std::wstring::npos) return {};
-    return json.substr(pos + 1, end - (pos + 1));
+    return {};
+}
+
+std::string WideToUtf8(const std::wstring& input) {
+    if (input.empty()) return {};
+    int needed = WideCharToMultiByte(CP_UTF8, 0, input.c_str(), static_cast<int>(input.size()), nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) return {};
+    std::string out(needed, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, input.c_str(), static_cast<int>(input.size()), &out[0], needed, nullptr, nullptr);
+    return out;
+}
+
+bool LaunchSilentUpdateAndRestart(const std::wstring& installerPath) {
+    if (installerPath.size() < 5) return false;
+    std::wstring ext = installerPath.substr(installerPath.size() - 4);
+    for (auto& c : ext) c = static_cast<wchar_t>(towlower(c));
+    if (ext != L".exe") return false;
+    DWORD attrs = GetFileAttributesW(installerPath.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY)) return false;
+
+    wchar_t tempDir[MAX_PATH]{};
+    DWORD tempLen = GetTempPathW(static_cast<DWORD>(std::size(tempDir)), tempDir);
+    if (tempLen == 0) return false;
+
+    std::wstring batPath = std::wstring(tempDir) + L"fm_music_apply_update.cmd";
+    std::wstring exePath = GetExeDirectory() + L"\\FM Music.exe";
+
+    std::wstring script =
+        L"@echo off\r\n"
+        L"chcp 65001 >nul\r\n"
+        L"timeout /t 2 /nobreak >nul\r\n"
+        L"\"" + installerPath + L"\" /S\r\n"
+        L"timeout /t 1 /nobreak >nul\r\n"
+        L"start \"\" \"" + exePath + L"\"\r\n"
+        L"del \"" + installerPath + L"\" >nul 2>&1\r\n"
+        L"del \"%~f0\" >nul 2>&1\r\n";
+
+    std::string utf8Script = WideToUtf8(script);
+    HANDLE hFile = CreateFileW(
+        batPath.c_str(),
+        GENERIC_WRITE,
+        0,
+        nullptr,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr
+    );
+    if (hFile == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    BOOL okWrite = WriteFile(hFile, utf8Script.data(), static_cast<DWORD>(utf8Script.size()), &written, nullptr);
+    CloseHandle(hFile);
+    if (!okWrite) return false;
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+
+    PROCESS_INFORMATION pi{};
+    std::wstring cmdLine = L"cmd.exe /C \"" + batPath + L"\"";
+    BOOL created = CreateProcessW(
+        nullptr,
+        &cmdLine[0],
+        nullptr,
+        nullptr,
+        FALSE,
+        CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
+        nullptr,
+        tempDir,
+        &si,
+        &pi
+    );
+    if (!created) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
 }
 
 void OpenExternalBrowser(const std::wstring& url) {
@@ -310,10 +402,15 @@ void InitializeWebView(HWND hwnd) {
                                 L"  window.fmDesktop = {"
                                 L"    isElectron: true,"
                                 L"    hasNativeTitleBar: true,"
+                                L"    hasNativeUpdater: true,"
                                 L"    platform: 'win32',"
                                 L"    appVersion: '" + versionWide + L"',"
                                 L"    openExternal: (url) => {"
                                 L"      try { window.chrome.webview.postMessage(JSON.stringify({ type: 'openExternal', url: String(url || '') })); return Promise.resolve(true); }"
+                                L"      catch { return Promise.resolve(false); }"
+                                L"    },"
+                                L"    runInstaller: (installerPath) => {"
+                                L"      try { window.chrome.webview.postMessage(JSON.stringify({ type: 'runInstaller', path: String(installerPath || '') })); return Promise.resolve(true); }"
                                 L"      catch { return Promise.resolve(false); }"
                                 L"    },"
                                 L"    updateTitleBar: (bgColor, symbolColor) => {"
@@ -336,6 +433,11 @@ void InitializeWebView(HWND hwnd) {
                                             std::wstring type = ExtractJsonField(msg, L"type");
                                             if (type == L"openExternal") {
                                                 OpenExternalBrowser(ExtractJsonField(msg, L"url"));
+                                            } else if (type == L"runInstaller") {
+                                                std::wstring instPath = ExtractJsonField(msg, L"path");
+                                                if (LaunchSilentUpdateAndRestart(instPath)) {
+                                                    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                                                }
                                             } else if (type == L"updateTitleBar") {
                                                 COLORREF symColor{};
                                                 if (ParseHexColorRef(ExtractJsonField(msg, L"symbolColor"), symColor)) {

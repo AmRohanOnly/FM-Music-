@@ -278,3 +278,83 @@ export async function checkAppUpdate(
     throw err;
   }
 }
+
+export interface WindowsUpdateInstallProgress {
+  phase: 'idle' | 'downloading' | 'verifying' | 'ready' | 'installing' | 'error';
+  percent: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  error?: string;
+}
+
+export function canUseNativeWindowsUpdater(): boolean {
+  if (typeof window === 'undefined') return false;
+  const d = (window as any)?.fmDesktop;
+  return Boolean(d?.hasNativeUpdater && typeof d?.runInstaller === 'function');
+}
+
+export async function installWindowsUpdateInApp(
+  downloadUrl: string,
+  version: string,
+  onProgress?: (p: WindowsUpdateInstallProgress) => void
+): Promise<boolean> {
+  const desktop = (window as any)?.fmDesktop;
+  if (!desktop?.runInstaller) {
+    if (desktop?.openExternal) {
+      desktop.openExternal(downloadUrl);
+    } else {
+      window.open(downloadUrl, '_blank', 'noopener,noreferrer');
+    }
+    return false;
+  }
+
+  onProgress?.({ phase: 'downloading', percent: 2, downloadedBytes: 0, totalBytes: 0 });
+  const poller = setInterval(async () => {
+    try {
+      const sr = await fetch('/api/app/install-windows-update/status');
+      if (sr.ok) {
+        const st = await sr.json();
+        onProgress?.({
+          phase: st.phase || 'downloading',
+          percent: Number(st.percent || 0),
+          downloadedBytes: Number(st.downloadedBytes || 0),
+          totalBytes: Number(st.totalBytes || 0),
+          error: st.error || undefined,
+        });
+      }
+    } catch {
+      // ignore poll hiccup
+    }
+  }, 260);
+
+  try {
+    const res = await fetch('/api/app/install-windows-update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ downloadUrl, version }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data?.ready || !data?.installerPath) {
+      throw new Error(data?.error || 'Update download failed');
+    }
+    onProgress?.({
+      phase: 'installing',
+      percent: 100,
+      downloadedBytes: Number(data.sizeBytes || 0),
+      totalBytes: Number(data.sizeBytes || 0),
+    });
+    await desktop.runInstaller(String(data.installerPath));
+    return true;
+  } catch (err: any) {
+    onProgress?.({
+      phase: 'error',
+      percent: 0,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      error: err?.message || 'Unable to install update',
+    });
+    throw err;
+  } finally {
+    clearInterval(poller);
+  }
+}

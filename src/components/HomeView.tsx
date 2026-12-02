@@ -50,6 +50,7 @@ interface HomeViewProps {
   listeningHistory: Track[];
   suggestedTracks: Track[];
   currentTrack: Track | null;
+  isPlaying: boolean;
   autoplayEnabled: boolean;
   selectedMood: string | null;
   moodTracks: Track[];
@@ -60,6 +61,8 @@ interface HomeViewProps {
   onEnqueueTrack: (track: Track) => void;
   onToggleAutoplay: () => void;
   onShuffleMix: (pool: Track[]) => void;
+  onOpenNowPlaying: () => void;
+  onOpenImportPlaylist: () => void;
   onOpenTrackOptions: (track: Track) => void;
   onOpenHistory: () => void;
   onOpenCommunity: () => void;
@@ -73,6 +76,7 @@ export function HomeView({
   listeningHistory,
   suggestedTracks,
   currentTrack,
+  isPlaying,
   autoplayEnabled,
   selectedMood,
   moodTracks,
@@ -83,6 +87,8 @@ export function HomeView({
   onEnqueueTrack,
   onToggleAutoplay,
   onShuffleMix,
+  onOpenNowPlaying,
+  onOpenImportPlaylist,
   onOpenTrackOptions,
   onOpenHistory,
   onOpenCommunity,
@@ -223,7 +229,69 @@ export function HomeView({
         </div>
       )}
 
-      {/* Speed Dial Section (3x3 Interactive Bento Grid Carousel) */}
+      {/* Dynamic Hero Spotlight (Desktop & Active Session) */}
+      <section
+        className="mb-7 rounded-[24px] p-4 md:p-5 glass-surface relative overflow-hidden"
+        style={{
+          background: currentTrack
+            ? 'linear-gradient(125deg, rgba(var(--fm-accent-rgb), 0.24) 0%, rgba(255,255,255,0.06) 52%, rgba(0,0,0,0.45) 100%)'
+            : 'linear-gradient(125deg, rgba(var(--fm-accent-rgb), 0.18) 0%, rgba(255,255,255,0.04) 60%, rgba(0,0,0,0.35) 100%)',
+        }}
+      >
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            {currentTrack ? (
+              <div className="w-16 h-16 md:w-20 md:h-20 rounded-[18px] overflow-hidden shrink-0 border border-white/20 shadow-xl">
+                <TrackArtwork src={currentTrack.thumbnail} alt={currentTrack.title} className="w-full h-full" />
+              </div>
+            ) : (
+              <div className="w-16 h-16 md:w-20 md:h-20 rounded-[18px] bg-[var(--fm-accent-subtle)] border border-[var(--fm-accent-border)] flex items-center justify-center shrink-0">
+                <Disc3 className="w-8 h-8 text-[var(--fm-accent)]" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-[10px] font-bold uppercase tracking-wider text-[var(--fm-accent)] mb-1">
+                <span>{currentTrack ? (isPlaying ? 'Now Playing Live' : 'Paused Track') : 'Ready to Stream'}</span>
+              </div>
+              <div className="text-lg md:text-2xl font-extrabold text-[var(--fm-text)] truncate">
+                {currentTrack ? currentTrack.title : 'Discover & Import Your Music'}
+              </div>
+              <div className="text-xs md:text-sm text-[var(--fm-text-muted)] truncate">
+                {currentTrack
+                  ? `${currentTrack.artist} • Dynamic Liquid Glass stage`
+                  : 'Stream YouTube Music tracks, synced multi-language lyrics, or import Spotify playlists'}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {currentTrack && (
+              <button
+                onClick={onOpenNowPlaying}
+                className="px-4 py-2 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold shadow hover:brightness-105 transition"
+              >
+                Open Stage
+              </button>
+            )}
+            <button
+              onClick={() => onShuffleMix(combinedPool)}
+              className="px-4 py-2 rounded-full bg-white/12 border border-white/15 text-xs font-semibold text-[var(--fm-text)] hover:bg-white/20 transition flex items-center gap-1.5"
+            >
+              <Shuffle className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
+              <span>Shuffle Mix</span>
+            </button>
+            <button
+              onClick={onOpenImportPlaylist}
+              className="px-4 py-2 rounded-full bg-white/10 border border-white/15 text-xs font-semibold text-[var(--fm-text)] hover:bg-white/20 transition flex items-center gap-1.5"
+            >
+              <Plus className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
+              <span>Import Spotify / YT</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Speed Dial Section */}
       <section className="mb-7">
         <div className="flex items-center justify-between mb-3">
           <div>
@@ -254,7 +322,7 @@ export function HomeView({
           </div>
         </div>
 
-        <div className="grid grid-cols-3 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-9 xl:grid-cols-3 max-w-4xl gap-2.5 sm:gap-3">
+        <div className="grid grid-cols-3 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-9 gap-2.5 sm:gap-3">
           {activeSpeedSlots.map((slot, idx) => {
             if (slot.kind === 'randomize') {
               return (
@@ -320,7 +388,7 @@ export function HomeView({
 
         {/* Pager Dots */}
         {speedDialPages.length > 1 && (
-          <div className="flex items-center justify-center gap-1.5 mt-3 max-w-4xl">
+          <div className="flex items-center justify-center gap-1.5 mt-3">
             {speedDialPages.map((_, i) => (
               <button
                 key={i}

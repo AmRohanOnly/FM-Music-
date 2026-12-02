@@ -75,6 +75,7 @@ interface LibraryViewProps {
   onPlayTrack: (track: Track, explicitQueue?: Track[]) => void;
   onOpenTrackOptions: (track: Track) => void;
   onCreatePlaylistClick: () => void;
+  onImportPlaylistClick: () => void;
   onRenamePlaylistClick: (playlist: UserPlaylist) => void;
   onDeletePlaylistClick: (playlist: UserPlaylist) => void;
   onOpenProfileClick: () => void;
@@ -91,6 +92,7 @@ export function LibraryView({
   onPlayTrack,
   onOpenTrackOptions,
   onCreatePlaylistClick,
+  onImportPlaylistClick,
   onRenamePlaylistClick,
   onDeletePlaylistClick,
   onOpenProfileClick,
@@ -648,14 +650,23 @@ export function LibraryView({
         </div>
       ) : null}
 
-      {/* Floating + New playlist Pill */}
-      <button
-        onClick={onCreatePlaylistClick}
-        className="fixed bottom-[152px] right-5 md:right-8 z-30 flex items-center gap-2 px-4 py-3 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-[13px] font-bold shadow-xl border border-white/15 hover:scale-105 active:scale-95 transition"
-      >
-        <Plus className="w-4 h-4" />
-        <span>New playlist</span>
-      </button>
+      {/* Floating Import & New playlist Pills */}
+      <div className="fixed bottom-[152px] right-5 md:right-8 z-30 flex items-center gap-2.5">
+        <button
+          onClick={onImportPlaylistClick}
+          className="flex items-center gap-2 px-4 py-3 rounded-full bg-[var(--fm-bg-elevated)] border border-[var(--fm-glass-border)] text-[var(--fm-text)] text-[13px] font-bold shadow-xl hover:bg-[var(--fm-surface-hover)] active:scale-95 transition cursor-pointer"
+        >
+          <Download className="w-4 h-4 text-[var(--fm-accent)]" />
+          <span>Import Spotify / YT</span>
+        </button>
+        <button
+          onClick={onCreatePlaylistClick}
+          className="flex items-center gap-2 px-4 py-3 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-[13px] font-bold shadow-xl border border-white/15 hover:scale-105 active:scale-95 transition cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          <span>New playlist</span>
+        </button>
+      </div>
     </div>
   );
 }

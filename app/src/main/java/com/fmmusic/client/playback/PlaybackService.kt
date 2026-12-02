@@ -288,6 +288,13 @@ class PlaybackService : MediaSessionService() {
         private val playbackManager: ExoPlaybackManager
     ) : MediaNotification.Provider {
 
+        override fun getNotificationChannelInfo(): MediaNotification.Provider.NotificationChannelInfo {
+            return MediaNotification.Provider.NotificationChannelInfo(
+                CHANNEL_ID,
+                "FM Music Playback"
+            )
+        }
+
         override fun createNotification(
             mediaSession: MediaSession,
             customLayout: ImmutableList<CommandButton>,

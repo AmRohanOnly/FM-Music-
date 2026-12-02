@@ -504,7 +504,7 @@ object PlaylistImportRepository {
                             title = stub.title,
                             artist = stub.artist.ifBlank { "YouTube Music" },
                             album = stub.album.ifBlank { playlistName },
-                            durationSeconds = stub.durationSec,
+                            durationSeconds = stub.durationSec.toLong(),
                             thumbnailUrl = stub.thumbnailUrl.ifBlank {
                                 "https://i.ytimg.com/vi/${stub.youtubeId}/hqdefault.jpg"
                             }
@@ -527,7 +527,7 @@ object PlaylistImportRepository {
                         title = stub.title,
                         artist = stub.artist.ifBlank { sourcePlatform },
                         album = stub.album.ifBlank { playlistName },
-                        durationSeconds = stub.durationSec
+                        durationSeconds = stub.durationSec.toLong()
                     )
                 }
             }

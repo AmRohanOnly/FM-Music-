@@ -750,19 +750,19 @@ private fun InteractiveSyncedLyricsPanel(
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(LyricsLanguageMode.entries, key = { it.id }) { langOption ->
+                    items(LyricsLanguageMode.values().toList(), key = { it.id }) { langOption ->
                         val isSelected = langOption.id == lyricsLang.id
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = if (isSelected) {
-                                lyricsTheme.accentColor.copy(alpha = 0.26f)
+                                lyricsTheme.activePillColor(palette)
                             } else {
                                 Color.White.copy(alpha = 0.08f)
                             },
                             border = BorderStroke(
                                 width = 1.dp,
                                 color = if (isSelected) {
-                                    lyricsTheme.accentColor
+                                    palette.accent
                                 } else {
                                     Color.White.copy(alpha = 0.14f)
                                 }

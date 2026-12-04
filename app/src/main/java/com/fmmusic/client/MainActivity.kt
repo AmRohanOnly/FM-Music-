@@ -906,17 +906,9 @@ private fun ModernMusicAppRoot(
             state = updateState,
             notificationsAllowed = notificationsAllowed,
             onEnableNotifications = onEnableNotifications,
-            onSaveRepo = { updateManager.setGithubRepo(it) },
-            onCheckNow = { updateManager.checkForUpdates(forceManual = true) },
+            onCheckNow = { updateManager.checkForUpdates(forceManual = true, openPromptDialog = false) },
             onOpenAvailableUpdate = {
                 updateState.availableUpdate?.let { updateManager.downloadAndInstallUpdate(it) }
-            },
-            onOpenPackagesPage = {
-                val repo = updateState.githubRepo.trim()
-                if (repo.isNotBlank()) {
-                    val url = if (repo.startsWith("http")) repo else "https://github.com/$repo/releases"
-                    updateManager.openInBrowser(url)
-                }
             },
             onDismiss = { showUpdateDialog = false }
         )

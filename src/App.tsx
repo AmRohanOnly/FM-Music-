@@ -46,13 +46,11 @@ import {
 import {
   AppUpdateCheckResult,
   CURRENT_APP_VERSION,
+  OFFICIAL_GITHUB_REPO,
   WindowsUpdateInstallProgress,
   canUseNativeWindowsUpdater,
   checkAppUpdate,
-  fetchDefaultUpdateRepo,
   installWindowsUpdateInApp,
-  loadStoredGithubRepo,
-  saveStoredGithubRepo,
 } from './services/appUpdateService';
 import { BUILTIN_EQ_PROFILES } from './services/webAudioEqualizer';
 import { TrackArtwork } from './components/TrackArtwork';
@@ -133,9 +131,6 @@ export function App() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // Updates
-  const [githubRepo, setGithubRepo] = useState<string>(() =>
-    loadStoredGithubRepo() || 'AmRohanOnly/FM-Music-'
-  );
   const [updateResult, setUpdateResult] = useState<AppUpdateCheckResult | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
@@ -224,23 +219,25 @@ export function App() {
     inAppPlayer.setFavoriteTrackIds(new Set(likedTracks.map((t) => t.id)));
   }, [likedTracks]);
 
-  // Initialize update repo config & silent background check
+  // Silent background check directly against latest release
   useEffect(() => {
     let mounted = true;
-    fetchDefaultUpdateRepo().then((def) => {
-      if (!mounted) return;
-      const activeRepo = def || loadStoredGithubRepo() || 'AmRohanOnly/FM-Music-';
-      setGithubRepo(activeRepo);
-      checkAppUpdate(activeRepo, CURRENT_APP_VERSION)
-        .then((res) => {
-          if (mounted) setUpdateResult(res);
-        })
-        .catch(() => {});
-    });
+    checkAppUpdate(OFFICIAL_GITHUB_REPO, CURRENT_APP_VERSION)
+      .then((res) => {
+        if (mounted) setUpdateResult(res);
+      })
+      .catch(() => {});
     return () => {
       mounted = false;
     };
   }, []);
+
+  // Refresh latest version automatically whenever Profile & Updates opens
+  useEffect(() => {
+    if (showProfile && !isCheckingUpdate) {
+      handleCheckUpdates();
+    }
+  }, [showProfile]);
 
   // Home Mood filter live InnerTube fetch
   useEffect(() => {
@@ -467,7 +464,7 @@ export function App() {
   };
 
   const handleCheckUpdates = (repoOverride?: string) => {
-    const target = repoOverride || githubRepo || 'AmRohanOnly/FM-Music-';
+    const target = repoOverride || OFFICIAL_GITHUB_REPO;
     setIsCheckingUpdate(true);
     setUpdateError(null);
     checkAppUpdate(target, CURRENT_APP_VERSION)
@@ -814,11 +811,6 @@ export function App() {
           updateResult={updateResult}
           updateInstallProgress={updateInstallProgress}
           isCheckingUpdate={isCheckingUpdate}
-          githubRepo={githubRepo}
-          onSaveGithubRepo={(r) => {
-            saveStoredGithubRepo(r);
-            setGithubRepo(r);
-          }}
           onCheckUpdates={() => handleCheckUpdates()}
           onInstallWindowsUpdate={handleInstallWindowsUpdate}
           onOpenReleaseDownload={handleOpenExternal}
@@ -973,11 +965,6 @@ export function App() {
         }}
         onOpenDiagnostics={() => {}}
         onNotify={showToast}
-        githubRepo={githubRepo}
-        onSaveGithubRepo={(r) => {
-          saveStoredGithubRepo(r);
-          setGithubRepo(r);
-        }}
         updateCheckResult={updateResult}
         updateCheckError={updateError}
         isCheckingUpdate={isCheckingUpdate}

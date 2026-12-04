@@ -73,24 +73,10 @@ class AppUpdateManager(
     val state = mutableState.asStateFlow()
 
     private fun resolveInitialRepo(): String {
-        val saved = prefs.getString(KEY_GITHUB_REPO, null)?.trim().orEmpty()
-        if (saved.isNotBlank()) return saved
         if (BuildConfig.UPDATE_MANIFEST_URL.isNotBlank()) {
             return BuildConfig.UPDATE_MANIFEST_URL.trim()
         }
-        return BuildConfig.GITHUB_REPO.trim()
-    }
-
-    fun setGithubRepo(repoSlug: String) {
-        val cleaned = sanitizeRepoSlug(repoSlug)
-        prefs.edit().putString(KEY_GITHUB_REPO, cleaned).apply()
-        mutableState.update {
-            it.copy(
-                githubRepo = cleaned,
-                errorMessage = null,
-                upToDateMessage = null
-            )
-        }
+        return sanitizeRepoSlug(BuildConfig.GITHUB_REPO).ifBlank { OFFICIAL_GITHUB_REPO }
     }
 
     fun dismissPrompt() {
@@ -101,8 +87,7 @@ class AppUpdateManager(
         prefs.edit().putString(KEY_SKIPPED_TAG, tagName).apply()
         mutableState.update {
             it.copy(
-                showPromptDialog = false,
-                availableUpdate = null
+                showPromptDialog = false
             )
         }
     }
@@ -117,25 +102,15 @@ class AppUpdateManager(
         mutableState.update { it.copy(errorMessage = null, upToDateMessage = null) }
     }
 
-    fun checkForUpdates(forceManual: Boolean = false) {
-        val source = mutableState.value.githubRepo.trim()
+    fun checkForUpdates(forceManual: Boolean = false, openPromptDialog: Boolean = true) {
+        val source = resolveInitialRepo()
         val isDirectUrl = isDirectManifestUrl(source)
-        if (source.isBlank() || (!isDirectUrl && !source.contains("/"))) {
-            if (forceManual) {
-                mutableState.update {
-                    it.copy(
-                        isChecking = false,
-                        errorMessage = "Enter owner/repo or a direct https://.../update-manifest.json URL."
-                    )
-                }
-            }
-            return
-        }
 
         if (mutableState.value.isChecking) return
 
         mutableState.update {
             it.copy(
+                githubRepo = source,
                 isChecking = true,
                 errorMessage = null,
                 upToDateMessage = null
@@ -146,9 +121,12 @@ class AppUpdateManager(
             try {
                 val release = withContext(Dispatchers.IO) {
                     if (isDirectUrl) {
-                        fetchDirectManifest(source)
+                        fetchDirectManifest(source, fallbackRepo = null)
                     } else {
-                        fetchLatestGithubRelease(source)
+                        val latestManifestUrl = "https://github.com/$source/releases/latest/download/update-manifest.json"
+                        runCatching { fetchDirectManifest(latestManifestUrl, fallbackRepo = source) }
+                            .getOrNull()
+                            ?: fetchLatestGithubRelease(source)
                     }
                 }
 
@@ -156,7 +134,7 @@ class AppUpdateManager(
                     mutableState.update {
                         it.copy(
                             isChecking = false,
-                            upToDateMessage = if (forceManual) "No APK updates published yet at $source." else null
+                            upToDateMessage = if (forceManual) "No APK updates published yet." else null
                         )
                     }
                     return@launch
@@ -172,7 +150,8 @@ class AppUpdateManager(
                 val skippedTag = prefs.getString(KEY_SKIPPED_TAG, null)
 
                 if (isNewer) {
-                    val shouldAutoShow = forceManual || release.isMandatory || skippedTag != release.tagName
+                    val shouldAutoShow = openPromptDialog &&
+                        (forceManual || release.isMandatory || skippedTag != release.tagName)
                     mutableState.update {
                         it.copy(
                             isChecking = false,
@@ -198,7 +177,7 @@ class AppUpdateManager(
                     it.copy(
                         isChecking = false,
                         errorMessage = if (forceManual) {
-                            e.message ?: "Could not check GitHub Releases for updates."
+                            e.message ?: "Could not check for the latest update."
                         } else null
                     )
                 }
@@ -236,13 +215,16 @@ class AppUpdateManager(
                 val apkFile = withContext(Dispatchers.IO) {
                     val updatesDir = File(context.cacheDir, "updates")
                     if (!updatesDir.exists()) updatesDir.mkdirs()
-                    val outFile = File(updatesDir, "FM-Music-update.apk")
-                    if (outFile.exists()) outFile.delete()
+                    updatesDir.listFiles()?.forEach { old -> runCatching { old.delete() } }
+                    val safeVer = release.versionName.replace(Regex("[^A-Za-z0-9._-]"), "").ifBlank { "latest" }
+                    val outFile = File(updatesDir, "FM-Music-v$safeVer.apk")
 
                     val conn = (URL(release.apkDownloadUrl).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 15000
                         readTimeout = 30000
+                        useCaches = false
                         instanceFollowRedirects = true
+                        setRequestProperty("Cache-Control", "no-cache")
                         setRequestProperty("Accept", "application/octet-stream")
                         setRequestProperty("User-Agent", "FM-Music-Android/$CURRENT_APP_VERSION")
                     }
@@ -364,6 +346,8 @@ class AppUpdateManager(
         val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 10000
             readTimeout = 10000
+            useCaches = false
+            setRequestProperty("Cache-Control", "no-cache")
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "FM-Music-Android/$CURRENT_APP_VERSION")
         }
@@ -371,7 +355,7 @@ class AppUpdateManager(
 
         if (conn.responseCode == 404) return null
         if (conn.responseCode !in 200..299) {
-            throw IllegalStateException("GitHub API returned HTTP ${conn.responseCode}")
+            throw IllegalStateException("Update server returned HTTP ${conn.responseCode}")
         }
 
         val bodyText = conn.inputStream.bufferedReader().use { it.readText() }
@@ -415,7 +399,9 @@ class AppUpdateManager(
                 val mConn = (URL(manifestUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 6000
                     readTimeout = 6000
+                    useCaches = false
                     instanceFollowRedirects = true
+                    setRequestProperty("Cache-Control", "no-cache")
                 }
                 mConn.connect()
                 if (mConn.responseCode in 200..299) {
@@ -440,7 +426,7 @@ class AppUpdateManager(
 
         val cleanVersionName = (manifestVersionName ?: tagName).removePrefix("v").removePrefix("V")
         val cleanNotes = (manifestNotes ?: releaseBody)
-            .ifBlank { "New Android APK update is available on GitHub." }
+            .ifBlank { "A newer FM Music update is ready to install." }
 
         return ReleaseUpdateInfo(
             tagName = tagName.ifBlank { "v$cleanVersionName" },
@@ -456,11 +442,14 @@ class AppUpdateManager(
         )
     }
 
-    private fun fetchDirectManifest(manifestUrl: String): ReleaseUpdateInfo? {
+    private fun fetchDirectManifest(manifestUrl: String, fallbackRepo: String?): ReleaseUpdateInfo? {
         val conn = (URL(manifestUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 10000
             readTimeout = 10000
+            useCaches = false
             instanceFollowRedirects = true
+            setRequestProperty("Cache-Control", "no-cache")
+            setRequestProperty("Pragma", "no-cache")
             setRequestProperty("Accept", "application/json")
             setRequestProperty("User-Agent", "FM-Music-Android/$CURRENT_APP_VERSION")
         }
@@ -473,23 +462,28 @@ class AppUpdateManager(
 
         val mJson = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
         val rawApkUrl = mJson.optString("apkUrl", "").trim()
-        if (rawApkUrl.isBlank()) return null
-
-        val resolvedApkUrl = if (rawApkUrl.startsWith("http://") || rawApkUrl.startsWith("https://")) {
-            rawApkUrl
-        } else {
-            URL(URL(manifestUrl), rawApkUrl).toString()
-        }
-
         val versionName = mJson.optString("versionName", "1.0.0").removePrefix("v").removePrefix("V")
         val versionCode = if (mJson.has("versionCode")) mJson.optInt("versionCode") else null
         val tagName = mJson.optString("tagName", "v$versionName").ifBlank { "v$versionName" }
+
+        val resolvedApkUrl = when {
+            rawApkUrl.startsWith("http://") || rawApkUrl.startsWith("https://") -> rawApkUrl
+            rawApkUrl.isNotBlank() -> URL(URL(manifestUrl), rawApkUrl).toString()
+            !fallbackRepo.isNullOrBlank() -> "https://github.com/$fallbackRepo/releases/latest/download/FM-Music-latest.apk"
+            else -> return null
+        }
+
         val releaseNotes = mJson.optString("releaseNotes", "").ifBlank {
             "A newer FM Music Android update is ready to install."
         }
         val sizeBytes = mJson.optLong("sizeBytes", 0L)
         val publishedAt = mJson.optString("publishedAt", "")
         val isMandatory = mJson.optBoolean("mandatory", false)
+        val pageUrl = if (!fallbackRepo.isNullOrBlank()) {
+            "https://github.com/$fallbackRepo/releases/tag/$tagName"
+        } else {
+            manifestUrl
+        }
 
         return ReleaseUpdateInfo(
             tagName = tagName,
@@ -498,7 +492,7 @@ class AppUpdateManager(
             releaseTitle = "FM Music $tagName",
             releaseNotes = releaseNotes,
             apkDownloadUrl = resolvedApkUrl,
-            releasePageUrl = manifestUrl,
+            releasePageUrl = pageUrl,
             apkSizeBytes = sizeBytes,
             publishedAt = publishedAt,
             isMandatory = isMandatory
@@ -508,9 +502,9 @@ class AppUpdateManager(
     companion object {
         @JvmField
         val CURRENT_APP_VERSION: String = BuildConfig.VERSION_NAME
+        const val OFFICIAL_GITHUB_REPO = "AmRohanOnly/FM-Music-"
 
         private const val PREFS_NAME = "fm_music_prefs"
-        private const val KEY_GITHUB_REPO = "github_repo_slug"
         private const val KEY_SKIPPED_TAG = "skipped_update_tag"
 
         fun isDirectManifestUrl(raw: String): Boolean {

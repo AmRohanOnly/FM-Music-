@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -592,9 +593,9 @@ fun ProfileSettingsSheet(
                         ProfileActionRow(
                             title = "FM Music Updates (v${updateState.currentVersionName})",
                             subtitle = if (updateState.availableUpdate != null) {
-                                "Update available: ${updateState.availableUpdate.versionName}"
+                                "Latest update ready: v${updateState.availableUpdate.versionName}"
                             } else {
-                                "Check GitHub releases or configure repository"
+                                "Check & install the latest version"
                             },
                             onClick = {
                                 onDismiss()
@@ -1487,37 +1488,34 @@ fun AppUpdateSettingsDialog(
     state: AppUpdateUiState,
     notificationsAllowed: Boolean = true,
     onEnableNotifications: () -> Unit = {},
-    onSaveRepo: (String) -> Unit,
     onCheckNow: () -> Unit,
     onOpenAvailableUpdate: () -> Unit,
-    onOpenPackagesPage: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = LocalAppPalette.current
-    var repoText by remember(state.githubRepo) { mutableStateOf(state.githubRepo) }
+
+    LaunchedEffect(Unit) {
+        onCheckNow()
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.surfaceCard,
-        title = { Text("App Updates & Diagnostics", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+        title = { Text("App Updates", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Installed: v${state.currentVersionName} (${state.currentVersionCode})", fontSize = 12.sp, color = palette.textSecondary)
-
-                OutlinedTextField(
-                    value = repoText,
-                    onValueChange = { repoText = it },
-                    label = { Text("GitHub Repo or Manifest URL", color = palette.textSecondary) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = palette.textPrimary,
-                        unfocusedTextColor = palette.textPrimary,
-                        focusedBorderColor = palette.accent,
-                        unfocusedBorderColor = palette.borderSubtle
-                    )
+                Text(
+                    text = "Installed: v${state.currentVersionName} (${state.currentVersionCode})",
+                    fontSize = 13.sp,
+                    color = palette.textSecondary
                 )
 
                 if (state.isChecking) {
+                    Text(
+                        text = "Checking for the latest version...",
+                        fontSize = 12.sp,
+                        color = palette.accent
+                    )
                     LinearProgressIndicator(
                         color = palette.accent,
                         trackColor = palette.surfaceElevated,
@@ -1526,6 +1524,11 @@ fun AppUpdateSettingsDialog(
                 }
 
                 if (state.isDownloading) {
+                    Text(
+                        text = "Downloading latest update (${(state.downloadProgress * 100).toInt()}%)...",
+                        fontSize = 12.sp,
+                        color = palette.accent
+                    )
                     LinearProgressIndicator(
                         progress = { state.downloadProgress },
                         color = palette.accent,
@@ -1541,12 +1544,30 @@ fun AppUpdateSettingsDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            Text("Available: ${rel.versionName} (${rel.sizeFormatted})", color = palette.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Latest Version: v${rel.versionName} (${rel.sizeFormatted})",
+                                color = palette.accent,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            if (rel.releaseNotes.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = rel.releaseNotes,
+                                    color = palette.textSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
                             Button(
                                 onClick = onOpenAvailableUpdate,
+                                enabled = !state.isDownloading,
                                 colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
-                            ) { Text("Download & Install") }
+                            ) {
+                                Text(if (state.isDownloading) "Downloading..." else "Update to Latest")
+                            }
                         }
                     }
                 }
@@ -1562,17 +1583,12 @@ fun AppUpdateSettingsDialog(
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(onClick = { onSaveRepo(repoText); onOpenPackagesPage() }) {
-                    Text("Releases", color = palette.textSecondary)
-                }
-                Button(
-                    onClick = {
-                        onSaveRepo(repoText)
-                        onCheckNow()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
-                ) { Text("Check") }
+            Button(
+                onClick = onCheckNow,
+                enabled = !state.isChecking && !state.isDownloading,
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
+            ) {
+                Text(if (state.isChecking) "Checking..." else "Check Latest")
             }
         },
         dismissButton = {
@@ -1594,11 +1610,26 @@ fun AutoUpdatePromptDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.surfaceCard,
-        title = { Text("Update ${release.versionName}", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+        title = {
+            Text(
+                text = "Latest Update v${release.versionName}",
+                color = palette.textPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(release.releaseNotes.ifBlank { "A new release of FM Music (${release.sizeFormatted}) is ready." }, color = palette.textSecondary, fontSize = 13.sp)
+                Text(
+                    text = release.releaseNotes.ifBlank { "A new release of FM Music (${release.sizeFormatted}) is ready." },
+                    color = palette.textSecondary,
+                    fontSize = 13.sp
+                )
                 if (isDownloading) {
+                    Text(
+                        text = "Downloading (${(downloadProgress * 100).toInt()}%)...",
+                        fontSize = 12.sp,
+                        color = palette.accent
+                    )
                     LinearProgressIndicator(
                         progress = { downloadProgress },
                         color = palette.accent,
@@ -1614,7 +1645,7 @@ fun AutoUpdatePromptDialog(
                 enabled = !isDownloading,
                 colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
             ) {
-                Text(if (isDownloading) "Downloading..." else "Install")
+                Text(if (isDownloading) "Downloading..." else "Update Now")
             }
         },
         dismissButton = {

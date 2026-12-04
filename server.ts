@@ -1548,11 +1548,12 @@ export async function startServer(
     });
   });
 
-  // 7. GitHub Releases / Packages & Direct Manifest Auto-Update Check Endpoint
+  // 7. Direct Latest-Release Update Check Endpoint (Rate-limit-free manifest primary, API fallback)
   app.get('/api/app-update', async (req, res) => {
-    const rawRepo = String(
-      req.query.repo || process.env.GITHUB_REPO || process.env.VITE_GITHUB_REPO || ''
+    const defaultRepo = String(
+      options.githubRepo || process.env.GITHUB_REPO || process.env.VITE_GITHUB_REPO || 'AmRohanOnly/FM-Music-'
     ).trim();
+    const rawRepo = String(req.query.repo || defaultRepo).trim() || defaultRepo;
     const currentVersion = String(req.query.currentVersion || '1.0.0').trim() || '1.0.0';
 
     const compareVersions = (remote: string, current: string): number => {
@@ -1578,65 +1579,114 @@ export async function startServer(
       return 0;
     };
 
-    // Support direct https://.../update-manifest.json self-hosted feed URLs
-    const lowerRaw = rawRepo.toLowerCase();
-    if (lowerRaw.startsWith('https://') && !lowerRaw.startsWith('https://github.com/')) {
-      try {
-        const mRes = await fetch(rawRepo, {
-          headers: { Accept: 'application/json', 'User-Agent': 'FM-Music-Updater/1.0' },
-          signal: AbortSignal.timeout(6000),
-        });
-        if (!mRes.ok) {
-          return res.status(502).json({ error: `Manifest URL returned HTTP ${mRes.status}` });
-        }
-        const mJson = await mRes.json();
-        const latestVersion = String(mJson?.versionName || currentVersion).replace(/^v/i, '').trim();
-        const tagName = String(mJson?.tagName || `v${latestVersion}`);
-        return res.json({
-          repo: rawRepo,
-          currentVersion,
-          latestVersion,
-          tagName,
-          versionCode: typeof mJson?.versionCode === 'number' ? mJson.versionCode : null,
-          updateAvailable: compareVersions(latestVersion, currentVersion) > 0,
-          releaseTitle: `FM Music ${tagName}`,
-          releaseNotes: String(mJson?.releaseNotes || '').trim(),
-          apkDownloadUrl: mJson?.apkUrl || null,
-          releasePageUrl: rawRepo,
-          packagesUrl: rawRepo,
-          sizeBytes: Number(mJson?.sizeBytes || 0),
-          publishedAt: String(mJson?.publishedAt || ''),
-          mandatory: Boolean(mJson?.mandatory),
-        });
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : 'Failed to fetch update manifest URL';
-        return res.status(502).json({ error: message });
-      }
-    }
-
-    const cleanRepo = rawRepo
-      .replace(/^https?:\/\/github\.com\//i, '')
-      .replace(/^github\.com\//i, '')
-      .replace(/\.git$/i, '')
-      .replace(/^\/+|\/+$/g, '');
-
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cleanRepo)) {
-      return res.status(400).json({ error: 'Enter owner/repo or a direct https://.../update-manifest.json URL.' });
-    }
+    const cleanRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(
+      rawRepo
+        .replace(/^https?:\/\/github\.com\//i, '')
+        .replace(/^github\.com\//i, '')
+        .replace(/\.git$/i, '')
+        .replace(/^\/+|\/+$/g, '')
+    )
+      ? rawRepo
+          .replace(/^https?:\/\/github\.com\//i, '')
+          .replace(/^github\.com\//i, '')
+          .replace(/\.git$/i, '')
+          .replace(/^\/+|\/+$/g, '')
+      : defaultRepo;
 
     const packagesUrl = `https://github.com/${cleanRepo}?tab=packages`;
-    const fallbackReleasePage = `https://github.com/${cleanRepo}/releases`;
-
+    const fallbackReleasePage = `https://github.com/${cleanRepo}/releases/latest`;
     const targetPlatform = String(req.query.target || '').trim().toLowerCase();
 
+    // Primary: Direct rate-limit-free latest manifest (always points directly to newest release)
     try {
-      const apiUrl =
-        targetPlatform === 'windows'
-          ? `https://api.github.com/repos/${cleanRepo}/releases?per_page=15`
-          : `https://api.github.com/repos/${cleanRepo}/releases/latest`;
+      const manifestUrl = `https://github.com/${cleanRepo}/releases/latest/download/update-manifest.json`;
+      const mRes = await fetch(manifestUrl, {
+        headers: {
+          Accept: 'application/json',
+          'Cache-Control': 'no-cache',
+          'User-Agent': 'FM-Music-Updater/1.0',
+        },
+        signal: AbortSignal.timeout(5500),
+      });
+
+      if (mRes.ok) {
+        const mJson: any = await mRes.json();
+        const latestVersion = String(mJson?.versionName || '')
+          .replace(/^v/i, '')
+          .trim();
+        if (latestVersion) {
+          const tagName = String(mJson?.tagName || `v${latestVersion}`);
+          const releasePageUrl = `https://github.com/${cleanRepo}/releases/tag/${tagName}`;
+          const updateAvailable = compareVersions(latestVersion, currentVersion) > 0;
+
+          if (targetPlatform === 'windows') {
+            const winVersionedUrl = `https://github.com/${cleanRepo}/releases/download/${tagName}/FM-Music-Setup-${latestVersion}.exe`;
+            const winLatestUrl = `https://github.com/${cleanRepo}/releases/latest/download/FM-Music-Setup-latest.exe`;
+            let resolvedWinUrl = winVersionedUrl;
+            let resolvedWinSize = 0;
+
+            try {
+              const headRes = await fetch(winVersionedUrl, {
+                method: 'HEAD',
+                signal: AbortSignal.timeout(4000),
+              });
+              if (headRes.ok) {
+                resolvedWinSize = Number(headRes.headers.get('content-length') || 0);
+              } else {
+                resolvedWinUrl = winLatestUrl;
+              }
+            } catch {
+              resolvedWinUrl = winLatestUrl;
+            }
+
+            return res.json({
+              repo: cleanRepo,
+              currentVersion,
+              latestVersion,
+              tagName,
+              versionCode: typeof mJson?.versionCode === 'number' ? mJson.versionCode : null,
+              updateAvailable,
+              releaseTitle: `FM Music ${tagName}`,
+              releaseNotes: String(mJson?.releaseNotes || '').trim(),
+              apkDownloadUrl: resolvedWinUrl,
+              releasePageUrl,
+              packagesUrl,
+              sizeBytes: resolvedWinSize,
+              publishedAt: String(mJson?.publishedAt || ''),
+              mandatory: Boolean(mJson?.mandatory),
+            });
+          }
+
+          return res.json({
+            repo: cleanRepo,
+            currentVersion,
+            latestVersion,
+            tagName,
+            versionCode: typeof mJson?.versionCode === 'number' ? mJson.versionCode : null,
+            updateAvailable,
+            releaseTitle: `FM Music ${tagName}`,
+            releaseNotes: String(mJson?.releaseNotes || '').trim(),
+            apkDownloadUrl:
+              mJson?.apkUrl ||
+              `https://github.com/${cleanRepo}/releases/latest/download/FM-Music-latest.apk`,
+            releasePageUrl,
+            packagesUrl,
+            sizeBytes: Number(mJson?.sizeBytes || 0),
+            publishedAt: String(mJson?.publishedAt || ''),
+            mandatory: Boolean(mJson?.mandatory),
+          });
+        }
+      }
+    } catch {
+      // Fall through cleanly to GitHub Releases API
+    }
+
+    try {
+      const apiUrl = `https://api.github.com/repos/${cleanRepo}/releases/latest`;
       const ghRes = await fetch(apiUrl, {
         headers: {
           Accept: 'application/vnd.github+json',
+          'Cache-Control': 'no-cache',
           'User-Agent': 'FM-Music-Updater/1.0',
         },
         signal: AbortSignal.timeout(6000),
@@ -1663,20 +1713,11 @@ export async function startServer(
 
       if (!ghRes.ok) {
         return res.status(502).json({
-          error: `GitHub API returned status ${ghRes.status}`,
+          error: `Update check failed (HTTP ${ghRes.status})`,
         });
       }
 
-      const rawJson = await ghRes.json();
-      const release =
-        targetPlatform === 'windows' && Array.isArray(rawJson)
-          ? rawJson.find(
-              (r: any) =>
-                String(r?.tag_name || '').toLowerCase().startsWith('win-') ||
-                (Array.isArray(r?.assets) &&
-                  r.assets.some((a: any) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.exe')))
-            ) || null
-          : rawJson;
+      const release: any = await ghRes.json();
 
       if (!release) {
         return res.json({

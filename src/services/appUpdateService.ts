@@ -10,7 +10,22 @@ const rawEnvRepo =
     ? String((import.meta as any).env.VITE_GITHUB_REPO)
     : '';
 
-export const DEFAULT_GITHUB_REPO = rawEnvRepo.trim();
+export const OFFICIAL_GITHUB_REPO = 'AmRohanOnly/FM-Music-';
+export const DEFAULT_GITHUB_REPO = sanitizeGithubRepoEarly(rawEnvRepo) || OFFICIAL_GITHUB_REPO;
+
+function sanitizeGithubRepoEarly(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/^https?:\/\/github\.com\//i, '')
+    .replace(/^github\.com\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/^\/+|\/+$/g, '');
+  const parts = cleaned.split('/').filter(Boolean);
+  if (parts.length < 2) return '';
+  const owner = parts[0].replace(/[^A-Za-z0-9_.-]/g, '');
+  const repo = parts[1].replace(/[^A-Za-z0-9_.-]/g, '');
+  return owner && repo ? `${owner}/${repo}` : '';
+}
 
 const STORAGE_KEY_GITHUB_REPO = 'fm_music_github_repo';
 const STORAGE_KEY_SKIPPED_TAG = 'fm_music_skipped_release_tag';
@@ -88,22 +103,12 @@ export function formatApkSize(bytes: number): string {
 }
 
 export function loadStoredGithubRepo(): string {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY_GITHUB_REPO) || '';
-    return saved.trim() || sanitizeGithubRepo(DEFAULT_GITHUB_REPO);
-  } catch {
-    return sanitizeGithubRepo(DEFAULT_GITHUB_REPO);
-  }
+  return DEFAULT_GITHUB_REPO || OFFICIAL_GITHUB_REPO;
 }
 
-export function saveStoredGithubRepo(repo: string): void {
+export function saveStoredGithubRepo(_repo: string): void {
   try {
-    const clean = sanitizeGithubRepo(repo);
-    if (clean) {
-      localStorage.setItem(STORAGE_KEY_GITHUB_REPO, clean);
-    } else {
-      localStorage.removeItem(STORAGE_KEY_GITHUB_REPO);
-    }
+    localStorage.removeItem(STORAGE_KEY_GITHUB_REPO);
   } catch {
     // ignore storage errors
   }
@@ -241,14 +246,50 @@ async function fetchGithubReleaseDirect(
   return evaluateGithubReleasePayload(release, repo, currentVersion);
 }
 
+async function fetchLatestManifestDirect(
+  repo: string,
+  currentVersion: string,
+  isWinDesktop: boolean
+): Promise<AppUpdateCheckResult | null> {
+  try {
+    const res = await fetch(`https://github.com/${repo}/releases/latest/download/update-manifest.json`, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return null;
+    const m: any = await res.json();
+    const latestVersion = String(m?.versionName || '').replace(/^v/i, '').trim();
+    if (!latestVersion) return null;
+    const tagName = String(m?.tagName || `v${latestVersion}`);
+    return {
+      repo,
+      currentVersion,
+      latestVersion,
+      tagName,
+      versionCode: typeof m?.versionCode === 'number' ? m.versionCode : null,
+      updateAvailable: compareSemver(tagName, currentVersion) > 0,
+      releaseTitle: `FM Music ${tagName}`,
+      releaseNotes: String(m?.releaseNotes || '').trim(),
+      apkDownloadUrl: isWinDesktop
+        ? `https://github.com/${repo}/releases/download/${tagName}/FM-Music-Setup-${latestVersion}.exe`
+        : String(m?.apkUrl || `https://github.com/${repo}/releases/latest/download/FM-Music-latest.apk`),
+      releasePageUrl: `https://github.com/${repo}/releases/tag/${tagName}`,
+      packagesUrl: `https://github.com/${repo}?tab=packages`,
+      sizeBytes: isWinDesktop ? 0 : Number(m?.sizeBytes || 0),
+      publishedAt: String(m?.publishedAt || ''),
+      mandatory: Boolean(m?.mandatory),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function checkAppUpdate(
-  repoInput: string,
+  repoInput: string = OFFICIAL_GITHUB_REPO,
   currentVersion = CURRENT_APP_VERSION
 ): Promise<AppUpdateCheckResult> {
-  const repo = sanitizeGithubRepo(repoInput);
-  if (!repo) {
-    throw new Error('Enter a valid GitHub repository in owner/repo format.');
-  }
+  const repo = sanitizeGithubRepo(repoInput) || OFFICIAL_GITHUB_REPO;
 
   const isWinDesktop = typeof window !== 'undefined' && Boolean((window as any)?.fmDesktop?.isElectron);
   const params = new URLSearchParams({
@@ -259,6 +300,7 @@ export async function checkAppUpdate(
 
   try {
     const response = await fetch(`/api/app-update?${params.toString()}`, {
+      cache: 'no-store',
       signal: AbortSignal.timeout(8000),
     });
 
@@ -268,14 +310,15 @@ export async function checkAppUpdate(
     }
     markAutoUpdateChecked();
     return data as AppUpdateCheckResult;
-  } catch (err) {
-    // Fallback to querying GitHub Releases API directly if backend route is unreachable
-    if (!isDirectManifestUrl(repo)) {
-      const directResult = await fetchGithubReleaseDirect(repo, currentVersion);
+  } catch {
+    const manifestDirect = await fetchLatestManifestDirect(repo, currentVersion, isWinDesktop);
+    if (manifestDirect) {
       markAutoUpdateChecked();
-      return directResult;
+      return manifestDirect;
     }
-    throw err;
+    const directResult = await fetchGithubReleaseDirect(repo, currentVersion);
+    markAutoUpdateChecked();
+    return directResult;
   }
 }
 

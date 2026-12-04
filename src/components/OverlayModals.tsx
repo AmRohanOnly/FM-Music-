@@ -331,8 +331,6 @@ export function ProfileSettingsModal({
   updateResult,
   updateInstallProgress,
   isCheckingUpdate,
-  githubRepo,
-  onSaveGithubRepo,
   onCheckUpdates,
   onInstallWindowsUpdate,
   onOpenReleaseDownload,
@@ -355,8 +353,6 @@ export function ProfileSettingsModal({
   updateResult: AppUpdateCheckResult | null;
   updateInstallProgress?: WindowsUpdateInstallProgress | null;
   isCheckingUpdate: boolean;
-  githubRepo: string;
-  onSaveGithubRepo: (repo: string) => void;
   onCheckUpdates: () => void;
   onInstallWindowsUpdate?: (url: string, version: string) => void;
   onOpenReleaseDownload: (url: string) => void;
@@ -367,8 +363,6 @@ export function ProfileSettingsModal({
   onOpenFullBackupSettings: () => void;
   onClose: () => void;
 }) {
-  const [repoInput, setRepoInput] = useState(githubRepo || 'AmRohanOnly/FM-Music-');
-
   return (
     <ModalBackdrop title="Profile & Settings" onClose={onClose}>
       <div className="space-y-3">
@@ -492,28 +486,23 @@ export function ProfileSettingsModal({
           </button>
         </div>
 
-        {/* 4. Settings & App Updates */}
+        {/* 4. App Updates */}
         <div className="rounded-[20px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-4 space-y-2.5">
-          <div className="text-[15px] font-semibold text-[var(--fm-text)]">
-            Windows App Updates (v{appVersion})
-          </div>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={repoInput}
-              onChange={(e) => setRepoInput(e.target.value)}
-              placeholder="owner/repo"
-              className="flex-1 rounded-full bg-[var(--fm-bg-elevated)] border border-[var(--fm-glass-border)] px-3.5 py-1.5 text-xs text-[var(--fm-text)]"
-            />
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[15px] font-semibold text-[var(--fm-text)]">
+                App Updates (v{appVersion})
+              </div>
+              <div className="text-xs text-[var(--fm-text-muted)]">
+                Automatically checks &amp; installs the newest release
+              </div>
+            </div>
             <button
-              onClick={() => {
-                onSaveGithubRepo(repoInput);
-                onCheckUpdates();
-              }}
+              onClick={onCheckUpdates}
               disabled={isCheckingUpdate}
-              className="px-4 py-1.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold disabled:opacity-60"
+              className="px-4 py-1.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold disabled:opacity-60 shrink-0 cursor-pointer"
             >
-              {isCheckingUpdate ? 'Checking...' : 'Check'}
+              {isCheckingUpdate ? 'Checking...' : 'Check Latest'}
             </button>
           </div>
           {updateResult?.error && (
@@ -524,7 +513,7 @@ export function ProfileSettingsModal({
               {updateResult.updateAvailable ? (
                 <>
                   <div className="font-bold text-[var(--fm-accent)]">
-                    Update Available: {updateResult.releaseTitle} (
+                    Latest Available: v{updateResult.latestVersion} (
                     {formatApkSize(updateResult.sizeBytes)})
                   </div>
                   {updateInstallProgress &&
@@ -575,15 +564,9 @@ export function ProfileSettingsModal({
                       >
                         {canUseNativeWindowsUpdater()
                           ? 'Update & Restart Now'
-                          : 'Download Installer'}
+                          : 'Download Latest Installer'}
                       </button>
                     )}
-                    <button
-                      onClick={() => onOpenReleaseDownload(updateResult.releasePageUrl)}
-                      className="px-3 py-1.5 rounded-full bg-[var(--fm-surface-card)] text-[var(--fm-text)] cursor-pointer"
-                    >
-                      Release Notes
-                    </button>
                   </div>
                 </>
               ) : (

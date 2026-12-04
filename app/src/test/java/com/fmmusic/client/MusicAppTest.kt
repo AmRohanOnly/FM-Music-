@@ -149,6 +149,8 @@ class MusicAppTest {
             )
         )
         assertTrue(AppUpdateManager.isNewerVersion("1.1.0", null, "1.0.9", 5))
+        assertTrue(AppUpdateManager.isNewerVersion("1.0.45", 45, "1.0.10", 10))
+        assertEquals("AmRohanOnly/FM-Music-", AppUpdateManager.OFFICIAL_GITHUB_REPO)
         assertFalse(AppUpdateManager.isNewerVersion("1.0.0", 1, "1.0.0", 1))
         assertFalse(AppUpdateManager.isNewerVersion("0.9.5", 1, "1.0.0", 2))
         assertEquals(

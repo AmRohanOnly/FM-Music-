@@ -39,7 +39,7 @@ data class MusicTrack(
             if (normalized.startsWith("https://")) return normalized
 
             val vid = youtubeId.ifBlank { id }.trim()
-            return if (vid.isNotBlank() && !vid.contains("-") && !vid.startsWith("dyn")) {
+            return if (vid.matches(Regex("[a-zA-Z0-9_-]{11}")) && !vid.startsWith("dyn")) {
                 "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
             } else {
                 ""

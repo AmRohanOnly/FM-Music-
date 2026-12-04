@@ -130,6 +130,8 @@ class MainActivity : ComponentActivity() {
     private var mediaController: MediaController? = null
     private val notificationPermissionGranted = mutableStateOf(true)
     private val overlayPermissionGranted = mutableStateOf(true)
+    private var promptedNotificationOnLaunch = false
+    private var promptedNotificationOnPlay = false
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -151,14 +153,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val app = application as MusicApplication
         val playbackManager = app.playbackManager
+        PlaybackService.ensureNotificationChannel(this)
 
         notificationPermissionGranted.value = isNotificationPermissionGranted()
         overlayPermissionGranted.value = app.hasOverlayPermission()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
 
         setContent {
             val themeId by app.currentThemeId.collectAsState()
@@ -167,6 +165,17 @@ class MainActivity : ComponentActivity() {
             val playbackState by playbackManager.state.collectAsState()
             val notificationsAllowed by notificationPermissionGranted
             val overlayAllowed by overlayPermissionGranted
+
+            LaunchedEffect(playbackState.hasMedia, playbackState.currentTrack?.id, notificationsAllowed) {
+                if (playbackState.hasMedia &&
+                    !notificationsAllowed &&
+                    !promptedNotificationOnPlay &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                ) {
+                    promptedNotificationOnPlay = true
+                    requestNotificationPermissionSmart(allowSettingsFallback = false)
+                }
+            }
 
             DynamicThemeProvider(
                 themeId = themeId,
@@ -196,14 +205,7 @@ class MainActivity : ComponentActivity() {
                             notificationsAllowed = notificationsAllowed,
                             overlayAllowed = overlayAllowed,
                             onEnableNotifications = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                    ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
-                                    shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
-                                ) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    openAppNotificationSettings()
-                                }
+                                requestNotificationPermissionSmart(allowSettingsFallback = true)
                             },
                             onToggleDynamicIsland = { enabled ->
                                 app.setDynamicIslandEnabled(enabled)
@@ -229,6 +231,60 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         notificationPermissionGranted.value = isNotificationPermissionGranted()
         overlayPermissionGranted.value = (application as MusicApplication).hasOverlayPermission()
+
+        val app = application as MusicApplication
+        if (!notificationPermissionGranted.value &&
+            !promptedNotificationOnLaunch &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            app.getNotificationPromptCount() == 0
+        ) {
+            promptedNotificationOnLaunch = true
+            window.decorView.postDelayed({
+                if (!isFinishing && !isDestroyed && !isNotificationPermissionGranted()) {
+                    if (hasWindowFocus()) {
+                        requestNotificationPermissionSmart(allowSettingsFallback = false)
+                    } else {
+                        promptedNotificationOnLaunch = false
+                    }
+                }
+            }, 450L)
+        }
+    }
+
+    private fun requestNotificationPermissionSmart(allowSettingsFallback: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionGranted.value = isNotificationPermissionGranted()
+            if (!notificationPermissionGranted.value && allowSettingsFallback) {
+                openAppNotificationSettings()
+            }
+            return
+        }
+        val runtimeGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (runtimeGranted) {
+            val managerEnabled = runCatching {
+                NotificationManagerCompat.from(this).areNotificationsEnabled()
+            }.getOrDefault(true)
+            notificationPermissionGranted.value = managerEnabled
+            if (!managerEnabled && allowSettingsFallback) {
+                openAppNotificationSettings()
+            }
+            return
+        }
+        val app = application as MusicApplication
+        val attempts = app.getNotificationPromptCount()
+        if (attempts < 2 || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+            app.incrementNotificationPromptCount()
+            runCatching {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }.onFailure {
+                if (allowSettingsFallback) openAppNotificationSettings()
+            }
+        } else if (allowSettingsFallback) {
+            openAppNotificationSettings()
+        }
     }
 
     override fun onStop() {

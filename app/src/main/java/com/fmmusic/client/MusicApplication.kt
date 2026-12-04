@@ -10,6 +10,7 @@ import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.UserPlaylist
 import com.fmmusic.client.network.InnerTubeClientService
 import com.fmmusic.client.playback.ExoPlaybackManager
+import com.fmmusic.client.playback.PlaybackService
 import com.fmmusic.client.update.AppUpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -100,6 +101,7 @@ class MusicApplication : Application() {
         prefs = getSharedPreferences("fm_music_prefs", Context.MODE_PRIVATE)
 
         loadPreferences()
+        PlaybackService.ensureNotificationChannel(this)
 
         playbackManager = ExoPlaybackManager(this)
         innerTubeService = InnerTubeClientService(appScope)
@@ -533,6 +535,15 @@ class MusicApplication : Application() {
         }
     }
 
+    fun getNotificationPromptCount(): Int {
+        return prefs.getInt(PREF_NOTIF_PROMPT_COUNT, 0)
+    }
+
+    fun incrementNotificationPromptCount() {
+        val next = prefs.getInt(PREF_NOTIF_PROMPT_COUNT, 0) + 1
+        prefs.edit().putInt(PREF_NOTIF_PROMPT_COUNT, next).apply()
+    }
+
     override fun onTerminate() {
         innerTubeService.close()
         playbackManager.release()
@@ -548,6 +559,7 @@ class MusicApplication : Application() {
         private const val PREF_LYRICS_THEME = "pref_lyrics_theme_v1"
         private const val PREF_LYRICS_LANG = "pref_lyrics_lang_v1"
         private const val PREF_DYNAMIC_ISLAND = "pref_dynamic_island_v1"
+        private const val PREF_NOTIF_PROMPT_COUNT = "pref_notif_prompt_count_v1"
         private const val PREF_HISTORY = "pref_history_v1"
         private const val PREF_PLAY_COUNTS = "pref_play_counts_v1"
 

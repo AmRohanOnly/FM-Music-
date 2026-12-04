@@ -69,7 +69,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        ensureNotificationChannel()
+        ensureNotificationChannel(this)
 
         val app = MusicApplication.instance
         val playbackManager = app.playbackManager
@@ -179,13 +179,22 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ensureNotificationChannel()
+        ensureNotificationChannel(this)
+        val app = MusicApplication.instance
+        when (intent?.action) {
+            ACTION_CMD_PREV -> app.playbackManager.prev()
+            ACTION_CMD_PLAY_PAUSE -> app.playbackManager.togglePlayPause()
+            ACTION_CMD_NEXT -> app.playbackManager.next()
+        }
         val requestForeground = intent?.getBooleanExtra(EXTRA_START_FOREGROUND, false) == true
-        val st = MusicApplication.instance.playbackManager.state.value
-        if (requestForeground || st.isPlaying || st.isBuffering) {
+        val st = app.playbackManager.state.value
+        if (requestForeground || st.hasMedia || st.isPlaying || st.isBuffering) {
             promoteToForegroundImmediately()
         }
         if (st.hasMedia) {
+            if (requestForeground) {
+                sessionPlayerRef?.notifyMetadataChanged()
+            }
             runCatching { triggerNotificationUpdate() }
         }
         return super.onStartCommand(intent, flags, startId)
@@ -218,6 +227,18 @@ class PlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
+    private fun buildServiceActionPendingIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(this, PlaybackService::class.java).apply {
+            this.action = action
+        }
+        return PendingIntent.getService(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    }
+
     private fun promoteToForegroundImmediately() {
         val session = mediaSession ?: return
         val app = MusicApplication.instance
@@ -232,6 +253,7 @@ class PlaybackService : MediaSessionService() {
         } else {
             null
         }
+        val showPause = st.isPlaying || st.isBuffering || session.player.playWhenReady
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
@@ -241,12 +263,31 @@ class PlaybackService : MediaSessionService() {
             .setContentIntent(session.sessionActivity)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setOngoing(showPause)
             .setShowWhen(false)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setStyle(MediaStyleNotificationHelper.MediaStyle(session))
+            .addAction(
+                R.drawable.ic_notif_prev,
+                "Previous",
+                buildServiceActionPendingIntent(ACTION_CMD_PREV, 201)
+            )
+            .addAction(
+                if (showPause) R.drawable.ic_notif_pause else R.drawable.ic_notif_play,
+                if (showPause) "Pause" else "Play",
+                buildServiceActionPendingIntent(ACTION_CMD_PLAY_PAUSE, 202)
+            )
+            .addAction(
+                R.drawable.ic_notif_next,
+                "Next",
+                buildServiceActionPendingIntent(ACTION_CMD_NEXT, 203)
+            )
+            .setStyle(
+                MediaStyleNotificationHelper.MediaStyle(session)
+                    .setShowActionsInCompactView(0, 1, 2)
+            )
 
         if (artwork != null) {
             builder.setLargeIcon(artwork)
@@ -268,8 +309,20 @@ class PlaybackService : MediaSessionService() {
 
     private fun compressBitmapToJpeg(bmp: Bitmap): ByteArray? {
         return runCatching {
+            val maxDim = 512
+            val targetBmp = if (bmp.width > maxDim || bmp.height > maxDim) {
+                val scale = maxDim.toFloat() / maxOf(bmp.width, bmp.height).toFloat()
+                Bitmap.createScaledBitmap(
+                    bmp,
+                    (bmp.width * scale).toInt().coerceAtLeast(1),
+                    (bmp.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                bmp
+            }
             ByteArrayOutputStream().use { out ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                targetBmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
                 out.toByteArray()
             }
         }.getOrNull()
@@ -333,7 +386,7 @@ class PlaybackService : MediaSessionService() {
             actionFactory: MediaNotification.ActionFactory,
             onNotificationChangedCallback: MediaNotification.Provider.Callback
         ): MediaNotification {
-            ensureNotificationChannel()
+            ensureNotificationChannel(this@PlaybackService)
 
             val st = playbackManager.state.value
             val track = st.currentTrack
@@ -416,7 +469,8 @@ class PlaybackService : MediaSessionService() {
                 .setContentIntent(mediaSession.sessionActivity)
                 .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .setOngoing(showPause)
                 .setShowWhen(false)
                 .setOnlyAlertOnce(true)
@@ -545,28 +599,6 @@ class PlaybackService : MediaSessionService() {
                 }
             }
             return super.onCustomCommand(session, controller, customCommand, args)
-        }
-    }
-
-    private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val existing = manager.getNotificationChannel(CHANNEL_ID)
-            if (existing == null || existing.importance < NotificationManager.IMPORTANCE_LOW) {
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    getString(R.string.notification_channel_name),
-                    NotificationManager.IMPORTANCE_DEFAULT
-                ).apply {
-                    description = "Shows active music playback controls on lock screen & shade"
-                    setShowBadge(false)
-                    setSound(null, null)
-                    enableVibration(false)
-                    enableLights(false)
-                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                }
-                manager.createNotificationChannel(channel)
-            }
         }
     }
 
@@ -712,6 +744,23 @@ class PlaybackService : MediaSessionService() {
             return currentMediaItem ?: MediaItem.EMPTY
         }
 
+        private val isPreparingTrack: Boolean
+            get() {
+                val st = playbackManager.state.value
+                val baseState = super.getPlaybackState()
+                return st.hasMedia &&
+                    (st.isBuffering || st.isPlaying) &&
+                    (baseState == Player.STATE_IDLE || baseState == Player.STATE_ENDED || super.getMediaItemCount() == 0)
+            }
+
+        override fun getPlaybackState(): Int {
+            return if (isPreparingTrack) Player.STATE_BUFFERING else super.getPlaybackState()
+        }
+
+        override fun getPlayWhenReady(): Boolean {
+            return if (isPreparingTrack) true else super.getPlayWhenReady()
+        }
+
         override fun getDuration(): Long {
             val playerDur = super.getDuration()
             if (playerDur > 0L && playerDur != C.TIME_UNSET) {
@@ -735,12 +784,16 @@ class PlaybackService : MediaSessionService() {
             val md = mediaMetadata
             val item = currentMediaItem
             val cmds = availableCommands
+            val stateVal = playbackState
+            val readyVal = playWhenReady
             val events = Player.Events(
                 FlagSet.Builder()
                     .addAll(
                         Player.EVENT_AVAILABLE_COMMANDS_CHANGED,
                         Player.EVENT_MEDIA_METADATA_CHANGED,
-                        Player.EVENT_MEDIA_ITEM_TRANSITION
+                        Player.EVENT_MEDIA_ITEM_TRANSITION,
+                        Player.EVENT_PLAYBACK_STATE_CHANGED,
+                        Player.EVENT_PLAY_WHEN_READY_CHANGED
                     )
                     .build()
             )
@@ -748,6 +801,8 @@ class PlaybackService : MediaSessionService() {
                 runCatching {
                     l.onAvailableCommandsChanged(cmds)
                     l.onMediaMetadataChanged(md)
+                    l.onPlaybackStateChanged(stateVal)
+                    l.onPlayWhenReadyChanged(readyVal, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
                     if (item != null) {
                         l.onMediaItemTransition(item, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
                     }
@@ -852,6 +907,14 @@ class PlaybackService : MediaSessionService() {
                         listener.onMediaItemTransition(safeItem, reason)
                     }
 
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        listener.onPlaybackStateChanged(getPlaybackState())
+                    }
+
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        listener.onPlayWhenReadyChanged(getPlayWhenReady(), reason)
+                    }
+
                     override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
                         listener.onAvailableCommandsChanged(augmentCommands(availableCommands))
                     }
@@ -887,12 +950,43 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         private const val TAG = "PlaybackService"
-        const val CHANNEL_ID = "fm_music_playback_channel_v2"
+        const val CHANNEL_ID = "fm_music_media_playback_v3"
+        private const val LEGACY_CHANNEL_ID = "fm_music_playback_channel_v2"
         const val EXTRA_START_FOREGROUND = "extra_start_foreground"
         private const val NOTIFICATION_ID = 1001
+        private const val ACTION_CMD_PREV = "com.fmmusic.client.CMD_PREV"
+        private const val ACTION_CMD_PLAY_PAUSE = "com.fmmusic.client.CMD_PLAY_PAUSE"
+        private const val ACTION_CMD_NEXT = "com.fmmusic.client.CMD_NEXT"
         private const val ACTION_TOGGLE_LIKE = "com.fmmusic.client.TOGGLE_LIKE"
         private const val ACTION_TOGGLE_SHUFFLE = "com.fmmusic.client.TOGGLE_SHUFFLE"
         private val COMMAND_TOGGLE_LIKE = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
         private val COMMAND_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
+
+        fun ensureNotificationChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                runCatching {
+                    if (manager.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {
+                        manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+                    }
+                }
+                val existing = manager.getNotificationChannel(CHANNEL_ID)
+                if (existing == null || existing.importance < NotificationManager.IMPORTANCE_LOW) {
+                    val channel = NotificationChannel(
+                        CHANNEL_ID,
+                        context.getString(R.string.notification_channel_name),
+                        NotificationManager.IMPORTANCE_LOW
+                    ).apply {
+                        description = "Shows active music playback controls on lock screen & shade"
+                        setShowBadge(false)
+                        setSound(null, null)
+                        enableVibration(false)
+                        enableLights(false)
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    }
+                    manager.createNotificationChannel(channel)
+                }
+            }
+        }
     }
 }

@@ -224,7 +224,6 @@ class ExoPlaybackManager(context: Context) {
         loadTrackJob?.cancel()
         prefetchJob?.cancel()
         prefetchedTrackId = null
-        ensurePlaybackServiceStarted()
 
         val incomingQueue = queueList ?: if (mutableState.value.queue.any { it.id == track.id }) {
             mutableState.value.queue
@@ -258,6 +257,8 @@ class ExoPlaybackManager(context: Context) {
                 currentPositionMs = initialPositionMs
             )
         }
+
+        ensurePlaybackServiceStarted(allowForeground = true)
 
         if (!isRetry) {
             MusicApplication.instance.recordTrackPlay(track)
@@ -492,11 +493,12 @@ class ExoPlaybackManager(context: Context) {
     }
 
     private fun ensurePlaybackServiceStarted(allowForeground: Boolean = !lastAdvanceWasAutomatic) {
+        val useForeground = allowForeground || mutableState.value.hasMedia
         val intent = Intent(appContext, PlaybackService::class.java).apply {
-            putExtra(PlaybackService.EXTRA_START_FOREGROUND, allowForeground)
+            putExtra(PlaybackService.EXTRA_START_FOREGROUND, useForeground)
         }
         try {
-            if (allowForeground) {
+            if (useForeground) {
                 ContextCompat.startForegroundService(appContext, intent)
             } else {
                 appContext.startService(intent)
@@ -531,7 +533,8 @@ class ExoPlaybackManager(context: Context) {
     }
 
     fun togglePlayPause() {
-        if (player.isPlaying) {
+        val activelyBuffering = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
+        if (player.isPlaying || activelyBuffering) {
             player.pause()
         } else if (player.mediaItemCount > 0 && mutableState.value.errorMessage.isNullOrBlank()) {
             ensurePlaybackServiceStarted(allowForeground = true)

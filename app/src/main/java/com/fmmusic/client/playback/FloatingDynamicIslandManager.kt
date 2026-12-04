@@ -122,7 +122,7 @@ class FloatingDynamicIslandManager(
             if (state.isShuffled) R.drawable.ic_notif_shuffle_on else R.drawable.ic_notif_shuffle_off
         )
         expandedShuffleBtn?.setColorFilter(
-            if (state.isShuffled) Color.parseColor("#B8C4FF") else Color.parseColor("#99FFFFFF")
+            if (state.isShuffled) Color.parseColor("#FFFFFF") else Color.parseColor("#8AFFFFFF")
         )
 
         if (state.isPlaying != lastPlaying) {
@@ -207,8 +207,8 @@ class FloatingDynamicIslandManager(
         val pillBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(20).toFloat()
-            setColor(Color.parseColor("#EC07080C"))
-            setStroke(dp(1), Color.parseColor("#4DFFFFFF"))
+            setColor(Color.parseColor("#E608080A"))
+            setStroke(dp(1), Color.parseColor("#66FFFFFF"))
         }
 
         val compact = LinearLayout(context).apply {
@@ -245,7 +245,7 @@ class FloatingDynamicIslandManager(
             gravity = Gravity.CENTER_VERTICAL
         }
         val bars = mutableListOf<View>()
-        val barColor = Color.parseColor("#B8C4FF")
+        val barColor = Color.parseColor("#F5F5F7")
         for (idx in 0..2) {
             val bar = View(context).apply {
                 background = GradientDrawable().apply {
@@ -270,8 +270,8 @@ class FloatingDynamicIslandManager(
         val glassBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(28).toFloat()
-            setColor(Color.parseColor("#F20A0C12"))
-            setStroke(dp(1), Color.parseColor("#5CFFFFFF"))
+            setColor(Color.parseColor("#EB0A0A0C"))
+            setStroke(dp(1), Color.parseColor("#6EFFFFFF"))
         }
 
         val card = LinearLayout(context).apply {
@@ -319,7 +319,7 @@ class FloatingDynamicIslandManager(
             isSelected = true
         }
         val artistTv = TextView(context).apply {
-            setTextColor(Color.parseColor("#B5BED4"))
+            setTextColor(Color.parseColor("#A1A1AA"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
@@ -332,7 +332,7 @@ class FloatingDynamicIslandManager(
 
         val collapseBtn = TextView(context).apply {
             text = "⌃"
-            setTextColor(Color.parseColor("#B8C4FF"))
+            setTextColor(Color.parseColor("#F5F5F7"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -350,7 +350,7 @@ class FloatingDynamicIslandManager(
         val progressFill = ClipDrawable(
             GradientDrawable().apply {
                 cornerRadius = dp(3).toFloat()
-                setColor(Color.parseColor("#B8C4FF"))
+                setColor(Color.parseColor("#F5F5F7"))
             },
             Gravity.START,
             ClipDrawable.HORIZONTAL

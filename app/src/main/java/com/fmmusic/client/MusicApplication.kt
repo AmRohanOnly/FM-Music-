@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import android.provider.Settings
-import com.fmmusic.client.data.MusicCatalogData
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.UserPlaylist
 import com.fmmusic.client.network.InnerTubeClientService
@@ -74,7 +73,7 @@ class MusicApplication : Application() {
     private val mutableThemeId = MutableStateFlow("LIQUID_GLASS")
     val currentThemeId = mutableThemeId.asStateFlow()
 
-    private val mutableAccentHex = MutableStateFlow("#B8C4FF")
+    private val mutableAccentHex = MutableStateFlow("#F5F5F7")
     val currentAccentHex = mutableAccentHex.asStateFlow()
 
     private val mutableHistory = MutableStateFlow<List<MusicTrack>>(emptyList())
@@ -112,11 +111,17 @@ class MusicApplication : Application() {
 
     private fun loadPreferences() {
         try {
-            // Load theme & accent (defaulting cleanly to Apple Liquid Glass + pastel periwinkle)
+            val migratedNeutralV47 = prefs.getBoolean(PREF_CLEAN_SLATE_V47, false)
+
+            // Load theme & accent (defaulting cleanly to neutral iOS Apple Liquid Glass + Platinum)
             val savedTheme = prefs.getString(PREF_THEME_ID, "LIQUID_GLASS") ?: "LIQUID_GLASS"
-            val savedAccent = prefs.getString(PREF_ACCENT_HEX, "#B8C4FF") ?: "#B8C4FF"
+            val savedAccent = prefs.getString(PREF_ACCENT_HEX, "#F5F5F7") ?: "#F5F5F7"
             mutableThemeId.value = if (savedTheme == "YT_DARK") "LIQUID_GLASS" else savedTheme
-            mutableAccentHex.value = if (savedAccent.equals("#FF0000", ignoreCase = true)) "#B8C4FF" else savedAccent
+            mutableAccentHex.value = when {
+                savedAccent.equals("#FF0000", ignoreCase = true) -> "#F5F5F7"
+                !migratedNeutralV47 && savedAccent.equals("#B8C4FF", ignoreCase = true) -> "#F5F5F7"
+                else -> savedAccent
+            }
             mutableDynamicColorEnabled.value = prefs.getBoolean(PREF_DYNAMIC_COLOR, true)
             mutableLyricsThemeId.value = prefs.getString(PREF_LYRICS_THEME, "LIQUID_GLASS") ?: "LIQUID_GLASS"
             mutableLyricsLanguageId.value = prefs.getString(PREF_LYRICS_LANG, "ORIGINAL") ?: "ORIGINAL"
@@ -144,7 +149,7 @@ class MusicApplication : Application() {
                 mutablePlayCounts.value = counts
             }
 
-            // Load favorites
+            // Load favorites (brand new users start with 0 liked tracks — no hardcoded defaults)
             val favsJson = prefs.getString(PREF_FAVORITES, null)
             if (!favsJson.isNullOrBlank()) {
                 val jsonArr = JSONArray(favsJson)
@@ -156,19 +161,25 @@ class MusicApplication : Application() {
                     favIds.add(track.id)
                     favMap[track.id] = track.copy(isFavorite = true)
                 }
-                mutableFavorites.value = favIds
-                mutableFavoriteTracks.value = favMap
+                val legacySeedFavIds = setOf("hindi-1", "hindi-2", "hindi-3", "pop-1")
+                if (!migratedNeutralV47 &&
+                    mutableHistory.value.isEmpty() &&
+                    favIds.isNotEmpty() &&
+                    favIds.all { it in legacySeedFavIds }
+                ) {
+                    mutableFavorites.value = emptySet()
+                    mutableFavoriteTracks.value = emptyMap()
+                    saveFavorites()
+                } else {
+                    mutableFavorites.value = favIds
+                    mutableFavoriteTracks.value = favMap
+                }
             } else {
-                // Initial defaults: add top curated tracks as initial liked music
-                val initialCurated = MusicCatalogData.curatedTracks.take(4)
-                val favIds = initialCurated.map { it.id }.toSet()
-                val favMap = initialCurated.associate { it.id to it.copy(isFavorite = true) }
-                mutableFavorites.value = favIds
-                mutableFavoriteTracks.value = favMap
-                saveFavorites()
+                mutableFavorites.value = emptySet()
+                mutableFavoriteTracks.value = emptyMap()
             }
 
-            // Load user playlists
+            // Load user playlists (brand new users start clean — no pre-seeded "Vibes & Favorites")
             val playlistsJson = prefs.getString(PREF_PLAYLISTS, null)
             if (!playlistsJson.isNullOrBlank()) {
                 val jsonArr = JSONArray(playlistsJson)
@@ -185,17 +196,29 @@ class MusicApplication : Application() {
                     }
                     loaded.add(UserPlaylist(id = pId, name = pName, tracks = tracksList, createdAt = pCreated))
                 }
-                mutablePlaylists.value = loaded
+                val legacySeedPlaylistIds = listOf("hindi-1", "hindi-2", "hindi-3", "pop-1", "pop-2")
+                val cleaned = if (!migratedNeutralV47) {
+                    loaded.filterNot { pl ->
+                        pl.id == "pl-vibes-1" &&
+                            pl.name == "Vibes & Favorites" &&
+                            pl.tracks.map { it.id } == legacySeedPlaylistIds
+                    }
+                } else {
+                    loaded
+                }
+                mutablePlaylists.value = cleaned
+                if (cleaned.size != loaded.size) {
+                    savePlaylists()
+                }
             } else {
-                // Create a default initial playlist for great out-of-the-box experience
-                val defaultPlaylist = UserPlaylist(
-                    id = "pl-vibes-1",
-                    name = "Vibes & Favorites",
-                    tracks = MusicCatalogData.curatedTracks.take(5),
-                    createdAt = System.currentTimeMillis()
-                )
-                mutablePlaylists.value = listOf(defaultPlaylist)
-                savePlaylists()
+                mutablePlaylists.value = emptyList()
+            }
+
+            if (!migratedNeutralV47) {
+                prefs.edit()
+                    .putBoolean(PREF_CLEAN_SLATE_V47, true)
+                    .putString(PREF_ACCENT_HEX, mutableAccentHex.value)
+                    .apply()
             }
         } catch (_: Exception) {}
     }
@@ -562,6 +585,7 @@ class MusicApplication : Application() {
         private const val PREF_NOTIF_PROMPT_COUNT = "pref_notif_prompt_count_v1"
         private const val PREF_HISTORY = "pref_history_v1"
         private const val PREF_PLAY_COUNTS = "pref_play_counts_v1"
+        private const val PREF_CLEAN_SLATE_V47 = "pref_clean_slate_v47"
 
         lateinit var instance: MusicApplication
             private set

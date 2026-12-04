@@ -211,7 +211,11 @@ fun SearchScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = if (query.isBlank()) "Curated picks" else "Results (${results.size})",
+                        text = when {
+                            query.isNotBlank() -> "Results (${results.size})"
+                            results.isNotEmpty() -> "Trending now"
+                            else -> "Discover"
+                        },
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.textPrimary
@@ -229,6 +233,36 @@ fun SearchScreen(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = palette.accent
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (results.isEmpty() && !isSearching && searchError.isNullOrBlank()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                            .liquidGlassSurface(RoundedCornerShape(20.dp), palette)
+                            .padding(18.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = if (query.isBlank()) "Search any song or artist" else "No matching tracks found",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = if (query.isBlank()) {
+                                    "Type a track title, artist name, mood, or paste a YouTube Music link."
+                                } else {
+                                    "Try another spelling or pick a trending artist above."
+                                },
+                                fontSize = 13.sp,
+                                color = palette.textSecondary
                             )
                         }
                     }

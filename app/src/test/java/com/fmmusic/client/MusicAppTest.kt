@@ -28,21 +28,37 @@ class MusicAppTest {
     }
 
     @Test
-    fun testCatalogSearchReturnsMatchingTracks() {
-        val results = MusicCatalogData.search("Kesariya")
-        assertFalse("Expected non-empty search results", results.isEmpty())
-        assertTrue("Expected title match", results.any { it.title.contains("Kesariya", ignoreCase = true) })
+    fun testCatalogStartsCleanForNewUsers() {
+        assertTrue(
+            "Expected default catalog to start empty for new users",
+            MusicCatalogData.curatedTracks.isEmpty()
+        )
+        assertTrue(
+            "Expected empty catalog search not to fabricate fake tracks",
+            MusicCatalogData.search("Kesariya").isEmpty()
+        )
     }
 
     @Test
-    fun testVibeMixFiltering() {
-        val hindiTracks = MusicCatalogData.curatedTracks.filter { it.vibe == "Hindi hits" }
-        assertTrue("Expected Hindi hits in catalog", hindiTracks.size >= 3)
+    fun testLiquidGlassNeutralDefaultsAndThemeRegistry() {
+        assertEquals(
+            com.fmmusic.client.ui.DefaultIdleAccent,
+            androidx.compose.ui.graphics.Color(0xFFF5F5F7)
+        )
+        val liquidGlass = com.fmmusic.client.ui.findThemeSpec("LIQUID_GLASS")
+        assertEquals("LIQUID_GLASS", liquidGlass.id)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF000000), liquidGlass.background)
     }
 
     @Test
     fun testTrackDownloadStateHandling() {
-        val track = MusicCatalogData.curatedTracks.first()
+        val track = MusicTrack(
+            id = "sample-1",
+            title = "Sample Song",
+            artist = "Sample Artist",
+            durationSeconds = 215,
+            youtubeId = "nyxlL-uCt4g"
+        )
         val downloadedTrack = track.copy(isDownloaded = true)
         assertTrue(downloadedTrack.isDownloaded)
         assertFalse(track.isDownloaded)
@@ -50,7 +66,13 @@ class MusicAppTest {
 
     @Test
     fun testUserPlaylistDataModel() {
-        val track = MusicCatalogData.curatedTracks.first()
+        val track = MusicTrack(
+            id = "sample-1",
+            title = "Sample Song",
+            artist = "Sample Artist",
+            durationSeconds = 215,
+            youtubeId = "nyxlL-uCt4g"
+        )
         val playlist = com.fmmusic.client.model.UserPlaylist(
             id = "pl-1",
             name = "My Test Playlist",
@@ -111,7 +133,14 @@ class MusicAppTest {
     fun testFetchUpNextSuggestionsReturnsTracks() = runBlocking {
         val service = InnerTubeClientService(CoroutineScope(Dispatchers.Default))
         try {
-            val suggestions = service.fetchUpNextSuggestions("nyxlL-uCt4g", MusicCatalogData.curatedTracks.first())
+            val seedTrack = MusicTrack(
+                id = "nyxlL-uCt4g",
+                title = "Seed Track",
+                artist = "Seed Artist",
+                durationSeconds = 268,
+                youtubeId = "nyxlL-uCt4g"
+            )
+            val suggestions = service.fetchUpNextSuggestions("nyxlL-uCt4g", seedTrack)
             assertFalse("Expected non-empty suggestions list", suggestions.isEmpty())
             assertTrue("Expected suggestions not to repeat seed videoId", suggestions.none { it.youtubeId == "nyxlL-uCt4g" })
         } finally {
@@ -121,8 +150,13 @@ class MusicAppTest {
 
     @Test
     fun testTrackThumbnailResolutionFallback() {
-        val curated = MusicCatalogData.curatedTracks.first()
-        assertTrue(curated.resolvedThumbnailUrl.startsWith("https://"))
+        val trackWithId = MusicTrack(
+            id = "sample-thumb-1",
+            title = "Sample Track",
+            artist = "Artist",
+            youtubeId = "nyxlL-uCt4g"
+        )
+        assertTrue(trackWithId.resolvedThumbnailUrl.startsWith("https://"))
 
         val protocolRelative = MusicTrack(
             id = "id1",

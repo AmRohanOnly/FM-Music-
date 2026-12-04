@@ -19,7 +19,6 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.fmmusic.client.MusicApplication
-import com.fmmusic.client.data.MusicCatalogData
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
 import com.fmmusic.client.model.RepeatMode
@@ -741,7 +740,7 @@ class ExoPlaybackManager(context: Context) {
                         emptyList()
                     }
                     fetched.firstOrNull { it.id != cur?.id }
-                        ?: MusicCatalogData.curatedTracks.firstOrNull { it.id != cur?.id }
+                        ?: MusicApplication.instance.listeningHistory.value.firstOrNull { it.id != cur?.id }
                 }
                 if (picked != null) {
                     playSuggestedTrack(picked, isAutoAdvance = isAutoAdvance)

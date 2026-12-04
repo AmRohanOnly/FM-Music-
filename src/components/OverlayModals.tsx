@@ -45,7 +45,7 @@ function ModalBackdrop({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-lg max-h-[84vh] flex flex-col rounded-t-[24px] sm:rounded-[24px] bg-[#0B0B0E] border border-[var(--fm-glass-border)] shadow-2xl overflow-hidden"
+        className="w-full sm:max-w-lg max-h-[84vh] flex flex-col rounded-t-[24px] sm:rounded-[24px] fm-liquid-glass bg-[#0A0A0D]/85 shadow-2xl overflow-hidden"
       >
         <div className="px-5 py-4 border-b border-[var(--fm-glass-border)] flex items-center justify-between gap-3">
           <div className="min-w-0">

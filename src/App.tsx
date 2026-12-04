@@ -9,7 +9,7 @@ import {
   Play,
   Search,
 } from 'lucide-react';
-import { CURATED_CATALOG, Track, searchCatalog } from './data/musicCatalog';
+import { Track } from './data/musicCatalog';
 import { inAppPlayer, InAppPlayerState } from './services/inAppPlayerManager';
 import { musicNetworkClient, VisitorSessionState } from './services/musicNetworkClient';
 import {
@@ -97,18 +97,20 @@ export function App() {
   const [likedTracks, setLikedTracks] = useState<Track[]>(() => loadLikedTracks());
   const [playlists, setPlaylists] = useState<UserPlaylist[]>(() => loadPlaylists());
   const [downloadedTracks, setDownloadedTracks] = useState<Track[]>(() =>
-    loadDownloadedTracks(CURATED_CATALOG)
+    loadDownloadedTracks([])
   );
   const [listeningHistory, setListeningHistory] = useState<Track[]>(() => loadListeningHistory());
   const [playCounts, setPlayCounts] = useState<Record<string, number>>(() => loadPlayCounts());
 
-  // Home mood & Search state
+  // Home live discovery, mood & Search state (zero hardcoded defaults)
+  const [homeDiscoveryTracks, setHomeDiscoveryTracks] = useState<Track[]>([]);
+  const [isLoadingHomeDiscovery, setIsLoadingHomeDiscovery] = useState(true);
   const [selectedMood, setSelectedMood] = useState<string | null>(null);
   const [moodTracks, setMoodTracks] = useState<Track[]>([]);
   const [isLoadingMood, setIsLoadingMood] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<Track[]>(CURATED_CATALOG);
+  const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
 
@@ -219,6 +221,26 @@ export function App() {
     inAppPlayer.setFavoriteTrackIds(new Set(likedTracks.map((t) => t.id)));
   }, [likedTracks]);
 
+  // Live Home & Discovery feed on initial mount
+  useEffect(() => {
+    let cancelled = false;
+    setIsLoadingHomeDiscovery(true);
+    musicNetworkClient
+      .searchOnlineTracks('trending music hits')
+      .then((tracks) => {
+        if (cancelled) return;
+        const clean = tracks.filter((t) => Boolean(t.youtubeId || t.fallbackAudio));
+        setHomeDiscoveryTracks(clean);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setIsLoadingHomeDiscovery(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Silent background check directly against latest release
   useEffect(() => {
     let mounted = true;
@@ -260,8 +282,7 @@ export function App() {
       Party: 'party dance club anthems',
     };
     const q = moodQueryMap[selectedMood] || `${selectedMood} music`;
-    const local = searchCatalog(selectedMood);
-    setMoodTracks(local.length > 0 ? local : CURATED_CATALOG);
+    setMoodTracks([]);
 
     musicNetworkClient
       .searchOnlineTracks(q)
@@ -284,7 +305,7 @@ export function App() {
   useEffect(() => {
     const trimmed = searchQuery.trim();
     if (!trimmed) {
-      setSearchResults(CURATED_CATALOG);
+      setSearchResults(homeDiscoveryTracks);
       setIsSearching(false);
       setSearchError(null);
       return;
@@ -293,19 +314,18 @@ export function App() {
     let cancelled = false;
     setIsSearching(true);
     setSearchError(null);
-    const localMatches = searchCatalog(trimmed);
-    setSearchResults(localMatches);
+    setSearchResults([]);
 
     const timer = setTimeout(() => {
       musicNetworkClient
         .searchOnlineTracks(trimmed)
         .then((remote) => {
-          if (!cancelled && remote.length > 0) {
+          if (!cancelled) {
             setSearchResults(remote);
           }
         })
         .catch((err) => {
-          if (!cancelled && localMatches.length === 0) {
+          if (!cancelled) {
             setSearchError(err instanceof Error ? err.message : 'Unable to fetch results.');
           }
         })
@@ -318,7 +338,7 @@ export function App() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [searchQuery]);
+  }, [searchQuery, homeDiscoveryTracks]);
 
   const favoriteIds = useMemo(() => new Set(likedTracks.map((t) => t.id)), [likedTracks]);
   const downloadedIds = useMemo(
@@ -334,13 +354,11 @@ export function App() {
       ...likedTracks,
       ...downloadedTracks,
       ...allPlaylistTracks,
-      ...searchResults,
-      ...CURATED_CATALOG,
     ]) {
       if (!map.has(t.id)) map.set(t.id, t);
     }
     return Array.from(map.values());
-  }, [downloadedTracks, likedTracks, listeningHistory, playlists, searchResults]);
+  }, [downloadedTracks, likedTracks, listeningHistory, playlists]);
 
   const handleToggleFavorite = (track: Track) => {
     setLikedTracks((prev) => {
@@ -485,24 +503,42 @@ export function App() {
 
   return (
     <div className="relative h-screen w-screen overflow-hidden flex flex-col bg-[var(--fm-bg)] text-[var(--fm-text)] select-none">
-      {/* Ambient Liquid Mesh Orbs */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 overflow-hidden z-0 transition-opacity duration-500"
-        style={{ opacity: customization.ambientOrbsEnabled ? 'var(--fm-orb-opacity, 0.55)' : 0 }}
-      >
+      {/* Calm Artwork Top Tint (Liquid Glass) or Legacy Theme Orbs */}
+      {themeId === 'apple-liquid-glass' ? (
+        playerState.currentTrack && dynamicAccentHex ? (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-x-0 top-0 h-[44vh] z-0 transition-all duration-700"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(var(--fm-accent-rgb), 0.16) 0%, rgba(var(--fm-accent-rgb), 0.04) 52%, transparent 100%)',
+            }}
+          />
+        ) : null
+      ) : (
         <div
-          className="fm-orb-animate absolute -top-28 -left-24 w-[420px] h-[420px] rounded-full blur-[96px]"
-          style={{ background: 'radial-gradient(circle, var(--fm-orb-1) 0%, transparent 72%)' }}
-        />
-        <div
-          className="fm-orb-animate absolute -bottom-32 -right-24 w-[460px] h-[460px] rounded-full blur-[110px]"
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 overflow-hidden z-0 transition-opacity duration-500"
           style={{
-            background: 'radial-gradient(circle, var(--fm-orb-2) 0%, transparent 72%)',
-            animationDelay: '-7s',
+            opacity:
+              customization.ambientOrbsEnabled && themeId !== 'oled-dynamic'
+                ? 'var(--fm-orb-opacity, 0)'
+                : 0,
           }}
-        />
-      </div>
+        >
+          <div
+            className="fm-orb-animate absolute -top-28 -left-24 w-[420px] h-[420px] rounded-full blur-[96px]"
+            style={{ background: 'radial-gradient(circle, var(--fm-orb-1) 0%, transparent 72%)' }}
+          />
+          <div
+            className="fm-orb-animate absolute -bottom-32 -right-24 w-[460px] h-[460px] rounded-full blur-[110px]"
+            style={{
+              background: 'radial-gradient(circle, var(--fm-orb-2) 0%, transparent 72%)',
+              animationDelay: '-7s',
+            }}
+          />
+        </div>
+      )}
 
       {/* Custom Windows Electron Drag Bar (hidden when native Win32 dark titlebar is used) */}
       {isElectron && !hasNativeTitleBar && (
@@ -521,7 +557,8 @@ export function App() {
       <main className="relative z-10 flex-1 min-h-0 overflow-hidden">
         {currentTab === 'home' && (
           <HomeView
-            catalogTracks={CURATED_CATALOG}
+            catalogTracks={homeDiscoveryTracks}
+            isLoadingHome={isLoadingHomeDiscovery}
             favoriteTracks={likedTracks}
             listeningHistory={listeningHistory}
             suggestedTracks={playerState.suggestedTracks}
@@ -537,15 +574,18 @@ export function App() {
             onEnqueueTrack={(track) => inAppPlayer.enqueueTrack(track)}
             onToggleAutoplay={() => inAppPlayer.toggleAutoplay()}
             onShuffleMix={(pool) => {
-              const source = pool.length > 0 ? pool : CURATED_CATALOG;
+              const source = pool.length > 0 ? pool : homeDiscoveryTracks;
               const mix = [...source].sort(() => Math.random() - 0.5);
               if (mix.length > 0) {
                 inAppPlayer.setShuffleMode('smart');
                 inAppPlayer.playTrack(mix[0], mix);
+              } else {
+                setCurrentTab('search');
               }
             }}
             onOpenNowPlaying={() => setShowNowPlaying(true)}
             onOpenImportPlaylist={() => setShowImportPlaylist(true)}
+            onFocusSearch={() => setCurrentTab('search')}
             onOpenTrackOptions={setOptionsTrack}
             onOpenHistory={() => setShowHistory(true)}
             onOpenCommunity={() => setShowCommunity(true)}
@@ -601,18 +641,28 @@ export function App() {
         )}
       </main>
 
-      {/* Bottom Dock: Floating Mini-Player + 3-Tab Material 3 / Liquid Glass Navigation */}
+      {/* Bottom Dock: Floating Liquid Glass Mini-Player + Stadium Pill Navigation */}
       <div
-        className={`relative z-10 shrink-0 ${
-          themeId === 'apple-liquid-glass' ? 'bg-transparent' : 'bg-[var(--fm-bg)]'
-        }`}
+        className={
+          themeId === 'apple-liquid-glass'
+            ? 'pointer-events-none fixed inset-x-0 bottom-0 z-20 px-3 md:px-6 pb-3 flex flex-col items-center gap-2'
+            : 'relative z-10 shrink-0 bg-[var(--fm-bg)]'
+        }
       >
         {playerState.currentTrack && (
-          <div className="px-3 md:px-6 pb-1.5">
+          <div
+            className={
+              themeId === 'apple-liquid-glass'
+                ? 'pointer-events-auto w-full max-w-[540px]'
+                : 'px-3 md:px-6 pb-1.5'
+            }
+          >
             <div
               onClick={() => setShowNowPlaying(true)}
-              className={`rounded-[22px] border border-[var(--fm-glass-border)] shadow-2xl overflow-hidden cursor-pointer transition ${
-                themeId === 'apple-liquid-glass' ? 'fm-liquid-glass' : 'glass-surface'
+              className={`rounded-[24px] shadow-2xl overflow-hidden cursor-pointer transition ${
+                themeId === 'apple-liquid-glass'
+                  ? 'fm-liquid-capsule'
+                  : 'glass-surface border border-[var(--fm-glass-border)]'
               }`}
               style={
                 themeId === 'apple-liquid-glass'
@@ -693,11 +743,11 @@ export function App() {
           </div>
         )}
 
-        {/* Material 3 / Liquid Glass 3-Tab Bottom Navigation Bar */}
+        {/* Material 3 / iOS 26 Liquid Glass Stadium Navigation Pill */}
         <nav
           className={
             themeId === 'apple-liquid-glass'
-              ? 'mx-3 md:mx-6 mb-2.5 rounded-[24px] fm-liquid-glass px-4 py-2 flex items-center justify-around'
+              ? 'pointer-events-auto w-full max-w-[440px] rounded-full fm-liquid-capsule p-1.5 flex items-center justify-between gap-1'
               : 'border-t border-[var(--fm-glass-border)] bg-[var(--fm-header-bg)] backdrop-blur-xl px-4 py-2 flex items-center justify-around'
           }
         >
@@ -709,11 +759,33 @@ export function App() {
             ] as const
           ).map(({ id, label, Icon }) => {
             const selected = currentTab === id;
+            if (themeId === 'apple-liquid-glass') {
+              return (
+                <button
+                  key={id}
+                  onClick={() => setCurrentTab(id)}
+                  className={`flex-1 py-1.5 px-3 rounded-full flex flex-col items-center justify-center gap-0.5 transition cursor-pointer ${
+                    selected
+                      ? 'fm-liquid-pill-active text-white'
+                      : 'text-white/65 hover:text-white hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <Icon className={`w-5 h-5 ${selected ? 'stroke-[2.25]' : ''}`} />
+                  <span
+                    className={`text-[11px] leading-tight ${
+                      selected ? 'font-semibold text-white' : 'font-medium'
+                    }`}
+                  >
+                    {label}
+                  </span>
+                </button>
+              );
+            }
             return (
               <button
                 key={id}
                 onClick={() => setCurrentTab(id)}
-                className="flex flex-col items-center gap-1 flex-1 max-w-[140px] py-0.5 group"
+                className="flex flex-col items-center gap-1 flex-1 max-w-[140px] py-0.5 group cursor-pointer"
               >
                 <div
                   className={`w-16 h-8 rounded-full flex items-center justify-center transition ${
@@ -788,7 +860,7 @@ export function App() {
 
       {showCommunity && (
         <CommunityModal
-          tracks={[...playerState.suggestedTracks, ...CURATED_CATALOG]}
+          tracks={[...playerState.suggestedTracks, ...homeDiscoveryTracks, ...listeningHistory]}
           currentTrack={playerState.currentTrack}
           sessionState={sessionState}
           onPlayTrack={(t, q) => inAppPlayer.playTrack(t, q)}

@@ -43,7 +43,7 @@ export function SearchView({
   onOpenTrackOptions,
 }: SearchViewProps) {
   return (
-    <div className="h-full overflow-y-auto px-5 md:px-8 pt-3 pb-36">
+    <div className="h-full overflow-y-auto px-5 md:px-8 pt-3 pb-44">
       <h1 className="text-[28px] font-extrabold tracking-tight text-[var(--fm-text)] mb-3">
         Search
       </h1>
@@ -115,17 +115,34 @@ export function SearchView({
       {/* Results Header */}
       <div className="flex items-center justify-between mb-2">
         <h2 className="text-[17px] font-bold text-[var(--fm-text)]">
-          {query.trim() ? `Results (${results.length})` : 'Curated picks'}
+          {query.trim()
+            ? `Results (${results.length})`
+            : results.length > 0
+              ? 'Trending now'
+              : 'Discover'}
         </h2>
         {results.length > 0 && (
           <button
             onClick={() => onPlayTrack(results[0], results)}
-            className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--fm-accent-subtle)] text-[var(--fm-accent)] hover:brightness-110 transition"
+            className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--fm-accent-subtle)] text-[var(--fm-accent)] hover:brightness-110 transition cursor-pointer"
           >
             Play all
           </button>
         )}
       </div>
+
+      {results.length === 0 && !isSearching && !searchError && (
+        <div className="rounded-[20px] glass-surface p-5 mb-4">
+          <div className="text-[15px] font-semibold text-[var(--fm-text)]">
+            {query.trim() ? 'No matching tracks found' : 'Search any song or artist'}
+          </div>
+          <p className="text-xs text-[var(--fm-text-muted)] mt-1">
+            {query.trim()
+              ? 'Try another title or click one of the trending artists above.'
+              : 'Type a track title, artist, mood, or paste a YouTube Music link.'}
+          </p>
+        </div>
+      )}
 
       {/* Results List */}
       <div className="space-y-1">

@@ -87,23 +87,7 @@ function buildFallbackSyncedLines(track: Track, totalDurationSec: number): Synce
       text,
     }));
   }
-  const vibe = track.vibe || 'Curated';
-  const cues: Array<[number, string]> = [
-    [0.0, `♪  ${track.title}`],
-    [0.06, `${track.artist}  •  ${vibe}`],
-    [0.14, '[Intro]  Atmospheric opening & percussion groove'],
-    [0.24, '[Verse 1]  Vocals enter over the main chord progression'],
-    [0.36, '[Pre-Chorus]  Harmony swells & sub-bass lifts'],
-    [0.47, '[Chorus]  Hook drop — full arrangement peak'],
-    [0.59, '[Verse 2]  Rhythmic cadence & layered backing textures'],
-    [0.71, '[Bridge]  Stripped-back ambient breakdown'],
-    [0.82, '[Final Chorus]  Climax refrain with dynamic accents'],
-    [0.92, '[Outro]  Clean decay into ending bars'],
-  ];
-  return cues.map(([pct, text]) => ({
-    timeSec: Math.round(safeDur * pct),
-    text,
-  }));
+  return [];
 }
 
 interface NowPlayingModalProps {
@@ -338,6 +322,18 @@ export function NowPlayingModal({
 
       {/* Scrollable Synced Lines */}
       <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1">
+        {syncedLines.length === 0 && (
+          <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center px-4">
+            <div className="text-sm font-semibold text-white">
+              {lyricsLoading ? 'Searching synced lyrics...' : 'Lyrics unavailable for this track'}
+            </div>
+            <div className="text-xs text-white/55 mt-1">
+              {lyricsLoading
+                ? 'Checking LRCLIB, Lyrics.ovh & translation providers'
+                : 'Try switching providers or tap retry above'}
+            </div>
+          </div>
+        )}
         {activeLineIdx === -1 && syncedLines.length > 0 && (
           <div className="px-3 py-1.5 text-xs font-medium tracking-widest text-[var(--fm-accent)]/85">
             • • • Instrumental intro
@@ -411,7 +407,7 @@ export function NowPlayingModal({
       className="fixed inset-0 z-50 flex flex-col overflow-hidden"
       style={{
         background:
-          'linear-gradient(155deg, rgba(var(--fm-accent-rgb), 0.28) 0%, var(--fm-ambient-top, #161A2C) 32%, var(--fm-ambient-mid, #090A10) 70%, #000000 100%)',
+          'linear-gradient(160deg, rgba(var(--fm-accent-rgb), 0.16) 0%, var(--fm-ambient-top, #0B0B0D) 30%, var(--fm-ambient-mid, #040405) 68%, #000000 100%)',
       }}
     >
       <div

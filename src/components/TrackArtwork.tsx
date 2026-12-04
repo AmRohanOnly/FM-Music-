@@ -42,7 +42,7 @@ export function TrackArtwork({
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}
-      className={`object-cover block ${sizeClass} ${className}`}
+      className={`object-cover block bg-white/[0.06] ${sizeClass} ${className}`}
     />
   );
 }

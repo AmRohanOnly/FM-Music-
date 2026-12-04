@@ -79,7 +79,6 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import com.fmmusic.client.data.MusicCatalogData
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
 import com.fmmusic.client.model.UserPlaylist
@@ -184,14 +183,26 @@ class MainActivity : ComponentActivity() {
                 activeArtworkUrl = playbackState.currentTrack?.resolvedThumbnailUrl
             ) {
                 val palette = LocalAppPalette.current
+                val neutralDialogSurface = Color(0xFF141416)
                 val colorScheme = darkColorScheme(
                     background = palette.background,
-                    surface = palette.surfaceLow,
-                    surfaceVariant = palette.surfaceCard,
+                    surface = neutralDialogSurface,
+                    surfaceContainer = Color(0xFF131316),
+                    surfaceContainerLow = Color(0xFF101012),
+                    surfaceContainerHigh = Color(0xFF18181C),
+                    surfaceContainerHighest = Color(0xFF202025),
+                    surfaceContainerLowest = Color(0xFF0A0A0C),
+                    surfaceVariant = neutralDialogSurface,
+                    surfaceTint = Color.Transparent,
                     primary = palette.accent,
                     onPrimary = palette.onAccent,
+                    primaryContainer = palette.accentContainer,
+                    onPrimaryContainer = palette.textPrimary,
+                    secondary = palette.accent,
+                    secondaryContainer = palette.accentContainer,
                     onBackground = palette.textPrimary,
                     onSurface = palette.textPrimary,
+                    onSurfaceVariant = palette.textSecondary,
                     outline = palette.borderSubtle
                 )
 
@@ -387,10 +398,24 @@ private fun ModernMusicAppRoot(
     var moodTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var isLoadingMood by remember { mutableStateOf(false) }
 
+    var homeDiscoveryTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    var isLoadingHomeDiscovery by remember { mutableStateOf(true) }
+
     var searchQuery by remember { mutableStateOf("") }
-    var searchResults by remember { mutableStateOf(MusicCatalogData.curatedTracks) }
+    var searchResults by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        isLoadingHomeDiscovery = true
+        val liveTracks = runCatching { app.innerTubeService.fetchHomeDiscoveryTracks() }
+            .getOrDefault(emptyList())
+        homeDiscoveryTracks = liveTracks
+        if (searchQuery.isBlank() && liveTracks.isNotEmpty()) {
+            searchResults = liveTracks
+        }
+        isLoadingHomeDiscovery = false
+    }
 
     var showNowPlayingSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
@@ -494,8 +519,7 @@ private fun ModernMusicAppRoot(
                 "Party" -> "party dance club anthems"
                 else -> "$mood music"
             }
-            val localMatches = MusicCatalogData.search(mood)
-            moodTracks = if (localMatches.isNotEmpty()) localMatches else MusicCatalogData.curatedTracks
+            moodTracks = emptyList()
             try {
                 val remote = app.innerTubeService.searchTracks(moodQuery)
                 if (remote.isNotEmpty()) {
@@ -507,26 +531,22 @@ private fun ModernMusicAppRoot(
     }
 
     // Search query live discovery via InnerTube
-    LaunchedEffect(searchQuery) {
+    LaunchedEffect(searchQuery, homeDiscoveryTracks) {
         val trimmed = searchQuery.trim()
         if (trimmed.isEmpty()) {
-            searchResults = MusicCatalogData.curatedTracks
+            searchResults = homeDiscoveryTracks
             isSearching = false
             searchError = null
         } else {
             isSearching = true
             searchError = null
-            searchResults = MusicCatalogData.search(trimmed)
+            searchResults = emptyList()
             delay(320)
             try {
                 val remote = app.innerTubeService.searchTracks(trimmed)
-                if (remote.isNotEmpty()) {
-                    searchResults = remote
-                }
+                searchResults = remote
             } catch (e: Exception) {
-                if (searchResults.isEmpty()) {
-                    searchError = e.message ?: "Unable to fetch remote results right now."
-                }
+                searchError = e.message ?: "Unable to fetch remote results right now."
             }
             isSearching = false
         }
@@ -535,12 +555,10 @@ private fun ModernMusicAppRoot(
     val allKnownTracks = remember(
         listeningHistory,
         favoriteTracksMap,
-        playlists,
-        searchResults,
-        playbackState.suggestedTracks
+        playlists
     ) {
         val playlistTracks = playlists.flatMap { it.tracks }
-        (listeningHistory + favoriteTracksMap.values + playlistTracks + searchResults + MusicCatalogData.curatedTracks)
+        (listeningHistory + favoriteTracksMap.values + playlistTracks)
             .distinctBy { it.id }
     }
 
@@ -555,39 +573,17 @@ private fun ModernMusicAppRoot(
     ) {
         if (palette.isLiquidGlass) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            palette.ambientTop.copy(alpha = 0.85f),
-                            palette.ambientMid.copy(alpha = 0.65f),
-                            Color(0xFF04060B)
+                drawRect(color = Color.Black)
+                if (playbackState.hasMedia && palette.isDynamicActive) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to palette.ambientTop.copy(alpha = 0.72f),
+                            0.38f to palette.ambientMid.copy(alpha = 0.34f),
+                            0.72f to Color.Black,
+                            1.0f to Color.Black
                         )
                     )
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            palette.accent.copy(alpha = 0.24f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.18f, size.height * 0.14f),
-                        radius = size.width * 0.85f
-                    ),
-                    radius = size.width * 0.85f,
-                    center = Offset(size.width * 0.18f, size.height * 0.14f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFF7FA6FF).copy(alpha = 0.16f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.88f, size.height * 0.72f),
-                        radius = size.width * 0.75f
-                    ),
-                    radius = size.width * 0.75f,
-                    center = Offset(size.width * 0.88f, size.height * 0.72f)
-                )
+                }
             }
         }
 
@@ -599,113 +595,129 @@ private fun ModernMusicAppRoot(
                         .fillMaxWidth()
                         .background(if (palette.isLiquidGlass) Color.Transparent else palette.background)
                 ) {
-                if (playbackState.hasMedia) {
-                    FloatingMiniPlayerCard(
-                        state = playbackState,
-                        isFavorite = favorites.contains(playbackState.currentTrack?.id.orEmpty()),
-                        onExpand = { showNowPlayingSheet = true },
-                        onTogglePlay = playbackManager::togglePlayPause,
-                        onOpenQueue = { showQueueSheet = true },
-                        onToggleFavorite = {
-                            playbackState.currentTrack?.let { app.toggleFavorite(it) }
-                        }
-                    )
-                }
-
-                MaterialBottomNavBar(
-                    currentTab = currentTab,
-                    onSelectTab = navigateToTab
-                )
-            }
-        }
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-        ) {
-            AnimatedContent(
-                targetState = currentTab,
-                transitionSpec = {
-                    fadeIn(animationSpec = tween(200)) togetherWith fadeOut(animationSpec = tween(160))
-                },
-                label = "mainTabContent"
-            ) { tab ->
-                when (tab) {
-                    NavigationTab.HOME -> {
-                        HomeScreen(
-                            catalogTracks = MusicCatalogData.curatedTracks,
-                            favoriteTracks = favoriteTracksMap.values.toList(),
-                            listeningHistory = listeningHistory,
-                            playbackState = playbackState,
-                            selectedMood = selectedMood,
-                            moodTracks = moodTracks,
-                            isLoadingMood = isLoadingMood,
-                            updateAvailable = updateState.availableUpdate != null,
-                            notificationsAllowed = notificationsAllowed,
-                            onEnableNotifications = onEnableNotifications,
-                            bottomContentPadding = 16.dp,
-                            onSelectMood = { selectedMood = it },
-                            onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
-                            onEnqueueTrack = { track ->
-                                if (playbackState.queue.isEmpty()) {
-                                    playbackManager.playTrack(track)
-                                } else {
-                                    playbackManager.enqueueSuggestion(track)
-                                }
-                            },
-                            onToggleAutoplay = playbackManager::toggleAutoplay,
-                            onShuffleMix = { pool ->
-                                val mix = pool.ifEmpty { MusicCatalogData.curatedTracks }.shuffled()
-                                if (mix.isNotEmpty()) {
-                                    playbackManager.toggleShuffle(true)
-                                    playbackManager.playTrack(mix.first(), mix)
-                                }
-                            },
-                            onOpenTrackOptions = { optionsSheetTrack = it },
-                            onOpenHistory = { showHistorySheet = true },
-                            onOpenCommunity = { showCommunitySheet = true },
-                            onOpenProfile = { showProfileSheet = true },
-                            onRunMoodSearch = { query ->
-                                searchQuery = query
-                                navigateToTab(NavigationTab.SEARCH)
+                    if (playbackState.hasMedia) {
+                        FloatingMiniPlayerCard(
+                            state = playbackState,
+                            isFavorite = favorites.contains(playbackState.currentTrack?.id.orEmpty()),
+                            onExpand = { showNowPlayingSheet = true },
+                            onTogglePlay = playbackManager::togglePlayPause,
+                            onOpenQueue = { showQueueSheet = true },
+                            onToggleFavorite = {
+                                playbackState.currentTrack?.let { app.toggleFavorite(it) }
                             }
                         )
                     }
 
-                    NavigationTab.SEARCH -> {
-                        SearchScreen(
-                            query = searchQuery,
-                            isSearching = isSearching,
-                            searchError = searchError,
-                            results = searchResults,
-                            favorites = favorites,
-                            activeTrackId = playbackState.currentTrack?.id,
-                            bottomContentPadding = 16.dp,
-                            onQueryChange = { searchQuery = it },
-                            onSubmitSearch = { searchQuery = it },
-                            onClearQuery = { searchQuery = "" },
-                            onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
-                            onToggleFavorite = { app.toggleFavorite(it) },
-                            onOpenTrackOptions = { optionsSheetTrack = it }
-                        )
-                    }
+                    MaterialBottomNavBar(
+                        currentTab = currentTab,
+                        onSelectTab = navigateToTab
+                    )
+                }
+            }
+        ) { paddingValues ->
+            val floatingBottomPad = if (palette.isLiquidGlass) {
+                paddingValues.calculateBottomPadding() + 6.dp
+            } else {
+                16.dp
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (palette.isLiquidGlass) {
+                            Modifier.padding(top = paddingValues.calculateTopPadding())
+                        } else {
+                            Modifier.padding(paddingValues)
+                        }
+                    )
+            ) {
+                AnimatedContent(
+                    targetState = currentTab,
+                    transitionSpec = {
+                        fadeIn(animationSpec = tween(200)) togetherWith fadeOut(animationSpec = tween(160))
+                    },
+                    label = "mainTabContent"
+                ) { tab ->
+                    when (tab) {
+                        NavigationTab.HOME -> {
+                            HomeScreen(
+                                catalogTracks = homeDiscoveryTracks,
+                                isLoadingHome = isLoadingHomeDiscovery,
+                                favoriteTracks = favoriteTracksMap.values.toList(),
+                                listeningHistory = listeningHistory,
+                                playbackState = playbackState,
+                                selectedMood = selectedMood,
+                                moodTracks = moodTracks,
+                                isLoadingMood = isLoadingMood,
+                                updateAvailable = updateState.availableUpdate != null,
+                                notificationsAllowed = notificationsAllowed,
+                                onEnableNotifications = onEnableNotifications,
+                                bottomContentPadding = floatingBottomPad,
+                                onSelectMood = { selectedMood = it },
+                                onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
+                                onEnqueueTrack = { track ->
+                                    if (playbackState.queue.isEmpty()) {
+                                        playbackManager.playTrack(track)
+                                    } else {
+                                        playbackManager.enqueueSuggestion(track)
+                                    }
+                                },
+                                onToggleAutoplay = playbackManager::toggleAutoplay,
+                                onShuffleMix = { pool ->
+                                    val mix = pool.ifEmpty { homeDiscoveryTracks }.shuffled()
+                                    if (mix.isNotEmpty()) {
+                                        playbackManager.toggleShuffle(true)
+                                        playbackManager.playTrack(mix.first(), mix)
+                                    } else {
+                                        navigateToTab(NavigationTab.SEARCH)
+                                    }
+                                },
+                                onOpenTrackOptions = { optionsSheetTrack = it },
+                                onOpenHistory = { showHistorySheet = true },
+                                onOpenCommunity = { showCommunitySheet = true },
+                                onOpenProfile = { showProfileSheet = true },
+                                onOpenImportPlaylist = { showImportPlaylistDialog = true },
+                                onFocusSearch = { navigateToTab(NavigationTab.SEARCH) },
+                                onRunMoodSearch = { query ->
+                                    searchQuery = query
+                                    navigateToTab(NavigationTab.SEARCH)
+                                }
+                            )
+                        }
 
-                    NavigationTab.LIBRARY -> {
-                        LibraryScreen(
-                            allKnownTracks = allKnownTracks,
-                            favoriteTracks = favoriteTracksMap.values.toList(),
-                            downloadedTracks = downloadedTracks,
-                            listeningHistory = listeningHistory,
-                            playCounts = playCounts,
-                            cachedSizeBytes = runCatching { app.mediaCache.cacheSpace }.getOrDefault(0L),
-                            userPlaylists = playlists,
-                            activeTrackId = playbackState.currentTrack?.id,
-                            bottomContentPadding = 16.dp,
-                            onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
-                            onOpenTrackOptions = { optionsSheetTrack = it },
-                            onCreatePlaylistClick = { showNewPlaylistDialog = true },
-                            onImportPlaylistClick = { showImportPlaylistDialog = true },
+                        NavigationTab.SEARCH -> {
+                            SearchScreen(
+                                query = searchQuery,
+                                isSearching = isSearching,
+                                searchError = searchError,
+                                results = searchResults,
+                                favorites = favorites,
+                                activeTrackId = playbackState.currentTrack?.id,
+                                bottomContentPadding = floatingBottomPad,
+                                onQueryChange = { searchQuery = it },
+                                onSubmitSearch = { searchQuery = it },
+                                onClearQuery = { searchQuery = "" },
+                                onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
+                                onToggleFavorite = { app.toggleFavorite(it) },
+                                onOpenTrackOptions = { optionsSheetTrack = it }
+                            )
+                        }
+
+                        NavigationTab.LIBRARY -> {
+                            LibraryScreen(
+                                allKnownTracks = allKnownTracks,
+                                favoriteTracks = favoriteTracksMap.values.toList(),
+                                downloadedTracks = downloadedTracks,
+                                listeningHistory = listeningHistory,
+                                playCounts = playCounts,
+                                cachedSizeBytes = runCatching { app.mediaCache.cacheSpace }.getOrDefault(0L),
+                                userPlaylists = playlists,
+                                activeTrackId = playbackState.currentTrack?.id,
+                                bottomContentPadding = floatingBottomPad,
+                                onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
+                                onOpenTrackOptions = { optionsSheetTrack = it },
+                                onCreatePlaylistClick = { showNewPlaylistDialog = true },
+                                onImportPlaylistClick = { showImportPlaylistDialog = true },
                             onExportPlaylistClick = { pl ->
                                 val exportLines = buildString {
                                     appendLine("#EXTM3U")
@@ -830,7 +842,7 @@ private fun ModernMusicAppRoot(
 
     if (showCommunitySheet) {
         CommunitySocialSheet(
-            curatedCommunityTracks = (playbackState.suggestedTracks + MusicCatalogData.curatedTracks).distinctBy { it.id },
+            curatedCommunityTracks = (playbackState.suggestedTracks + homeDiscoveryTracks + listeningHistory).distinctBy { it.id },
             currentTrack = playbackState.currentTrack,
             sessionState = sessionState,
             onPlayTrack = { t, q -> playbackManager.playTrack(t, q) },
@@ -1007,13 +1019,13 @@ private fun FloatingMiniPlayerCard(
 ) {
     val palette = LocalAppPalette.current
     val track = state.currentTrack ?: return
-    val cardShape = RoundedCornerShape(22.dp)
+    val cardShape = RoundedCornerShape(26.dp)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .shadow(14.dp, cardShape)
+            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .shadow(16.dp, cardShape)
             .then(
                 if (palette.isLiquidGlass) {
                     Modifier.liquidGlassSurface(cardShape, palette, elevated = true)
@@ -1132,73 +1144,89 @@ private fun MaterialBottomNavBar(
     onSelectTab: (NavigationTab) -> Unit
 ) {
     val palette = LocalAppPalette.current
-    val capsuleShape = RoundedCornerShape(28.dp)
+    val capsuleShape = RoundedCornerShape(36.dp)
     if (palette.isLiquidGlass) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .padding(horizontal = 18.dp, vertical = 10.dp)
+                .shadow(20.dp, capsuleShape)
                 .liquidGlassSurface(capsuleShape, palette, elevated = true)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 NavigationTab.entries.forEach { tab ->
                     val selected = tab == currentTab
+                    val pillShape = RoundedCornerShape(30.dp)
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(pillShape)
+                            .background(
+                                if (selected) {
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color(0x36FFFFFF),
+                                            Color(0x18FFFFFF)
+                                        )
+                                    )
+                                } else {
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.Transparent, Color.Transparent)
+                                    )
+                                },
+                                shape = pillShape
+                            )
+                            .then(
+                                if (selected) {
+                                    Modifier.border(
+                                        width = 1.dp,
+                                        brush = Brush.linearGradient(
+                                            colors = listOf(
+                                                Color(0x9CFFFFFF),
+                                                Color(0x28FFFFFF),
+                                                Color(0x52FFFFFF)
+                                            )
+                                        ),
+                                        shape = pillShape
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .clickable { onSelectTab(tab) }
-                            .padding(vertical = 3.dp),
+                            .padding(vertical = 7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(64.dp)
-                                .height(32.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    if (selected) Color(0x30FFFFFF) else Color.Transparent
-                                )
-                                .then(
-                                    if (selected) {
-                                        Modifier.border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(50))
-                                    } else {
-                                        Modifier
-                                    }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            val iconTint = if (selected) Color.White else palette.textSecondary
-                            when (tab) {
-                                NavigationTab.HOME -> HomeIcon(
-                                    modifier = Modifier.size(21.dp),
-                                    tint = iconTint,
-                                    isFilled = selected
-                                )
-                                NavigationTab.SEARCH -> SearchIcon(
-                                    modifier = Modifier.size(21.dp),
-                                    tint = iconTint
-                                )
-                                NavigationTab.LIBRARY -> LibraryIcon(
-                                    modifier = Modifier.size(21.dp),
-                                    tint = iconTint,
-                                    isFilled = selected
-                                )
-                            }
+                        val iconTint = if (selected) Color.White else Color(0xB3FFFFFF)
+                        when (tab) {
+                            NavigationTab.HOME -> HomeIcon(
+                                modifier = Modifier.size(21.dp),
+                                tint = iconTint,
+                                isFilled = selected
+                            )
+                            NavigationTab.SEARCH -> SearchIcon(
+                                modifier = Modifier.size(21.dp),
+                                tint = iconTint
+                            )
+                            NavigationTab.LIBRARY -> LibraryIcon(
+                                modifier = Modifier.size(21.dp),
+                                tint = iconTint,
+                                isFilled = selected
+                            )
                         }
-                        Spacer(modifier = Modifier.height(3.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = tab.label,
                             fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) Color.White else palette.textSecondary
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) Color.White else Color(0xB3FFFFFF)
                         )
                     }
                 }

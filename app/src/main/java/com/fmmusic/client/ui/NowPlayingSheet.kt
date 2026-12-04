@@ -151,9 +151,7 @@ fun NowPlayingExpandedSheet(
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x1EFFFFFF))
-                            .border(1.dp, Color(0x1AFFFFFF), CircleShape)
+                            .liquidGlassSurface(CircleShape, palette)
                             .clickable(onClick = onDismiss),
                         contentAlignment = Alignment.Center
                     ) {
@@ -163,9 +161,7 @@ fun NowPlayingExpandedSheet(
                     // Audio / Video Pill Switcher
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0x20FFFFFF))
-                            .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(50))
+                            .liquidGlassSurface(RoundedCornerShape(50), palette)
                             .padding(3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

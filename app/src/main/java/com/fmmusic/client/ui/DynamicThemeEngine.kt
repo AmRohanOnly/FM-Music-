@@ -96,71 +96,71 @@ data class AppResolvedPalette(
     val isLiquidGlass: Boolean get() = theme.isLiquidGlass
 }
 
-val DefaultIdleAccent = Color(0xFFB8C4FF)
+val DefaultIdleAccent = Color(0xFFF5F5F7)
 
 val AppThemes: List<AppThemeSpec> = listOf(
     AppThemeSpec(
         id = "LIQUID_GLASS",
         name = "Apple Liquid Glass",
-        subtitle = "Translucent frosted glass layers with specular rims & ambient glow",
-        background = Color(0xFF04060B),
-        surfaceLow = Color(0x1CFFFFFF),
-        surfaceCard = Color(0x22FFFFFF),
-        surfaceElevated = Color(0x30FFFFFF),
-        borderSubtle = Color(0x44FFFFFF),
+        subtitle = "Neutral optical glass panes with specular edge highlights and artwork depth",
+        background = Color(0xFF000000),
+        surfaceLow = Color(0x880B0B0D),
+        surfaceCard = Color(0x16FFFFFF),
+        surfaceElevated = Color(0x28FFFFFF),
+        borderSubtle = Color(0x3EFFFFFF),
         textPrimary = Color(0xFFFFFFFF),
-        textSecondary = Color(0xD6EBF0FA),
-        textMuted = Color(0x9CBAC4DC)
+        textSecondary = Color(0xCCFFFFFF),
+        textMuted = Color(0x8AFFFFFF)
     ),
     AppThemeSpec(
         id = "OLED_DYNAMIC",
         name = "True OLED",
-        subtitle = "Pitch black #000000 with subtle #141416 tonal cards",
+        subtitle = "Pitch black #000000 with neutral #121214 tonal cards",
         background = Color(0xFF000000),
-        surfaceLow = Color(0xFF0A0A0D),
-        surfaceCard = Color(0xFF141416),
-        surfaceElevated = Color(0xFF1E1E22),
-        borderSubtle = Color(0x14FFFFFF),
-        textPrimary = Color(0xFFF4F5F9),
-        textSecondary = Color(0xFFA0A3B1),
-        textMuted = Color(0xFF6B6E7B)
+        surfaceLow = Color(0xFF0A0A0C),
+        surfaceCard = Color(0xFF121214),
+        surfaceElevated = Color(0xFF1C1C1F),
+        borderSubtle = Color(0x16FFFFFF),
+        textPrimary = Color(0xFFF5F5F7),
+        textSecondary = Color(0xFFA1A1AA),
+        textMuted = Color(0xFF71717A)
     ),
     AppThemeSpec(
         id = "MIDNIGHT_TONAL",
-        name = "Midnight Slate",
-        subtitle = "Soft carbon #08090C base with rich elevated cards",
-        background = Color(0xFF08090C),
-        surfaceLow = Color(0xFF101116),
-        surfaceCard = Color(0xFF17181E),
-        surfaceElevated = Color(0xFF22242C),
-        borderSubtle = Color(0x16FFFFFF),
-        textPrimary = Color(0xFFF5F6FA),
-        textSecondary = Color(0xFFA5A9B8),
-        textMuted = Color(0xFF6F7484)
+        name = "Graphite Studio",
+        subtitle = "Neutral carbon #08080A base with subtle elevated surfaces",
+        background = Color(0xFF08080A),
+        surfaceLow = Color(0xFF101013),
+        surfaceCard = Color(0xFF16161A),
+        surfaceElevated = Color(0xFF202026),
+        borderSubtle = Color(0x18FFFFFF),
+        textPrimary = Color(0xFFF5F5F7),
+        textSecondary = Color(0xFFA1A1AA),
+        textMuted = Color(0xFF71717A)
     ),
     AppThemeSpec(
         id = "DEEP_OBSIDIAN",
-        name = "Obsidian Mist",
-        subtitle = "Deep cool indigo-black surfaces with velvet depth",
-        background = Color(0xFF04060B),
-        surfaceLow = Color(0xFF0C1018),
-        surfaceCard = Color(0xFF131823),
-        surfaceElevated = Color(0xFF1C2332),
+        name = "Obsidian Smoke",
+        subtitle = "Ultra-dark neutral slate with crisp high-contrast surfaces",
+        background = Color(0xFF040406),
+        surfaceLow = Color(0xFF0C0C0F),
+        surfaceCard = Color(0xFF141418),
+        surfaceElevated = Color(0xFF1E1E24),
         borderSubtle = Color(0x18FFFFFF),
-        textPrimary = Color(0xFFF3F6FC),
-        textSecondary = Color(0xFF9EA9C0),
-        textMuted = Color(0xFF667289)
+        textPrimary = Color(0xFFF5F5F7),
+        textSecondary = Color(0xFFA1A1AA),
+        textMuted = Color(0xFF71717A)
     )
 )
 
 val AccentPresets: List<AccentPreset> = listOf(
-    AccentPreset("Periwinkle", "#B8C4FF", Color(0xFFB8C4FF)),
-    AccentPreset("Soft Lavender", "#CFBDFE", Color(0xFFCFBDFE)),
+    AccentPreset("Platinum", "#F5F5F7", Color(0xFFF5F5F7)),
+    AccentPreset("Ice Silver", "#D4D4D8", Color(0xFFD4D4D8)),
     AccentPreset("Rose Quartz", "#FFB4C8", Color(0xFFFFB4C8)),
     AccentPreset("Sage Mint", "#9FE2BF", Color(0xFF9FE2BF)),
     AccentPreset("Warm Amber", "#FFCC99", Color(0xFFFFCC99)),
-    AccentPreset("Glacier Sky", "#9EDBFF", Color(0xFF9EDBFF)),
-    AccentPreset("Soft Coral", "#FF9E9E", Color(0xFFFF9E9E))
+    AccentPreset("Soft Coral", "#FF9E9E", Color(0xFFFF9E9E)),
+    AccentPreset("Glacier Sky", "#9EDBFF", Color(0xFF9EDBFF))
 )
 
 fun parseHexColor(hex: String, fallback: Color = DefaultIdleAccent): Color {
@@ -175,9 +175,9 @@ fun findThemeSpec(id: String): AppThemeSpec {
 
 private val DefaultExtractedPalette = ExtractedAlbumPalette(
     accent = DefaultIdleAccent,
-    containerTint = Color(0xFF161822),
-    ambientTop = Color(0xFF161A2C),
-    ambientMid = Color(0xFF090A10),
+    containerTint = Color(0xFF121214),
+    ambientTop = Color(0xFF0B0B0D),
+    ambientMid = Color(0xFF040405),
     isExtracted = false
 )
 
@@ -185,11 +185,11 @@ val LocalAppPalette = compositionLocalOf {
     AppResolvedPalette(
         theme = AppThemes.first(),
         accent = DefaultIdleAccent,
-        onAccent = Color(0xFF0F1220),
-        accentContainer = DefaultIdleAccent.copy(alpha = 0.18f),
-        miniPlayerBg = Color(0xFF161822),
-        ambientTop = Color(0xFF161A2C),
-        ambientMid = Color(0xFF090A10),
+        onAccent = Color(0xFF0A0A0C),
+        accentContainer = Color(0x26FFFFFF),
+        miniPlayerBg = Color(0x9C111114),
+        ambientTop = Color(0xFF0B0B0D),
+        ambientMid = Color(0xFF040405),
         isDynamicActive = false
     )
 }
@@ -337,21 +337,21 @@ fun DynamicThemeProvider(
 
     val useExtracted = dynamicColorEnabled && extracted.isExtracted
     val targetAccent = if (useExtracted) extracted.accent else manualAccent
-    val targetOnAccent = if (targetAccent.luminance() > 0.34f) Color(0xFF0E111B) else Color.White
+    val targetOnAccent = if (targetAccent.luminance() > 0.34f) Color(0xFF0A0A0C) else Color.White
     val targetMiniBg = when {
-        themeSpec.isLiquidGlass -> Color(0x2EFFFFFF)
+        themeSpec.isLiquidGlass && useExtracted -> lerp(Color(0x9E0E0E11), extracted.ambientTop, 0.38f)
+        themeSpec.isLiquidGlass -> Color(0x9C111114)
         useExtracted -> extracted.containerTint
-        else -> lerp(themeSpec.surfaceCard, targetAccent, 0.11f)
+        else -> lerp(themeSpec.surfaceCard, targetAccent, 0.10f)
     }
-    val targetAmbientTop = if (useExtracted) {
-        extracted.ambientTop
-    } else {
-        lerp(Color(0xFF060608), targetAccent, 0.20f)
+    val targetAmbientTop = when {
+        useExtracted -> extracted.ambientTop
+        themeSpec.isLiquidGlass -> Color(0xFF0A0A0C)
+        else -> lerp(Color(0xFF060608), targetAccent, 0.14f)
     }
-    val targetAmbientMid = if (useExtracted) {
-        extracted.ambientMid
-    } else {
-        lerp(themeSpec.background, targetAccent, 0.08f)
+    val targetAmbientMid = when {
+        useExtracted -> extracted.ambientMid
+        else -> themeSpec.background
     }
 
     val animatedAccent by animateColorAsState(targetAccent, tween(550), label = "accentColor")
@@ -382,23 +382,33 @@ fun Modifier.liquidGlassSurface(
     elevated: Boolean = false
 ): Modifier {
     return if (palette.isLiquidGlass) {
-        val topTint = if (elevated) Color(0x3CFFFFFF) else Color(0x28FFFFFF)
-        val bottomTint = if (elevated) Color(0x1CFFFFFF) else Color(0x12FFFFFF)
+        val baseVeil = if (elevated) Color(0x9E0D0D10) else Color(0x6E09090B)
+        val topHighlight = if (elevated) Color(0x28FFFFFF) else Color(0x1CFFFFFF)
+        val midClear = if (elevated) Color(0x09FFFFFF) else Color(0x06FFFFFF)
+        val bottomSpecular = if (elevated) Color(0x18FFFFFF) else Color(0x12FFFFFF)
+        val artworkGlow = if (palette.isDynamicActive && elevated) {
+            palette.accent.copy(alpha = 0.08f)
+        } else {
+            Color.Transparent
+        }
         this
             .clip(shape)
+            .background(baseVeil, shape = shape)
             .background(
-                Brush.verticalGradient(
-                    colors = listOf(topTint, bottomTint)
+                Brush.linearGradient(
+                    colors = listOf(topHighlight, midClear, bottomSpecular)
                 ),
                 shape = shape
             )
+            .background(artworkGlow, shape = shape)
             .border(
                 width = 1.dp,
-                brush = Brush.verticalGradient(
+                brush = Brush.linearGradient(
                     colors = listOf(
-                        Color(0x78FFFFFF),
-                        Color(0x1CFFFFFF),
-                        Color(0x42FFFFFF)
+                        if (elevated) Color(0xBAFFFFFF) else Color(0x88FFFFFF),
+                        Color(0x20FFFFFF),
+                        Color(0x14FFFFFF),
+                        if (elevated) Color(0x70FFFFFF) else Color(0x48FFFFFF)
                     )
                 ),
                 shape = shape
@@ -639,19 +649,5 @@ fun buildSyncedLyrics(track: MusicTrack, totalDurationMs: Long): List<SyncedLyri
             SyncedLyricLine(timestampMs = (index * step).coerceAtMost(safeDuration - 1000L), text = line)
         }
     }
-    fun pct(fraction: Float): Long = (safeDuration * fraction).toLong()
-
-    val vibeLabel = track.vibe.ifBlank { "Curated" }
-    return listOf(
-        SyncedLyricLine(0L, "♪  ${track.title}"),
-        SyncedLyricLine(pct(0.06f), "${track.artist}  •  $vibeLabel"),
-        SyncedLyricLine(pct(0.14f), "[Intro]  Atmospheric opening & percussion groove"),
-        SyncedLyricLine(pct(0.24f), "[Verse 1]  Vocals enter over the main chord progression"),
-        SyncedLyricLine(pct(0.36f), "[Pre-Chorus]  Harmony swells & sub-bass lifts"),
-        SyncedLyricLine(pct(0.47f), "[Chorus]  Hook drop — full arrangement peak"),
-        SyncedLyricLine(pct(0.59f), "[Verse 2]  Rhythmic cadence & layered backing textures"),
-        SyncedLyricLine(pct(0.71f), "[Bridge]  Stripped-back ambient breakdown"),
-        SyncedLyricLine(pct(0.82f), "[Final Chorus]  Climax refrain with dynamic accents"),
-        SyncedLyricLine(pct(0.92f), "[Outro]  Clean decay into ending bars")
-    )
+    return emptyList()
 }

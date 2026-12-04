@@ -33,7 +33,7 @@ const MOOD_GENRE_TILES = [
   { title: 'Energize', query: 'workout phonk energize', color: '#9EE77A' },
   { title: 'Podcasts', query: 'music podcast episode', color: '#9EDBFF' },
   { title: 'Punjabi Pulse', query: 'Punjabi hits Karan Aujla', color: '#FFA87D' },
-  { title: 'Focus', query: 'deep focus ambient instrumental', color: '#B8C4FF' },
+  { title: 'Focus', query: 'deep focus ambient instrumental', color: '#A1A1AA' },
   { title: 'Late Night', query: 'late night midnight slow', color: '#CBB2FE' },
   { title: 'Indie Gems', query: 'indie acoustic warm', color: '#7AD9D1' },
   { title: 'Commute', query: 'drive commute synthwave', color: '#EBD97A' },
@@ -46,6 +46,7 @@ type SpeedDialSlot =
 
 interface HomeViewProps {
   catalogTracks: Track[];
+  isLoadingHome?: boolean;
   favoriteTracks: Track[];
   listeningHistory: Track[];
   suggestedTracks: Track[];
@@ -63,6 +64,7 @@ interface HomeViewProps {
   onShuffleMix: (pool: Track[]) => void;
   onOpenNowPlaying: () => void;
   onOpenImportPlaylist: () => void;
+  onFocusSearch?: () => void;
   onOpenTrackOptions: (track: Track) => void;
   onOpenHistory: () => void;
   onOpenCommunity: () => void;
@@ -72,6 +74,7 @@ interface HomeViewProps {
 
 export function HomeView({
   catalogTracks,
+  isLoadingHome = false,
   favoriteTracks,
   listeningHistory,
   suggestedTracks,
@@ -89,6 +92,7 @@ export function HomeView({
   onShuffleMix,
   onOpenNowPlaying,
   onOpenImportPlaylist,
+  onFocusSearch,
   onOpenTrackOptions,
   onOpenHistory,
   onOpenCommunity,
@@ -151,7 +155,7 @@ export function HomeView({
   const safeTrendingPage = Math.min(trendingPage, Math.max(0, trendingPages.length - 1));
 
   return (
-    <div className="relative h-full overflow-y-auto px-5 md:px-8 pt-3 pb-36">
+    <div className="relative h-full overflow-y-auto px-5 md:px-8 pt-3 pb-44">
       {/* Top Header Bar */}
       <div className="flex items-center justify-between mb-4">
         <h1 className="text-[28px] font-extrabold tracking-tight text-[var(--fm-text)]">Home</h1>
@@ -212,8 +216,8 @@ export function HomeView({
             </div>
             <div className="text-xs text-[var(--fm-text-muted)]">
               {isLoadingMood
-                ? 'Fetching curated InnerTube picks...'
-                : `${quickPicks.length} tracks ready to stream`}
+                ? 'Loading tracks...'
+                : `${quickPicks.length} tracks ready`}
             </div>
           </div>
           {isLoadingMood ? (
@@ -234,8 +238,8 @@ export function HomeView({
         className="mb-7 rounded-[24px] p-4 md:p-5 glass-surface relative overflow-hidden"
         style={{
           background: currentTrack
-            ? 'linear-gradient(125deg, rgba(var(--fm-accent-rgb), 0.24) 0%, rgba(255,255,255,0.06) 52%, rgba(0,0,0,0.45) 100%)'
-            : 'linear-gradient(125deg, rgba(var(--fm-accent-rgb), 0.18) 0%, rgba(255,255,255,0.04) 60%, rgba(0,0,0,0.35) 100%)',
+            ? 'linear-gradient(125deg, rgba(var(--fm-accent-rgb), 0.16) 0%, rgba(255,255,255,0.04) 55%, rgba(0,0,0,0.45) 100%)'
+            : 'linear-gradient(125deg, rgba(255,255,255,0.07) 0%, rgba(255,255,255,0.025) 60%, rgba(0,0,0,0.40) 100%)',
         }}
       >
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -245,21 +249,21 @@ export function HomeView({
                 <TrackArtwork src={currentTrack.thumbnail} alt={currentTrack.title} className="w-full h-full" />
               </div>
             ) : (
-              <div className="w-16 h-16 md:w-20 md:h-20 rounded-[18px] bg-[var(--fm-accent-subtle)] border border-[var(--fm-accent-border)] flex items-center justify-center shrink-0">
-                <Disc3 className="w-8 h-8 text-[var(--fm-accent)]" />
+              <div className="w-16 h-16 md:w-20 md:h-20 rounded-[18px] bg-white/[0.08] border border-white/20 flex items-center justify-center shrink-0">
+                <Disc3 className="w-8 h-8 text-[var(--fm-text)]" />
               </div>
             )}
             <div className="min-w-0">
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-[10px] font-bold uppercase tracking-wider text-[var(--fm-accent)] mb-1">
-                <span>{currentTrack ? (isPlaying ? 'Now Playing Live' : 'Paused Track') : 'Ready to Stream'}</span>
+                <span>{currentTrack ? (isPlaying ? 'Now Playing Live' : 'Paused') : 'FM Music'}</span>
               </div>
               <div className="text-lg md:text-2xl font-extrabold text-[var(--fm-text)] truncate">
-                {currentTrack ? currentTrack.title : 'Discover & Import Your Music'}
+                {currentTrack ? currentTrack.title : 'Start your library'}
               </div>
               <div className="text-xs md:text-sm text-[var(--fm-text-muted)] truncate">
                 {currentTrack
-                  ? `${currentTrack.artist} • Dynamic Liquid Glass stage`
-                  : 'Stream YouTube Music tracks, synced multi-language lyrics, or import Spotify playlists'}
+                  ? currentTrack.artist
+                  : 'Search YouTube Music, read synced lyrics, or import from Spotify'}
               </div>
             </div>
           </div>
@@ -292,12 +296,15 @@ export function HomeView({
       </section>
 
       {/* Speed Dial Section */}
-      <section className="mb-7">
-        <div className="flex items-center justify-between mb-3">
-          <div>
-            <h2 className="text-xl font-bold text-[var(--fm-text)]">Speed dial</h2>
-            <p className="text-xs text-[var(--fm-text-muted)]">Jump right back in</p>
-          </div>
+      {combinedPool.length > 0 ? (
+        <section className="mb-7">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h2 className="text-xl font-bold text-[var(--fm-text)]">Speed dial</h2>
+              <p className="text-xs text-[var(--fm-text-muted)]">
+                {listeningHistory.length > 0 ? 'Recently played' : 'Trending now'}
+              </p>
+            </div>
           <div className="flex items-center gap-1.5">
             {speedDialPages.length > 1 && (
               <>
@@ -403,6 +410,32 @@ export function HomeView({
           </div>
         )}
       </section>
+      ) : (
+        <section className="mb-7 rounded-[20px] glass-surface p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-base font-bold text-[var(--fm-text)]">
+              {isLoadingHome ? 'Loading live music...' : 'No recent tracks yet'}
+            </h2>
+            <p className="text-xs text-[var(--fm-text-muted)] mt-1">
+              {isLoadingHome
+                ? 'Fetching live tracks from YouTube Music.'
+                : 'Search for any song or artist, pick a mood station, or import your Spotify playlist.'}
+            </p>
+          </div>
+          {!isLoadingHome && (
+            <div className="flex items-center gap-2 shrink-0">
+              {onFocusSearch && (
+                <button
+                  onClick={onFocusSearch}
+                  className="px-4 py-2 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-semibold cursor-pointer"
+                >
+                  Search music
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Recommended Next (YT Up Next Integration) */}
       {suggestedTracks.length > 0 && (
@@ -477,15 +510,16 @@ export function HomeView({
         </section>
       )}
 
-      {/* Hindi Hits & Quick Picks */}
+      {/* Quick Picks */}
+      {quickPicks.length > 0 && (
       <section className="mb-7">
         <div className="flex items-center justify-between mb-3">
           <div>
             <h2 className="text-xl font-bold text-[var(--fm-text)]">
-              {selectedMood ? `${selectedMood} Picks` : 'Hindi Hits & Quick Picks'}
+              {selectedMood ? `${selectedMood} Picks` : 'Quick Picks'}
             </h2>
             <p className="text-xs text-[var(--fm-text-muted)]">
-              Handpicked for effortless listening
+              Live tracks ready to play
             </p>
           </div>
           <button
@@ -539,13 +573,15 @@ export function HomeView({
           })}
         </div>
       </section>
+      )}
 
-      {/* Popular Episodes & Trending */}
+      {/* Trending */}
+      {combinedPool.length > 0 && (
       <section className="mb-7">
         <div className="flex items-center justify-between mb-3">
           <div>
-            <h2 className="text-xl font-bold text-[var(--fm-text)]">Popular Episodes & Trending</h2>
-            <p className="text-xs text-[var(--fm-text-muted)]">Browse featured highlights</p>
+            <h2 className="text-xl font-bold text-[var(--fm-text)]">Trending</h2>
+            <p className="text-xs text-[var(--fm-text-muted)]">Charts & recent releases</p>
           </div>
           {trendingPages.length > 1 && (
             <button
@@ -645,6 +681,7 @@ export function HomeView({
           )}
         </div>
       </section>
+      )}
 
       {/* Moods & Genres Grid */}
       <section className="mb-6">
@@ -652,7 +689,7 @@ export function HomeView({
           <div>
             <h2 className="text-xl font-bold text-[var(--fm-text)]">Moods & genres</h2>
             <p className="text-xs text-[var(--fm-text-muted)]">
-              Tap any station to start streaming
+              Browse by mood
             </p>
           </div>
           <button
@@ -682,13 +719,15 @@ export function HomeView({
         </div>
       </section>
 
-      {/* Prominent Floating Shuffle FAB */}
+      {/* Floating Liquid Glass Shuffle Button */}
       <button
         onClick={() => onShuffleMix(combinedPool)}
         title="Shuffle mix"
-        className="fixed bottom-[152px] right-5 md:right-8 z-30 w-14 h-14 rounded-[18px] bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-xl border border-white/15 flex items-center justify-center hover:scale-105 active:scale-95 transition"
+        className={`fixed ${
+          currentTrack ? 'bottom-[168px]' : 'bottom-[94px]'
+        } right-5 md:right-8 z-30 w-13 h-13 rounded-full fm-liquid-capsule text-white flex items-center justify-center hover:scale-105 active:scale-95 transition-all cursor-pointer`}
       >
-        <Shuffle className="w-6 h-6" />
+        <Shuffle className="w-5 h-5" />
       </button>
     </div>
   );

@@ -149,8 +149,8 @@ fun LibraryScreen(
         (listeningHistory + ranked).distinctBy { it.id }.take(100)
     }
 
-    val cachedTracks = remember(listeningHistory, allKnownTracks) {
-        listeningHistory.ifEmpty { allKnownTracks.take(6) }
+    val cachedTracks = remember(listeningHistory) {
+        listeningHistory
     }
 
     val uploadedTracks = remember(allKnownTracks) {
@@ -702,10 +702,17 @@ fun LibraryScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .shadow(10.dp, RoundedCornerShape(50))
-                    .clip(RoundedCornerShape(50))
-                    .background(palette.surfaceCard)
-                    .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                    .shadow(12.dp, RoundedCornerShape(50))
+                    .then(
+                        if (palette.isLiquidGlass) {
+                            Modifier.liquidGlassSurface(RoundedCornerShape(50), palette, elevated = true)
+                        } else {
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(palette.surfaceCard)
+                                .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        }
+                    )
                     .clickable(onClick = onImportPlaylistClick)
                     .padding(horizontal = 15.dp, vertical = 13.dp)
             ) {

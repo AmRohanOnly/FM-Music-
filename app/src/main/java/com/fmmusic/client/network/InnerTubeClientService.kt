@@ -1,6 +1,5 @@
 package com.fmmusic.client.network
 
-import com.fmmusic.client.data.MusicCatalogData
 import com.fmmusic.client.model.MusicTrack
 import com.metrolist.innertubex.InnerTube
 import com.metrolist.innertubex.cipher.YouTubeCipherService
@@ -229,10 +228,38 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 }
             }
         } catch (_: Exception) {
-            // Fall through to local catalog fallback
+            // Fall through gracefully
         }
 
-        return@withContext MusicCatalogData.search(trimmed)
+        return@withContext emptyList()
+    }
+
+    private var cachedHomeDiscoveryTracks: List<MusicTrack> = emptyList()
+
+    /**
+     * Fetches fresh live music tracks from InnerTube so first-run Home & Trending screens
+     * populate dynamically instead of showing baked-in default songs.
+     */
+    suspend fun fetchHomeDiscoveryTracks(forceRefresh: Boolean = false): List<MusicTrack> = withContext(Dispatchers.IO) {
+        if (!forceRefresh && cachedHomeDiscoveryTracks.isNotEmpty()) {
+            return@withContext cachedHomeDiscoveryTracks
+        }
+        val combined = mutableListOf<MusicTrack>()
+        val queries = listOf("trending music hits", "popular new songs")
+        for (q in queries) {
+            val found = runCatching { searchTracks(q) }.getOrDefault(emptyList())
+            if (found.isNotEmpty()) {
+                combined.addAll(found)
+                if (combined.size >= 14) break
+            }
+        }
+        val distinct = combined
+            .filter { it.youtubeId.isNotBlank() && it.title.isNotBlank() }
+            .distinctBy { it.youtubeId }
+        if (distinct.isNotEmpty()) {
+            cachedHomeDiscoveryTracks = distinct
+        }
+        return@withContext distinct
     }
 
     /**
@@ -323,19 +350,13 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         seedTrack: MusicTrack?,
         excludeId: String? = null
     ): List<MusicTrack> {
-        val targetVibe = seedTrack?.vibe
         val seedVid = seedTrack?.youtubeId?.ifBlank { seedTrack.id }
-        val pool = MusicCatalogData.curatedTracks.filter { candidate ->
-            val candVid = candidate.youtubeId.ifBlank { candidate.id }
-            candidate.id != seedTrack?.id && candVid != seedVid && candVid != excludeId
-        }
-        val sameVibe = if (!targetVibe.isNullOrBlank()) {
-            pool.filter { it.vibe.equals(targetVibe, ignoreCase = true) }
-        } else {
-            emptyList()
-        }
-        val rest = pool.filterNot { it in sameVibe }
-        return (sameVibe + rest).take(12)
+        val livePool = (cachedHomeDiscoveryTracks + emptyList())
+            .filter { candidate ->
+                val candVid = candidate.youtubeId.ifBlank { candidate.id }
+                candidate.id != seedTrack?.id && candVid != seedVid && candVid != excludeId
+            }
+        return livePool.take(12)
     }
 
     private fun parseUpNextRadioResponse(rawJson: String, excludeVideoId: String): List<MusicTrack> {

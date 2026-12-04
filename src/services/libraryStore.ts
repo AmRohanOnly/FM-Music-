@@ -61,13 +61,22 @@ export interface ThemeConfig {
 
 export const CURATED_ACCENTS: CuratedAccent[] = [
   {
+    id: 'platinum',
+    name: 'Liquid Platinum',
+    hex: '#F5F5F7',
+    rgb: [245, 245, 247],
+    fg: '#0A0A0C',
+    orb1: 'rgba(255, 255, 255, 0.08)',
+    orb2: 'rgba(212, 212, 216, 0.06)',
+  },
+  {
     id: 'periwinkle',
-    name: 'Soft Periwinkle',
-    hex: '#B8C4FF',
-    rgb: [184, 196, 255],
-    fg: '#0E111B',
-    orb1: 'rgba(184, 196, 255, 0.22)',
-    orb2: 'rgba(207, 189, 254, 0.16)',
+    name: 'Ice Slate',
+    hex: '#D4D4D8',
+    rgb: [212, 212, 216],
+    fg: '#0A0A0C',
+    orb1: 'rgba(212, 212, 216, 0.12)',
+    orb2: 'rgba(161, 161, 170, 0.08)',
   },
   {
     id: 'soft-lavender',
@@ -75,8 +84,8 @@ export const CURATED_ACCENTS: CuratedAccent[] = [
     hex: '#CFBDFE',
     rgb: [207, 189, 254],
     fg: '#120E1E',
-    orb1: 'rgba(207, 189, 254, 0.22)',
-    orb2: 'rgba(184, 196, 255, 0.16)',
+    orb1: 'rgba(207, 189, 254, 0.14)',
+    orb2: 'rgba(161, 161, 170, 0.08)',
   },
   {
     id: 'rose-quartz',
@@ -232,34 +241,34 @@ export function getAccessibleFgColor(hex: string): string {
 
 const oledDynamicVars: Record<string, string> = {
   '--fm-bg': '#000000',
-  '--fm-bg-elevated': '#1E1E22',
-  '--fm-surface-card': '#141416',
-  '--fm-surface-hover': '#26262C',
+  '--fm-bg-elevated': '#161618',
+  '--fm-surface-card': '#111113',
+  '--fm-surface-hover': '#222226',
   '--fm-header-bg': 'rgba(0, 0, 0, 0.92)',
-  '--fm-player-bg': '#161822',
-  '--fm-text': '#F4F5F9',
-  '--fm-text-muted': '#A0A3B1',
-  '--fm-accent': '#B8C4FF',
-  '--fm-accent-fg': '#0E111B',
-  '--fm-accent-rgb': '184, 196, 255',
-  '--fm-accent-subtle': 'rgba(184, 196, 255, 0.18)',
-  '--fm-accent-border': 'rgba(184, 196, 255, 0.42)',
-  '--fm-ambient-top': '#161A2C',
-  '--fm-ambient-mid': '#090A10',
-  '--fm-glass': '#141416',
-  '--fm-glass-strong': '#1A1B20',
-  '--fm-glass-border': 'rgba(255, 255, 255, 0.08)',
-  '--fm-glass-highlight': 'rgba(255, 255, 255, 0.12)',
-  '--fm-glass-blur': '18px',
-  '--fm-glass-sat': '135%',
+  '--fm-player-bg': '#141416',
+  '--fm-text': '#F5F5F7',
+  '--fm-text-muted': '#A1A1AA',
+  '--fm-accent': '#F5F5F7',
+  '--fm-accent-fg': '#0A0A0C',
+  '--fm-accent-rgb': '245, 245, 247',
+  '--fm-accent-subtle': 'rgba(255, 255, 255, 0.14)',
+  '--fm-accent-border': 'rgba(255, 255, 255, 0.34)',
+  '--fm-ambient-top': '#0E0E10',
+  '--fm-ambient-mid': '#050506',
+  '--fm-glass': '#121214',
+  '--fm-glass-strong': '#18181B',
+  '--fm-glass-border': 'rgba(255, 255, 255, 0.10)',
+  '--fm-glass-highlight': 'rgba(255, 255, 255, 0.16)',
+  '--fm-glass-blur': '20px',
+  '--fm-glass-sat': '140%',
   '--fm-glass-sheen': '0.5',
-  '--fm-orb-1': 'rgba(184, 196, 255, 0.18)',
-  '--fm-orb-2': 'rgba(207, 189, 254, 0.12)',
-  '--fm-orb-opacity': '0.55',
+  '--fm-orb-1': 'rgba(255, 255, 255, 0.0)',
+  '--fm-orb-2': 'rgba(255, 255, 255, 0.0)',
+  '--fm-orb-opacity': '0',
   '--fm-input-bg': '#141416',
   '--fm-chip-bg': '#141416',
-  '--fm-chip-text': '#F4F5F9',
-  '--fm-chip-border': 'rgba(255, 255, 255, 0.08)',
+  '--fm-chip-text': '#F5F5F7',
+  '--fm-chip-border': 'rgba(255, 255, 255, 0.10)',
 };
 
 const ytDarkVars: Record<string, string> = {
@@ -473,35 +482,35 @@ const obsidianRoseVars: Record<string, string> = {
 };
 
 const appleLiquidGlassVars: Record<string, string> = {
-  '--fm-bg': '#05070E',
-  '--fm-bg-elevated': 'rgba(255, 255, 255, 0.08)',
-  '--fm-surface-card': 'rgba(255, 255, 255, 0.075)',
-  '--fm-surface-hover': 'rgba(255, 255, 255, 0.14)',
-  '--fm-header-bg': 'rgba(12, 16, 28, 0.42)',
-  '--fm-player-bg': 'rgba(20, 26, 44, 0.54)',
-  '--fm-text': '#F8FAFF',
-  '--fm-text-muted': '#B8C4DF',
-  '--fm-accent': '#7DD3FC',
-  '--fm-accent-fg': '#04131E',
-  '--fm-accent-rgb': '125, 211, 252',
-  '--fm-accent-subtle': 'rgba(125, 211, 252, 0.20)',
-  '--fm-accent-border': 'rgba(255, 255, 255, 0.34)',
-  '--fm-ambient-top': '#162442',
-  '--fm-ambient-mid': '#070B16',
-  '--fm-glass': 'rgba(255, 255, 255, 0.085)',
-  '--fm-glass-strong': 'rgba(26, 33, 54, 0.56)',
-  '--fm-glass-border': 'rgba(255, 255, 255, 0.24)',
-  '--fm-glass-highlight': 'rgba(255, 255, 255, 0.48)',
-  '--fm-glass-blur': '36px',
-  '--fm-glass-sat': '210%',
-  '--fm-glass-sheen': '1.4',
-  '--fm-orb-1': 'rgba(125, 211, 252, 0.28)',
-  '--fm-orb-2': 'rgba(167, 139, 250, 0.22)',
-  '--fm-orb-opacity': '1',
-  '--fm-input-bg': 'rgba(255, 255, 255, 0.09)',
-  '--fm-chip-bg': 'rgba(255, 255, 255, 0.10)',
-  '--fm-chip-text': '#F8FAFF',
-  '--fm-chip-border': 'rgba(255, 255, 255, 0.22)',
+  '--fm-bg': '#000000',
+  '--fm-bg-elevated': 'rgba(24, 24, 27, 0.62)',
+  '--fm-surface-card': 'rgba(255, 255, 255, 0.055)',
+  '--fm-surface-hover': 'rgba(255, 255, 255, 0.11)',
+  '--fm-header-bg': 'rgba(10, 10, 12, 0.56)',
+  '--fm-player-bg': 'rgba(18, 18, 22, 0.62)',
+  '--fm-text': '#FFFFFF',
+  '--fm-text-muted': '#A1A1AA',
+  '--fm-accent': '#F5F5F7',
+  '--fm-accent-fg': '#0A0A0C',
+  '--fm-accent-rgb': '245, 245, 247',
+  '--fm-accent-subtle': 'rgba(255, 255, 255, 0.15)',
+  '--fm-accent-border': 'rgba(255, 255, 255, 0.44)',
+  '--fm-ambient-top': '#0B0B0D',
+  '--fm-ambient-mid': '#040405',
+  '--fm-glass': 'rgba(255, 255, 255, 0.065)',
+  '--fm-glass-strong': 'rgba(22, 22, 26, 0.68)',
+  '--fm-glass-border': 'rgba(255, 255, 255, 0.22)',
+  '--fm-glass-highlight': 'rgba(255, 255, 255, 0.54)',
+  '--fm-glass-blur': '42px',
+  '--fm-glass-sat': '195%',
+  '--fm-glass-sheen': '1.3',
+  '--fm-orb-1': 'rgba(255, 255, 255, 0.0)',
+  '--fm-orb-2': 'rgba(255, 255, 255, 0.0)',
+  '--fm-orb-opacity': '0',
+  '--fm-input-bg': 'rgba(255, 255, 255, 0.065)',
+  '--fm-chip-bg': 'rgba(255, 255, 255, 0.075)',
+  '--fm-chip-text': '#FFFFFF',
+  '--fm-chip-border': 'rgba(255, 255, 255, 0.20)',
 };
 
 const amberVinylVars: Record<string, string> = {
@@ -538,20 +547,20 @@ export const THEMES: ThemeConfig[] = [
   {
     id: 'apple-liquid-glass',
     name: 'Apple Liquid Glass',
-    subtitle: 'Pure translucent specular glass panes with ambient liquid highlights',
+    subtitle: 'True neutral optical glass with crisp specular edge highlights and artwork depth',
     category: 'glass-dark',
     isLight: false,
-    previewSwatches: ['#05070E', '#1A2136', '#7DD3FC'],
+    previewSwatches: ['#000000', '#18181B', '#F5F5F7'],
     colors: appleLiquidGlassVars,
     vars: appleLiquidGlassVars,
   },
   {
     id: 'oled-dynamic',
     name: 'True OLED Material You',
-    subtitle: 'Pitch-black #000000 canvas with pastel dynamic album accents',
+    subtitle: 'Pitch-black #000000 canvas with neutral platinum and album accents',
     category: 'dark',
     isLight: false,
-    previewSwatches: ['#000000', '#141416', '#B8C4FF'],
+    previewSwatches: ['#000000', '#141416', '#F5F5F7'],
     colors: oledDynamicVars,
     vars: oledDynamicVars,
   },
@@ -661,7 +670,7 @@ const STORAGE_KEYS = {
 
 const DEFAULT_ACCENT_CONFIG: AccentConfig = {
   mode: 'dynamic',
-  presetId: 'periwinkle',
+  presetId: 'platinum',
 };
 
 export function getStoredTheme(): BaseThemeId {
@@ -697,10 +706,16 @@ export function getStoredAccent(): AccentConfig {
       if (parsed && typeof parsed === 'object') {
         const mode: AccentMode = ['preset', 'custom', 'dynamic'].includes(parsed.mode)
           ? parsed.mode
-          : 'preset';
+          : 'dynamic';
+        const migratedPreset =
+          parsed.presetId === 'periwinkle' || parsed.presetId === 'yt-red'
+            ? 'platinum'
+            : typeof parsed.presetId === 'string'
+              ? parsed.presetId
+              : 'platinum';
         return {
           mode,
-          presetId: typeof parsed.presetId === 'string' ? parsed.presetId : undefined,
+          presetId: migratedPreset,
           customHex: typeof parsed.customHex === 'string' ? parsed.customHex : undefined,
         };
       }
@@ -824,8 +839,8 @@ export const DEFAULT_PLAYER_CUSTOMIZATION: PlayerCustomization = {
   crossfadeSeconds: 4,
   playbackRate: 1,
   glassPreset: 'balanced',
-  glassBlurPx: 24,
-  ambientOrbsEnabled: true,
+  glassBlurPx: 28,
+  ambientOrbsEnabled: false,
   artworkStyle: 'card',
   showVisualizer: true,
   lyricsProvider: 'auto',

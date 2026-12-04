@@ -117,8 +117,8 @@ export function LibraryView({
   }, [allKnownTracks, listeningHistory, playCounts]);
 
   const cachedTracks = useMemo(() => {
-    return listeningHistory.length > 0 ? listeningHistory : allKnownTracks.slice(0, 6);
-  }, [allKnownTracks, listeningHistory]);
+    return listeningHistory;
+  }, [listeningHistory]);
 
   const uploadedTracks = useMemo(() => {
     return allKnownTracks.filter(
@@ -651,10 +651,14 @@ export function LibraryView({
       ) : null}
 
       {/* Floating Import & New playlist Pills */}
-      <div className="fixed bottom-[152px] right-5 md:right-8 z-30 flex items-center gap-2.5">
+      <div
+        className={`fixed ${
+          activeTrackId ? 'bottom-[168px]' : 'bottom-[94px]'
+        } right-5 md:right-8 z-30 flex items-center gap-2.5 transition-all`}
+      >
         <button
           onClick={onImportPlaylistClick}
-          className="flex items-center gap-2 px-4 py-3 rounded-full bg-[var(--fm-bg-elevated)] border border-[var(--fm-glass-border)] text-[var(--fm-text)] text-[13px] font-bold shadow-xl hover:bg-[var(--fm-surface-hover)] active:scale-95 transition cursor-pointer"
+          className="flex items-center gap-2 px-4 py-3 rounded-full fm-liquid-capsule text-[var(--fm-text)] text-[13px] font-bold hover:brightness-110 active:scale-95 transition cursor-pointer"
         >
           <Download className="w-4 h-4 text-[var(--fm-accent)]" />
           <span>Import Spotify / YT</span>

@@ -24,7 +24,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
-import { formatAudioQualityLabel, InAppPlayerState } from '../services/inAppPlayerManager';
+import { formatAudioQualityLabel, inAppPlayer, InAppPlayerState } from '../services/inAppPlayerManager';
 import { fetchTrackLyrics, LyricsLanguageMode, LyricsResult } from '../services/lyricsService';
 import { TrackArtwork } from './TrackArtwork';
 
@@ -172,8 +172,20 @@ export function NowPlayingModal({
     } catch {}
   };
 
-  const effectiveDuration = Math.max(state.duration || track?.duration || 210, 1);
-  const displayTime = isScrubbing ? scrubSec : Math.min(state.currentTime, effectiveDuration);
+  const [liveProgress, setLiveProgress] = useState<{ currentTime: number; duration: number }>({
+    currentTime: state.currentTime,
+    duration: state.duration,
+  });
+
+  useEffect(() => {
+    setLiveProgress({ currentTime: state.currentTime, duration: state.duration });
+    return inAppPlayer.subscribeProgress((currentTime, duration) => {
+      setLiveProgress({ currentTime, duration });
+    });
+  }, [track?.id]);
+
+  const effectiveDuration = Math.max(liveProgress.duration || state.duration || track?.duration || 210, 1);
+  const displayTime = isScrubbing ? scrubSec : Math.min(liveProgress.currentTime, effectiveDuration);
 
   useEffect(() => {
     if (!track) return;

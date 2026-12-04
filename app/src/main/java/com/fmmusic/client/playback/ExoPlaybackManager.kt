@@ -78,6 +78,9 @@ class ExoPlaybackManager(context: Context) {
     )
     val state = mutableState.asStateFlow()
 
+    private val mutableProgressState = MutableStateFlow(0L to 0L)
+    val progressState = mutableProgressState.asStateFlow()
+
     private var originalQueue: List<MusicTrack> = emptyList()
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
@@ -139,8 +142,11 @@ class ExoPlaybackManager(context: Context) {
                 reason: Int
             ) {
                 if (!isSeeking) {
+                    val pos = newPosition.positionMs.coerceAtLeast(0L)
+                    val dur = if (player.duration > 0) player.duration else mutableState.value.durationMs
+                    mutableProgressState.value = pos to dur
                     mutableState.update {
-                        it.copy(currentPositionMs = newPosition.positionMs.coerceAtLeast(0L))
+                        it.copy(currentPositionMs = pos)
                     }
                 }
             }
@@ -252,6 +258,8 @@ class ExoPlaybackManager(context: Context) {
 
         val trackIdx = effectiveQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
 
+        val trackDurMs = track.durationSeconds * 1000L
+        mutableProgressState.value = initialPositionMs to trackDurMs
         mutableState.update {
             it.copy(
                 currentTrack = track,
@@ -259,7 +267,7 @@ class ExoPlaybackManager(context: Context) {
                 queueIndex = trackIdx,
                 isBuffering = true,
                 errorMessage = null,
-                durationMs = track.durationSeconds * 1000L,
+                durationMs = trackDurMs,
                 currentPositionMs = initialPositionMs
             )
         }
@@ -680,6 +688,7 @@ class ExoPlaybackManager(context: Context) {
         val maxDur = if (player.duration > 0) player.duration else mutableState.value.durationMs
         val clamped = positionMs.coerceIn(0L, maxDur.coerceAtLeast(0L))
         isSeeking = true
+        mutableProgressState.value = clamped to maxDur
         mutableState.update { it.copy(currentPositionMs = clamped) }
         if (player.mediaItemCount > 0) {
             player.seekTo(clamped)
@@ -933,6 +942,7 @@ class ExoPlaybackManager(context: Context) {
                 } else {
                     player.pause()
                     player.seekTo(0L)
+                    mutableProgressState.value = 0L to mutableState.value.durationMs
                     mutableState.update { it.copy(isPlaying = false, currentPositionMs = 0L) }
                 }
             }
@@ -943,18 +953,16 @@ class ExoPlaybackManager(context: Context) {
         stopProgressTracker()
         progressJob = scope.launch {
             while (isActive) {
-                if (!isSeeking) {
-                    val pos = player.currentPosition
+                if (!isSeeking && player.isPlaying) {
+                    val pos = player.currentPosition.coerceAtLeast(0L)
                     val dur = if (player.duration > 0) player.duration else mutableState.value.durationMs
-                    mutableState.update {
-                        it.copy(
-                            currentPositionMs = pos,
-                            durationMs = dur
-                        )
+                    mutableProgressState.value = pos to dur
+                    if (dur > 0L && dur != mutableState.value.durationMs) {
+                        mutableState.update { it.copy(durationMs = dur) }
                     }
                     maybePrefetchNextTrack(pos, dur)
                 }
-                delay(150L)
+                delay(250L)
             }
         }
     }

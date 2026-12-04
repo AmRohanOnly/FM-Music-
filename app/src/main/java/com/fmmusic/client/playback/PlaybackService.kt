@@ -112,15 +112,29 @@ class PlaybackService : MediaSessionService() {
         mediaSession = session
         addSession(session)
 
-        // Sync media buttons, artwork, system notification panel, and Dynamic Island capsule
+        // Sync Dynamic Island capsule smoothly (progress updates ONLY when enabled & every ~1s)
         serviceScope.launch {
+            var lastIslandPosSec = -1L
+            var lastIslandTrackId: String? = null
+            var lastIslandPlaying: Boolean? = null
+            var lastIslandLiked: Boolean? = null
+            var lastIslandShuffled: Boolean? = null
+            var wasEnabled = false
             combine(
                 app.favorites,
                 playbackManager.state,
-                app.dynamicIslandEnabled
-            ) { favs, st, islandEnabled ->
-                Triple(favs, st, islandEnabled)
-            }.collect { (favs, st, islandEnabled) ->
+                app.dynamicIslandEnabled,
+                playbackManager.progressState
+            ) { favs, st, islandEnabled, prog ->
+                listOf(favs, st, islandEnabled, prog)
+            }.collect { parts ->
+                @Suppress("UNCHECKED_CAST")
+                val favs = parts[0] as Set<String>
+                val st = parts[1] as com.fmmusic.client.model.PlaybackUiState
+                val islandEnabled = parts[2] as Boolean
+                @Suppress("UNCHECKED_CAST")
+                val prog = parts[3] as Pair<Long, Long>
+
                 val track = st.currentTrack
                 val thumbUrl = track?.resolvedThumbnailUrl.orEmpty()
                 if (thumbUrl.isNotBlank()) {
@@ -131,11 +145,37 @@ class PlaybackService : MediaSessionService() {
                     cachedArtworkBytes = null
                 }
 
+                if (!islandEnabled) {
+                    if (wasEnabled) {
+                        wasEnabled = false
+                        dynamicIslandManager.hide()
+                    }
+                    return@collect
+                }
+                wasEnabled = true
+
                 val isLiked = track?.id?.let { it in favs } == true
+                val posSec = prog.first / 1000L
+                val sameMeta = track?.id == lastIslandTrackId &&
+                    st.isPlaying == lastIslandPlaying &&
+                    isLiked == lastIslandLiked &&
+                    st.isShuffled == lastIslandShuffled
+                if (sameMeta && st.isPlaying && posSec == lastIslandPosSec) {
+                    return@collect
+                }
+                lastIslandTrackId = track?.id
+                lastIslandPlaying = st.isPlaying
+                lastIslandLiked = isLiked
+                lastIslandShuffled = st.isShuffled
+                lastIslandPosSec = posSec
+
                 val artworkBmp = if (thumbUrl == cachedArtworkUrl) cachedArtworkBitmap else null
                 dynamicIslandManager.update(
-                    enabled = islandEnabled,
-                    state = st,
+                    enabled = true,
+                    state = st.copy(
+                        currentPositionMs = prog.first,
+                        durationMs = prog.second.takeIf { it > 0L } ?: st.durationMs
+                    ),
                     isFavorite = isLiked,
                     artworkBitmap = artworkBmp
                 )

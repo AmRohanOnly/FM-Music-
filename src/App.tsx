@@ -79,6 +79,33 @@ import { RestoreMode, SettingsModal } from './components/SettingsModal';
 
 type NavTab = 'home' | 'search' | 'library';
 
+function MiniPlayerProgressBar() {
+  const [progress, setProgress] = useState<{ currentTime: number; duration: number }>(() => {
+    const s = inAppPlayer.getState();
+    return { currentTime: s.currentTime, duration: s.duration };
+  });
+
+  useEffect(() => {
+    return inAppPlayer.subscribeProgress((currentTime, duration) => {
+      setProgress({ currentTime, duration });
+    });
+  }, []);
+
+  const pct =
+    progress.duration > 0
+      ? Math.max(0, Math.min(100, (progress.currentTime / progress.duration) * 100))
+      : 0;
+
+  return (
+    <div className="h-[2.5px] w-full bg-white/10">
+      <div
+        className="h-full bg-[var(--fm-accent)] transition-[width] duration-200"
+        style={{ width: `${pct}%` }}
+      />
+    </div>
+  );
+}
+
 export function App() {
   const isElectron =
     typeof window !== 'undefined' && Boolean((window as any)?.fmDesktop?.isElectron);
@@ -212,7 +239,7 @@ export function App() {
     };
   }, []);
 
-  // Desktop keyboard shortcuts
+  // Desktop keyboard shortcuts (read live player state on keypress without re-binding)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -223,13 +250,14 @@ export function App() {
           target.isContentEditable);
       if (isTyping) return;
 
+      const cur = inAppPlayer.getState();
       if (e.code === 'Space') {
         e.preventDefault();
         inAppPlayer.togglePlayPause();
-      } else if (e.code === 'ArrowRight' && playerState.currentTrack) {
-        inAppPlayer.seekTo(playerState.currentTime + 5, true);
-      } else if (e.code === 'ArrowLeft' && playerState.currentTrack) {
-        inAppPlayer.seekTo(Math.max(0, playerState.currentTime - 5), true);
+      } else if (e.code === 'ArrowRight' && cur.currentTrack) {
+        inAppPlayer.seekTo(cur.currentTime + 5, true);
+      } else if (e.code === 'ArrowLeft' && cur.currentTrack) {
+        inAppPlayer.seekTo(Math.max(0, cur.currentTime - 5), true);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         setCurrentTab('search');
@@ -239,7 +267,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [playerState.currentTrack, playerState.currentTime]);
+  }, []);
 
   // Apply base theme & glass customization + Dynamic Palette Extraction
   useEffect(() => {
@@ -629,11 +657,6 @@ export function App() {
     BUILTIN_EQ_PROFILES.find((p) => p.id === customization.equalizer.activeProfileId)?.name ||
     'Custom';
 
-  const progressPct =
-    playerState.duration > 0
-      ? Math.max(0, Math.min(100, (playerState.currentTime / playerState.duration) * 100))
-      : 0;
-
   return (
     <div className="relative h-screen w-screen overflow-hidden flex flex-col bg-[var(--fm-bg)] text-[var(--fm-text)] select-none">
       {/* Calm Artwork Top Tint (Liquid Glass) or Legacy Theme Orbs */}
@@ -641,37 +664,32 @@ export function App() {
         playerState.currentTrack && dynamicAccentHex ? (
           <div
             aria-hidden="true"
-            className="pointer-events-none fixed inset-x-0 top-0 h-[44vh] z-0 transition-all duration-700"
+            className="pointer-events-none fixed inset-x-0 top-0 h-[44vh] z-0 transition-opacity duration-500"
             style={{
               background:
                 'linear-gradient(180deg, rgba(var(--fm-accent-rgb), 0.16) 0%, rgba(var(--fm-accent-rgb), 0.04) 52%, transparent 100%)',
             }}
           />
         ) : null
-      ) : (
+      ) : customization.ambientOrbsEnabled && themeId !== 'oled-dynamic' ? (
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-0 overflow-hidden z-0 transition-opacity duration-500"
-          style={{
-            opacity:
-              customization.ambientOrbsEnabled && themeId !== 'oled-dynamic'
-                ? 'var(--fm-orb-opacity, 0)'
-                : 0,
-          }}
+          className="pointer-events-none fixed inset-0 overflow-hidden z-0"
+          style={{ opacity: 'var(--fm-orb-opacity, 0)' }}
         >
           <div
-            className="fm-orb-animate absolute -top-28 -left-24 w-[420px] h-[420px] rounded-full blur-[96px]"
-            style={{ background: 'radial-gradient(circle, var(--fm-orb-1) 0%, transparent 72%)' }}
+            className="fm-orb-animate absolute -top-28 -left-24 w-[480px] h-[480px] rounded-full"
+            style={{ background: 'radial-gradient(circle, var(--fm-orb-1) 0%, transparent 68%)' }}
           />
           <div
-            className="fm-orb-animate absolute -bottom-32 -right-24 w-[460px] h-[460px] rounded-full blur-[110px]"
+            className="fm-orb-animate absolute -bottom-32 -right-24 w-[520px] h-[520px] rounded-full"
             style={{
-              background: 'radial-gradient(circle, var(--fm-orb-2) 0%, transparent 72%)',
+              background: 'radial-gradient(circle, var(--fm-orb-2) 0%, transparent 68%)',
               animationDelay: '-7s',
             }}
           />
         </div>
-      )}
+      ) : null}
 
       {/* Custom Windows Electron Drag Bar (hidden when native Win32 dark titlebar is used) */}
       {isElectron && !hasNativeTitleBar && (
@@ -907,12 +925,7 @@ export function App() {
               </div>
 
               {/* Thin bottom progress bar */}
-              <div className="h-[2.5px] w-full bg-white/10">
-                <div
-                  className="h-full bg-[var(--fm-accent)] transition-[width] duration-300"
-                  style={{ width: `${progressPct}%` }}
-                />
-              </div>
+              <MiniPlayerProgressBar />
             </div>
           </div>
         )}

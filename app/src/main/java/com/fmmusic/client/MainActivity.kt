@@ -244,7 +244,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         notificationPermissionGranted.value = isNotificationPermissionGranted()
         overlayPermissionGranted.value = (application as MusicApplication).hasOverlayPermission()
-        (application as MusicApplication).refreshLocalMusic()
+        (application as MusicApplication).refreshLocalMusicIfNeeded()
 
         val app = application as MusicApplication
         if (!notificationPermissionGranted.value &&
@@ -595,6 +595,14 @@ private fun ModernMusicAppRoot(
             .distinctBy { it.id }
     }
 
+    val favoriteTracksList = remember(favoriteTracksMap) {
+        favoriteTracksMap.values.toList()
+    }
+
+    val cachedSizeBytes = remember(currentTab, playbackState.currentTrack?.id) {
+        runCatching { app.mediaCache.cacheSpace }.getOrDefault(0L)
+    }
+
     val downloadedTracks = remember(downloads, downloadedTracksMap, allKnownTracks) {
         (downloadedTracksMap.values + allKnownTracks)
             .distinctBy { it.id }
@@ -633,6 +641,7 @@ private fun ModernMusicAppRoot(
                     if (playbackState.hasMedia) {
                         FloatingMiniPlayerCard(
                             state = playbackState,
+                            playbackManager = playbackManager,
                             isFavorite = favorites.contains(playbackState.currentTrack?.id.orEmpty()),
                             onExpand = { showNowPlayingSheet = true },
                             onTogglePlay = playbackManager::togglePlayPause,
@@ -678,7 +687,7 @@ private fun ModernMusicAppRoot(
                             HomeScreen(
                                 catalogTracks = homeDiscoveryTracks,
                                 isLoadingHome = isLoadingHomeDiscovery,
-                                favoriteTracks = favoriteTracksMap.values.toList(),
+                                favoriteTracks = favoriteTracksList,
                                 listeningHistory = listeningHistory,
                                 playbackState = playbackState,
                                 selectedMood = selectedMood,
@@ -741,7 +750,7 @@ private fun ModernMusicAppRoot(
                         NavigationTab.LIBRARY -> {
                             LibraryScreen(
                                 allKnownTracks = allKnownTracks,
-                                favoriteTracks = favoriteTracksMap.values.toList(),
+                                favoriteTracks = favoriteTracksList,
                                 downloadedTracks = downloadedTracks,
                                 listeningHistory = listeningHistory,
                                 localTracks = localTracks,
@@ -751,7 +760,7 @@ private fun ModernMusicAppRoot(
                                 hasLocalAudioPermission = hasLocalAudioPermission,
                                 isScanningLocal = isScanningLocal,
                                 playCounts = playCounts,
-                                cachedSizeBytes = runCatching { app.mediaCache.cacheSpace }.getOrDefault(0L),
+                                cachedSizeBytes = cachedSizeBytes,
                                 userPlaylists = playlists,
                                 activeTrackId = playbackState.currentTrack?.id,
                                 openLocalTrigger = openLocalTrigger,
@@ -1105,6 +1114,7 @@ private fun ModernMusicAppRoot(
 @Composable
 private fun FloatingMiniPlayerCard(
     state: PlaybackUiState,
+    playbackManager: ExoPlaybackManager,
     isFavorite: Boolean,
     onExpand: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -1214,21 +1224,37 @@ private fun FloatingMiniPlayerCard(
                 }
             }
 
-            // Thin playback progress bar along bottom edge
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-                    .background(Color(0x20FFFFFF))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(state.progressFraction.coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .background(palette.accent)
-                )
-            }
+            // Thin playback progress bar along bottom edge (isolated from root recomposition)
+            MiniPlayerProgressBar(
+                playbackManager = playbackManager,
+                fallbackDurationMs = state.durationMs.coerceAtLeast(track.durationSeconds * 1000L).coerceAtLeast(1000L)
+            )
         }
+    }
+}
+
+@Composable
+private fun MiniPlayerProgressBar(
+    playbackManager: ExoPlaybackManager,
+    fallbackDurationMs: Long
+) {
+    val palette = LocalAppPalette.current
+    val progress by playbackManager.progressState.collectAsState()
+    val durMs = (progress.second.takeIf { it > 0L } ?: fallbackDurationMs).coerceAtLeast(1000L)
+    val fraction = (progress.first.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.5.dp)
+            .background(Color(0x20FFFFFF))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(fraction)
+                .fillMaxHeight()
+                .background(palette.accent)
+        )
     }
 }
 

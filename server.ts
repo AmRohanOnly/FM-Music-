@@ -1004,18 +1004,45 @@ export async function startServer(
     return normalized;
   };
 
-  const scanAudioFolders = (roots: string[]) => {
+  const scanAudioCache = new Map<
+    string,
+    { ts: number; tracks: Array<Record<string, any>>; discoveredFolders: Array<{ path: string; name: string; trackCount: number }> }
+  >();
+  const SKIPPED_DIR_NAMES = new Set([
+    'node_modules',
+    '$recycle.bin',
+    'appdata',
+    '.git',
+    '.cache',
+    '.venv',
+    'venv',
+    'build',
+    'dist',
+    'dist-server',
+    'obj',
+    'bin',
+    'windows',
+    'program files',
+  ]);
+
+  const scanAudioFoldersAsync = async (roots: string[], force = false) => {
+    const cacheKey = roots.map((r) => path.resolve(r).toLowerCase()).sort().join('|');
+    const cached = !force ? scanAudioCache.get(cacheKey) : null;
+    if (cached && Date.now() - cached.ts < 30_000) {
+      return { tracks: cached.tracks, discoveredFolders: cached.discoveredFolders };
+    }
+
     const tracks: Array<Record<string, any>> = [];
     const seenFiles = new Set<string>();
     const folderCounts = new Map<string, { path: string; name: string; trackCount: number }>();
-    const maxTracks = 2000;
-    const maxDepth = 4;
+    const maxTracks = 1500;
+    const downloadsRoot = path.join(os.homedir(), 'Downloads').toLowerCase();
 
-    const walk = (dir: string, depth: number) => {
+    const walk = async (dir: string, depth: number, maxDepth: number): Promise<void> => {
       if (tracks.length >= maxTracks || depth > maxDepth) return;
       let entries: fs.Dirent[];
       try {
-        entries = fs.readdirSync(dir, { withFileTypes: true });
+        entries = await fs.promises.readdir(dir, { withFileTypes: true });
       } catch {
         return;
       }
@@ -1023,12 +1050,11 @@ export async function startServer(
         if (tracks.length >= maxTracks) break;
         if (entry.name.startsWith('.')) continue;
         const lowerName = entry.name.toLowerCase();
-        if (lowerName === 'node_modules' || lowerName === '$recycle.bin' || lowerName === 'appdata') {
-          continue;
-        }
+        if (SKIPPED_DIR_NAMES.has(lowerName)) continue;
+
         const fullPath = path.resolve(dir, entry.name);
         if (entry.isDirectory()) {
-          walk(fullPath, depth + 1);
+          await walk(fullPath, depth + 1, maxDepth);
           continue;
         }
         if (!entry.isFile()) continue;
@@ -1040,7 +1066,7 @@ export async function startServer(
 
         let stat: fs.Stats;
         try {
-          stat = fs.statSync(fullPath);
+          stat = await fs.promises.stat(fullPath);
         } catch {
           continue;
         }
@@ -1088,15 +1114,15 @@ export async function startServer(
     };
 
     for (const root of roots) {
-      walk(root, 0);
+      const rootMaxDepth = path.resolve(root).toLowerCase() === downloadsRoot ? 3 : 4;
+      await walk(root, 0, rootMaxDepth);
     }
 
-    return {
-      tracks,
-      discoveredFolders: Array.from(folderCounts.values()).sort((a, b) =>
-        a.name.localeCompare(b.name)
-      ),
-    };
+    const discoveredFolders = Array.from(folderCounts.values()).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+    scanAudioCache.set(cacheKey, { ts: Date.now(), tracks, discoveredFolders });
+    return { tracks, discoveredFolders };
   };
 
   app.get('/api/downloads/info', (_req, res) => {
@@ -1261,6 +1287,7 @@ export async function startServer(
         ...records.filter((r) => r.track?.id !== track.id),
       ];
       writeDownloadsIndex(updated);
+      scanAudioCache.clear();
 
       return res.json({
         saved: true,
@@ -1298,6 +1325,7 @@ export async function startServer(
     }
     const remaining = records.filter((r) => r.track?.id !== trackId);
     writeDownloadsIndex(remaining);
+    scanAudioCache.clear();
     return res.json({ removed: true, directory: FM_DOWNLOADS_DIR, remainingCount: remaining.length });
   });
 
@@ -1312,21 +1340,25 @@ export async function startServer(
   });
 
   // 2d. Device Local Songs Auto-Scanner & Multi-Folder Manager
-  app.get('/api/local-songs/scan', (_req, res) => {
+  app.get('/api/local-songs/scan', async (req, res) => {
+    const force = String(req.query.force || '') === '1';
     const { selectedFolders } = readLocalFoldersConfig();
     const defaultRoots = resolveDefaultLocalRoots();
     const scanRoots = selectedFolders.length > 0 ? selectedFolders : defaultRoots;
-    const { tracks } = scanAudioFolders(scanRoots);
-    const discoveryPool = scanAudioFolders(Array.from(new Set([...defaultRoots, ...selectedFolders])));
+    const scanResult = await scanAudioFoldersAsync(scanRoots, force);
+    const discoveryResult =
+      selectedFolders.length === 0
+        ? scanResult
+        : await scanAudioFoldersAsync(Array.from(new Set([...defaultRoots, ...selectedFolders])), force);
     return res.json({
       selectedFolders,
       defaultRoots,
-      discoveredFolders: discoveryPool.discoveredFolders,
-      tracks,
+      discoveredFolders: discoveryResult.discoveredFolders,
+      tracks: scanResult.tracks,
     });
   });
 
-  app.post('/api/local-songs/folders', (req, res) => {
+  app.post('/api/local-songs/folders', async (req, res) => {
     const { selectedFolders: current } = readLocalFoldersConfig();
     let next = [...current];
     if (Array.isArray(req.body?.selectedFolders)) {
@@ -1353,16 +1385,20 @@ export async function startServer(
       next = [];
     }
 
+    scanAudioCache.clear();
     const saved = writeLocalFoldersConfig(next);
     const defaultRoots = resolveDefaultLocalRoots();
     const scanRoots = saved.length > 0 ? saved : defaultRoots;
-    const { tracks } = scanAudioFolders(scanRoots);
-    const discoveryPool = scanAudioFolders(Array.from(new Set([...defaultRoots, ...saved])));
+    const scanResult = await scanAudioFoldersAsync(scanRoots, true);
+    const discoveryResult =
+      saved.length === 0
+        ? scanResult
+        : await scanAudioFoldersAsync(Array.from(new Set([...defaultRoots, ...saved])), true);
     return res.json({
       selectedFolders: saved,
       defaultRoots,
-      discoveredFolders: discoveryPool.discoveredFolders,
-      tracks,
+      discoveredFolders: discoveryResult.discoveredFolders,
+      tracks: scanResult.tracks,
     });
   });
 
@@ -1398,6 +1434,7 @@ export async function startServer(
       if (!chosen) {
         return res.json({ cancelled: true });
       }
+      scanAudioCache.clear();
       const normalizedPath = path.resolve(chosen);
       const { selectedFolders } = readLocalFoldersConfig();
       const merged = selectedFolders.some((p) => p.toLowerCase() === normalizedPath.toLowerCase())
@@ -1405,15 +1442,18 @@ export async function startServer(
         : [...selectedFolders, normalizedPath];
       const saved = writeLocalFoldersConfig(merged);
       const defaultRoots = resolveDefaultLocalRoots();
-      const { tracks } = scanAudioFolders(saved.length > 0 ? saved : defaultRoots);
-      const discoveryPool = scanAudioFolders(Array.from(new Set([...defaultRoots, ...saved])));
+      const scanResult = await scanAudioFoldersAsync(saved.length > 0 ? saved : defaultRoots, true);
+      const discoveryResult =
+        saved.length === 0
+          ? scanResult
+          : await scanAudioFoldersAsync(Array.from(new Set([...defaultRoots, ...saved])), true);
       return res.json({
         cancelled: false,
         addedFolder: normalizedPath,
         selectedFolders: saved,
         defaultRoots,
-        discoveredFolders: discoveryPool.discoveredFolders,
-        tracks,
+        discoveredFolders: discoveryResult.discoveredFolders,
+        tracks: scanResult.tracks,
       });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Folder picker failed';

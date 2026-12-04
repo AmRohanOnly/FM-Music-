@@ -231,6 +231,8 @@ class InAppPlayerManager {
   };
 
   private historyListeners = new Set<() => void>();
+  private progressListeners = new Set<(currentTime: number, duration: number) => void>();
+  private lastProgressEmitAt = 0;
   private suggestionsRequestId = 0;
 
   constructor() {
@@ -374,7 +376,7 @@ class InAppPlayerManager {
           this.state.duration = mediaDuration;
         }
         this.evaluateCrossfadeWindow();
-        this.publish();
+        this.publishProgress();
       }
     });
     this.audioFallback.addEventListener('waiting', () => {
@@ -629,7 +631,7 @@ class InAppPlayerManager {
             this.state.duration = this.state.currentTrack.duration;
           }
           this.evaluateCrossfadeWindow();
-          this.publish();
+          this.publishProgress();
         } catch {
           // ignore
         }
@@ -671,6 +673,24 @@ class InAppPlayerManager {
     };
   }
 
+  public subscribeProgress(listener: (currentTime: number, duration: number) => void): () => void {
+    this.progressListeners.add(listener);
+    listener(this.state.currentTime, this.state.duration);
+    return () => {
+      this.progressListeners.delete(listener);
+    };
+  }
+
+  private publishProgress(force = false) {
+    if (this.progressListeners.size === 0) return;
+    const now = Date.now();
+    if (!force && now - this.lastProgressEmitAt < 250) return;
+    this.lastProgressEmitAt = now;
+    const cur = this.state.currentTime;
+    const dur = this.state.duration;
+    this.progressListeners.forEach((fn) => fn(cur, dur));
+  }
+
   public getState(): InAppPlayerState {
     return { ...this.state };
   }
@@ -678,6 +698,7 @@ class InAppPlayerManager {
   private publish() {
     const s = this.getState();
     this.listeners.forEach((fn) => fn(s));
+    this.publishProgress(true);
   }
 
   public playTrack(track: Track, newQueue?: Track[], withFadeIn = false) {
@@ -1329,6 +1350,7 @@ class InAppPlayerManager {
       this.audioFallback = null;
     }
     this.listeners.clear();
+    this.progressListeners.clear();
   }
 }
 

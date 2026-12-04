@@ -204,7 +204,7 @@ data class CachedArtworkEntry(
  * Caches decoded album artwork bitmaps alongside extracted Material You / Palette colors.
  */
 object ArtworkPaletteCache {
-    private val cache = object : LruCache<String, CachedArtworkEntry>(96) {}
+    private val cache = object : LruCache<String, CachedArtworkEntry>(64) {}
 
     fun getCached(url: String): CachedArtworkEntry? {
         if (url.isBlank()) return null
@@ -213,13 +213,26 @@ object ArtworkPaletteCache {
         }
     }
 
-    suspend fun loadOrFetch(url: String): CachedArtworkEntry? {
+    suspend fun loadOrFetch(url: String, extractPalette: Boolean = true): CachedArtworkEntry? {
         if (url.isBlank()) return null
-        getCached(url)?.let { return it }
+        val existing = getCached(url)
+        if (existing != null) {
+            if (!extractPalette || existing.palette.isExtracted) {
+                return existing
+            }
+            return withContext(Dispatchers.Default) {
+                val extracted = extractPaletteFromBitmap(existing.androidBitmap)
+                val upgraded = existing.copy(palette = extracted)
+                synchronized(cache) {
+                    cache.put(url, upgraded)
+                }
+                upgraded
+            }
+        }
 
         return withContext(Dispatchers.IO) {
             val bitmap = decodeBitmapFromUrl(url) ?: return@withContext null
-            val extracted = extractPaletteFromBitmap(bitmap)
+            val extracted = if (extractPalette) extractPaletteFromBitmap(bitmap) else DefaultExtractedPalette
             val entry = CachedArtworkEntry(
                 imageBitmap = bitmap.asImageBitmap(),
                 androidBitmap = bitmap,
@@ -232,12 +245,30 @@ object ArtworkPaletteCache {
         }
     }
 
+    private fun decodeDownsampledStream(bytes: ByteArray, maxDimPx: Int = 320): Bitmap? {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+        var sampleSize = 1
+        val maxSide = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+        while (maxSide / (sampleSize * 2) >= maxDimPx) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+    }
+
     private fun decodeBitmapFromUrl(urlString: String): Bitmap? {
         if (urlString.startsWith("content://") || urlString.startsWith("file://")) {
             return runCatching {
                 com.fmmusic.client.MusicApplication.instance.contentResolver
                     .openInputStream(android.net.Uri.parse(urlString))
-                    ?.use { BitmapFactory.decodeStream(it) }
+                    ?.use { input ->
+                        val bytes = input.readBytes()
+                        if (bytes.isNotEmpty()) decodeDownsampledStream(bytes, maxDimPx = 320) else null
+                    }
             }.getOrNull()
         }
         var conn: HttpURLConnection? = null
@@ -251,7 +282,8 @@ object ArtworkPaletteCache {
             }
             if (conn?.responseCode in 200..299) {
                 conn?.inputStream?.use { input ->
-                    BitmapFactory.decodeStream(input)
+                    val bytes = input.readBytes()
+                    if (bytes.isNotEmpty()) decodeDownsampledStream(bytes, maxDimPx = 320) else null
                 }
             } else {
                 null
@@ -536,7 +568,7 @@ fun TrackArtworkImage(
 
     LaunchedEffect(url) {
         if (url.isNotBlank() && bitmap == null) {
-            bitmap = ArtworkPaletteCache.loadOrFetch(url)?.imageBitmap
+            bitmap = ArtworkPaletteCache.loadOrFetch(url, extractPalette = false)?.imageBitmap
         }
     }
 

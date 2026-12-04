@@ -125,6 +125,11 @@ class MusicApplication : Application() {
     private val mutableDynamicIslandEnabled = MutableStateFlow(false)
     val dynamicIslandEnabled = mutableDynamicIslandEnabled.asStateFlow()
 
+    @Volatile
+    private var lastLocalScanMs: Long = 0L
+    @Volatile
+    private var lastKnownAudioPermission: Boolean = false
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -325,6 +330,14 @@ class MusicApplication : Application() {
         } catch (_: Exception) {}
     }
 
+    fun refreshLocalMusicIfNeeded(minIntervalMs: Long = 60_000L) {
+        val permNow = LocalMusicRepository.hasAudioReadPermission(this)
+        val elapsed = android.os.SystemClock.elapsedRealtime() - lastLocalScanMs
+        if (lastLocalScanMs == 0L || (permNow && !lastKnownAudioPermission) || elapsed >= minIntervalMs) {
+            refreshLocalMusic()
+        }
+    }
+
     fun refreshLocalMusic() {
         val mediaFolders = mutableSelectedMediaFolders.value
         val treeUris = mutableSelectedTreeUris.value
@@ -336,6 +349,8 @@ class MusicApplication : Application() {
                     selectedMediaFolders = mediaFolders,
                     customTreeUris = treeUris
                 )
+                lastLocalScanMs = android.os.SystemClock.elapsedRealtime()
+                lastKnownAudioPermission = res.hasPermission
                 mutableHasLocalAudioPermission.value = res.hasPermission
                 mutableLocalTracks.value = res.tracks
                 if (res.discoveredFolders.isNotEmpty()) {

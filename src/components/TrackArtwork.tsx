@@ -40,6 +40,8 @@ export function TrackArtwork({
     <img
       src={src}
       alt={alt}
+      loading="lazy"
+      decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}
       className={`object-cover block bg-white/[0.06] ${sizeClass} ${className}`}

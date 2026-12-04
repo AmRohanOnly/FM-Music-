@@ -273,12 +273,17 @@ object LocalMusicRepository {
         }
     }
 
+    private val safTrackCache = java.util.concurrent.ConcurrentHashMap<String, MusicTrack>()
+
     private fun extractSafAudioTrack(
         context: Context,
         docUri: String,
         fallbackTitle: String,
         folderName: String
     ): MusicTrack {
+        val cacheKey = "$docUri|$folderName"
+        safTrackCache[cacheKey]?.let { return it }
+
         var title = fallbackTitle
         var artist = "Local Device"
         var album = folderName
@@ -303,7 +308,7 @@ object LocalMusicRepository {
             runCatching { retriever.release() }
         }
 
-        return MusicTrack(
+        val track = MusicTrack(
             id = "local_saf_${docUri.hashCode().toUInt()}",
             title = title,
             artist = artist,
@@ -314,5 +319,7 @@ object LocalMusicRepository {
             streamUrl = docUri,
             thumbnailUrl = ""
         )
+        safTrackCache[cacheKey] = track
+        return track
     }
 }

@@ -109,8 +109,13 @@ fun NowPlayingExpandedSheet(
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
 
-    val effectiveDurationMs = state.durationMs.coerceAtLeast(track.durationSeconds * 1000L).coerceAtLeast(1000L)
-    val sliderFraction = if (isScrubbing) scrubFraction else state.progressFraction
+    val progressPair by MusicApplication.instance.playbackManager.progressState.collectAsState()
+    val livePosMs = progressPair.first.coerceAtLeast(0L)
+    val effectiveDurationMs = (progressPair.second.takeIf { it > 0L } ?: state.durationMs)
+        .coerceAtLeast(track.durationSeconds * 1000L)
+        .coerceAtLeast(1000L)
+    val liveFraction = (livePosMs.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
+    val sliderFraction = if (isScrubbing) scrubFraction else liveFraction
 
     ModalBottomSheet(
         onDismissRequest = {
@@ -218,7 +223,7 @@ fun NowPlayingExpandedSheet(
                         if (lyricsOpen) {
                             InteractiveSyncedLyricsPanel(
                                 track = track,
-                                currentPositionMs = state.currentPositionMs,
+                                currentPositionMs = livePosMs,
                                 totalDurationMs = effectiveDurationMs,
                                 onSeek = onSeek
                             )
@@ -381,7 +386,7 @@ fun NowPlayingExpandedSheet(
                     val displayedPosMs = if (isScrubbing) {
                         (scrubFraction * effectiveDurationMs).toLong()
                     } else {
-                        state.currentPositionMs
+                        livePosMs
                     }
                     Text(
                         text = formatDurationMs(displayedPosMs),

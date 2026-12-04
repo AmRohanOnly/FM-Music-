@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -223,13 +225,13 @@ fun CommunitySocialSheet(
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        text = if (sessionState.isPublicBrowsingActive) "Connected to Public Feed" else "InnerTube Guest Radio",
+                        text = if (sessionState.isPublicBrowsingActive) "Connected to Public Feed" else "FM Music Community",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.accent
                     )
                     Text(
-                        text = "Client ${sessionState.clientName} • ${sessionState.statusMessage}",
+                        text = "Discover and share live music",
                         fontSize = 12.sp,
                         color = palette.textSecondary
                     )
@@ -333,6 +335,7 @@ fun ProfileSettingsSheet(
     onEnableNotifications: () -> Unit,
     onToggleDynamicIsland: (Boolean) -> Unit = {},
     onOpenImportPlaylist: () -> Unit = {},
+    onOpenLocalSongs: () -> Unit = {},
     onOpenUpdatesDialog: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -342,7 +345,7 @@ fun ProfileSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (palette.isLiquidGlass) Color(0xEB0E121B) else palette.surfaceLow,
+        containerColor = if (palette.isLiquidGlass) Color(0xEB0C0C0F) else palette.surfaceLow,
         contentColor = palette.textPrimary
     ) {
         LazyColumn(
@@ -354,7 +357,7 @@ fun ProfileSettingsSheet(
         ) {
             item {
                 Text(
-                    text = "Profile & Settings",
+                    text = "Settings",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = palette.textPrimary
@@ -362,67 +365,7 @@ fun ProfileSettingsSheet(
                 Spacer(modifier = Modifier.height(4.dp))
             }
 
-            // 1. Sign In / Session Card
-            item {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = palette.surfaceCard,
-                    border = BorderStroke(1.dp, palette.borderSubtle),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(CircleShape)
-                                .background(palette.accentContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            PersonProfileIcon(modifier = Modifier.size(22.dp), tint = palette.accent)
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Sign in & Session",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.textPrimary
-                            )
-                            Text(
-                                text = if (sessionState.isInitialized) {
-                                    "Anonymous Visitor Active (${sessionState.clientName})"
-                                } else {
-                                    sessionState.statusMessage
-                                },
-                                fontSize = 12.sp,
-                                color = palette.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(palette.surfaceElevated)
-                                .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
-                                .clickable(onClick = onRefreshVisitorSession)
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                text = "Refresh",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.accent
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 2. Statistics Card
+            // 1. Listening Statistics Card
             item {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -591,11 +534,24 @@ fun ProfileSettingsSheet(
                             color = palette.textPrimary
                         )
                         ProfileActionRow(
-                            title = "FM Music Updates (v${updateState.currentVersionName})",
+                            title = "Local Songs & Folders",
+                            subtitle = "Scan device audio or choose specific folders",
+                            onClick = {
+                                onDismiss()
+                                onOpenLocalSongs()
+                            }
+                        )
+                        ProfileActionRow(
+                            title = "Downloads Storage",
+                            subtitle = "Saved outside cache in Internal Storage / Music / FM Music",
+                            onClick = onDismiss
+                        )
+                        ProfileActionRow(
+                            title = "App Updates (v${updateState.currentVersionName})",
                             subtitle = if (updateState.availableUpdate != null) {
-                                "Latest update ready: v${updateState.availableUpdate.versionName}"
+                                "Update v${updateState.availableUpdate.versionName} available"
                             } else {
-                                "Check & install the latest version"
+                                "Check for the latest version"
                             },
                             onClick = {
                                 onDismiss()
@@ -663,6 +619,8 @@ fun UpNextQueueSheet(
     onPlayQueueIndex: (Int) -> Unit,
     onPlaySuggestion: (MusicTrack) -> Unit,
     onEnqueueSuggestion: (MusicTrack) -> Unit,
+    onRemoveQueueIndex: (Int) -> Unit = {},
+    onClearUpcoming: () -> Unit = {},
     onToggleAutoplay: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -695,29 +653,48 @@ fun UpNextQueueSheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Up Next Queue",
+                        text = if (state.isRadioActive) "Radio Queue" else "Up Next Queue",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.textPrimary
                     )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (state.autoplayEnabled) palette.accentContainer else palette.surfaceCard)
-                            .border(
-                                1.dp,
-                                if (state.autoplayEnabled) palette.accent.copy(alpha = 0.5f) else palette.borderSubtle,
-                                RoundedCornerShape(50)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (state.queue.size > 1) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palette.surfaceCard)
+                                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
+                                    .clickable(onClick = onClearUpcoming)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Clear",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textSecondary
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (state.autoplayEnabled) palette.accentContainer else palette.surfaceCard)
+                                .border(
+                                    1.dp,
+                                    if (state.autoplayEnabled) palette.accent.copy(alpha = 0.5f) else palette.borderSubtle,
+                                    RoundedCornerShape(50)
+                                )
+                                .clickable(onClick = onToggleAutoplay)
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = if (state.autoplayEnabled) "Autoplay On" else "Autoplay Off",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (state.autoplayEnabled) palette.accent else palette.textSecondary
                             )
-                            .clickable(onClick = onToggleAutoplay)
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = if (state.autoplayEnabled) "Autoplay On" else "Autoplay Off",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (state.autoplayEnabled) palette.accent else palette.textSecondary
-                        )
+                        }
                     }
                 }
             }
@@ -761,6 +738,17 @@ fun UpNextQueueSheet(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    if (!isCurrent) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable { onRemoveQueueIndex(idx) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CloseIcon(modifier = Modifier.size(14.dp), tint = palette.textMuted)
+                        }
                     }
                 }
             }
@@ -920,8 +908,13 @@ fun TrackOptionsSheet(
     isFavorite: Boolean,
     isDownloaded: Boolean,
     isDownloading: Boolean,
+    sleepTimerMinutesRemaining: Int? = null,
     onPlayNow: () -> Unit,
     onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit = {},
+    onStartRadio: () -> Unit = {},
+    onOpenQueue: () -> Unit = {},
+    onOpenSleepTimer: () -> Unit = {},
     onToggleFavorite: () -> Unit,
     onToggleDownload: () -> Unit,
     onAddToPlaylist: () -> Unit,
@@ -940,6 +933,7 @@ fun TrackOptionsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -974,8 +968,26 @@ fun TrackOptionsSheet(
             OptionSheetRow("Play now", { onPlayNow(); onDismiss() }) {
                 PlayIcon(modifier = Modifier.size(18.dp), tint = palette.accent)
             }
-            OptionSheetRow("Add to queue", { onPlayNext(); onDismiss() }) {
+            OptionSheetRow("Play next", { onPlayNext(); onDismiss() }) {
+                NextIcon(modifier = Modifier.size(18.dp), tint = palette.textPrimary)
+            }
+            OptionSheetRow("Add to queue", { onAddToQueue(); onDismiss() }) {
                 QueueMusicIcon(modifier = Modifier.size(18.dp), tint = palette.textPrimary)
+            }
+            OptionSheetRow("Start radio", { onStartRadio(); onDismiss() }) {
+                RadioIcon(modifier = Modifier.size(18.dp), tint = palette.accent)
+            }
+            OptionSheetRow("View queue", { onDismiss(); onOpenQueue() }) {
+                ListViewIcon(modifier = Modifier.size(18.dp), tint = palette.textPrimary)
+            }
+            OptionSheetRow(
+                if (sleepTimerMinutesRemaining != null) "Sleep timer (${sleepTimerMinutesRemaining}m left)" else "Sleep timer",
+                { onDismiss(); onOpenSleepTimer() }
+            ) {
+                TimerIcon(
+                    modifier = Modifier.size(18.dp),
+                    tint = if (sleepTimerMinutesRemaining != null) palette.accent else palette.textPrimary
+                )
             }
             OptionSheetRow(
                 if (isFavorite) "Remove from Liked" else "Save to Liked",
@@ -985,9 +997,9 @@ fun TrackOptionsSheet(
             }
             OptionSheetRow(
                 when {
-                    isDownloading -> "Downloading offline..."
-                    isDownloaded -> "Remove offline download"
-                    else -> "Download for offline playback"
+                    isDownloading -> "Saving to Music/FM Music..."
+                    isDownloaded -> "Saved in Music/FM Music (Remove)"
+                    else -> "Download to Music/FM Music"
                 },
                 { onToggleDownload(); onDismiss() }
             ) {
@@ -1545,21 +1557,11 @@ fun AppUpdateSettingsDialog(
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = "Latest Version: v${rel.versionName} (${rel.sizeFormatted})",
+                                text = "Update available: v${rel.versionName} (${rel.sizeFormatted})",
                                 color = palette.accent,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp
                             )
-                            if (rel.releaseNotes.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = rel.releaseNotes,
-                                    color = palette.textSecondary,
-                                    fontSize = 11.sp,
-                                    maxLines = 4,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
                             Spacer(modifier = Modifier.height(8.dp))
                             Button(
                                 onClick = onOpenAvailableUpdate,
@@ -1612,7 +1614,7 @@ fun AutoUpdatePromptDialog(
         containerColor = palette.surfaceCard,
         title = {
             Text(
-                text = "Latest Update v${release.versionName}",
+                text = "Update Available (v${release.versionName})",
                 color = palette.textPrimary,
                 fontWeight = FontWeight.Bold
             )
@@ -1620,7 +1622,7 @@ fun AutoUpdatePromptDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = release.releaseNotes.ifBlank { "A new release of FM Music (${release.sizeFormatted}) is ready." },
+                    text = "A newer version of FM Music (${release.sizeFormatted}) is ready to install.",
                     color = palette.textSecondary,
                     fontSize = 13.sp
                 )

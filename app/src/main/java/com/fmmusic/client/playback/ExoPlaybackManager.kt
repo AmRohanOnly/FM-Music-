@@ -69,7 +69,13 @@ class ExoPlaybackManager(context: Context) {
     val exoPlayer: ExoPlayer
         get() = player
 
-    private val mutableState = MutableStateFlow(PlaybackUiState())
+    private val volumePrefs = appContext.getSharedPreferences("fm_music_prefs", Context.MODE_PRIVATE)
+    private val mutableState = MutableStateFlow(
+        PlaybackUiState(
+            volume = volumePrefs.getFloat("pref_player_volume_v1", 1.0f).coerceIn(0f, 1f),
+            isMuted = volumePrefs.getBoolean("pref_player_muted_v1", false)
+        )
+    )
     val state = mutableState.asStateFlow()
 
     private var originalQueue: List<MusicTrack> = emptyList()
@@ -95,6 +101,7 @@ class ExoPlaybackManager(context: Context) {
     }
 
     init {
+        player.volume = if (mutableState.value.isMuted) 0f else mutableState.value.volume
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
@@ -265,21 +272,28 @@ class ExoPlaybackManager(context: Context) {
         }
 
         val metadata = buildMediaMetadata(track)
-        val localFile = MusicApplication.instance.getLocalTrackFile(track.id)
-        if (localFile != null && localFile.exists()) {
-            val playbackUri = Uri.fromFile(localFile)
+        val directLocalStreamUri = track.streamUrl.trim().takeIf {
+            it.startsWith("content://") || it.startsWith("file://")
+        }
+        val savedDownloadUri = MusicApplication.instance.getLocalTrackPlaybackUri(track.id)
+        val playableLocalUri = directLocalStreamUri?.let { Uri.parse(it) } ?: savedDownloadUri
+
+        if (playableLocalUri != null) {
             val mediaItem = MediaItem.Builder()
-                .setUri(playbackUri)
+                .setUri(playableLocalUri)
                 .setMediaId(track.id)
                 .setMediaMetadata(metadata)
                 .build()
+
+            val localFactory = DefaultMediaSourceFactory(upstreamDataSourceFactory)
+            val localSource = localFactory.createMediaSource(mediaItem)
 
             player.repeatMode = if (mutableState.value.repeatMode == RepeatMode.ONE) {
                 Player.REPEAT_MODE_ONE
             } else {
                 Player.REPEAT_MODE_OFF
             }
-            player.setMediaItem(mediaItem)
+            player.setMediaSource(localSource)
             player.prepare()
             if (initialPositionMs > 0L) {
                 player.seekTo(initialPositionMs)
@@ -287,7 +301,7 @@ class ExoPlaybackManager(context: Context) {
             player.play()
             mutableState.update {
                 it.copy(
-                    streamSource = "Device Local Storage (Offline)",
+                    streamSource = if (directLocalStreamUri != null) "Local Device Audio" else "Saved Offline (Music/FM Music)",
                     streamBitrate = 320000,
                     streamMimeType = "audio/mpeg",
                     isSignedStream = false,
@@ -459,6 +473,125 @@ class ExoPlaybackManager(context: Context) {
 
     fun toggleAutoplay() {
         mutableState.update { it.copy(autoplayEnabled = !it.autoplayEnabled) }
+    }
+
+    fun playNext(track: MusicTrack) {
+        val currentQueue = mutableState.value.queue.toMutableList()
+        if (currentQueue.isEmpty()) {
+            playTrack(track, listOf(track))
+            return
+        }
+        val existingIdx = currentQueue.indexOfFirst { it.id == track.id }
+        val activeIdx = mutableState.value.queueIndex.coerceIn(0, currentQueue.lastIndex)
+        if (existingIdx == activeIdx) return
+        if (existingIdx >= 0) {
+            currentQueue.removeAt(existingIdx)
+        }
+        val newActiveIdx = currentQueue.indexOfFirst { it.id == mutableState.value.currentTrack?.id }
+            .takeIf { it >= 0 } ?: 0
+        val insertIdx = (newActiveIdx + 1).coerceIn(0, currentQueue.size)
+        currentQueue.add(insertIdx, track)
+        originalQueue = currentQueue
+        mutableState.update {
+            it.copy(
+                queue = currentQueue,
+                queueIndex = newActiveIdx,
+                suggestedTracks = it.suggestedTracks.filterNot { s -> s.id == track.id }
+            )
+        }
+    }
+
+    fun enqueueTrack(track: MusicTrack) {
+        if (mutableState.value.queue.isEmpty()) {
+            playTrack(track, listOf(track))
+            return
+        }
+        enqueueSuggestion(track)
+    }
+
+    fun removeFromQueue(index: Int) {
+        val currentQueue = mutableState.value.queue.toMutableList()
+        if (index !in currentQueue.indices) return
+        val activeIdx = mutableState.value.queueIndex
+        if (index == activeIdx) return
+        val removed = currentQueue.removeAt(index)
+        originalQueue = originalQueue.filterNot { it.id == removed.id }
+        val nextActiveIdx = if (index < activeIdx) (activeIdx - 1).coerceAtLeast(0) else activeIdx
+        mutableState.update {
+            it.copy(queue = currentQueue, queueIndex = nextActiveIdx)
+        }
+    }
+
+    fun clearUpcomingQueue() {
+        val currentTrack = mutableState.value.currentTrack ?: return
+        originalQueue = listOf(currentTrack)
+        mutableState.update {
+            it.copy(queue = listOf(currentTrack), queueIndex = 0)
+        }
+    }
+
+    fun setVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        player.volume = clamped
+        volumePrefs.edit()
+            .putFloat("pref_player_volume_v1", clamped)
+            .putBoolean("pref_player_muted_v1", clamped <= 0.001f)
+            .apply()
+        mutableState.update {
+            it.copy(volume = clamped, isMuted = clamped <= 0.001f)
+        }
+    }
+
+    fun toggleMute() {
+        val currentlyMuted = mutableState.value.isMuted
+        if (currentlyMuted) {
+            val restored = mutableState.value.volume.takeIf { it > 0.02f } ?: 0.8f
+            player.volume = restored
+            volumePrefs.edit()
+                .putFloat("pref_player_volume_v1", restored)
+                .putBoolean("pref_player_muted_v1", false)
+                .apply()
+            mutableState.update { it.copy(volume = restored, isMuted = false) }
+        } else {
+            player.volume = 0f
+            volumePrefs.edit().putBoolean("pref_player_muted_v1", true).apply()
+            mutableState.update { it.copy(isMuted = true) }
+        }
+    }
+
+    fun startRadio(seedTrack: MusicTrack, onComplete: ((Int) -> Unit)? = null) {
+        val currentTrack = mutableState.value.currentTrack
+        val keepPlayingCurrent = currentTrack != null &&
+            (currentTrack.id == seedTrack.id ||
+                (currentTrack.youtubeId.isNotBlank() && currentTrack.youtubeId == seedTrack.youtubeId))
+
+        if (!keepPlayingCurrent) {
+            playTrack(seedTrack, listOf(seedTrack))
+        }
+        mutableState.update {
+            it.copy(
+                autoplayEnabled = true,
+                isRadioActive = true,
+                isLoadingSuggestions = true
+            )
+        }
+        suggestionsJob?.cancel()
+        suggestionsJob = scope.launch {
+            val radioTracks = MusicApplication.instance.innerTubeService.fetchRadioTracks(seedTrack)
+            val anchor = mutableState.value.currentTrack ?: seedTrack
+            val updatedQueue = listOf(anchor) + radioTracks.filterNot { it.id == anchor.id }
+            originalQueue = updatedQueue
+            mutableState.update {
+                it.copy(
+                    queue = updatedQueue,
+                    queueIndex = 0,
+                    suggestedTracks = radioTracks,
+                    isLoadingSuggestions = false,
+                    isRadioActive = radioTracks.isNotEmpty()
+                )
+            }
+            onComplete?.invoke(radioTracks.size)
+        }
     }
 
     private fun buildMediaMetadata(track: MusicTrack): MediaMetadata {

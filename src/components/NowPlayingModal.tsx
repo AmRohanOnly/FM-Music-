@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
-  Clock,
   Headphones,
   Heart,
   Languages,
@@ -11,6 +10,7 @@ import {
   MoreVertical,
   Pause,
   Play,
+  Radio,
   Repeat,
   Repeat1,
   Share2,
@@ -19,6 +19,9 @@ import {
   SkipForward,
   Sliders,
   Video,
+  Volume1,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
 import { formatAudioQualityLabel, InAppPlayerState } from '../services/inAppPlayerManager';
@@ -101,7 +104,9 @@ interface NowPlayingModalProps {
   onPrev: () => void;
   onToggleShuffle: () => void;
   onCycleRepeat: () => void;
-  onOpenSleepTimer: () => void;
+  onStartRadio: () => void;
+  onVolumeChange: (volume: number) => void;
+  onToggleMute: () => void;
   onOpenEqualizer: () => void;
   onOpenQueue: () => void;
   onToggleFavorite: () => void;
@@ -121,7 +126,9 @@ export function NowPlayingModal({
   onPrev,
   onToggleShuffle,
   onCycleRepeat,
-  onOpenSleepTimer,
+  onStartRadio,
+  onVolumeChange,
+  onToggleMute,
   onOpenEqualizer,
   onOpenQueue,
   onToggleFavorite,
@@ -470,8 +477,8 @@ export function NowPlayingModal({
         {/* 2. Responsive Stage: 2-Column on Windows Desktop, Scroll-Safe Single Column on Small Screens */}
         <div className="flex-1 min-h-0 overflow-y-auto md:overflow-hidden grid grid-cols-1 md:grid-cols-[minmax(310px,430px)_1fr] gap-5 md:gap-8 items-center">
           {/* Left Column: Bounded Artwork + Controls */}
-          <div className="flex flex-col items-center justify-between w-full max-w-md mx-auto">
-            <div className="w-full flex items-center justify-center my-1 md:my-2">
+          <div className="flex flex-col items-center justify-center w-full max-w-md max-h-full overflow-y-auto no-scrollbar mx-auto py-1">
+            <div className="w-full flex items-center justify-center my-1">
               {showSyncedLyrics ? (
                 <div className="w-full md:hidden">{renderLyricsCard(false)}</div>
               ) : null}
@@ -500,8 +507,8 @@ export function NowPlayingModal({
                 <div
                   className="aspect-square rounded-[22px] overflow-hidden shadow-2xl border border-white/15 shrink-0"
                   style={{
-                    width: 'min(320px, 38vh, 78vw)',
-                    height: 'min(320px, 38vh, 78vw)',
+                    width: 'min(272px, 30vh, 74vw)',
+                    height: 'min(272px, 30vh, 74vw)',
                   }}
                 >
                   <TrackArtwork src={track.thumbnail} alt={track.title} className="w-full h-full" />
@@ -597,7 +604,7 @@ export function NowPlayingModal({
             </div>
 
             {/* Expressive Hero Playback Controls */}
-            <div className="flex items-center justify-center gap-4 mb-3">
+            <div className="flex items-center justify-center gap-4 mb-2.5">
               <button
                 onClick={onPrev}
                 className="w-12 h-12 rounded-[16px] bg-white/12 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 active:scale-95 transition cursor-pointer"
@@ -626,7 +633,40 @@ export function NowPlayingModal({
               </button>
             </div>
 
-            {/* Utility Row + Up Next Pill */}
+            {/* In-App Volume Control */}
+            <div className="w-full max-w-sm mx-auto mb-2.5 px-3 py-1.5 rounded-[14px] bg-white/[0.06] border border-white/10 flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onToggleMute}
+                title={state.isMuted ? 'Unmute' : 'Mute'}
+                className="w-7 h-7 rounded-full flex items-center justify-center text-white/85 hover:bg-white/15 transition cursor-pointer shrink-0"
+              >
+                {state.isMuted || state.volume === 0 ? (
+                  <VolumeX className="w-4 h-4 text-[var(--fm-accent)]" />
+                ) : state.volume < 50 ? (
+                  <Volume1 className="w-4 h-4" />
+                ) : (
+                  <Volume2 className="w-4 h-4" />
+                )}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={state.isMuted ? 0 : state.volume}
+                aria-label="Volume"
+                onChange={(e) => onVolumeChange(Number(e.target.value))}
+                className="flex-1 h-1.5 rounded-full appearance-none cursor-pointer bg-white/20 accent-[var(--fm-accent)]"
+                style={{
+                  background: `linear-gradient(to right, var(--fm-accent) ${state.isMuted ? 0 : state.volume}%, rgba(255,255,255,0.2) ${state.isMuted ? 0 : state.volume}%)`,
+                }}
+              />
+              <span className="text-[11px] font-mono text-[var(--fm-text-muted)] w-9 text-right shrink-0">
+                {state.isMuted ? 0 : state.volume}%
+              </span>
+            </div>
+
+            {/* Utility Row + Queue Pill */}
             <div className="flex items-center justify-between w-full max-w-sm mx-auto mb-2">
               <button
                 onClick={onOpenEqualizer}
@@ -641,15 +681,15 @@ export function NowPlayingModal({
               </button>
 
               <button
-                onClick={onOpenSleepTimer}
-                title="Sleep Timer"
+                onClick={onStartRadio}
+                title="Start Radio (Similar songs)"
                 className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition cursor-pointer ${
-                  state.sleepTimerRemainingSec !== null
+                  state.isRadioActive
                     ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
                     : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
                 }`}
               >
-                <Clock className="w-4 h-4" />
+                <Radio className="w-4 h-4" />
               </button>
 
               <button
@@ -698,7 +738,7 @@ export function NowPlayingModal({
               className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 border border-white/10 text-xs font-medium text-[var(--fm-text)] hover:bg-white/15 transition cursor-pointer"
             >
               <ListMusic className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
-              <span>Up Next ({nextCount})</span>
+              <span>Queue ({nextCount})</span>
             </button>
           </div>
 

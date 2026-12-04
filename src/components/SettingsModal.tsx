@@ -1056,7 +1056,7 @@ export function SettingsModal({
                     <div>
                       <h3 className="text-sm font-bold">FM Music for Android (.apk)</h3>
                       <p className="text-xs text-[var(--fm-text-muted)] mt-0.5 leading-relaxed">
-                        Build in the cloud with GitHub Actions or locally with <span className="font-mono text-[var(--fm-text)]">scripts/build-release-apk.sh</span> / Android Studio.
+                        Install the Android app for offline downloads, lock-screen controls, and local folder playback.
                       </p>
                     </div>
                   </div>

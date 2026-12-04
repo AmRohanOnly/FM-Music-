@@ -1052,3 +1052,136 @@ fun PinDiscIcon(
         drawCircle(color = tint, center = Offset(w * 0.50f, h * 0.50f), radius = w * 0.14f)
     }
 }
+
+@Composable
+fun RadioIcon(
+    modifier: Modifier = Modifier.size(20.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.085f
+        val cx = w * 0.50f
+        val cy = h * 0.50f
+        drawCircle(color = tint, center = Offset(cx, cy), radius = w * 0.11f)
+        drawArc(
+            color = tint,
+            startAngle = -50f,
+            sweepAngle = 100f,
+            useCenter = false,
+            topLeft = Offset(cx - w * 0.25f, cy - h * 0.25f),
+            size = Size(w * 0.50f, h * 0.50f),
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = tint,
+            startAngle = 130f,
+            sweepAngle = 100f,
+            useCenter = false,
+            topLeft = Offset(cx - w * 0.25f, cy - h * 0.25f),
+            size = Size(w * 0.50f, h * 0.50f),
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = tint,
+            startAngle = -55f,
+            sweepAngle = 110f,
+            useCenter = false,
+            topLeft = Offset(cx - w * 0.42f, cy - h * 0.42f),
+            size = Size(w * 0.84f, h * 0.84f),
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = tint,
+            startAngle = 125f,
+            sweepAngle = 110f,
+            useCenter = false,
+            topLeft = Offset(cx - w * 0.42f, cy - h * 0.42f),
+            size = Size(w * 0.84f, h * 0.84f),
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+    }
+}
+
+@Composable
+fun VolumeIcon(
+    muted: Boolean = false,
+    modifier: Modifier = Modifier.size(18.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.085f
+        val speakerPath = Path().apply {
+            moveTo(w * 0.14f, h * 0.38f)
+            lineTo(w * 0.32f, h * 0.38f)
+            lineTo(w * 0.54f, h * 0.20f)
+            lineTo(w * 0.54f, h * 0.80f)
+            lineTo(w * 0.32f, h * 0.62f)
+            lineTo(w * 0.14f, h * 0.62f)
+            close()
+        }
+        drawPath(speakerPath, color = tint)
+        if (muted) {
+            drawLine(color = tint, start = Offset(w * 0.68f, h * 0.36f), end = Offset(w * 0.90f, h * 0.64f), strokeWidth = strokeW, cap = StrokeCap.Round)
+            drawLine(color = tint, start = Offset(w * 0.90f, h * 0.36f), end = Offset(w * 0.68f, h * 0.64f), strokeWidth = strokeW, cap = StrokeCap.Round)
+        } else {
+            drawArc(
+                color = tint,
+                startAngle = -45f,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = Offset(w * 0.50f, h * 0.30f),
+                size = Size(w * 0.26f, h * 0.40f),
+                style = Stroke(width = strokeW, cap = StrokeCap.Round)
+            )
+            drawArc(
+                color = tint,
+                startAngle = -50f,
+                sweepAngle = 100f,
+                useCenter = false,
+                topLeft = Offset(w * 0.56f, h * 0.18f),
+                size = Size(w * 0.34f, h * 0.64f),
+                style = Stroke(width = strokeW, cap = StrokeCap.Round)
+            )
+        }
+    }
+}
+
+@Composable
+fun FolderIcon(
+    modifier: Modifier = Modifier.size(18.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.085f
+        val path = Path().apply {
+            moveTo(w * 0.12f, h * 0.24f)
+            lineTo(w * 0.40f, h * 0.24f)
+            lineTo(w * 0.50f, h * 0.34f)
+            lineTo(w * 0.88f, h * 0.34f)
+            lineTo(w * 0.88f, h * 0.78f)
+            lineTo(w * 0.12f, h * 0.78f)
+            close()
+        }
+        drawPath(path, color = tint, style = Stroke(width = strokeW, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+fun CloseIcon(
+    modifier: Modifier = Modifier.size(16.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.11f
+        drawLine(color = tint, start = Offset(w * 0.25f, h * 0.25f), end = Offset(w * 0.75f, h * 0.75f), strokeWidth = strokeW, cap = StrokeCap.Round)
+        drawLine(color = tint, start = Offset(w * 0.75f, h * 0.25f), end = Offset(w * 0.25f, h * 0.75f), strokeWidth = strokeW, cap = StrokeCap.Round)
+    }
+}

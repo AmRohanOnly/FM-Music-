@@ -360,6 +360,58 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         return@withContext searched.take(12)
     }
 
+    /**
+     * Builds an extended Radio station list of tracks closely related to [seedTrack]
+     * using YouTube Music /next radio combined with artist/vibe similarity queries.
+     */
+    suspend fun fetchRadioTracks(seedTrack: MusicTrack): List<MusicTrack> = withContext(Dispatchers.IO) {
+        val vid = seedTrack.youtubeId.ifBlank { seedTrack.id }.trim()
+        val combined = mutableListOf<MusicTrack>()
+
+        if (vid.matches(Regex("[a-zA-Z0-9_-]{11}"))) {
+            suggestionsCache.remove(vid)
+            combined.addAll(runCatching { fetchUpNextSuggestions(vid, seedTrack) }.getOrDefault(emptyList()))
+        }
+
+        if (combined.size < 14) {
+            val cleanArtist = seedTrack.artist
+                .substringBefore(',')
+                .substringBefore("ft.")
+                .substringBefore("feat.")
+                .trim()
+            val vibe = seedTrack.vibe.takeIf { it.isNotBlank() && !it.equals("Top hits", ignoreCase = true) }
+            val extraQueries = buildList {
+                if (cleanArtist.isNotBlank() && !cleanArtist.equals("Local Device", ignoreCase = true)) {
+                    add("$cleanArtist hits songs")
+                }
+                if (!vibe.isNullOrBlank()) {
+                    add("$vibe songs mix")
+                }
+                if (seedTrack.title.isNotBlank()) {
+                    add("${seedTrack.title} similar songs")
+                }
+            }.distinct()
+
+            for (q in extraQueries) {
+                val found = runCatching { searchTracks(q) }.getOrDefault(emptyList())
+                combined.addAll(found)
+                if (combined.size >= 24) break
+            }
+        }
+
+        val seedTitleLower = seedTrack.title.trim().lowercase()
+        val seenIds = mutableSetOf<String>()
+        if (vid.isNotBlank()) seenIds.add(vid)
+        seenIds.add(seedTrack.id)
+
+        combined.filter { cand ->
+            val key = cand.youtubeId.ifBlank { cand.id }
+            key.isNotBlank() &&
+                seenIds.add(key) &&
+                !cand.title.trim().lowercase().equals(seedTitleLower)
+        }.take(25)
+    }
+
     private fun buildCatalogSuggestions(
         seedTrack: MusicTrack?,
         excludeId: String? = null

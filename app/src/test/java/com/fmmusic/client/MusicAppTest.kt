@@ -217,6 +217,30 @@ class MusicAppTest {
         )
         assertTrue(protocolRelative.resolvedThumbnailUrl.startsWith("https://"))
         assertTrue(protocolRelative.resolvedThumbnailUrl.contains("w544-h544"))
+
+        val contentArt = MusicTrack(
+            id = "local_1",
+            title = "Device Song",
+            artist = "Local Artist",
+            thumbnailUrl = "content://media/external/audio/albumart/42"
+        )
+        assertEquals("content://media/external/audio/albumart/42", contentArt.resolvedThumbnailUrl)
+
+        val fileArt = MusicTrack(
+            id = "local_2",
+            title = "File Song",
+            artist = "Local Artist",
+            thumbnailUrl = "file:///storage/emulated/0/Music/cover.jpg"
+        )
+        assertEquals("file:///storage/emulated/0/Music/cover.jpg", fileArt.resolvedThumbnailUrl)
+    }
+
+    @Test
+    fun testPlaybackUiStateDefaultsForVolumeAndRadio() {
+        val state = com.fmmusic.client.model.PlaybackUiState()
+        assertEquals(1.0f, state.volume, 0.001f)
+        assertFalse(state.isMuted)
+        assertFalse(state.isRadioActive)
     }
 
     @Test

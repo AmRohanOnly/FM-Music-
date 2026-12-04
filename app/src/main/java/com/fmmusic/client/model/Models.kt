@@ -36,7 +36,12 @@ data class MusicTrack(
                 else -> raw
             }.replace(Regex("=w\\d+-h\\d+[^\"&\\s]*"), "=w544-h544-l90-rj")
 
-            if (normalized.startsWith("https://")) return normalized
+            if (normalized.startsWith("https://") ||
+                normalized.startsWith("content://") ||
+                normalized.startsWith("file://")
+            ) {
+                return normalized
+            }
 
             val vid = youtubeId.ifBlank { id }.trim()
             return if (vid.matches(Regex("[a-zA-Z0-9_-]{11}")) && !vid.startsWith("dyn")) {
@@ -76,7 +81,10 @@ data class PlaybackUiState(
     val isSignedStream: Boolean = false,
     val suggestedTracks: List<MusicTrack> = emptyList(),
     val isLoadingSuggestions: Boolean = false,
-    val autoplayEnabled: Boolean = true
+    val autoplayEnabled: Boolean = true,
+    val volume: Float = 1.0f,
+    val isMuted: Boolean = false,
+    val isRadioActive: Boolean = false
 ) {
     val hasMedia: Boolean get() = currentTrack != null
     val progressFraction: Float

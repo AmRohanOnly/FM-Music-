@@ -576,14 +576,25 @@ export class MusicNetworkClient {
     }));
   }
 
-  async fetchUpNextSuggestions(videoId: string, fallbackQuery = ''): Promise<any[]> {
+  async fetchUpNextSuggestions(
+    videoId: string,
+    fallbackQuery = '',
+    options: { mode?: 'upnext' | 'radio'; artist?: string; title?: string; vibe?: string } = {}
+  ): Promise<any[]> {
     const cleanId = videoId.trim();
     if (!cleanId) return [];
     if (typeof window !== 'undefined') {
       try {
+        const params = new URLSearchParams();
+        if (fallbackQuery) params.set('q', fallbackQuery);
+        if (options.mode) params.set('mode', options.mode);
+        if (options.artist) params.set('artist', options.artist);
+        if (options.title) params.set('title', options.title);
+        if (options.vibe) params.set('vibe', options.vibe);
+
         const res = await fetch(
-          `/api/suggestions/${encodeURIComponent(cleanId)}?q=${encodeURIComponent(fallbackQuery)}`,
-          { signal: AbortSignal.timeout(7000) }
+          `/api/suggestions/${encodeURIComponent(cleanId)}?${params.toString()}`,
+          { signal: AbortSignal.timeout(8000) }
         );
         if (res.ok) {
           const data = await res.json();
@@ -603,6 +614,50 @@ export class MusicNetworkClient {
       } catch {
         // Ignore network timeout
       }
+    }
+    return [];
+  }
+
+  async fetchRadioTracks(seedTrack: {
+    id?: string;
+    youtubeId?: string;
+    title?: string;
+    artist?: string;
+    vibe?: string;
+  }): Promise<any[]> {
+    if (typeof window === 'undefined') return [];
+    try {
+      const params = new URLSearchParams();
+      if (seedTrack.youtubeId) params.set('videoId', seedTrack.youtubeId);
+      if (seedTrack.title) params.set('title', seedTrack.title);
+      if (seedTrack.artist) params.set('artist', seedTrack.artist);
+      if (seedTrack.vibe) params.set('vibe', seedTrack.vibe);
+      params.set('q', `${seedTrack.artist || ''} ${seedTrack.title || ''}`.trim());
+
+      const res = await fetch(`/api/radio?${params.toString()}`, {
+        signal: AbortSignal.timeout(9000),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const tracks = Array.isArray(data?.tracks) ? data.tracks : [];
+        return tracks.map((item: any) => ({
+          id: String(item.id || `ytm_${item.youtubeId}`),
+          youtubeId: String(item.youtubeId || ''),
+          title: String(item.title || 'Unknown Title'),
+          artist: String(item.artist || 'YouTube Music'),
+          album: String(item.album || 'Radio'),
+          vibe: 'Top hits' as const,
+          duration: Number(item.durationSeconds) || 210,
+          durationFormatted: String(item.duration || '3:30'),
+          thumbnail: String(item.thumbnailUrl || ''),
+        }));
+      }
+    } catch {
+      // Fallback to search if radio endpoint is busy
+    }
+    const q = `${seedTrack.artist || ''} ${seedTrack.title || ''} mix`.trim();
+    if (q) {
+      return this.searchOnlineTracks(q);
     }
     return [];
   }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -6,6 +6,9 @@ import {
   ChevronRight,
   CloudUpload,
   Download,
+  Folder,
+  FolderOpen,
+  FolderPlus,
   Heart,
   LayoutGrid,
   List,
@@ -16,16 +19,23 @@ import {
   Search,
   Shuffle,
   User,
+  X,
 } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
 import { UserPlaylist } from '../services/libraryStore';
 import { TrackArtwork } from './TrackArtwork';
 
+export interface DiscoveredLocalFolder {
+  path: string;
+  name: string;
+  trackCount: number;
+}
+
 const LIBRARY_FILTER_OPTIONS = ['Tracks', 'Playlists', 'Artists', 'Albums', 'Podcasts'] as const;
 type SortOrder = 'Date added' | 'Title A–Z' | 'Most played';
 
 interface SmartCollectionSpec {
-  id: 'liked' | 'downloaded' | 'top100' | 'cached' | 'uploaded';
+  id: 'liked' | 'downloaded' | 'local' | 'top100' | 'cached' | 'uploaded';
   title: string;
   subtitlePrefix: string;
   gradient: string;
@@ -41,8 +51,14 @@ const SMART_CARDS: SmartCollectionSpec[] = [
   {
     id: 'downloaded',
     title: 'Downloaded',
-    subtitlePrefix: 'Offline songs',
+    subtitlePrefix: 'Music\\FM Music',
     gradient: 'linear-gradient(135deg, #E78D3D 0%, #B55618 55%, #5C2609 100%)',
+  },
+  {
+    id: 'local',
+    title: 'Local Songs',
+    subtitlePrefix: 'Device folders',
+    gradient: 'linear-gradient(135deg, #2FA97C 0%, #177858 55%, #093B2D 100%)',
   },
   {
     id: 'top100',
@@ -53,7 +69,7 @@ const SMART_CARDS: SmartCollectionSpec[] = [
   {
     id: 'cached',
     title: 'Cached',
-    subtitlePrefix: 'Cached songs',
+    subtitlePrefix: 'Recent streams',
     gradient: 'linear-gradient(135deg, #34B8BE 0%, #1A7B8A 55%, #0B3E4A 100%)',
   },
   {
@@ -68,6 +84,13 @@ interface LibraryViewProps {
   allKnownTracks: Track[];
   favoriteTracks: Track[];
   downloadedTracks: Track[];
+  downloadsDirectory: string;
+  localTracks: Track[];
+  discoveredLocalFolders: DiscoveredLocalFolder[];
+  selectedLocalFolders: string[];
+  isScanningLocal: boolean;
+  localScanError?: string | null;
+  openLocalTrigger?: number;
   listeningHistory: Track[];
   playCounts: Record<string, number>;
   userPlaylists: UserPlaylist[];
@@ -79,12 +102,25 @@ interface LibraryViewProps {
   onRenamePlaylistClick: (playlist: UserPlaylist) => void;
   onDeletePlaylistClick: (playlist: UserPlaylist) => void;
   onOpenProfileClick: () => void;
+  onRescanLocalMusic: () => void;
+  onToggleLocalFolder: (folderPath: string) => void;
+  onClearLocalFolders: () => void;
+  onAddLocalFolderNative: () => void;
+  onAddLocalFolderManual: (folderPath: string) => void;
+  onRemoveLocalFolder: (folderPath: string) => void;
 }
 
 export function LibraryView({
   allKnownTracks,
   favoriteTracks,
   downloadedTracks,
+  downloadsDirectory,
+  localTracks,
+  discoveredLocalFolders,
+  selectedLocalFolders,
+  isScanningLocal,
+  localScanError,
+  openLocalTrigger,
   listeningHistory,
   playCounts,
   userPlaylists,
@@ -96,6 +132,12 @@ export function LibraryView({
   onRenamePlaylistClick,
   onDeletePlaylistClick,
   onOpenProfileClick,
+  onRescanLocalMusic,
+  onToggleLocalFolder,
+  onClearLocalFolders,
+  onAddLocalFolderNative,
+  onAddLocalFolderManual,
+  onRemoveLocalFolder,
 }: LibraryViewProps) {
   const [selectedFilter, setSelectedFilter] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>('Date added');
@@ -104,6 +146,15 @@ export function LibraryView({
   const [inlineQuery, setInlineQuery] = useState('');
   const [activeSmartId, setActiveSmartId] = useState<SmartCollectionSpec['id'] | null>(null);
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
+  const [showManualFolderInput, setShowManualFolderInput] = useState(false);
+  const [manualFolderPath, setManualFolderPath] = useState('');
+
+  useEffect(() => {
+    if (openLocalTrigger && openLocalTrigger > 0) {
+      setActivePlaylistId(null);
+      setActiveSmartId('local');
+    }
+  }, [openLocalTrigger]);
 
   const top100Tracks = useMemo(() => {
     const ranked = [...allKnownTracks].sort(
@@ -121,9 +172,7 @@ export function LibraryView({
   }, [listeningHistory]);
 
   const uploadedTracks = useMemo(() => {
-    return allKnownTracks.filter(
-      (t) => t.id.startsWith('local_') || Boolean(t.fallbackAudio?.startsWith('file://'))
-    );
+    return allKnownTracks.filter((t) => t.id.startsWith('uploaded_'));
   }, [allKnownTracks]);
 
   const sortedTracks = useMemo(() => {
@@ -154,6 +203,8 @@ export function LibraryView({
         ? favoriteTracks
         : activeSmartSpec.id === 'downloaded'
         ? downloadedTracks
+        : activeSmartSpec.id === 'local'
+        ? localTracks
         : activeSmartSpec.id === 'top100'
         ? top100Tracks
         : activeSmartSpec.id === 'cached'
@@ -165,6 +216,10 @@ export function LibraryView({
     const headerBg = activeSmartSpec
       ? activeSmartSpec.gradient
       : 'linear-gradient(180deg, rgba(var(--fm-accent-rgb), 0.35) 0%, #000000 100%)';
+
+    const discoveredMap = new Map(
+      discoveredLocalFolders.map((f) => [f.path.toLowerCase(), f])
+    );
 
     return (
       <div className="h-full overflow-y-auto pb-36">
@@ -191,6 +246,18 @@ export function LibraryView({
 
           <h1 className="text-3xl font-extrabold text-white">{title}</h1>
           <p className="text-sm text-white/80 mt-1">{tracks.length} tracks</p>
+          {activeSmartSpec?.id === 'downloaded' && (
+            <p className="text-xs text-white/85 mt-1 font-mono break-all">
+              Saved outside cache in: {downloadsDirectory}
+            </p>
+          )}
+          {activeSmartSpec?.id === 'local' && (
+            <p className="text-xs text-white/85 mt-1">
+              {selectedLocalFolders.length === 0
+                ? 'Auto-scanning Music & Downloads on this device'
+                : `Scanning ${selectedLocalFolders.length} selected folder${selectedLocalFolders.length > 1 ? 's' : ''}`}
+            </p>
+          )}
 
           <div className="flex items-center gap-3 mt-4">
             <button
@@ -217,14 +284,136 @@ export function LibraryView({
           </div>
         </div>
 
-        <div className="px-5 md:px-8 pt-2">
+        <div className="px-5 md:px-8 pt-3">
+          {activeSmartSpec?.id === 'local' && (
+            <div className="rounded-[20px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-4 mb-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-bold text-[var(--fm-text)] flex items-center gap-2">
+                    <FolderOpen className="w-4 h-4 text-[var(--fm-accent)]" />
+                    <span>Music Folders</span>
+                  </div>
+                  <div className="text-xs text-[var(--fm-text-muted)] mt-0.5">
+                    Select one or more folders, or keep All Folders for automatic scan.
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={onAddLocalFolderNative}
+                    className="px-3 py-1.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                    <span>Add Folder</span>
+                  </button>
+                  <button
+                    onClick={() => setShowManualFolderInput((v) => !v)}
+                    className="px-3 py-1.5 rounded-full bg-[var(--fm-bg-elevated)] border border-[var(--fm-glass-border)] text-xs font-semibold text-[var(--fm-text)] cursor-pointer"
+                  >
+                    Enter Path
+                  </button>
+                  <button
+                    onClick={onRescanLocalMusic}
+                    disabled={isScanningLocal}
+                    className="w-8 h-8 rounded-full bg-[var(--fm-bg-elevated)] border border-[var(--fm-glass-border)] flex items-center justify-center text-[var(--fm-text)] cursor-pointer"
+                    title="Rescan device folders"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isScanningLocal ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
+              </div>
+
+              {showManualFolderInput && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const cleaned = manualFolderPath.trim();
+                    if (!cleaned) return;
+                    onAddLocalFolderManual(cleaned);
+                    setManualFolderPath('');
+                    setShowManualFolderInput(false);
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={manualFolderPath}
+                    onChange={(e) => setManualFolderPath(e.target.value)}
+                    placeholder="e.g. D:\\Music\\Hindi Hits"
+                    className="flex-1 rounded-full bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)] px-3.5 py-2 text-xs text-[var(--fm-text)] focus:outline-none focus:border-[var(--fm-accent)]"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold"
+                  >
+                    Add
+                  </button>
+                </form>
+              )}
+
+              {localScanError && (
+                <div className="text-xs text-red-400">{localScanError}</div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  onClick={onClearLocalFolders}
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                    selectedLocalFolders.length === 0
+                      ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
+                      : 'bg-[var(--fm-bg-elevated)] border-[var(--fm-glass-border)] text-[var(--fm-text-muted)]'
+                  }`}
+                >
+                  All Folders (Auto)
+                </button>
+                {discoveredLocalFolders.map((folder) => {
+                  const active = selectedLocalFolders.some(
+                    (f) => f.toLowerCase() === folder.path.toLowerCase()
+                  );
+                  return (
+                    <button
+                      key={folder.path}
+                      onClick={() => onToggleLocalFolder(folder.path)}
+                      title={folder.path}
+                      className={`px-3 py-1.5 rounded-full text-xs font-medium border transition inline-flex items-center gap-1.5 cursor-pointer ${
+                        active
+                          ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
+                          : 'bg-[var(--fm-bg-elevated)] border-[var(--fm-glass-border)] text-[var(--fm-text)]'
+                      }`}
+                    >
+                      <Folder className="w-3 h-3" />
+                      <span>{folder.name} ({folder.trackCount})</span>
+                    </button>
+                  );
+                })}
+                {selectedLocalFolders
+                  .filter((p) => !discoveredMap.has(p.toLowerCase()))
+                  .map((customPath) => (
+                    <span
+                      key={customPath}
+                      className="px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--fm-accent-subtle)] border border-[var(--fm-accent-border)] text-[var(--fm-accent)] inline-flex items-center gap-1.5"
+                    >
+                      <span>{customPath}</span>
+                      <button
+                        onClick={() => onRemoveLocalFolder(customPath)}
+                        className="hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+              </div>
+            </div>
+          )}
+
           {tracks.length === 0 ? (
             <div className="rounded-[20px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-6 text-center">
               <div className="text-sm font-semibold text-[var(--fm-text)]">
                 No songs in {title} yet
               </div>
               <div className="text-xs text-[var(--fm-text-muted)] mt-1">
-                Songs matching this collection will appear here automatically.
+                {activeSmartSpec?.id === 'local'
+                  ? 'Tap Add Folder to select folders containing MP3, M4A, FLAC, WAV, or OGG files.'
+                  : 'Songs matching this collection will appear here automatically.'}
               </div>
             </div>
           ) : (
@@ -359,13 +548,15 @@ export function LibraryView({
       {/* Smart Auto-Playlist Bento Cards */}
       {(selectedFilter === null || selectedFilter === 'Playlists') && (
         <div className="mb-7">
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
             {SMART_CARDS.map((card) => {
               const count =
                 card.id === 'liked'
                   ? favoriteTracks.length
                   : card.id === 'downloaded'
                   ? downloadedTracks.length
+                  : card.id === 'local'
+                  ? localTracks.length
                   : card.id === 'top100'
                   ? top100Tracks.length
                   : card.id === 'cached'
@@ -399,6 +590,7 @@ export function LibraryView({
                   <div className="relative z-10 w-11 h-11 rounded-[14px] bg-black/25 flex items-center justify-center text-white">
                     {card.id === 'liked' && <Heart className="w-6 h-6 fill-current" />}
                     {card.id === 'downloaded' && <Download className="w-6 h-6" />}
+                    {card.id === 'local' && <Folder className="w-6 h-6" />}
                     {card.id === 'top100' && <BarChart3 className="w-6 h-6" />}
                     {card.id === 'cached' && <RefreshCw className="w-6 h-6" />}
                     {card.id === 'uploaded' && <CloudUpload className="w-6 h-6" />}

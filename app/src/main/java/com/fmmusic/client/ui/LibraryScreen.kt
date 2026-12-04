@@ -93,6 +93,11 @@ private enum class SmartCollectionKind(
         title = "Uploaded",
         subtitlePrefix = "Your uploaded songs",
         colors = listOf(Color(0xFF517EFF), Color(0xFF2C4CC2), Color(0xFF132563))
+    ),
+    LOCAL(
+        title = "Local Songs",
+        subtitlePrefix = "Device & folders",
+        colors = listOf(Color(0xFF474A57), Color(0xFF23252E), Color(0xFF0E0F14))
     )
 }
 
@@ -102,10 +107,17 @@ fun LibraryScreen(
     favoriteTracks: List<MusicTrack>,
     downloadedTracks: List<MusicTrack>,
     listeningHistory: List<MusicTrack>,
+    localTracks: List<MusicTrack> = emptyList(),
+    discoveredLocalFolders: List<String> = emptyList(),
+    selectedMediaFolders: Set<String> = emptySet(),
+    selectedTreeUris: List<String> = emptyList(),
+    hasLocalAudioPermission: Boolean = false,
+    isScanningLocal: Boolean = false,
     playCounts: Map<String, Int>,
     cachedSizeBytes: Long,
     userPlaylists: List<UserPlaylist>,
     activeTrackId: String?,
+    openLocalTrigger: Int = 0,
     bottomContentPadding: Dp,
     onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
     onOpenTrackOptions: (MusicTrack) -> Unit,
@@ -114,7 +126,13 @@ fun LibraryScreen(
     onExportPlaylistClick: (UserPlaylist) -> Unit = {},
     onRenamePlaylistClick: (UserPlaylist) -> Unit,
     onDeletePlaylistClick: (UserPlaylist) -> Unit,
-    onOpenSettingsClick: () -> Unit
+    onOpenSettingsClick: () -> Unit,
+    onRequestAudioPermission: () -> Unit = {},
+    onToggleMediaFolder: (String) -> Unit = {},
+    onClearFolderFilters: () -> Unit = {},
+    onAddCustomFolderClick: () -> Unit = {},
+    onRemoveCustomFolder: (String) -> Unit = {},
+    onRescanLocalClick: () -> Unit = {}
 ) {
     val palette = LocalAppPalette.current
 
@@ -126,6 +144,13 @@ fun LibraryScreen(
 
     var activeSmartKind by remember { mutableStateOf<SmartCollectionKind?>(null) }
     var activeUserPlaylistId by remember { mutableStateOf<String?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(openLocalTrigger) {
+        if (openLocalTrigger > 0) {
+            activeUserPlaylistId = null
+            activeSmartKind = SmartCollectionKind.LOCAL
+        }
+    }
 
     BackHandler(
         enabled = activeSmartKind != null ||
@@ -191,15 +216,22 @@ fun LibraryScreen(
                     SmartCollectionKind.TOP_100 -> top100Tracks
                     SmartCollectionKind.CACHED -> cachedTracks
                     SmartCollectionKind.UPLOADED -> uploadedTracks
+                    SmartCollectionKind.LOCAL -> localTracks
+                }
+                val detailSubtitle = when (kind) {
+                    SmartCollectionKind.CACHED -> {
+                        val mb = cachedSizeBytes / (1024f * 1024f)
+                        "${tracksForKind.size} songs • ${"%.1f".format(mb)} MB cached"
+                    }
+                    SmartCollectionKind.DOWNLOADED ->
+                        "${tracksForKind.size} songs • Saved in ${com.fmmusic.client.MusicApplication.PUBLIC_DOWNLOAD_FOLDER_DISPLAY}"
+                    SmartCollectionKind.LOCAL ->
+                        if (isScanningLocal) "Scanning device folders..." else "${tracksForKind.size} local audio files"
+                    else -> "${tracksForKind.size} tracks"
                 }
                 LibraryDetailView(
                     title = kind.title,
-                    subtitle = if (kind == SmartCollectionKind.CACHED) {
-                        val mb = cachedSizeBytes / (1024f * 1024f)
-                        "${tracksForKind.size} songs • ${"%.1f".format(mb)} MB cached"
-                    } else {
-                        "${tracksForKind.size} tracks"
-                    },
+                    subtitle = detailSubtitle,
                     accentGradient = kind.colors,
                     tracks = tracksForKind,
                     activeTrackId = activeTrackId,
@@ -212,7 +244,24 @@ fun LibraryScreen(
                             onPlayTrack(shuffled.first(), shuffled)
                         }
                     },
-                    onOpenTrackOptions = onOpenTrackOptions
+                    onOpenTrackOptions = onOpenTrackOptions,
+                    extraContentAboveTracks = if (kind == SmartCollectionKind.LOCAL) {
+                        {
+                            LocalSongsFolderPanel(
+                                hasPermission = hasLocalAudioPermission,
+                                isScanning = isScanningLocal,
+                                discoveredFolders = discoveredLocalFolders,
+                                selectedMediaFolders = selectedMediaFolders,
+                                selectedTreeUris = selectedTreeUris,
+                                onRequestPermission = onRequestAudioPermission,
+                                onToggleMediaFolder = onToggleMediaFolder,
+                                onClearFolderFilters = onClearFolderFilters,
+                                onAddCustomFolderClick = onAddCustomFolderClick,
+                                onRemoveCustomFolder = onRemoveCustomFolder,
+                                onRescanClick = onRescanLocalClick
+                            )
+                        }
+                    } else null
                 )
             }
 
@@ -477,7 +526,15 @@ fun LibraryScreen(
                                     ) {
                                         CloudUploadIcon(modifier = Modifier.size(28.dp), tint = Color.White)
                                     }
-                                    Spacer(modifier = Modifier.weight(1f))
+
+                                    SmartAutoPlaylistBentoCard(
+                                        kind = SmartCollectionKind.LOCAL,
+                                        metaText = "${SmartCollectionKind.LOCAL.subtitlePrefix} • ${localTracks.size}",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { activeSmartKind = SmartCollectionKind.LOCAL }
+                                    ) {
+                                        FolderIcon(modifier = Modifier.size(28.dp), tint = Color.White)
+                                    }
                                 }
                             }
                             Spacer(modifier = Modifier.height(22.dp))
@@ -978,7 +1035,8 @@ private fun LibraryDetailView(
     onShuffleAll: () -> Unit,
     onOpenTrackOptions: (MusicTrack) -> Unit,
     extraHeaderActionLabel: String? = null,
-    onExtraHeaderAction: (() -> Unit)? = null
+    onExtraHeaderAction: (() -> Unit)? = null,
+    extraContentAboveTracks: (@Composable () -> Unit)? = null
 ) {
     val palette = LocalAppPalette.current
     LazyColumn(
@@ -1091,11 +1149,17 @@ private fun LibraryDetailView(
             }
         }
 
+        if (extraContentAboveTracks != null) {
+            item {
+                extraContentAboveTracks()
+            }
+        }
+
         if (tracks.isEmpty()) {
             item {
                 LibraryEmptyStateCard(
                     title = "No songs in $title yet",
-                    subtitle = "Tracks matching this collection will automatically appear here."
+                    subtitle = "Tracks matching this collection will appear here."
                 )
             }
         } else {
@@ -1106,6 +1170,184 @@ private fun LibraryDetailView(
                     onClick = { onPlayTrack(track) },
                     onMoreClick = { onOpenTrackOptions(track) }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalSongsFolderPanel(
+    hasPermission: Boolean,
+    isScanning: Boolean,
+    discoveredFolders: List<String>,
+    selectedMediaFolders: Set<String>,
+    selectedTreeUris: List<String>,
+    onRequestPermission: () -> Unit,
+    onToggleMediaFolder: (String) -> Unit,
+    onClearFolderFilters: () -> Unit,
+    onAddCustomFolderClick: () -> Unit,
+    onRemoveCustomFolder: (String) -> Unit,
+    onRescanClick: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val isAutoAll = selectedMediaFolders.isEmpty() && selectedTreeUris.isEmpty()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (!hasPermission) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSurface(RoundedCornerShape(18.dp), palette)
+                    .padding(16.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Scan device songs",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary
+                    )
+                    Text(
+                        text = "Allow audio permission to auto-scan the device, or choose one or more specific folders manually.",
+                        fontSize = 12.sp,
+                        color = palette.textSecondary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(palette.accent)
+                                .clickable(onClick = onRequestPermission)
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text("Allow Audio Access", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.onAccent)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .liquidGlassSurface(RoundedCornerShape(50), palette)
+                                .clickable(onClick = onAddCustomFolderClick)
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text("+ Pick Folder", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = if (isAutoAll) "Scanning: All device folders" else "Selected folders",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textSecondary
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.surfaceCard)
+                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
+                        .clickable(onClick = onRescanClick)
+                        .padding(horizontal = 11.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (isScanning) "Scanning..." else "Rescan",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.accentContainer)
+                        .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .clickable(onClick = onAddCustomFolderClick)
+                        .padding(horizontal = 11.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "+ Add Folder",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.accent
+                    )
+                }
+            }
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (isAutoAll) palette.accent else palette.surfaceCard)
+                        .border(
+                            1.dp,
+                            if (isAutoAll) palette.accent else palette.borderSubtle,
+                            RoundedCornerShape(50)
+                        )
+                        .clickable(onClick = onClearFolderFilters)
+                        .padding(horizontal = 13.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "All Folders (Auto)",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isAutoAll) palette.onAccent else palette.textPrimary
+                    )
+                }
+            }
+            items(discoveredFolders, key = { "mf_$it" }) { folder ->
+                val picked = folder in selectedMediaFolders
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (picked) palette.accent else palette.surfaceCard)
+                        .border(
+                            1.dp,
+                            if (picked) palette.accent else palette.borderSubtle,
+                            RoundedCornerShape(50)
+                        )
+                        .clickable { onToggleMediaFolder(folder) }
+                        .padding(horizontal = 13.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = folder,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (picked) palette.onAccent else palette.textPrimary
+                    )
+                }
+            }
+            items(selectedTreeUris, key = { "saf_$it" }) { uriStr ->
+                val label = com.fmmusic.client.data.LocalMusicRepository.formatTreeUriDisplayName(uriStr)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.accent)
+                        .clickable { onRemoveCustomFolder(uriStr) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    FolderIcon(modifier = Modifier.size(13.dp), tint = palette.onAccent)
+                    Text(
+                        text = "$label ×",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.onAccent
+                    )
+                }
             }
         }
     }

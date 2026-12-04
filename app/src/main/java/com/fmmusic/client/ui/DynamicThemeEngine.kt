@@ -233,6 +233,13 @@ object ArtworkPaletteCache {
     }
 
     private fun decodeBitmapFromUrl(urlString: String): Bitmap? {
+        if (urlString.startsWith("content://") || urlString.startsWith("file://")) {
+            return runCatching {
+                com.fmmusic.client.MusicApplication.instance.contentResolver
+                    .openInputStream(android.net.Uri.parse(urlString))
+                    ?.use { BitmapFactory.decodeStream(it) }
+            }.getOrNull()
+        }
         var conn: HttpURLConnection? = null
         return runCatching {
             val url = URL(urlString)

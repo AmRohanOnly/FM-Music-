@@ -335,68 +335,104 @@ function collectPanelVideoRenderers(node: unknown, out: ParsedMusicTrack[], seen
 
 const suggestionsCache = new Map<string, ParsedMusicTrack[]>();
 
-async function fetchUpNextSuggestions(videoId: string, fallbackQuery?: string): Promise<ParsedMusicTrack[]> {
+async function fetchUpNextSuggestions(
+  videoId: string,
+  fallbackQuery?: string,
+  options: { targetCount?: number; artist?: string; title?: string; vibe?: string } = {}
+): Promise<ParsedMusicTrack[]> {
   const cleanId = videoId.trim();
-  if (!cleanId) return [];
-  const cached = suggestionsCache.get(cleanId);
-  if (cached && cached.length > 0) return cached;
+  const targetCount = Math.min(Math.max(options.targetCount ?? 20, 6), 30);
+  const cacheKey = `${cleanId}::${targetCount}`;
+  if (cleanId && targetCount <= 20) {
+    const cached = suggestionsCache.get(cacheKey);
+    if (cached && cached.length > 0) return cached;
+  }
 
-  const visitorToken = await ensureVisitorToken();
-  try {
-    const res = await fetch('https://music.youtube.com/youtubei/v1/next?prettyPrint=false', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': USER_AGENT,
-        'X-YouTube-Client-Name': '67',
-        'X-YouTube-Client-Version': '1.20260707.12.00',
-        Origin: 'https://music.youtube.com',
-        Referer: 'https://music.youtube.com/',
-        ...(visitorToken ? { 'X-Goog-Visitor-Id': visitorToken } : {}),
-      },
-      body: JSON.stringify({
-        context: {
-          client: {
-            clientName: 'WEB_REMIX',
-            clientVersion: '1.20260707.12.00',
-            hl: 'en',
-            gl: 'US',
-            ...(visitorToken ? { visitorData: visitorToken } : {}),
-          },
+  const tracks: ParsedMusicTrack[] = [];
+  const seen = new Set<string>(cleanId ? [cleanId] : []);
+  const seenSignatures = new Set<string>();
+  const pushUnique = (candidate: ParsedMusicTrack) => {
+    const vid = String(candidate.youtubeId || '').trim();
+    const sig = `${candidate.title.toLowerCase().trim()}|${candidate.artist.toLowerCase().trim()}`;
+    if (!candidate.title || (vid && seen.has(vid)) || seenSignatures.has(sig)) return;
+    if (vid) seen.add(vid);
+    seenSignatures.add(sig);
+    tracks.push(candidate);
+  };
+
+  if (cleanId && !cleanId.startsWith('local_') && !cleanId.startsWith('uploaded_')) {
+    const visitorToken = await ensureVisitorToken();
+    try {
+      const res = await fetch('https://music.youtube.com/youtubei/v1/next?prettyPrint=false', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': USER_AGENT,
+          'X-YouTube-Client-Name': '67',
+          'X-YouTube-Client-Version': '1.20260707.12.00',
+          Origin: 'https://music.youtube.com',
+          Referer: 'https://music.youtube.com/',
+          ...(visitorToken ? { 'X-Goog-Visitor-Id': visitorToken } : {}),
         },
-        videoId: cleanId,
-        playlistId: `RDAMVM${cleanId}`,
-        isAudioOnly: true,
-        enablePersistentPlaylistPanel: true,
-      }),
-      signal: AbortSignal.timeout(6000),
-    });
+        body: JSON.stringify({
+          context: {
+            client: {
+              clientName: 'WEB_REMIX',
+              clientVersion: '1.20260707.12.00',
+              hl: 'en',
+              gl: 'US',
+              ...(visitorToken ? { visitorData: visitorToken } : {}),
+            },
+          },
+          videoId: cleanId,
+          playlistId: `RDAMVM${cleanId}`,
+          isAudioOnly: true,
+          enablePersistentPlaylistPanel: true,
+        }),
+        signal: AbortSignal.timeout(6000),
+      });
 
-    if (res.ok) {
-      const data = await res.json();
-      const tracks: ParsedMusicTrack[] = [];
-      const seen = new Set<string>([cleanId]);
-      collectPanelVideoRenderers(data, tracks, seen);
-      if (tracks.length > 0) {
-        const sliced = tracks.slice(0, 20);
-        suggestionsCache.set(cleanId, sliced);
-        return sliced;
+      if (res.ok) {
+        const data = await res.json();
+        const rawPanelTracks: ParsedMusicTrack[] = [];
+        collectPanelVideoRenderers(data, rawPanelTracks, new Set(cleanId ? [cleanId] : []));
+        for (const item of rawPanelTracks) {
+          pushUnique(item);
+        }
+      }
+    } catch {
+      // Fall through to related search enrichment
+    }
+  }
+
+  // Enrich with related artist/vibe/title radio search when /next returns sparse or seed is local
+  if (tracks.length < Math.min(12, targetCount)) {
+    const queryCandidates = [
+      options.artist && options.title ? `${options.artist} ${options.title} similar songs` : '',
+      options.artist ? `${options.artist} mix songs` : '',
+      fallbackQuery ? fallbackQuery.trim() : '',
+      options.vibe && options.vibe !== 'Top hits' ? `${options.vibe} music mix` : '',
+    ].filter((q, idx, arr) => q.length >= 2 && arr.indexOf(q) === idx);
+
+    for (const q of queryCandidates) {
+      if (tracks.length >= targetCount) break;
+      try {
+        const found = await searchYouTubeMusic(q, 16);
+        for (const item of found) {
+          pushUnique(item);
+          if (tracks.length >= targetCount) break;
+        }
+      } catch {
+        // Ignore individual enrichment failures
       }
     }
-  } catch {
-    // Fall through to search fallback
   }
 
-  if (fallbackQuery && fallbackQuery.trim()) {
-    const searchItems = await searchYouTubeMusic(fallbackQuery.trim(), 12);
-    const filtered = searchItems.filter((t) => t.youtubeId !== cleanId);
-    if (filtered.length > 0) {
-      suggestionsCache.set(cleanId, filtered);
-      return filtered;
-    }
+  const sliced = tracks.slice(0, targetCount);
+  if (sliced.length > 0 && cleanId) {
+    suggestionsCache.set(cacheKey, sliced);
   }
-
-  return [];
+  return sliced;
 }
 
 interface ExtractedStreamEntry {
@@ -734,19 +770,677 @@ export async function startServer(
     }
   });
 
-  // 2b. YouTube Music /next Up Next Suggestions Endpoint
+  // 2b. YouTube Music /next Up Next Suggestions & Start Radio Endpoints
   app.get('/api/suggestions/:videoId', async (req, res) => {
     const cleanId = String(req.params.videoId || '').trim();
     const q = String(req.query.q || '').trim();
+    const artist = String(req.query.artist || '').trim();
+    const title = String(req.query.title || '').trim();
+    const vibe = String(req.query.vibe || '').trim();
+    const mode = String(req.query.mode || '').trim();
     if (!cleanId) {
       return res.json({ tracks: [] });
     }
     try {
-      const tracks = await fetchUpNextSuggestions(cleanId, q);
+      const tracks = await fetchUpNextSuggestions(cleanId, q, {
+        targetCount: mode === 'radio' ? 24 : 20,
+        artist,
+        title,
+        vibe,
+      });
       return res.json({ videoId: cleanId, tracks });
     } catch {
       return res.json({ videoId: cleanId, tracks: [] });
     }
+  });
+
+  app.get('/api/radio', async (req, res) => {
+    const videoId = String(req.query.videoId || '').trim();
+    const title = String(req.query.title || '').trim();
+    const artist = String(req.query.artist || '').trim();
+    const vibe = String(req.query.vibe || '').trim();
+    const q = String(req.query.q || `${artist} ${title}`.trim()).trim();
+    if (!videoId && !q) {
+      return res.json({ tracks: [] });
+    }
+    try {
+      const tracks = await fetchUpNextSuggestions(videoId || `seed_${Date.now()}`, q, {
+        targetCount: 24,
+        artist,
+        title,
+        vibe,
+      });
+      return res.json({ tracks });
+    } catch {
+      return res.json({ tracks: [] });
+    }
+  });
+
+  // 2c. Permanent Offline Downloads Outside Cache (%USERPROFILE%/Music/FM Music)
+  const FM_DOWNLOADS_DIR = path.join(os.homedir(), 'Music', 'FM Music');
+  const FM_DOWNLOADS_INDEX = path.join(FM_DOWNLOADS_DIR, '.fm-downloads.json');
+  const FM_CONFIG_DIR = path.join(os.homedir(), '.fm-music');
+  const FM_LOCAL_FOLDERS_FILE = path.join(FM_CONFIG_DIR, 'local-folders.json');
+  const AUDIO_EXTENSIONS = new Set(['.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg', '.opus', '.wma']);
+
+  interface StoredDownloadRecord {
+    track: Record<string, any>;
+    filePath: string;
+    mimeType: string;
+    sizeBytes: number;
+    savedAt: string;
+  }
+
+  const ensureDownloadsDir = () => {
+    fs.mkdirSync(FM_DOWNLOADS_DIR, { recursive: true });
+  };
+
+  const sanitizeFileName = (raw: string, fallback = 'Audio'): string => {
+    const cleaned = String(raw || '')
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 72);
+    return cleaned || fallback;
+  };
+
+  const readDownloadsIndex = (): StoredDownloadRecord[] => {
+    try {
+      if (!fs.existsSync(FM_DOWNLOADS_INDEX)) return [];
+      const raw = JSON.parse(fs.readFileSync(FM_DOWNLOADS_INDEX, 'utf8'));
+      if (!Array.isArray(raw)) return [];
+      const valid: StoredDownloadRecord[] = [];
+      let changed = false;
+      for (const entry of raw) {
+        if (entry?.track?.id && entry?.filePath && fs.existsSync(entry.filePath)) {
+          valid.push(entry);
+        } else {
+          changed = true;
+        }
+      }
+      if (changed) {
+        writeDownloadsIndex(valid);
+      }
+      return valid;
+    } catch {
+      return [];
+    }
+  };
+
+  const writeDownloadsIndex = (records: StoredDownloadRecord[]) => {
+    ensureDownloadsDir();
+    const tmpIndex = path.join(FM_DOWNLOADS_DIR, '.fm-downloads.json.tmp');
+    fs.writeFileSync(tmpIndex, JSON.stringify(records, null, 2), 'utf8');
+    fs.renameSync(tmpIndex, FM_DOWNLOADS_INDEX);
+  };
+
+  const getMimeForExt = (ext: string): string => {
+    switch (ext.toLowerCase()) {
+      case '.mp3':
+        return 'audio/mpeg';
+      case '.m4a':
+      case '.aac':
+        return 'audio/mp4';
+      case '.webm':
+        return 'audio/webm';
+      case '.ogg':
+      case '.opus':
+        return 'audio/ogg';
+      case '.flac':
+        return 'audio/flac';
+      case '.wav':
+        return 'audio/wav';
+      default:
+        return 'audio/mp4';
+    }
+  };
+
+  const streamDiskFileWithRange = (
+    req: express.Request,
+    res: express.Response,
+    filePath: string,
+    explicitMime?: string
+  ) => {
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).end();
+    }
+    const stat = fs.statSync(filePath);
+    const total = stat.size;
+    const ext = path.extname(filePath);
+    const mime = explicitMime || getMimeForExt(ext);
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'no-store');
+
+    const rangeHeader = req.headers.range;
+    if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+      const parts = rangeHeader.slice(6).split('-');
+      const start = Math.max(0, parseInt(parts[0] || '0', 10) || 0);
+      const parsedEnd = parts[1] ? parseInt(parts[1], 10) : total - 1;
+      const end = Math.min(total - 1, Number.isFinite(parsedEnd) ? parsedEnd : total - 1);
+      if (start > end || start >= total) {
+        res.status(416);
+        res.setHeader('Content-Range', `bytes */${total}`);
+        return res.end();
+      }
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+      res.setHeader('Content-Length', String(end - start + 1));
+      const rangeStream = fs.createReadStream(filePath, { start, end });
+      rangeStream.on('error', () => {
+        if (!res.headersSent) res.status(500).end();
+        else res.end();
+      });
+      return rangeStream.pipe(res);
+    }
+
+    res.status(200);
+    res.setHeader('Content-Length', String(total));
+    const fullStream = fs.createReadStream(filePath);
+    fullStream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+      else res.end();
+    });
+    return fullStream.pipe(res);
+  };
+
+  const resolveDefaultLocalRoots = (): string[] => {
+    const candidates = [
+      path.join(os.homedir(), 'Music'),
+      path.join(os.homedir(), 'Downloads'),
+    ];
+    return candidates.filter((dir) => {
+      try {
+        return fs.existsSync(dir) && fs.statSync(dir).isDirectory();
+      } catch {
+        return false;
+      }
+    });
+  };
+
+  const readLocalFoldersConfig = (): { selectedFolders: string[] } => {
+    try {
+      if (!fs.existsSync(FM_LOCAL_FOLDERS_FILE)) {
+        return { selectedFolders: [] };
+      }
+      const parsed = JSON.parse(fs.readFileSync(FM_LOCAL_FOLDERS_FILE, 'utf8'));
+      const list = Array.isArray(parsed?.selectedFolders)
+        ? parsed.selectedFolders
+            .map((p: unknown) => path.resolve(String(p || '').trim()))
+            .filter((p: string) => {
+              try {
+                return Boolean(p) && fs.existsSync(p) && fs.statSync(p).isDirectory();
+              } catch {
+                return false;
+              }
+            })
+        : [];
+      return { selectedFolders: Array.from(new Set<string>(list)) };
+    } catch {
+      return { selectedFolders: [] };
+    }
+  };
+
+  const writeLocalFoldersConfig = (selectedFolders: string[]) => {
+    fs.mkdirSync(FM_CONFIG_DIR, { recursive: true });
+    const normalized = Array.from(
+      new Set(
+        selectedFolders
+          .map((p) => path.resolve(String(p || '').trim()))
+          .filter((p) => {
+            try {
+              return Boolean(p) && fs.existsSync(p) && fs.statSync(p).isDirectory();
+            } catch {
+              return false;
+            }
+          })
+      )
+    );
+    fs.writeFileSync(
+      FM_LOCAL_FOLDERS_FILE,
+      JSON.stringify({ selectedFolders: normalized }, null, 2),
+      'utf8'
+    );
+    return normalized;
+  };
+
+  const scanAudioFolders = (roots: string[]) => {
+    const tracks: Array<Record<string, any>> = [];
+    const seenFiles = new Set<string>();
+    const folderCounts = new Map<string, { path: string; name: string; trackCount: number }>();
+    const maxTracks = 2000;
+    const maxDepth = 4;
+
+    const walk = (dir: string, depth: number) => {
+      if (tracks.length >= maxTracks || depth > maxDepth) return;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (tracks.length >= maxTracks) break;
+        if (entry.name.startsWith('.')) continue;
+        const lowerName = entry.name.toLowerCase();
+        if (lowerName === 'node_modules' || lowerName === '$recycle.bin' || lowerName === 'appdata') {
+          continue;
+        }
+        const fullPath = path.resolve(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(fullPath, depth + 1);
+          continue;
+        }
+        if (!entry.isFile()) continue;
+        const ext = path.extname(entry.name).toLowerCase();
+        if (!AUDIO_EXTENSIONS.has(ext)) continue;
+        const normKey = fullPath.toLowerCase();
+        if (seenFiles.has(normKey)) continue;
+        seenFiles.add(normKey);
+
+        let stat: fs.Stats;
+        try {
+          stat = fs.statSync(fullPath);
+        } catch {
+          continue;
+        }
+        if (stat.size < 4096) continue;
+
+        const baseName = path.basename(entry.name, ext).replace(/\s*\[[A-Za-z0-9_-]{6,}\]\s*$/, '').trim();
+        let artist = 'Local Audio';
+        let title = baseName || entry.name;
+        const splitIdx = baseName.indexOf(' - ');
+        if (splitIdx > 0 && splitIdx < baseName.length - 3) {
+          artist = baseName.slice(0, splitIdx).trim() || 'Local Audio';
+          title = baseName.slice(splitIdx + 3).trim() || baseName;
+        }
+
+        const parentFolder = path.dirname(fullPath);
+        const parentName = path.basename(parentFolder) || parentFolder;
+        const idHash = Buffer.from(normKey).toString('base64url').slice(0, 28);
+
+        const prevMeta = folderCounts.get(parentFolder.toLowerCase()) || {
+          path: parentFolder,
+          name: parentName,
+          trackCount: 0,
+        };
+        prevMeta.trackCount += 1;
+        folderCounts.set(parentFolder.toLowerCase(), prevMeta);
+
+        tracks.push({
+          id: `local_${idHash}`,
+          youtubeId: '',
+          title,
+          artist,
+          album: parentName,
+          vibe: 'Local Device',
+          duration: 210,
+          durationFormatted: 'Local',
+          thumbnail: '',
+          fallbackAudio: `/api/local-audio?path=${encodeURIComponent(fullPath)}`,
+          source: 'local_device',
+          isOnlineTrack: false,
+          localFilePath: fullPath,
+          localFolderPath: parentFolder,
+          localFolderName: parentName,
+        });
+      }
+    };
+
+    for (const root of roots) {
+      walk(root, 0);
+    }
+
+    return {
+      tracks,
+      discoveredFolders: Array.from(folderCounts.values()).sort((a, b) =>
+        a.name.localeCompare(b.name)
+      ),
+    };
+  };
+
+  app.get('/api/downloads/info', (_req, res) => {
+    ensureDownloadsDir();
+    const records = readDownloadsIndex();
+    const totalBytes = records.reduce((acc, r) => acc + Number(r.sizeBytes || 0), 0);
+    return res.json({
+      directory: FM_DOWNLOADS_DIR,
+      count: records.length,
+      totalBytes,
+    });
+  });
+
+  app.get('/api/downloads/list', (_req, res) => {
+    ensureDownloadsDir();
+    const records = readDownloadsIndex();
+    const tracks = records.map((r) => ({
+      ...r.track,
+      fallbackAudio: `/api/downloads/audio/${encodeURIComponent(String(r.track.id))}`,
+      localFilePath: r.filePath,
+    }));
+    return res.json({
+      directory: FM_DOWNLOADS_DIR,
+      tracks,
+    });
+  });
+
+  app.post('/api/downloads/save', async (req, res) => {
+    const track = req.body?.track;
+    if (!track || !track.id) {
+      return res.status(400).json({ error: 'Track metadata is required' });
+    }
+    ensureDownloadsDir();
+    const records = readDownloadsIndex();
+    const existing = records.find((r) => r.track?.id === track.id && fs.existsSync(r.filePath));
+    if (existing) {
+      return res.json({
+        saved: true,
+        directory: FM_DOWNLOADS_DIR,
+        filePath: existing.filePath,
+        sizeBytes: existing.sizeBytes,
+        track: {
+          ...existing.track,
+          fallbackAudio: `/api/downloads/audio/${encodeURIComponent(String(existing.track.id))}`,
+        },
+      });
+    }
+
+    const ytId = String(track.youtubeId || track.id || '')
+      .replace(/^ytm_/, '')
+      .trim();
+    let streamUrl = '';
+    let streamUserAgent = USER_AGENT;
+    let streamMime = 'audio/mp4';
+    let totalExpectedBytes = 0;
+
+    if (ytId && !String(track.id).startsWith('local_') && !String(track.id).startsWith('uploaded_')) {
+      const entry = await extractBestAudioStream(ytId, true);
+      if (entry?.url) {
+        streamUrl = entry.url;
+        streamUserAgent = entry.userAgent || USER_AGENT;
+        streamMime = entry.mimeType || 'audio/mp4';
+        totalExpectedBytes = parseInt(entry.contentLength || '0', 10) || 0;
+      }
+    }
+    if (!streamUrl && typeof track.fallbackAudio === 'string' && track.fallbackAudio.startsWith('http')) {
+      streamUrl = track.fallbackAudio;
+    }
+
+    if (!streamUrl) {
+      return res.status(422).json({ error: 'No downloadable audio stream found for this track' });
+    }
+
+    const cleanMime = streamMime.split(';')[0].trim().toLowerCase();
+    const ext = cleanMime.includes('webm')
+      ? 'webm'
+      : cleanMime.includes('mpeg') || cleanMime.includes('mp3')
+      ? 'mp3'
+      : cleanMime.includes('ogg')
+      ? 'ogg'
+      : 'm4a';
+
+    const baseFileName = `${sanitizeFileName(track.artist || 'Artist')} - ${sanitizeFileName(
+      track.title || 'Song'
+    )} [${sanitizeFileName(ytId || track.id, 'track')}].${ext}`;
+    const targetPath = path.join(FM_DOWNLOADS_DIR, baseFileName);
+    const tempPartPath = path.join(FM_DOWNLOADS_DIR, `.downloading_${sanitizeFileName(track.id)}.part`);
+
+    try {
+      const out = fs.createWriteStream(tempPartPath);
+      const chunkSize = 1_500_000;
+      let offset = 0;
+      let resolvedMime = cleanMime || getMimeForExt(`.${ext}`);
+
+      if (totalExpectedBytes > 0) {
+        while (offset < totalExpectedBytes) {
+          const end = Math.min(offset + chunkSize - 1, totalExpectedBytes - 1);
+          let up = await fetch(streamUrl, {
+            headers: { 'User-Agent': streamUserAgent, Range: `bytes=${offset}-${end}` },
+            signal: AbortSignal.timeout(20000),
+          });
+          if ((up.status === 403 || up.status === 410) && ytId) {
+            const refreshed = await extractBestAudioStream(ytId, true);
+            if (refreshed?.url) {
+              streamUrl = refreshed.url;
+              streamUserAgent = refreshed.userAgent || USER_AGENT;
+              up = await fetch(streamUrl, {
+                headers: { 'User-Agent': streamUserAgent, Range: `bytes=${offset}-${end}` },
+                signal: AbortSignal.timeout(20000),
+              });
+            }
+          }
+          if (!up.ok && up.status !== 206) {
+            throw new Error(`Audio download failed (${up.status})`);
+          }
+          const buf = Buffer.from(await up.arrayBuffer());
+          if (buf.length === 0) break;
+          await new Promise<void>((resolve, reject) => {
+            out.write(buf, (err) => (err ? reject(err) : resolve()));
+          });
+          offset += buf.length;
+          if (up.status === 200) break;
+        }
+      } else {
+        const up = await fetch(streamUrl, {
+          headers: { 'User-Agent': streamUserAgent },
+          signal: AbortSignal.timeout(45000),
+        });
+        if (!up.ok && up.status !== 206) {
+          throw new Error(`Audio download failed (${up.status})`);
+        }
+        const upType = up.headers.get('content-type');
+        if (upType) resolvedMime = upType.split(';')[0].trim();
+        const buf = Buffer.from(await up.arrayBuffer());
+        await new Promise<void>((resolve, reject) => {
+          out.write(buf, (err) => (err ? reject(err) : resolve()));
+        });
+      }
+
+      await new Promise<void>((resolve) => out.end(resolve));
+      const stat = fs.statSync(tempPartPath);
+      if (stat.size < 4096) {
+        fs.unlinkSync(tempPartPath);
+        return res.status(502).json({ error: 'Downloaded audio file was empty' });
+      }
+      if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+      fs.renameSync(tempPartPath, targetPath);
+
+      const savedTrack = {
+        ...track,
+        fallbackAudio: `/api/downloads/audio/${encodeURIComponent(String(track.id))}`,
+        localFilePath: targetPath,
+      };
+      const updated = [
+        {
+          track: savedTrack,
+          filePath: targetPath,
+          mimeType: resolvedMime,
+          sizeBytes: stat.size,
+          savedAt: new Date().toISOString(),
+        },
+        ...records.filter((r) => r.track?.id !== track.id),
+      ];
+      writeDownloadsIndex(updated);
+
+      return res.json({
+        saved: true,
+        directory: FM_DOWNLOADS_DIR,
+        filePath: targetPath,
+        sizeBytes: stat.size,
+        track: savedTrack,
+      });
+    } catch (err: unknown) {
+      if (fs.existsSync(tempPartPath)) {
+        try {
+          fs.unlinkSync(tempPartPath);
+        } catch {
+          // ignore
+        }
+      }
+      const message = err instanceof Error ? err.message : 'Failed to save audio download';
+      return res.status(502).json({ error: message });
+    }
+  });
+
+  app.post('/api/downloads/remove', (req, res) => {
+    const trackId = String(req.body?.trackId || '').trim();
+    if (!trackId) {
+      return res.status(400).json({ error: 'trackId is required' });
+    }
+    const records = readDownloadsIndex();
+    const target = records.find((r) => r.track?.id === trackId);
+    if (target?.filePath && target.filePath.startsWith(FM_DOWNLOADS_DIR) && fs.existsSync(target.filePath)) {
+      try {
+        fs.unlinkSync(target.filePath);
+      } catch {
+        // ignore
+      }
+    }
+    const remaining = records.filter((r) => r.track?.id !== trackId);
+    writeDownloadsIndex(remaining);
+    return res.json({ removed: true, directory: FM_DOWNLOADS_DIR, remainingCount: remaining.length });
+  });
+
+  app.get('/api/downloads/audio/:trackId', (req, res) => {
+    const trackId = String(req.params.trackId || '').trim();
+    const records = readDownloadsIndex();
+    const entry = records.find((r) => String(r.track?.id) === trackId);
+    if (!entry) {
+      return res.status(404).end();
+    }
+    return streamDiskFileWithRange(req, res, entry.filePath, entry.mimeType);
+  });
+
+  // 2d. Device Local Songs Auto-Scanner & Multi-Folder Manager
+  app.get('/api/local-songs/scan', (_req, res) => {
+    const { selectedFolders } = readLocalFoldersConfig();
+    const defaultRoots = resolveDefaultLocalRoots();
+    const scanRoots = selectedFolders.length > 0 ? selectedFolders : defaultRoots;
+    const { tracks } = scanAudioFolders(scanRoots);
+    const discoveryPool = scanAudioFolders(Array.from(new Set([...defaultRoots, ...selectedFolders])));
+    return res.json({
+      selectedFolders,
+      defaultRoots,
+      discoveredFolders: discoveryPool.discoveredFolders,
+      tracks,
+    });
+  });
+
+  app.post('/api/local-songs/folders', (req, res) => {
+    const { selectedFolders: current } = readLocalFoldersConfig();
+    let next = [...current];
+    if (Array.isArray(req.body?.selectedFolders)) {
+      next = req.body.selectedFolders.map((p: unknown) => String(p || '').trim()).filter(Boolean);
+    } else if (req.body?.addFolder) {
+      const folderPath = path.resolve(String(req.body.addFolder).trim());
+      if (!fs.existsSync(folderPath) || !fs.statSync(folderPath).isDirectory()) {
+        return res.status(400).json({ error: 'Folder path does not exist on this PC' });
+      }
+      if (!next.some((p) => p.toLowerCase() === folderPath.toLowerCase())) {
+        next.push(folderPath);
+      }
+    } else if (req.body?.toggleFolder) {
+      const folderPath = path.resolve(String(req.body.toggleFolder).trim());
+      if (next.some((p) => p.toLowerCase() === folderPath.toLowerCase())) {
+        next = next.filter((p) => p.toLowerCase() !== folderPath.toLowerCase());
+      } else if (fs.existsSync(folderPath) && fs.statSync(folderPath).isDirectory()) {
+        next.push(folderPath);
+      }
+    } else if (req.body?.removeFolder) {
+      const folderPath = path.resolve(String(req.body.removeFolder).trim());
+      next = next.filter((p) => p.toLowerCase() !== folderPath.toLowerCase());
+    } else if (req.body?.clearAll) {
+      next = [];
+    }
+
+    const saved = writeLocalFoldersConfig(next);
+    const defaultRoots = resolveDefaultLocalRoots();
+    const scanRoots = saved.length > 0 ? saved : defaultRoots;
+    const { tracks } = scanAudioFolders(scanRoots);
+    const discoveryPool = scanAudioFolders(Array.from(new Set([...defaultRoots, ...saved])));
+    return res.json({
+      selectedFolders: saved,
+      defaultRoots,
+      discoveredFolders: discoveryPool.discoveredFolders,
+      tracks,
+    });
+  });
+
+  app.post('/api/local-songs/pick-folder', async (_req, res) => {
+    if (process.platform !== 'win32') {
+      return res.status(501).json({ error: 'Native folder picker is only available on Windows desktop' });
+    }
+    try {
+      const { execFile } = await import('node:child_process');
+      const psScript = [
+        'Add-Type -AssemblyName System.Windows.Forms',
+        '$owner = New-Object System.Windows.Forms.Form',
+        '$owner.TopMost = $true',
+        '$d = New-Object System.Windows.Forms.FolderBrowserDialog',
+        '$d.Description = "Select a music folder to scan in FM Music"',
+        '$d.ShowNewFolderButton = $false',
+        'if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }',
+        '$owner.Dispose()',
+      ].join('; ');
+
+      const chosen = await new Promise<string>((resolve, reject) => {
+        execFile(
+          'powershell.exe',
+          ['-NoProfile', '-STA', '-Command', psScript],
+          { timeout: 120_000, windowsHide: true },
+          (err, stdout) => {
+            if (err) reject(err);
+            else resolve(String(stdout || '').trim());
+          }
+        );
+      });
+
+      if (!chosen) {
+        return res.json({ cancelled: true });
+      }
+      const normalizedPath = path.resolve(chosen);
+      const { selectedFolders } = readLocalFoldersConfig();
+      const merged = selectedFolders.some((p) => p.toLowerCase() === normalizedPath.toLowerCase())
+        ? selectedFolders
+        : [...selectedFolders, normalizedPath];
+      const saved = writeLocalFoldersConfig(merged);
+      const defaultRoots = resolveDefaultLocalRoots();
+      const { tracks } = scanAudioFolders(saved.length > 0 ? saved : defaultRoots);
+      const discoveryPool = scanAudioFolders(Array.from(new Set([...defaultRoots, ...saved])));
+      return res.json({
+        cancelled: false,
+        addedFolder: normalizedPath,
+        selectedFolders: saved,
+        defaultRoots,
+        discoveredFolders: discoveryPool.discoveredFolders,
+        tracks,
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Folder picker failed';
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/local-audio', (req, res) => {
+    const requestedPath = String(req.query.path || '').trim();
+    if (!requestedPath) return res.status(400).end();
+    const resolved = path.resolve(requestedPath);
+    const ext = path.extname(resolved).toLowerCase();
+    if (!AUDIO_EXTENSIONS.has(ext)) {
+      return res.status(403).end();
+    }
+    const { selectedFolders } = readLocalFoldersConfig();
+    const allowedRoots = [...resolveDefaultLocalRoots(), ...selectedFolders].map((r) =>
+      path.resolve(r).toLowerCase()
+    );
+    const targetLower = resolved.toLowerCase();
+    const isInsideAllowed = allowedRoots.some(
+      (root) => targetLower === root || targetLower.startsWith(root + path.sep)
+    );
+    if (!isInsideAllowed) {
+      return res.status(403).end();
+    }
+    return streamDiskFileWithRange(req, res, resolved);
   });
 
   // 3. Server-side InnerTube / VISIONOS / Piped player stream extractor

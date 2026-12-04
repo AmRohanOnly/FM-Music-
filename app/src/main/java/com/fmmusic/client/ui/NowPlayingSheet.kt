@@ -85,7 +85,9 @@ fun NowPlayingExpandedSheet(
     onPrev: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
+    onStartRadio: () -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onToggleMute: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenQueue: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -455,7 +457,7 @@ fun NowPlayingExpandedSheet(
 
                 Spacer(modifier = Modifier.height(22.dp))
 
-                // 6. Bottom Utility Row: Equalizer | Sleep Timer | Shuffle | Lyrics | Repeat
+                // 6. Bottom Utility Row: Equalizer | Start Radio | Shuffle | Lyrics | Repeat
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -469,10 +471,10 @@ fun NowPlayingExpandedSheet(
                     }
 
                     UtilityControlIconButton(
-                        active = state.sleepTimerMinutesRemaining != null,
-                        onClick = onOpenSleepTimer
+                        active = state.isRadioActive,
+                        onClick = onStartRadio
                     ) { tint ->
-                        TimerIcon(modifier = Modifier.size(21.dp), tint = tint)
+                        RadioIcon(modifier = Modifier.size(21.dp), tint = tint)
                     }
 
                     UtilityControlIconButton(
@@ -504,9 +506,51 @@ fun NowPlayingExpandedSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // Subtle Up Next & Suggestions pill footer
+                // 7. Compact In-App Volume Strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onToggleMute),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        VolumeIcon(
+                            muted = state.isMuted,
+                            modifier = Modifier.size(18.dp),
+                            tint = if (state.isMuted) palette.textMuted else palette.textPrimary
+                        )
+                    }
+                    Slider(
+                        value = if (state.isMuted) 0f else state.volume,
+                        onValueChange = { onVolumeChange(it) },
+                        colors = SliderDefaults.colors(
+                            thumbColor = palette.accent,
+                            activeTrackColor = palette.accent,
+                            inactiveTrackColor = Color(0x28FFFFFF)
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    val volPct = if (state.isMuted) 0 else (state.volume * 100f).toInt().coerceIn(0, 100)
+                    Text(
+                        text = "$volPct%",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textSecondary,
+                        modifier = Modifier.width(36.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Up Next Queue Pill Footer
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
@@ -520,7 +564,7 @@ fun NowPlayingExpandedSheet(
                         Spacer(modifier = Modifier.width(6.dp))
                         val nextCount = state.queue.size + state.suggestedTracks.size
                         Text(
-                            text = "Up Next ($nextCount)",
+                            text = "Queue ($nextCount)",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = palette.textPrimary

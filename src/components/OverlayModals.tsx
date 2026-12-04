@@ -2,14 +2,18 @@ import { useMemo, useState } from 'react';
 import {
   Check,
   ChevronRight,
+  Clock,
+  CornerDownRight,
   Download,
+  FolderOpen,
+  HardDrive,
   Heart,
   ListMusic,
   MoreVertical,
   Play,
   Plus,
+  Radio,
   Share2,
-  User,
   X,
 } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
@@ -77,6 +81,8 @@ function ModalBackdrop({
 export function UpNextQueueModal({
   state,
   onPlayQueueIndex,
+  onRemoveQueueIndex,
+  onClearUpcoming,
   onPlaySuggestion,
   onEnqueueSuggestion,
   onToggleAutoplay,
@@ -84,6 +90,8 @@ export function UpNextQueueModal({
 }: {
   state: InAppPlayerState;
   onPlayQueueIndex: (index: number) => void;
+  onRemoveQueueIndex: (index: number) => void;
+  onClearUpcoming: () => void;
   onPlaySuggestion: (track: Track) => void;
   onEnqueueSuggestion: (track: Track) => void;
   onToggleAutoplay: () => void;
@@ -94,22 +102,33 @@ export function UpNextQueueModal({
     () => state.suggestedTracks.filter((t) => !queueIds.has(t.id)),
     [queueIds, state.suggestedTracks]
   );
+  const hasUpcoming = state.queue.length - 1 > state.queueIndex;
 
   return (
     <ModalBackdrop
-      title="Up Next Queue"
+      title="Queue"
       onClose={onClose}
       rightSlot={
-        <button
-          onClick={onToggleAutoplay}
-          className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
-            state.autoplayEnabled
-              ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
-              : 'bg-[var(--fm-surface-card)] border-[var(--fm-glass-border)] text-[var(--fm-text-muted)]'
-          }`}
-        >
-          {state.autoplayEnabled ? 'Autoplay On' : 'Autoplay Off'}
-        </button>
+        <div className="flex items-center gap-1.5">
+          {hasUpcoming && (
+            <button
+              onClick={onClearUpcoming}
+              className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[var(--fm-text-muted)] hover:text-white transition"
+            >
+              Clear
+            </button>
+          )}
+          <button
+            onClick={onToggleAutoplay}
+            className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
+              state.autoplayEnabled
+                ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
+                : 'bg-[var(--fm-surface-card)] border-[var(--fm-glass-border)] text-[var(--fm-text-muted)]'
+            }`}
+          >
+            {state.autoplayEnabled ? 'Autoplay On' : 'Autoplay Off'}
+          </button>
+        </div>
       }
     >
       <div className="space-y-2">
@@ -142,6 +161,18 @@ export function UpNextQueueModal({
                   {track.artist} • {track.durationFormatted}
                 </div>
               </div>
+              {!isCurrent && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRemoveQueueIndex(idx);
+                  }}
+                  title="Remove from queue"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-white hover:bg-white/10 shrink-0 transition"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           );
         })}
@@ -319,11 +350,13 @@ export function CommunityModal({
 }
 
 export function ProfileSettingsModal({
-  sessionState,
   historyCount,
   totalPlays,
   favoriteCount,
   downloadCount,
+  downloadsDirectory,
+  localTrackCount,
+  localFolderCount,
   dynamicColorEnabled,
   themeName,
   eqProfileName,
@@ -334,18 +367,21 @@ export function ProfileSettingsModal({
   onCheckUpdates,
   onInstallWindowsUpdate,
   onOpenReleaseDownload,
-  onRefreshVisitorSession,
+  onOpenLocalSongs,
   onToggleDynamicColor,
   onOpenThemeStudio,
   onOpenEqualizer,
   onOpenFullBackupSettings,
   onClose,
 }: {
-  sessionState: VisitorSessionState;
+  sessionState?: VisitorSessionState;
   historyCount: number;
   totalPlays: number;
   favoriteCount: number;
   downloadCount: number;
+  downloadsDirectory?: string;
+  localTrackCount?: number;
+  localFolderCount?: number;
   dynamicColorEnabled: boolean;
   themeName: string;
   eqProfileName: string;
@@ -356,7 +392,8 @@ export function ProfileSettingsModal({
   onCheckUpdates: () => void;
   onInstallWindowsUpdate?: (url: string, version: string) => void;
   onOpenReleaseDownload: (url: string) => void;
-  onRefreshVisitorSession: () => void;
+  onRefreshVisitorSession?: () => void;
+  onOpenLocalSongs?: () => void;
   onToggleDynamicColor: (enabled: boolean) => void;
   onOpenThemeStudio: () => void;
   onOpenEqualizer: () => void;
@@ -364,29 +401,43 @@ export function ProfileSettingsModal({
   onClose: () => void;
 }) {
   return (
-    <ModalBackdrop title="Profile & Settings" onClose={onClose}>
+    <ModalBackdrop title="Settings" onClose={onClose}>
       <div className="space-y-3">
-        {/* 1. Sign in & Visitor Session */}
-        <div className="rounded-[20px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-4 flex items-center gap-3">
-          <div className="w-11 h-11 rounded-full bg-[var(--fm-accent-subtle)] flex items-center justify-center text-[var(--fm-accent)] shrink-0">
-            <User className="w-5 h-5" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="text-[15px] font-semibold text-[var(--fm-text)]">
-              Sign in & Session
+        {/* 1. Storage & Local Songs */}
+        <div className="rounded-[20px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-4 space-y-2.5">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-full bg-[var(--fm-accent-subtle)] flex items-center justify-center text-[var(--fm-accent)] shrink-0">
+              <HardDrive className="w-4 h-4" />
             </div>
-            <div className="text-xs text-[var(--fm-text-muted)] truncate">
-              {sessionState.isInitialized
-                ? `Anonymous Visitor Active (${sessionState.clientName})`
-                : sessionState.statusMessage}
+            <div className="flex-1 min-w-0">
+              <div className="text-sm font-semibold text-[var(--fm-text)]">
+                Downloaded Songs Storage
+              </div>
+              <div className="text-xs text-[var(--fm-text-muted)] break-all mt-0.5">
+                Saved outside cache in: <span className="text-[var(--fm-text)] font-mono">{downloadsDirectory || 'Music\\FM Music'}</span>
+              </div>
             </div>
           </div>
-          <button
-            onClick={onRefreshVisitorSession}
-            className="px-3 py-1.5 rounded-full bg-[var(--fm-bg-elevated)] border border-[var(--fm-glass-border)] text-xs font-semibold text-[var(--fm-accent)]"
-          >
-            Refresh
-          </button>
+          {onOpenLocalSongs && (
+            <button
+              onClick={() => {
+                onClose();
+                onOpenLocalSongs();
+              }}
+              className="w-full flex items-center justify-between rounded-[14px] bg-[var(--fm-bg-elevated)] px-3.5 py-2.5 text-left hover:brightness-110 transition"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <FolderOpen className="w-4 h-4 text-[var(--fm-accent)] shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-[var(--fm-text)]">Local Songs & Folders</div>
+                  <div className="text-xs text-[var(--fm-text-muted)] truncate">
+                    {localTrackCount || 0} songs • {localFolderCount ? `${localFolderCount} selected folders` : 'Auto-scan Music & Downloads'}
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[var(--fm-text-muted)] shrink-0" />
+            </button>
+          )}
         </div>
 
         {/* 2. Statistics */}
@@ -667,8 +718,13 @@ export function TrackOptionsModal({
   track,
   isFavorite,
   isDownloaded,
+  sleepTimerRemainingSec,
   onPlayNow,
+  onPlayNext,
   onAddToQueue,
+  onStartRadio,
+  onOpenQueue,
+  onOpenSleepTimer,
   onToggleFavorite,
   onToggleDownload,
   onAddToPlaylist,
@@ -678,53 +734,99 @@ export function TrackOptionsModal({
   track: Track;
   isFavorite: boolean;
   isDownloaded: boolean;
+  sleepTimerRemainingSec?: number | null;
   onPlayNow: () => void;
+  onPlayNext: () => void;
   onAddToQueue: () => void;
+  onStartRadio: () => void;
+  onOpenQueue: () => void;
+  onOpenSleepTimer: () => void;
   onToggleFavorite: () => void;
   onToggleDownload: () => void;
   onAddToPlaylist: () => void;
   onShare: () => void;
   onClose: () => void;
 }) {
-  return (
-    <ModalBackdrop title={track.title} subtitle={`${track.artist} • ${track.durationFormatted}`} onClose={onClose}>
-      <div className="space-y-2">
-        {[
+  const sleepLabel =
+    sleepTimerRemainingSec && sleepTimerRemainingSec > 0
+      ? `Sleep timer (${Math.max(1, Math.ceil(sleepTimerRemainingSec / 60))}m left)`
+      : 'Sleep timer';
+  const isLocalTrack =
+    track.id.startsWith('local_') || Boolean(track.fallbackAudio?.startsWith('/api/local-audio'));
+
+  const items = [
+    {
+      label: 'Play now',
+      icon: <Play className="w-4 h-4 text-[var(--fm-accent)]" />,
+      action: onPlayNow,
+    },
+    {
+      label: 'Play next',
+      icon: <CornerDownRight className="w-4 h-4 text-[var(--fm-text)]" />,
+      action: onPlayNext,
+    },
+    {
+      label: 'Add to queue',
+      icon: <Plus className="w-4 h-4 text-[var(--fm-text)]" />,
+      action: onAddToQueue,
+    },
+    {
+      label: 'Start radio (similar songs)',
+      icon: <Radio className="w-4 h-4 text-[var(--fm-accent)]" />,
+      action: onStartRadio,
+    },
+    {
+      label: 'View queue',
+      icon: <ListMusic className="w-4 h-4 text-[var(--fm-text)]" />,
+      action: onOpenQueue,
+    },
+    {
+      label: sleepLabel,
+      icon: (
+        <Clock
+          className={`w-4 h-4 ${
+            sleepTimerRemainingSec && sleepTimerRemainingSec > 0
+              ? 'text-[var(--fm-accent)]'
+              : 'text-[var(--fm-text)]'
+          }`}
+        />
+      ),
+      action: onOpenSleepTimer,
+    },
+    {
+      label: isFavorite ? 'Remove from Liked' : 'Save to Liked',
+      icon: (
+        <Heart
+          className={`w-4 h-4 text-[var(--fm-accent)] ${isFavorite ? 'fill-current' : ''}`}
+        />
+      ),
+      action: onToggleFavorite,
+    },
+    ...(!isLocalTrack
+      ? [
           {
-            label: 'Play now',
-            icon: <Play className="w-4 h-4 text-[var(--fm-accent)]" />,
-            action: onPlayNow,
-          },
-          {
-            label: 'Add to queue',
-            icon: <ListMusic className="w-4 h-4 text-[var(--fm-text)]" />,
-            action: onAddToQueue,
-          },
-          {
-            label: isFavorite ? 'Remove from Liked' : 'Save to Liked',
-            icon: (
-              <Heart
-                className={`w-4 h-4 text-[var(--fm-accent)] ${isFavorite ? 'fill-current' : ''}`}
-              />
-            ),
-            action: onToggleFavorite,
-          },
-          {
-            label: isDownloaded ? 'Remove offline download' : 'Save for offline library',
+            label: isDownloaded ? 'Remove from Downloads' : 'Download to Music\\FM Music',
             icon: <Download className="w-4 h-4 text-[var(--fm-text)]" />,
             action: onToggleDownload,
           },
-          {
-            label: 'Add to playlist',
-            icon: <Plus className="w-4 h-4 text-[var(--fm-text)]" />,
-            action: onAddToPlaylist,
-          },
-          {
-            label: 'Share track',
-            icon: <Share2 className="w-4 h-4 text-[var(--fm-text)]" />,
-            action: onShare,
-          },
-        ].map((item) => (
+        ]
+      : []),
+    {
+      label: 'Add to playlist',
+      icon: <Plus className="w-4 h-4 text-[var(--fm-text)]" />,
+      action: onAddToPlaylist,
+    },
+    {
+      label: 'Share track',
+      icon: <Share2 className="w-4 h-4 text-[var(--fm-text)]" />,
+      action: onShare,
+    },
+  ];
+
+  return (
+    <ModalBackdrop title={track.title} subtitle={`${track.artist} • ${track.durationFormatted}`} onClose={onClose}>
+      <div className="space-y-2">
+        {items.map((item) => (
           <button
             key={item.label}
             onClick={() => {

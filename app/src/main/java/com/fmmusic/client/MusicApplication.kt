@@ -1,10 +1,17 @@
 package com.fmmusic.client
 
 import android.app.Application
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
+import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
+import com.fmmusic.client.data.LocalMusicRepository
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.UserPlaylist
 import com.fmmusic.client.network.InnerTubeClientService
@@ -25,6 +32,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -67,6 +75,29 @@ class MusicApplication : Application() {
     private val mutableDownloads = MutableStateFlow<Set<String>>(emptySet())
     val downloads = mutableDownloads.asStateFlow()
 
+    private val mutableDownloadedTracksMap = MutableStateFlow<Map<String, MusicTrack>>(emptyMap())
+    val downloadedTracksMap = mutableDownloadedTracksMap.asStateFlow()
+
+    private val savedDownloadUris = ConcurrentHashMap<String, String>()
+
+    private val mutableLocalTracks = MutableStateFlow<List<MusicTrack>>(emptyList())
+    val localTracks = mutableLocalTracks.asStateFlow()
+
+    private val mutableDiscoveredLocalFolders = MutableStateFlow<List<String>>(emptyList())
+    val discoveredLocalFolders = mutableDiscoveredLocalFolders.asStateFlow()
+
+    private val mutableSelectedMediaFolders = MutableStateFlow<Set<String>>(emptySet())
+    val selectedMediaFolders = mutableSelectedMediaFolders.asStateFlow()
+
+    private val mutableSelectedTreeUris = MutableStateFlow<List<String>>(emptyList())
+    val selectedTreeUris = mutableSelectedTreeUris.asStateFlow()
+
+    private val mutableHasLocalAudioPermission = MutableStateFlow(false)
+    val hasLocalAudioPermission = mutableHasLocalAudioPermission.asStateFlow()
+
+    private val mutableIsScanningLocal = MutableStateFlow(false)
+    val isScanningLocal = mutableIsScanningLocal.asStateFlow()
+
     private val mutableDownloading = MutableStateFlow<Set<String>>(emptySet())
     val downloading = mutableDownloading.asStateFlow()
 
@@ -107,6 +138,7 @@ class MusicApplication : Application() {
         updateManager = AppUpdateManager(this, appScope)
         updateManager.checkForUpdates(forceManual = false)
         scanExistingDownloads()
+        refreshLocalMusic()
     }
 
     private fun loadPreferences() {
@@ -214,6 +246,50 @@ class MusicApplication : Application() {
                 mutablePlaylists.value = emptyList()
             }
 
+            // Load local folder selections
+            val mediaFoldersRaw = prefs.getString(PREF_LOCAL_MEDIA_FOLDERS, null)
+            if (!mediaFoldersRaw.isNullOrBlank()) {
+                val arr = JSONArray(mediaFoldersRaw)
+                val set = linkedSetOf<String>()
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i, "").trim()
+                    if (item.isNotBlank()) set.add(item)
+                }
+                mutableSelectedMediaFolders.value = set
+            }
+
+            val treeUrisRaw = prefs.getString(PREF_LOCAL_TREE_URIS, null)
+            if (!treeUrisRaw.isNullOrBlank()) {
+                val arr = JSONArray(treeUrisRaw)
+                val list = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i, "").trim()
+                    if (item.isNotBlank()) list.add(item)
+                }
+                mutableSelectedTreeUris.value = list
+            }
+
+            // Load persisted download URIs and metadata
+            val dlUrisRaw = prefs.getString(PREF_DOWNLOAD_URIS, null)
+            if (!dlUrisRaw.isNullOrBlank()) {
+                val obj = JSONObject(dlUrisRaw)
+                obj.keys().forEach { k ->
+                    val v = obj.optString(k, "").trim()
+                    if (v.isNotBlank()) savedDownloadUris[k] = v
+                }
+            }
+
+            val dlTracksRaw = prefs.getString(PREF_DOWNLOADED_TRACKS, null)
+            if (!dlTracksRaw.isNullOrBlank()) {
+                val arr = JSONArray(dlTracksRaw)
+                val map = linkedMapOf<String, MusicTrack>()
+                for (i in 0 until arr.length()) {
+                    val tr = parseTrackFromJson(arr.getJSONObject(i)).copy(isFavorite = false, isDownloaded = true)
+                    if (tr.id.isNotBlank()) map[tr.id] = tr
+                }
+                mutableDownloadedTracksMap.value = map
+            }
+
             if (!migratedNeutralV47) {
                 prefs.edit()
                     .putBoolean(PREF_CLEAN_SLATE_V47, true)
@@ -221,6 +297,96 @@ class MusicApplication : Application() {
                     .apply()
             }
         } catch (_: Exception) {}
+    }
+
+    private fun saveDownloadMetadata() {
+        try {
+            val uriObj = JSONObject()
+            savedDownloadUris.forEach { (k, v) -> uriObj.put(k, v) }
+            val tracksArr = JSONArray()
+            mutableDownloadedTracksMap.value.values.forEach { t -> tracksArr.put(trackToJson(t)) }
+            prefs.edit()
+                .putString(PREF_DOWNLOAD_URIS, uriObj.toString())
+                .putString(PREF_DOWNLOADED_TRACKS, tracksArr.toString())
+                .apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun saveLocalFolderFilters() {
+        try {
+            val mfArr = JSONArray()
+            mutableSelectedMediaFolders.value.forEach { mfArr.put(it) }
+            val trArr = JSONArray()
+            mutableSelectedTreeUris.value.forEach { trArr.put(it) }
+            prefs.edit()
+                .putString(PREF_LOCAL_MEDIA_FOLDERS, mfArr.toString())
+                .putString(PREF_LOCAL_TREE_URIS, trArr.toString())
+                .apply()
+        } catch (_: Exception) {}
+    }
+
+    fun refreshLocalMusic() {
+        val mediaFolders = mutableSelectedMediaFolders.value
+        val treeUris = mutableSelectedTreeUris.value
+        appScope.launch {
+            mutableIsScanningLocal.value = true
+            try {
+                val res = LocalMusicRepository.scanDeviceAudio(
+                    context = this@MusicApplication,
+                    selectedMediaFolders = mediaFolders,
+                    customTreeUris = treeUris
+                )
+                mutableHasLocalAudioPermission.value = res.hasPermission
+                mutableLocalTracks.value = res.tracks
+                if (res.discoveredFolders.isNotEmpty()) {
+                    mutableDiscoveredLocalFolders.value = res.discoveredFolders
+                }
+            } finally {
+                mutableIsScanningLocal.value = false
+            }
+        }
+    }
+
+    fun toggleMediaFolderFilter(folder: String) {
+        mutableSelectedMediaFolders.update { cur ->
+            if (folder in cur) cur - folder else cur + folder
+        }
+        saveLocalFolderFilters()
+        refreshLocalMusic()
+    }
+
+    fun clearAllFolderFilters() {
+        mutableSelectedMediaFolders.value = emptySet()
+        mutableSelectedTreeUris.value = emptyList()
+        saveLocalFolderFilters()
+        refreshLocalMusic()
+    }
+
+    fun addCustomLocalFolderUri(treeUri: Uri) {
+        runCatching {
+            contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        val uriStr = treeUri.toString()
+        mutableSelectedTreeUris.update { cur ->
+            if (uriStr in cur) cur else cur + uriStr
+        }
+        saveLocalFolderFilters()
+        refreshLocalMusic()
+    }
+
+    fun removeCustomLocalFolderUri(treeUriStr: String) {
+        runCatching {
+            contentResolver.releasePersistableUriPermission(
+                Uri.parse(treeUriStr),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        mutableSelectedTreeUris.update { cur -> cur.filterNot { it == treeUriStr } }
+        saveLocalFolderFilters()
+        refreshLocalMusic()
     }
 
     private fun parseTrackFromJson(obj: JSONObject): MusicTrack {
@@ -418,14 +584,43 @@ class MusicApplication : Application() {
 
     private fun scanExistingDownloads() {
         try {
-            val downloadDir = getDownloadDir()
-            val files = downloadDir.listFiles() ?: return
-            val downloadedIds = files
-                .filter { it.isFile && it.length() > 0 }
-                .map { it.name.substringBeforeLast(".") }
-                .toSet()
-            mutableDownloads.value = downloadedIds
+            val activeIds = mutableSetOf<String>()
+            val legacyDir = getDownloadDir()
+            legacyDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.length() > 0) {
+                    activeIds.add(f.name.substringBeforeLast("."))
+                }
+            }
+
+            val staleIds = mutableListOf<String>()
+            savedDownloadUris.forEach { (trackId, rawUri) ->
+                if (isUriAccessible(rawUri)) {
+                    activeIds.add(trackId)
+                } else {
+                    staleIds.add(trackId)
+                }
+            }
+            if (staleIds.isNotEmpty()) {
+                staleIds.forEach { id ->
+                    savedDownloadUris.remove(id)
+                }
+                mutableDownloadedTracksMap.update { cur -> cur - staleIds.toSet() }
+                saveDownloadMetadata()
+            }
+            mutableDownloads.value = activeIds
         } catch (_: Exception) {}
+    }
+
+    private fun isUriAccessible(rawUri: String): Boolean {
+        return runCatching {
+            if (rawUri.startsWith("content://")) {
+                contentResolver.openAssetFileDescriptor(Uri.parse(rawUri), "r")?.use { true } ?: false
+            } else {
+                val path = rawUri.removePrefix("file://")
+                val f = File(path)
+                f.exists() && f.length() > 0L
+            }
+        }.getOrDefault(false)
     }
 
     private fun getDownloadDir(): File {
@@ -436,24 +631,82 @@ class MusicApplication : Application() {
         return dir
     }
 
+    private fun getStagingDir(): File {
+        val dir = File(filesDir, "download_staging")
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        return dir
+    }
+
+    fun getPublicMusicDownloadFolder(): File {
+        val publicMusic = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+        val fmDir = File(publicMusic, "FM Music")
+        if (!fmDir.exists()) {
+            runCatching { fmDir.mkdirs() }
+        }
+        if (fmDir.exists() && fmDir.canWrite()) {
+            return fmDir
+        }
+        val appExternalMusic = getExternalFilesDir(Environment.DIRECTORY_MUSIC)
+        if (appExternalMusic != null) {
+            val fallbackDir = File(appExternalMusic, "FM Music")
+            if (!fallbackDir.exists()) fallbackDir.mkdirs()
+            return fallbackDir
+        }
+        return getDownloadDir()
+    }
+
+    fun getLocalTrackPlaybackUri(trackId: String): Uri? {
+        val storedUri = savedDownloadUris[trackId]
+        if (!storedUri.isNullOrBlank() && isUriAccessible(storedUri)) {
+            return if (storedUri.startsWith("content://") || storedUri.startsWith("file://")) {
+                Uri.parse(storedUri)
+            } else {
+                Uri.fromFile(File(storedUri))
+            }
+        }
+        val legacyFile = getLocalTrackFile(trackId)
+        return legacyFile?.let { Uri.fromFile(it) }
+    }
+
     fun getLocalTrackFile(trackId: String): File? {
-        val file = File(getDownloadDir(), "$trackId.mp3")
-        return if (file.exists() && file.length() > 0) file else null
+        val stored = savedDownloadUris[trackId]
+        if (!stored.isNullOrBlank() && !stored.startsWith("content://")) {
+            val f = File(stored.removePrefix("file://"))
+            if (f.exists() && f.length() > 0) return f
+        }
+        val legacy = File(getDownloadDir(), "$trackId.mp3")
+        return if (legacy.exists() && legacy.length() > 0) legacy else null
     }
 
     fun toggleDownload(track: MusicTrack) {
         val trackId = track.id
         if (mutableDownloads.value.contains(trackId)) {
-            try {
-                val file = File(getDownloadDir(), "$trackId.mp3")
-                if (file.exists()) {
-                    file.delete()
+            runCatching {
+                val stored = savedDownloadUris.remove(trackId)
+                if (!stored.isNullOrBlank()) {
+                    if (stored.startsWith("content://")) {
+                        contentResolver.delete(Uri.parse(stored), null, null)
+                    } else {
+                        val f = File(stored.removePrefix("file://"))
+                        if (f.exists()) f.delete()
+                    }
                 }
-            } catch (_: Exception) {}
+                val legacy = File(getDownloadDir(), "$trackId.mp3")
+                if (legacy.exists()) legacy.delete()
+            }
             mutableDownloads.update { it - trackId }
+            mutableDownloadedTracksMap.update { it - trackId }
+            saveDownloadMetadata()
         } else {
             triggerDownload(track)
         }
+    }
+
+    private fun sanitizeFileComponent(raw: String, fallback: String): String {
+        val cleaned = raw.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().take(72)
+        return cleaned.ifBlank { fallback }
     }
 
     private fun triggerDownload(track: MusicTrack) {
@@ -462,7 +715,7 @@ class MusicApplication : Application() {
         mutableDownloading.update { it + trackId }
 
         appScope.launch {
-            val targetFile = File(getDownloadDir(), "$trackId.mp3")
+            val stagingFile = File(getStagingDir(), "${trackId}_${System.currentTimeMillis()}.tmp")
             try {
                 val streamInfo = innerTubeService.extractPlayerStream(
                     track.youtubeId.ifBlank { track.id },
@@ -475,6 +728,18 @@ class MusicApplication : Application() {
                     ?.value
                     ?: "com.google.android.youtube/20.01.35 (Linux; U; Android 11) gzip"
 
+                val mimeLower = streamInfo.mimeType.lowercase()
+                val ext = when {
+                    mimeLower.contains("webm") -> "webm"
+                    mimeLower.contains("mpeg") || mimeLower.contains("mp3") -> "mp3"
+                    else -> "m4a"
+                }
+                val resolvedMime = when (ext) {
+                    "mp3" -> "audio/mpeg"
+                    "webm" -> "audio/webm"
+                    else -> "audio/mp4"
+                }
+
                 if (!isGoogleVideo) {
                     val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 15000
@@ -485,18 +750,18 @@ class MusicApplication : Application() {
                     }
                     if (conn.responseCode in 200..299) {
                         conn.inputStream.use { input ->
-                            FileOutputStream(targetFile).use { output ->
+                            FileOutputStream(stagingFile).use { output ->
                                 input.copyTo(output)
                             }
                         }
                     }
+                    conn.disconnect()
                 } else {
-                    // Chunked download with 512 KB bounded ranges to satisfy YouTube edge server requirements
                     val chunkSize = 512 * 1024L
                     var startByte = 0L
                     var totalLength = streamInfo.contentLength
 
-                    FileOutputStream(targetFile).use { output ->
+                    FileOutputStream(stagingFile).use { output ->
                         var hasMore = true
                         while (hasMore) {
                             val endByte = if (totalLength > 0L) {
@@ -541,18 +806,75 @@ class MusicApplication : Application() {
                     }
                 }
 
-                if (targetFile.exists() && targetFile.length() > 0) {
-                    mutableDownloads.update { it + trackId }
-                } else {
-                    if (targetFile.exists()) targetFile.delete()
+                if (stagingFile.exists() && stagingFile.length() > 0L) {
+                    val safeTitle = sanitizeFileComponent(track.title, trackId)
+                    val safeArtist = sanitizeFileComponent(track.artist, "FM Music")
+                    val fileName = "$safeTitle - $safeArtist.$ext"
+
+                    var savedLocation: String? = null
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val values = ContentValues().apply {
+                            put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
+                            put(MediaStore.Audio.Media.MIME_TYPE, resolvedMime)
+                            put(MediaStore.Audio.Media.TITLE, track.title)
+                            put(MediaStore.Audio.Media.ARTIST, track.artist)
+                            put(MediaStore.Audio.Media.ALBUM, track.album.ifBlank { "FM Music" })
+                            put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/FM Music")
+                            put(MediaStore.Audio.Media.IS_MUSIC, 1)
+                            put(MediaStore.Audio.Media.IS_PENDING, 1)
+                        }
+                        val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        val itemUri = runCatching { contentResolver.insert(collection, values) }.getOrNull()
+                        if (itemUri != null) {
+                            val wrote = runCatching {
+                                contentResolver.openOutputStream(itemUri)?.use { out ->
+                                    stagingFile.inputStream().use { input -> input.copyTo(out) }
+                                }
+                                true
+                            }.getOrDefault(false)
+                            if (wrote) {
+                                val doneValues = ContentValues().apply {
+                                    put(MediaStore.Audio.Media.IS_PENDING, 0)
+                                }
+                                runCatching { contentResolver.update(itemUri, doneValues, null, null) }
+                                savedLocation = itemUri.toString()
+                            } else {
+                                runCatching { contentResolver.delete(itemUri, null, null) }
+                            }
+                        }
+                    }
+
+                    if (savedLocation == null) {
+                        val destDir = getPublicMusicDownloadFolder()
+                        val destFile = File(destDir, fileName)
+                        stagingFile.inputStream().use { input ->
+                            FileOutputStream(destFile).use { output -> input.copyTo(output) }
+                        }
+                        if (destFile.exists() && destFile.length() > 0L) {
+                            MediaScannerConnection.scanFile(
+                                this@MusicApplication,
+                                arrayOf(destFile.absolutePath),
+                                arrayOf(resolvedMime),
+                                null
+                            )
+                            savedLocation = destFile.absolutePath
+                        }
+                    }
+
+                    if (!savedLocation.isNullOrBlank()) {
+                        savedDownloadUris[trackId] = savedLocation
+                        mutableDownloads.update { it + trackId }
+                        mutableDownloadedTracksMap.update { cur ->
+                            cur + (trackId to track.copy(isDownloaded = true))
+                        }
+                        saveDownloadMetadata()
+                    }
                 }
             } catch (_: Exception) {
-                if (targetFile.exists() && targetFile.length() == 0L) {
-                    try {
-                        targetFile.delete()
-                    } catch (_: Exception) {}
-                }
             } finally {
+                if (stagingFile.exists()) {
+                    runCatching { stagingFile.delete() }
+                }
                 mutableDownloading.update { it - trackId }
             }
         }
@@ -586,6 +908,12 @@ class MusicApplication : Application() {
         private const val PREF_HISTORY = "pref_history_v1"
         private const val PREF_PLAY_COUNTS = "pref_play_counts_v1"
         private const val PREF_CLEAN_SLATE_V47 = "pref_clean_slate_v47"
+        private const val PREF_DOWNLOAD_URIS = "pref_download_uris_v1"
+        private const val PREF_DOWNLOADED_TRACKS = "pref_downloaded_tracks_v1"
+        private const val PREF_LOCAL_MEDIA_FOLDERS = "pref_local_media_folders_v1"
+        private const val PREF_LOCAL_TREE_URIS = "pref_local_tree_uris_v1"
+
+        const val PUBLIC_DOWNLOAD_FOLDER_DISPLAY = "Internal Storage / Music / FM Music"
 
         lateinit var instance: MusicApplication
             private set

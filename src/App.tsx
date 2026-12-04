@@ -8,6 +8,9 @@ import {
   Pause,
   Play,
   Search,
+  Volume1,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { Track } from './data/musicCatalog';
 import { inAppPlayer, InAppPlayerState } from './services/inAppPlayerManager';
@@ -55,7 +58,7 @@ import {
 import { BUILTIN_EQ_PROFILES } from './services/webAudioEqualizer';
 import { TrackArtwork } from './components/TrackArtwork';
 import { HomeView } from './components/HomeView';
-import { LibraryView } from './components/LibraryView';
+import { DiscoveredLocalFolder, LibraryView } from './components/LibraryView';
 import { SearchView } from './components/SearchView';
 import { NowPlayingModal } from './components/NowPlayingModal';
 import {
@@ -83,7 +86,7 @@ export function App() {
     typeof window !== 'undefined' && Boolean((window as any)?.fmDesktop?.hasNativeTitleBar);
 
   const [playerState, setPlayerState] = useState<InAppPlayerState>(() => inAppPlayer.getState());
-  const [sessionState, setSessionState] = useState<VisitorSessionState>(() =>
+  const [sessionState] = useState<VisitorSessionState>(() =>
     musicNetworkClient.getVisitorSession()
   );
 
@@ -99,6 +102,13 @@ export function App() {
   const [downloadedTracks, setDownloadedTracks] = useState<Track[]>(() =>
     loadDownloadedTracks([])
   );
+  const [downloadsDirectory, setDownloadsDirectory] = useState<string>('Music\\FM Music');
+  const [localTracks, setLocalTracks] = useState<Track[]>([]);
+  const [discoveredLocalFolders, setDiscoveredLocalFolders] = useState<DiscoveredLocalFolder[]>([]);
+  const [selectedLocalFolders, setSelectedLocalFolders] = useState<string[]>([]);
+  const [isScanningLocal, setIsScanningLocal] = useState(false);
+  const [localScanError, setLocalScanError] = useState<string | null>(null);
+  const [openLocalTrigger, setOpenLocalTrigger] = useState(0);
   const [listeningHistory, setListeningHistory] = useState<Track[]>(() => loadListeningHistory());
   const [playCounts, setPlayCounts] = useState<Record<string, number>>(() => loadPlayCounts());
 
@@ -150,6 +160,44 @@ export function App() {
     const t = setTimeout(() => setToastMsg(null), 2600);
     return () => clearTimeout(t);
   }, [toastMsg]);
+
+  const applyLocalScanPayload = (data: any) => {
+    if (Array.isArray(data?.selectedFolders)) setSelectedLocalFolders(data.selectedFolders);
+    if (Array.isArray(data?.discoveredFolders)) setDiscoveredLocalFolders(data.discoveredFolders);
+    if (Array.isArray(data?.tracks)) setLocalTracks(data.tracks);
+  };
+
+  const refreshLocalSongs = async () => {
+    setIsScanningLocal(true);
+    setLocalScanError(null);
+    try {
+      const res = await fetch('/api/local-songs/scan', { signal: AbortSignal.timeout(10000) });
+      if (res.ok) {
+        applyLocalScanPayload(await res.json());
+      }
+    } catch {
+      // Ignore if backend unavailable
+    } finally {
+      setIsScanningLocal(false);
+    }
+  };
+
+  useEffect(() => {
+    refreshLocalSongs();
+    fetch('/api/downloads/list', { signal: AbortSignal.timeout(6000) })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json();
+        if (typeof data?.directory === 'string' && data.directory) {
+          setDownloadsDirectory(data.directory);
+        }
+        if (Array.isArray(data?.tracks) && data.tracks.length > 0) {
+          setDownloadedTracks(data.tracks);
+          saveDownloadedTracks(data.tracks);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Subscribe to player engine + history
   useEffect(() => {
@@ -353,12 +401,13 @@ export function App() {
       ...listeningHistory,
       ...likedTracks,
       ...downloadedTracks,
+      ...localTracks,
       ...allPlaylistTracks,
     ]) {
       if (!map.has(t.id)) map.set(t.id, t);
     }
     return Array.from(map.values());
-  }, [downloadedTracks, likedTracks, listeningHistory, playlists]);
+  }, [downloadedTracks, likedTracks, listeningHistory, localTracks, playlists]);
 
   const handleToggleFavorite = (track: Track) => {
     setLikedTracks((prev) => {
@@ -369,14 +418,98 @@ export function App() {
     });
   };
 
-  const handleToggleDownload = (track: Track) => {
-    setDownloadedTracks((prev) => {
-      const exists = prev.some((t) => t.id === track.id);
-      const next = exists ? prev.filter((t) => t.id !== track.id) : [track, ...prev];
-      saveDownloadedTracks(next);
-      showToast(exists ? 'Removed from offline library' : 'Saved to Downloaded');
-      return next;
-    });
+  const handleToggleDownload = async (track: Track) => {
+    const exists = downloadedTracks.some((t) => t.id === track.id);
+    if (exists) {
+      setDownloadedTracks((prev) => {
+        const next = prev.filter((t) => t.id !== track.id);
+        saveDownloadedTracks(next);
+        return next;
+      });
+      showToast('Removed from Music\\FM Music');
+      fetch('/api/downloads/remove', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trackId: track.id }),
+      }).catch(() => {});
+      return;
+    }
+
+    showToast(`Downloading "${track.title}"...`);
+    try {
+      const res = await fetch('/api/downloads/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ track }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data?.directory === 'string' && data.directory) {
+          setDownloadsDirectory(data.directory);
+        }
+        const savedTrack: Track = data?.track || track;
+        setDownloadedTracks((prev) => {
+          const next = [savedTrack, ...prev.filter((t) => t.id !== savedTrack.id)];
+          saveDownloadedTracks(next);
+          return next;
+        });
+        showToast(`Saved in ${data?.directory || downloadsDirectory}`);
+        return;
+      }
+      const errJson = await res.json().catch(() => null);
+      showToast(errJson?.error || 'Could not download audio file');
+    } catch {
+      showToast('Download server unavailable');
+    }
+  };
+
+  const updateLocalFoldersOnServer = async (body: Record<string, any>) => {
+    setIsScanningLocal(true);
+    setLocalScanError(null);
+    try {
+      const res = await fetch('/api/local-songs/folders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setLocalScanError(data?.error || 'Could not update folder filter');
+        return;
+      }
+      applyLocalScanPayload(data);
+    } catch {
+      setLocalScanError('Could not scan device folders');
+    } finally {
+      setIsScanningLocal(false);
+    }
+  };
+
+  const handleAddLocalFolderNative = async () => {
+    setIsScanningLocal(true);
+    setLocalScanError(null);
+    try {
+      const res = await fetch('/api/local-songs/pick-folder', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok && !data?.cancelled && data?.addedFolder) {
+        applyLocalScanPayload(data);
+        showToast(`Added folder: ${data.addedFolder}`);
+      } else if (!res.ok) {
+        setLocalScanError(data?.error || 'Use Enter Path to add a folder');
+      }
+    } catch {
+      setLocalScanError('Folder picker failed; use Enter Path instead');
+    } finally {
+      setIsScanningLocal(false);
+    }
+  };
+
+  const handleStartRadio = async (seedTrack?: Track) => {
+    const seed = seedTrack || playerState.currentTrack;
+    if (!seed) return;
+    showToast(`Starting radio based on "${seed.title}"...`);
+    const count = await inAppPlayer.startRadio(seed);
+    showToast(count > 0 ? `Radio ready • ${count} related songs queued` : 'Could not load related songs');
   };
 
   const handleCreatePlaylist = (name: string, initialTrack?: Track) => {
@@ -619,6 +752,13 @@ export function App() {
             allKnownTracks={allKnownTracks}
             favoriteTracks={likedTracks}
             downloadedTracks={downloadedTracks}
+            downloadsDirectory={downloadsDirectory}
+            localTracks={localTracks}
+            discoveredLocalFolders={discoveredLocalFolders}
+            selectedLocalFolders={selectedLocalFolders}
+            isScanningLocal={isScanningLocal}
+            localScanError={localScanError}
+            openLocalTrigger={openLocalTrigger}
             listeningHistory={listeningHistory}
             playCounts={playCounts}
             userPlaylists={playlists}
@@ -637,6 +777,12 @@ export function App() {
               showToast(`Deleted "${pl.name}"`);
             }}
             onOpenProfileClick={() => setShowProfile(true)}
+            onRescanLocalMusic={refreshLocalSongs}
+            onToggleLocalFolder={(folderPath) => updateLocalFoldersOnServer({ toggleFolder: folderPath })}
+            onClearLocalFolders={() => updateLocalFoldersOnServer({ clearAll: true })}
+            onAddLocalFolderNative={handleAddLocalFolderNative}
+            onAddLocalFolderManual={(folderPath) => updateLocalFoldersOnServer({ addFolder: folderPath })}
+            onRemoveLocalFolder={(folderPath) => updateLocalFoldersOnServer({ removeFolder: folderPath })}
           />
         )}
       </main>
@@ -686,12 +832,40 @@ export function App() {
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="hidden sm:flex items-center gap-1.5 mr-1.5 px-2 py-1 rounded-full bg-white/[0.06] border border-white/10"
+                  >
+                    <button
+                      onClick={() => inAppPlayer.toggleMute()}
+                      title={playerState.isMuted ? 'Unmute' : 'Mute'}
+                      className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-white transition"
+                    >
+                      {playerState.isMuted || playerState.volume === 0 ? (
+                        <VolumeX className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
+                      ) : playerState.volume < 50 ? (
+                        <Volume1 className="w-3.5 h-3.5" />
+                      ) : (
+                        <Volume2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={playerState.isMuted ? 0 : playerState.volume}
+                      aria-label="Mini player volume"
+                      onChange={(e) => inAppPlayer.setVolume(Number(e.target.value))}
+                      className="w-16 h-1 rounded-full appearance-none cursor-pointer bg-white/20 accent-[var(--fm-accent)]"
+                    />
+                  </div>
+
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       setShowQueue(true);
                     }}
-                    title="Up Next Queue"
+                    title="Queue"
                     className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-white hover:bg-white/10 transition"
                   >
                     <ListMusic className="w-[18px] h-[18px]" />
@@ -824,7 +998,9 @@ export function App() {
           onPrev={() => inAppPlayer.prev()}
           onToggleShuffle={() => inAppPlayer.toggleShuffle()}
           onCycleRepeat={() => inAppPlayer.cycleRepeatMode()}
-          onOpenSleepTimer={() => setShowSleepTimer(true)}
+          onStartRadio={() => handleStartRadio(playerState.currentTrack!)}
+          onVolumeChange={(vol) => inAppPlayer.setVolume(vol)}
+          onToggleMute={() => inAppPlayer.toggleMute()}
           onOpenEqualizer={() => setShowEqualizer(true)}
           onOpenQueue={() => setShowQueue(true)}
           onToggleFavorite={() => handleToggleFavorite(playerState.currentTrack!)}
@@ -840,6 +1016,11 @@ export function App() {
           onPlayQueueIndex={(idx) => {
             const target = playerState.queue[idx];
             if (target) inAppPlayer.playTrack(target, playerState.queue);
+          }}
+          onRemoveQueueIndex={(idx) => inAppPlayer.removeFromQueue(idx)}
+          onClearUpcoming={() => {
+            inAppPlayer.clearUpcomingQueue();
+            showToast('Cleared upcoming queue');
           }}
           onPlaySuggestion={(t) => inAppPlayer.playSuggestedTrack(t)}
           onEnqueueSuggestion={(t) => inAppPlayer.enqueueTrack(t)}
@@ -876,6 +1057,9 @@ export function App() {
           totalPlays={Object.values(playCounts).reduce((a, b) => a + b, 0)}
           favoriteCount={likedTracks.length}
           downloadCount={downloadedTracks.length}
+          downloadsDirectory={downloadsDirectory}
+          localTrackCount={localTracks.length}
+          localFolderCount={selectedLocalFolders.length}
           dynamicColorEnabled={customization.dynamicColorEnabled}
           themeName={activeThemeSpec.name}
           eqProfileName={activeEqName}
@@ -886,7 +1070,11 @@ export function App() {
           onCheckUpdates={() => handleCheckUpdates()}
           onInstallWindowsUpdate={handleInstallWindowsUpdate}
           onOpenReleaseDownload={handleOpenExternal}
-          onRefreshVisitorSession={() => setSessionState(musicNetworkClient.startVisitorSession())}
+          onOpenLocalSongs={() => {
+            setShowProfile(false);
+            setCurrentTab('library');
+            setOpenLocalTrigger((n) => n + 1);
+          }}
           onToggleDynamicColor={(enabled) =>
             handleUpdateCustomization({ dynamicColorEnabled: enabled })
           }
@@ -910,11 +1098,19 @@ export function App() {
           track={optionsTrack}
           isFavorite={favoriteIds.has(optionsTrack.id)}
           isDownloaded={downloadedIds.has(optionsTrack.id)}
+          sleepTimerRemainingSec={playerState.sleepTimerRemainingSec}
           onPlayNow={() => inAppPlayer.playTrack(optionsTrack, [optionsTrack])}
+          onPlayNext={() => {
+            inAppPlayer.playNext(optionsTrack);
+            showToast(`"${optionsTrack.title}" will play next`);
+          }}
           onAddToQueue={() => {
             inAppPlayer.enqueueTrack(optionsTrack);
             showToast(`Added "${optionsTrack.title}" to queue`);
           }}
+          onStartRadio={() => handleStartRadio(optionsTrack)}
+          onOpenQueue={() => setShowQueue(true)}
+          onOpenSleepTimer={() => setShowSleepTimer(true)}
           onToggleFavorite={() => handleToggleFavorite(optionsTrack)}
           onToggleDownload={() => handleToggleDownload(optionsTrack)}
           onAddToPlaylist={() => setPlaylistPickerTrack(optionsTrack)}

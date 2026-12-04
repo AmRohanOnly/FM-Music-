@@ -12,7 +12,9 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import com.fmmusic.client.data.LocalMusicRepository
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -242,6 +244,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         notificationPermissionGranted.value = isNotificationPermissionGranted()
         overlayPermissionGranted.value = (application as MusicApplication).hasOverlayPermission()
+        (application as MusicApplication).refreshLocalMusic()
 
         val app = application as MusicApplication
         if (!notificationPermissionGranted.value &&
@@ -381,7 +384,14 @@ private fun ModernMusicAppRoot(
     val favoriteTracksMap by app.favoriteTracks.collectAsState()
     val playlists by app.playlists.collectAsState()
     val downloads by app.downloads.collectAsState()
+    val downloadedTracksMap by app.downloadedTracksMap.collectAsState()
     val downloading by app.downloading.collectAsState()
+    val localTracks by app.localTracks.collectAsState()
+    val discoveredLocalFolders by app.discoveredLocalFolders.collectAsState()
+    val selectedMediaFolders by app.selectedMediaFolders.collectAsState()
+    val selectedTreeUris by app.selectedTreeUris.collectAsState()
+    val hasLocalAudioPermission by app.hasLocalAudioPermission.collectAsState()
+    val isScanningLocal by app.isScanningLocal.collectAsState()
     val listeningHistory by app.listeningHistory.collectAsState()
     val playCounts by app.playCounts.collectAsState()
     val dynamicColorEnabled by app.dynamicColorEnabled.collectAsState()
@@ -435,7 +445,28 @@ private fun ModernMusicAppRoot(
     val tabBackStack = remember { mutableStateListOf<NavigationTab>() }
     var lastBackPressAtMs by remember { mutableLongStateOf(0L) }
     var bottomPillMessage by remember { mutableStateOf<String?>(null) }
+    var openLocalTrigger by remember { mutableStateOf(0) }
     val rootContext = LocalContext.current
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            app.refreshLocalMusic()
+            bottomPillMessage = "Scanning local device music..."
+        } else {
+            bottomPillMessage = "Audio permission denied — use + Add Folder"
+        }
+    }
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            app.addCustomLocalFolderUri(uri)
+            bottomPillMessage = "Added folder: ${LocalMusicRepository.formatTreeUriDisplayName(uri.toString())}"
+        }
+    }
 
     val navigateToTab: (NavigationTab) -> Unit = { target ->
         if (target != currentTab) {
@@ -555,15 +586,19 @@ private fun ModernMusicAppRoot(
     val allKnownTracks = remember(
         listeningHistory,
         favoriteTracksMap,
-        playlists
+        playlists,
+        downloadedTracksMap,
+        localTracks
     ) {
         val playlistTracks = playlists.flatMap { it.tracks }
-        (listeningHistory + favoriteTracksMap.values + playlistTracks)
+        (listeningHistory + favoriteTracksMap.values + downloadedTracksMap.values + playlistTracks + localTracks)
             .distinctBy { it.id }
     }
 
-    val downloadedTracks = remember(downloads, allKnownTracks) {
-        allKnownTracks.filter { downloads.contains(it.id) }
+    val downloadedTracks = remember(downloads, downloadedTracksMap, allKnownTracks) {
+        (downloadedTracksMap.values + allKnownTracks)
+            .distinctBy { it.id }
+            .filter { downloads.contains(it.id) }
     }
 
     Box(
@@ -709,15 +744,35 @@ private fun ModernMusicAppRoot(
                                 favoriteTracks = favoriteTracksMap.values.toList(),
                                 downloadedTracks = downloadedTracks,
                                 listeningHistory = listeningHistory,
+                                localTracks = localTracks,
+                                discoveredLocalFolders = discoveredLocalFolders,
+                                selectedMediaFolders = selectedMediaFolders,
+                                selectedTreeUris = selectedTreeUris,
+                                hasLocalAudioPermission = hasLocalAudioPermission,
+                                isScanningLocal = isScanningLocal,
                                 playCounts = playCounts,
                                 cachedSizeBytes = runCatching { app.mediaCache.cacheSpace }.getOrDefault(0L),
                                 userPlaylists = playlists,
                                 activeTrackId = playbackState.currentTrack?.id,
+                                openLocalTrigger = openLocalTrigger,
                                 bottomContentPadding = floatingBottomPad,
                                 onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
                                 onOpenTrackOptions = { optionsSheetTrack = it },
                                 onCreatePlaylistClick = { showNewPlaylistDialog = true },
                                 onImportPlaylistClick = { showImportPlaylistDialog = true },
+                                onRequestAudioPermission = {
+                                    val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        Manifest.permission.READ_MEDIA_AUDIO
+                                    } else {
+                                        Manifest.permission.READ_EXTERNAL_STORAGE
+                                    }
+                                    audioPermissionLauncher.launch(perm)
+                                },
+                                onToggleMediaFolder = { app.toggleMediaFolderFilter(it) },
+                                onClearFolderFilters = { app.clearAllFolderFilters() },
+                                onAddCustomFolderClick = { folderPickerLauncher.launch(null) },
+                                onRemoveCustomFolder = { app.removeCustomLocalFolderUri(it) },
+                                onRescanLocalClick = { app.refreshLocalMusic() },
                             onExportPlaylistClick = { pl ->
                                 val exportLines = buildString {
                                     appendLine("#EXTM3U")
@@ -807,7 +862,19 @@ private fun ModernMusicAppRoot(
             onPrev = playbackManager::prev,
             onToggleShuffle = { playbackManager.toggleShuffle() },
             onCycleRepeat = playbackManager::cycleRepeatMode,
-            onOpenSleepTimer = { showSleepTimerDialog = true },
+            onStartRadio = {
+                playbackState.currentTrack?.let { tr ->
+                    playbackManager.startRadio(tr) { count ->
+                        bottomPillMessage = if (count > 0) {
+                            "Radio started • $count related tracks"
+                        } else {
+                            "No related tracks found"
+                        }
+                    }
+                }
+            },
+            onVolumeChange = playbackManager::setVolume,
+            onToggleMute = playbackManager::toggleMute,
             onOpenEqualizer = { showEqualizerSheet = true },
             onOpenQueue = { showQueueSheet = true },
             onToggleFavorite = {
@@ -825,6 +892,8 @@ private fun ModernMusicAppRoot(
             onPlayQueueIndex = { idx -> playbackManager.playFromQueue(idx) },
             onPlaySuggestion = { playbackManager.playSuggestedTrack(it) },
             onEnqueueSuggestion = { playbackManager.enqueueSuggestion(it) },
+            onRemoveQueueIndex = { playbackManager.removeFromQueue(it) },
+            onClearUpcoming = { playbackManager.clearUpcomingQueue() },
             onToggleAutoplay = playbackManager::toggleAutoplay,
             onDismiss = { showQueueSheet = false }
         )
@@ -854,6 +923,10 @@ private fun ModernMusicAppRoot(
     if (showProfileSheet) {
         ProfileSettingsSheet(
             onOpenImportPlaylist = { showImportPlaylistDialog = true },
+            onOpenLocalSongs = {
+                openLocalTrigger++
+                navigateToTab(NavigationTab.LIBRARY)
+            },
             sessionState = sessionState,
             historyCount = listeningHistory.size,
             totalPlays = playCounts.values.sum(),
@@ -885,16 +958,37 @@ private fun ModernMusicAppRoot(
             isFavorite = favorites.contains(selectedTrack.id),
             isDownloaded = downloads.contains(selectedTrack.id),
             isDownloading = downloading.contains(selectedTrack.id),
+            sleepTimerMinutesRemaining = playbackState.sleepTimerMinutesRemaining,
             onPlayNow = { playbackManager.playTrack(selectedTrack, listOf(selectedTrack)) },
             onPlayNext = {
-                if (playbackState.queue.isEmpty()) {
-                    playbackManager.playTrack(selectedTrack)
-                } else {
-                    playbackManager.enqueueSuggestion(selectedTrack)
+                playbackManager.playNext(selectedTrack)
+                bottomPillMessage = "Playing \"${selectedTrack.title}\" next"
+            },
+            onAddToQueue = {
+                playbackManager.enqueueTrack(selectedTrack)
+                bottomPillMessage = "Added \"${selectedTrack.title}\" to queue"
+            },
+            onStartRadio = {
+                playbackManager.startRadio(selectedTrack) { count ->
+                    bottomPillMessage = if (count > 0) {
+                        "Radio started • $count related tracks"
+                    } else {
+                        "No related tracks found"
+                    }
                 }
             },
+            onOpenQueue = { showQueueSheet = true },
+            onOpenSleepTimer = { showSleepTimerDialog = true },
             onToggleFavorite = { app.toggleFavorite(selectedTrack) },
-            onToggleDownload = { app.toggleDownload(selectedTrack) },
+            onToggleDownload = {
+                val removing = downloads.contains(selectedTrack.id)
+                app.toggleDownload(selectedTrack)
+                bottomPillMessage = if (removing) {
+                    "Removed from Music/FM Music"
+                } else {
+                    "Saving to Internal Storage / Music / FM Music"
+                }
+            },
             onAddToPlaylist = { addToPlaylistTrack = selectedTrack },
             onShare = { shareTrackIntent(context, selectedTrack) },
             onDismiss = { optionsSheetTrack = null }

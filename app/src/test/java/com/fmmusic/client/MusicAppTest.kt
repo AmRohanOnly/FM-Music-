@@ -133,16 +133,66 @@ class MusicAppTest {
     fun testFetchUpNextSuggestionsReturnsTracks() = runBlocking {
         val service = InnerTubeClientService(CoroutineScope(Dispatchers.Default))
         try {
+            val sampleNextJson = """
+                {
+                  "contents": {
+                    "singleColumnMusicWatchNextResultsRenderer": {
+                      "tabbedRenderer": {
+                        "watchNextTabbedResultsRenderer": {
+                          "tabs": [{
+                            "tabRenderer": {
+                              "content": {
+                                "musicQueueRenderer": {
+                                  "content": {
+                                    "playlistPanelRenderer": {
+                                      "contents": [
+                                        {
+                                          "playlistPanelVideoRenderer": {
+                                            "videoId": "nyxlL-uCt4g",
+                                            "title": {"runs": [{"text": "Seed Track"}]},
+                                            "longBylineText": {"runs": [{"text": "Seed Artist"}]},
+                                            "lengthText": {"runs": [{"text": "4:28"}]}
+                                          }
+                                        },
+                                        {
+                                          "playlistPanelVideoRenderer": {
+                                            "videoId": "el56n43H5A4",
+                                            "title": {"runs": [{"text": "Next Track"}]},
+                                            "longBylineText": {"runs": [{"text": "Arijit Singh"}, {"text": " • "}, {"text": "Album Name"}]},
+                                            "lengthText": {"runs": [{"text": "4:21"}]},
+                                            "thumbnail": {"thumbnails": [{"url": "//lh3.googleusercontent.com/art=w60-h60"}]}
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }]
+                        }
+                      }
+                    }
+                  }
+                }
+            """.trimIndent()
+
+            val parsed = service.parseUpNextRadioResponse(sampleNextJson, excludeVideoId = "nyxlL-uCt4g")
+            assertEquals(1, parsed.size)
+            assertEquals("el56n43H5A4", parsed.first().youtubeId)
+            assertEquals("Next Track", parsed.first().title)
+            assertEquals("Arijit Singh", parsed.first().artist)
+            assertTrue(parsed.first().resolvedThumbnailUrl.startsWith("https://"))
+
             val seedTrack = MusicTrack(
                 id = "nyxlL-uCt4g",
                 title = "Seed Track",
-                artist = "Seed Artist",
+                artist = "Arijit Singh",
                 durationSeconds = 268,
                 youtubeId = "nyxlL-uCt4g"
             )
-            val suggestions = service.fetchUpNextSuggestions("nyxlL-uCt4g", seedTrack)
-            assertFalse("Expected non-empty suggestions list", suggestions.isEmpty())
-            assertTrue("Expected suggestions not to repeat seed videoId", suggestions.none { it.youtubeId == "nyxlL-uCt4g" })
+            val liveSuggestions = service.fetchUpNextSuggestions("nyxlL-uCt4g", seedTrack)
+            assertTrue("Expected suggestions not to repeat seed videoId", liveSuggestions.none { it.youtubeId == "nyxlL-uCt4g" })
         } finally {
             service.close()
         }

@@ -214,7 +214,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         if (trimmed.isBlank()) return@withContext emptyList()
 
         try {
-            val response = withTimeoutOrNull(6500L) {
+            val response = withTimeoutOrNull(10_000L) {
                 innerTube.search(
                     client = YouTubeClient.WEB_REMIX,
                     query = trimmed
@@ -301,7 +301,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 put("enablePersistentPlaylistPanel", true)
             }.toString()
 
-            val responseText = withTimeoutOrNull(6500L) {
+            val responseText = withTimeoutOrNull(12_000L) {
                 httpClient.post("https://music.youtube.com/youtubei/v1/next?prettyPrint=false") {
                     contentType(ContentType.Application.Json)
                     header("User-Agent", YouTubeClient.USER_AGENT_WEB)
@@ -327,7 +327,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
 
         // Also try innertubex built-in next() endpoint if direct POST returned empty
         try {
-            val resp = withTimeoutOrNull(6000L) {
+            val resp = withTimeoutOrNull(10_000L) {
                 innerTube.next(
                     client = YouTubeClient.WEB_REMIX,
                     videoId = cleanId,
@@ -343,7 +343,21 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             }
         } catch (_: Exception) {}
 
-        return@withContext buildCatalogSuggestions(seedTrack, excludeId = cleanId)
+        val cachedPool = buildCatalogSuggestions(seedTrack, excludeId = cleanId)
+        if (cachedPool.isNotEmpty()) {
+            return@withContext cachedPool
+        }
+
+        val fallbackQuery = seedTrack?.artist?.takeIf { it.isNotBlank() }
+            ?: seedTrack?.title?.takeIf { it.isNotBlank() }
+            ?: "trending music hits"
+        val searched = runCatching { searchTracks(fallbackQuery) }
+            .getOrDefault(emptyList())
+            .filter {
+                val candVid = it.youtubeId.ifBlank { it.id }
+                it.id != seedTrack?.id && candVid != cleanId
+            }
+        return@withContext searched.take(12)
     }
 
     private fun buildCatalogSuggestions(
@@ -359,7 +373,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         return livePool.take(12)
     }
 
-    private fun parseUpNextRadioResponse(rawJson: String, excludeVideoId: String): List<MusicTrack> {
+    internal fun parseUpNextRadioResponse(rawJson: String, excludeVideoId: String): List<MusicTrack> {
         val rawTracks = mutableListOf<MusicTrack>()
         try {
             val root = json.parseToJsonElement(rawJson).jsonObject

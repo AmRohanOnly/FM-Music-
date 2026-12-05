@@ -115,9 +115,7 @@ class PlaybackService : MediaSessionService() {
         mediaSession = session
         addSession(session)
 
-        // Sync Dynamic Island capsule smoothly (progress updates ONLY when enabled & every ~1s)
-        serviceScope.launch {
-            var lastIslandPosSec = -1L
+        // Preload artwork off Main thread whenever active track thumbnail changes
         serviceScope.launch {
             playbackManager.state
                 .map { it.currentTrack?.resolvedThumbnailUrl.orEmpty() }
@@ -133,6 +131,7 @@ class PlaybackService : MediaSessionService() {
                 }
         }
 
+        // Sync Dynamic Island capsule smoothly (progress updates ONLY when enabled & every ~1s)
         serviceScope.launch {
             var wasEnabled = false
             app.dynamicIslandEnabled.collectLatest { islandEnabled ->
@@ -144,6 +143,7 @@ class PlaybackService : MediaSessionService() {
                     return@collectLatest
                 }
                 wasEnabled = true
+                var lastIslandPosSec = -1L
                 var lastIslandTrackId: String? = null
                 var lastIslandPlaying: Boolean? = null
                 var lastIslandLiked: Boolean? = null

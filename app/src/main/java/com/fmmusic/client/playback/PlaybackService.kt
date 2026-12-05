@@ -390,7 +390,7 @@ class PlaybackService : MediaSessionService() {
                     if (compressingArtworkUrl == thumbUrl) {
                         compressingArtworkUrl = null
                     }
-                    if (playbackManager.state.value.currentTrack?.resolvedThumbnailUrl == thumbUrl) {
+                    if (MusicApplication.instance.playbackManager.state.value.currentTrack?.resolvedThumbnailUrl == thumbUrl) {
                         cachedArtworkUrl = thumbUrl
                         cachedArtworkBitmap = bmp
                         cachedArtworkBytes = bytes

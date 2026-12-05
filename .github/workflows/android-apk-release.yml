@@ -182,6 +182,8 @@ jobs:
           cat dist-apk/update-manifest.json
 
       - name: Publish APK to GitHub Packages (Maven Registry)
+        continue-on-error: true
+        timeout-minutes: 2
         shell: bash
         run: |
           mkdir -p ~/.m2

@@ -556,7 +556,7 @@ fun NowPlayingExpandedSheet(
 @Composable
 private fun NowPlayingSeekBarSection(
     stateDurationMs: Long,
-    trackDurationSeconds: Int,
+    trackDurationSeconds: Long,
     onSeek: (Long) -> Unit
 ) {
     val palette = LocalAppPalette.current

@@ -16,19 +16,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import com.fmmusic.client.data.LocalMusicRepository
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -119,6 +117,8 @@ import com.fmmusic.client.ui.UpNextQueueSheet
 import com.fmmusic.client.ui.liquidGlassSurface
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 enum class NavigationTab(val label: String) {
     HOME("Home"),
@@ -163,12 +163,26 @@ class MainActivity : ComponentActivity() {
             val themeId by app.currentThemeId.collectAsState()
             val accentHex by app.currentAccentHex.collectAsState()
             val dynamicColorEnabled by app.dynamicColorEnabled.collectAsState()
-            val playbackState by playbackManager.state.collectAsState()
+            val activeArtworkUrl by remember {
+                playbackManager.state
+                    .map { it.currentTrack?.resolvedThumbnailUrl }
+                    .distinctUntilChanged()
+            }.collectAsState(initial = null)
+            val hasMedia by remember {
+                playbackManager.state
+                    .map { it.hasMedia }
+                    .distinctUntilChanged()
+            }.collectAsState(initial = false)
+            val currentTrackId by remember {
+                playbackManager.state
+                    .map { it.currentTrack?.id }
+                    .distinctUntilChanged()
+            }.collectAsState(initial = null)
             val notificationsAllowed by notificationPermissionGranted
             val overlayAllowed by overlayPermissionGranted
 
-            LaunchedEffect(playbackState.hasMedia, playbackState.currentTrack?.id, notificationsAllowed) {
-                if (playbackState.hasMedia &&
+            LaunchedEffect(hasMedia, currentTrackId, notificationsAllowed) {
+                if (hasMedia &&
                     !notificationsAllowed &&
                     !promptedNotificationOnPlay &&
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -182,31 +196,32 @@ class MainActivity : ComponentActivity() {
                 themeId = themeId,
                 manualAccentHex = accentHex,
                 dynamicColorEnabled = dynamicColorEnabled,
-                activeArtworkUrl = playbackState.currentTrack?.resolvedThumbnailUrl
+                activeArtworkUrl = activeArtworkUrl
             ) {
                 val palette = LocalAppPalette.current
-                val neutralDialogSurface = Color(0xFF141416)
-                val colorScheme = darkColorScheme(
-                    background = palette.background,
-                    surface = neutralDialogSurface,
-                    surfaceContainer = Color(0xFF131316),
-                    surfaceContainerLow = Color(0xFF101012),
-                    surfaceContainerHigh = Color(0xFF18181C),
-                    surfaceContainerHighest = Color(0xFF202025),
-                    surfaceContainerLowest = Color(0xFF0A0A0C),
-                    surfaceVariant = neutralDialogSurface,
-                    surfaceTint = Color.Transparent,
-                    primary = palette.accent,
-                    onPrimary = palette.onAccent,
-                    primaryContainer = palette.accentContainer,
-                    onPrimaryContainer = palette.textPrimary,
-                    secondary = palette.accent,
-                    secondaryContainer = palette.accentContainer,
-                    onBackground = palette.textPrimary,
-                    onSurface = palette.textPrimary,
-                    onSurfaceVariant = palette.textSecondary,
-                    outline = palette.borderSubtle
-                )
+                val colorScheme = remember(palette) {
+                    darkColorScheme(
+                        background = palette.background,
+                        surface = Color(0xFF141416),
+                        surfaceContainer = Color(0xFF131316),
+                        surfaceContainerLow = Color(0xFF101012),
+                        surfaceContainerHigh = Color(0xFF18181C),
+                        surfaceContainerHighest = Color(0xFF202025),
+                        surfaceContainerLowest = Color(0xFF0A0A0C),
+                        surfaceVariant = Color(0xFF141416),
+                        surfaceTint = Color.Transparent,
+                        primary = palette.accent,
+                        onPrimary = palette.onAccent,
+                        primaryContainer = palette.accentContainer,
+                        onPrimaryContainer = palette.textPrimary,
+                        secondary = palette.accent,
+                        secondaryContainer = palette.accentContainer,
+                        onBackground = palette.textPrimary,
+                        onSurface = palette.textPrimary,
+                        onSurfaceVariant = palette.textSecondary,
+                        outline = palette.borderSubtle
+                    )
+                }
 
                 MaterialTheme(colorScheme = colorScheme) {
                     Surface(
@@ -609,24 +624,28 @@ private fun ModernMusicAppRoot(
             .filter { downloads.contains(it.id) }
     }
 
+    val homeListState = rememberLazyListState()
+    val searchListState = rememberLazyListState()
+    val libraryListState = rememberLazyListState()
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.background)
     ) {
-        if (palette.isLiquidGlass) {
+        if (palette.isLiquidGlass && playbackState.hasMedia && palette.isDynamicActive) {
+            val animTop by animateColorAsState(palette.ambientTop, tween(450), label = "ambTop")
+            val animMid by animateColorAsState(palette.ambientMid, tween(450), label = "ambMid")
+            val ambientBrush = remember(animTop, animMid) {
+                Brush.verticalGradient(
+                    0.0f to animTop.copy(alpha = 0.72f),
+                    0.38f to animMid.copy(alpha = 0.34f),
+                    0.72f to Color.Black,
+                    1.0f to Color.Black
+                )
+            }
             Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(color = Color.Black)
-                if (playbackState.hasMedia && palette.isDynamicActive) {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to palette.ambientTop.copy(alpha = 0.72f),
-                            0.38f to palette.ambientMid.copy(alpha = 0.34f),
-                            0.72f to Color.Black,
-                            1.0f to Color.Black
-                        )
-                    )
-                }
+                drawRect(brush = ambientBrush)
             }
         }
 
@@ -675,113 +694,111 @@ private fun ModernMusicAppRoot(
                         }
                     )
             ) {
-                AnimatedContent(
-                    targetState = currentTab,
-                    transitionSpec = {
-                        fadeIn(animationSpec = tween(200)) togetherWith fadeOut(animationSpec = tween(160))
-                    },
-                    label = "mainTabContent"
-                ) { tab ->
-                    when (tab) {
-                        NavigationTab.HOME -> {
-                            HomeScreen(
-                                catalogTracks = homeDiscoveryTracks,
-                                isLoadingHome = isLoadingHomeDiscovery,
-                                favoriteTracks = favoriteTracksList,
-                                listeningHistory = listeningHistory,
-                                playbackState = playbackState,
-                                selectedMood = selectedMood,
-                                moodTracks = moodTracks,
-                                isLoadingMood = isLoadingMood,
-                                updateAvailable = updateState.availableUpdate != null,
-                                notificationsAllowed = notificationsAllowed,
-                                onEnableNotifications = onEnableNotifications,
-                                bottomContentPadding = floatingBottomPad,
-                                onSelectMood = { selectedMood = it },
-                                onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
-                                onEnqueueTrack = { track ->
-                                    if (playbackState.queue.isEmpty()) {
-                                        playbackManager.playTrack(track)
-                                    } else {
-                                        playbackManager.enqueueSuggestion(track)
-                                    }
-                                },
-                                onToggleAutoplay = playbackManager::toggleAutoplay,
-                                onShuffleMix = { pool ->
-                                    val mix = pool.ifEmpty { homeDiscoveryTracks }.shuffled()
-                                    if (mix.isNotEmpty()) {
-                                        playbackManager.toggleShuffle(true)
-                                        playbackManager.playTrack(mix.first(), mix)
-                                    } else {
-                                        navigateToTab(NavigationTab.SEARCH)
-                                    }
-                                },
-                                onOpenTrackOptions = { optionsSheetTrack = it },
-                                onOpenHistory = { showHistorySheet = true },
-                                onOpenCommunity = { showCommunitySheet = true },
-                                onOpenProfile = { showProfileSheet = true },
-                                onOpenImportPlaylist = { showImportPlaylistDialog = true },
-                                onFocusSearch = { navigateToTab(NavigationTab.SEARCH) },
-                                onRunMoodSearch = { query ->
-                                    searchQuery = query
+                when (currentTab) {
+                    NavigationTab.HOME -> {
+                        HomeScreen(
+                            catalogTracks = homeDiscoveryTracks,
+                            isLoadingHome = isLoadingHomeDiscovery,
+                            favoriteTracks = favoriteTracksList,
+                            listeningHistory = listeningHistory,
+                            suggestedTracks = playbackState.suggestedTracks,
+                            activeTrackId = playbackState.currentTrack?.id,
+                            autoplayEnabled = playbackState.autoplayEnabled,
+                            listState = homeListState,
+                            selectedMood = selectedMood,
+                            moodTracks = moodTracks,
+                            isLoadingMood = isLoadingMood,
+                            updateAvailable = updateState.availableUpdate != null,
+                            notificationsAllowed = notificationsAllowed,
+                            onEnableNotifications = onEnableNotifications,
+                            bottomContentPadding = floatingBottomPad,
+                            onSelectMood = { selectedMood = it },
+                            onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
+                            onEnqueueTrack = { track ->
+                                if (playbackManager.state.value.queue.isEmpty()) {
+                                    playbackManager.playTrack(track)
+                                } else {
+                                    playbackManager.enqueueSuggestion(track)
+                                }
+                            },
+                            onToggleAutoplay = playbackManager::toggleAutoplay,
+                            onShuffleMix = { pool ->
+                                val mix = pool.ifEmpty { homeDiscoveryTracks }.shuffled()
+                                if (mix.isNotEmpty()) {
+                                    playbackManager.toggleShuffle(true)
+                                    playbackManager.playTrack(mix.first(), mix)
+                                } else {
                                     navigateToTab(NavigationTab.SEARCH)
                                 }
-                            )
-                        }
+                            },
+                            onOpenTrackOptions = { optionsSheetTrack = it },
+                            onOpenHistory = { showHistorySheet = true },
+                            onOpenCommunity = { showCommunitySheet = true },
+                            onOpenProfile = { showProfileSheet = true },
+                            onOpenImportPlaylist = { showImportPlaylistDialog = true },
+                            onFocusSearch = { navigateToTab(NavigationTab.SEARCH) },
+                            onRunMoodSearch = { query ->
+                                searchQuery = query
+                                navigateToTab(NavigationTab.SEARCH)
+                            }
+                        )
+                    }
 
-                        NavigationTab.SEARCH -> {
-                            SearchScreen(
-                                query = searchQuery,
-                                isSearching = isSearching,
-                                searchError = searchError,
-                                results = searchResults,
-                                favorites = favorites,
-                                activeTrackId = playbackState.currentTrack?.id,
-                                bottomContentPadding = floatingBottomPad,
-                                onQueryChange = { searchQuery = it },
-                                onSubmitSearch = { searchQuery = it },
-                                onClearQuery = { searchQuery = "" },
-                                onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
-                                onToggleFavorite = { app.toggleFavorite(it) },
-                                onOpenTrackOptions = { optionsSheetTrack = it }
-                            )
-                        }
+                    NavigationTab.SEARCH -> {
+                        SearchScreen(
+                            query = searchQuery,
+                            isSearching = isSearching,
+                            searchError = searchError,
+                            results = searchResults,
+                            favorites = favorites,
+                            activeTrackId = playbackState.currentTrack?.id,
+                            listState = searchListState,
+                            bottomContentPadding = floatingBottomPad,
+                            onQueryChange = { searchQuery = it },
+                            onSubmitSearch = { searchQuery = it },
+                            onClearQuery = { searchQuery = "" },
+                            onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
+                            onToggleFavorite = { app.toggleFavorite(it) },
+                            onOpenTrackOptions = { optionsSheetTrack = it }
+                        )
+                    }
 
-                        NavigationTab.LIBRARY -> {
-                            LibraryScreen(
-                                allKnownTracks = allKnownTracks,
-                                favoriteTracks = favoriteTracksList,
-                                downloadedTracks = downloadedTracks,
-                                listeningHistory = listeningHistory,
-                                localTracks = localTracks,
-                                discoveredLocalFolders = discoveredLocalFolders,
-                                selectedMediaFolders = selectedMediaFolders,
-                                selectedTreeUris = selectedTreeUris,
-                                hasLocalAudioPermission = hasLocalAudioPermission,
-                                isScanningLocal = isScanningLocal,
-                                playCounts = playCounts,
-                                cachedSizeBytes = cachedSizeBytes,
-                                userPlaylists = playlists,
-                                activeTrackId = playbackState.currentTrack?.id,
-                                openLocalTrigger = openLocalTrigger,
-                                bottomContentPadding = floatingBottomPad,
-                                onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
-                                onOpenTrackOptions = { optionsSheetTrack = it },
-                                onCreatePlaylistClick = { showNewPlaylistDialog = true },
-                                onImportPlaylistClick = { showImportPlaylistDialog = true },
-                                onRequestAudioPermission = {
-                                    val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        Manifest.permission.READ_MEDIA_AUDIO
-                                    } else {
-                                        Manifest.permission.READ_EXTERNAL_STORAGE
-                                    }
-                                    audioPermissionLauncher.launch(perm)
-                                },
-                                onToggleMediaFolder = { app.toggleMediaFolderFilter(it) },
-                                onClearFolderFilters = { app.clearAllFolderFilters() },
-                                onAddCustomFolderClick = { folderPickerLauncher.launch(null) },
-                                onRemoveCustomFolder = { app.removeCustomLocalFolderUri(it) },
-                                onRescanLocalClick = { app.refreshLocalMusic() },
+                    NavigationTab.LIBRARY -> {
+                        LibraryScreen(
+                            allKnownTracks = allKnownTracks,
+                            favoriteTracks = favoriteTracksList,
+                            downloadedTracks = downloadedTracks,
+                            listeningHistory = listeningHistory,
+                            localTracks = localTracks,
+                            discoveredLocalFolders = discoveredLocalFolders,
+                            selectedMediaFolders = selectedMediaFolders,
+                            selectedTreeUris = selectedTreeUris,
+                            hasLocalAudioPermission = hasLocalAudioPermission,
+                            isScanningLocal = isScanningLocal,
+                            playCounts = playCounts,
+                            cachedSizeBytes = cachedSizeBytes,
+                            userPlaylists = playlists,
+                            activeTrackId = playbackState.currentTrack?.id,
+                            openLocalTrigger = openLocalTrigger,
+                            listState = libraryListState,
+                            bottomContentPadding = floatingBottomPad,
+                            onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
+                            onOpenTrackOptions = { optionsSheetTrack = it },
+                            onCreatePlaylistClick = { showNewPlaylistDialog = true },
+                            onImportPlaylistClick = { showImportPlaylistDialog = true },
+                            onRequestAudioPermission = {
+                                val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    Manifest.permission.READ_MEDIA_AUDIO
+                                } else {
+                                    Manifest.permission.READ_EXTERNAL_STORAGE
+                                }
+                                audioPermissionLauncher.launch(perm)
+                            },
+                            onToggleMediaFolder = { app.toggleMediaFolderFilter(it) },
+                            onClearFolderFilters = { app.clearAllFolderFilters() },
+                            onAddCustomFolderClick = { folderPickerLauncher.launch(null) },
+                            onRemoveCustomFolder = { app.removeCustomLocalFolderUri(it) },
+                            onRescanLocalClick = { app.refreshLocalMusic() },
                             onExportPlaylistClick = { pl ->
                                 val exportLines = buildString {
                                     appendLine("#EXTM3U")
@@ -811,7 +828,6 @@ private fun ModernMusicAppRoot(
                     }
                 }
             }
-        }
         }
 
         AnimatedVisibility(
@@ -1110,7 +1126,6 @@ private fun ModernMusicAppRoot(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FloatingMiniPlayerCard(
     state: PlaybackUiState,
@@ -1129,7 +1144,6 @@ private fun FloatingMiniPlayerCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp)
-            .shadow(16.dp, cardShape)
             .then(
                 if (palette.isLiquidGlass) {
                     Modifier.liquidGlassSurface(cardShape, palette, elevated = true)
@@ -1163,7 +1177,7 @@ private fun FloatingMiniPlayerCard(
                         fontWeight = FontWeight.SemiBold,
                         color = palette.textPrimary,
                         maxLines = 1,
-                        modifier = Modifier.basicMarquee()
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = track.artist,
@@ -1271,7 +1285,6 @@ private fun MaterialBottomNavBar(
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(horizontal = 18.dp, vertical = 10.dp)
-                .shadow(20.dp, capsuleShape)
                 .liquidGlassSurface(capsuleShape, palette, elevated = true)
         ) {
             Row(

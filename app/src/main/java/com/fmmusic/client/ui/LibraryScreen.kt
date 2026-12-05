@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -118,6 +120,7 @@ fun LibraryScreen(
     userPlaylists: List<UserPlaylist>,
     activeTrackId: String?,
     openLocalTrigger: Int = 0,
+    listState: LazyListState = rememberLazyListState(),
     bottomContentPadding: Dp,
     onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
     onOpenTrackOptions: (MusicTrack) -> Unit,
@@ -289,6 +292,7 @@ fun LibraryScreen(
 
             else -> {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = bottomContentPadding + 88.dp)
                 ) {
@@ -690,7 +694,7 @@ fun LibraryScreen(
                             }
                             if (isGridView) {
                                 val rows = sortedKnownTracks.chunked(2)
-                                items(rows) { pair ->
+                                items(rows, key = { "lgrid_${it.first().id}" }) { pair ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -759,7 +763,6 @@ fun LibraryScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .shadow(12.dp, RoundedCornerShape(50))
                     .then(
                         if (palette.isLiquidGlass) {
                             Modifier.liquidGlassSurface(RoundedCornerShape(50), palette, elevated = true)
@@ -787,7 +790,6 @@ fun LibraryScreen(
 
             Box(
                 modifier = Modifier
-                    .shadow(12.dp, RoundedCornerShape(50))
                     .clip(RoundedCornerShape(50))
                     .background(palette.accent)
                     .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(50))

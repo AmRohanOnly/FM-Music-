@@ -435,31 +435,37 @@ class MusicApplication : Application() {
     }
 
     private fun saveFavorites() {
-        try {
-            val arr = JSONArray()
-            mutableFavoriteTracks.value.values.forEach { track ->
-                arr.put(trackToJson(track))
-            }
-            prefs.edit().putString(PREF_FAVORITES, arr.toString()).apply()
-        } catch (_: Exception) {}
+        val favSnapshot = mutableFavoriteTracks.value.values.toList()
+        appScope.launch(Dispatchers.IO) {
+            try {
+                val arr = JSONArray()
+                favSnapshot.forEach { track ->
+                    arr.put(trackToJson(track))
+                }
+                prefs.edit().putString(PREF_FAVORITES, arr.toString()).apply()
+            } catch (_: Exception) {}
+        }
     }
 
     private fun savePlaylists() {
-        try {
-            val arr = JSONArray()
-            mutablePlaylists.value.forEach { pl ->
-                val pObj = JSONObject().apply {
-                    put("id", pl.id)
-                    put("name", pl.name)
-                    put("createdAt", pl.createdAt)
-                    val tArr = JSONArray()
-                    pl.tracks.forEach { t -> tArr.put(trackToJson(t)) }
-                    put("tracks", tArr)
+        val playlistSnapshot = mutablePlaylists.value
+        appScope.launch(Dispatchers.IO) {
+            try {
+                val arr = JSONArray()
+                playlistSnapshot.forEach { pl ->
+                    val pObj = JSONObject().apply {
+                        put("id", pl.id)
+                        put("name", pl.name)
+                        put("createdAt", pl.createdAt)
+                        val tArr = JSONArray()
+                        pl.tracks.forEach { t -> tArr.put(trackToJson(t)) }
+                        put("tracks", tArr)
+                    }
+                    arr.put(pObj)
                 }
-                arr.put(pObj)
-            }
-            prefs.edit().putString(PREF_PLAYLISTS, arr.toString()).apply()
-        } catch (_: Exception) {}
+                prefs.edit().putString(PREF_PLAYLISTS, arr.toString()).apply()
+            } catch (_: Exception) {}
+        }
     }
 
     fun setTheme(themeId: String) {
@@ -497,23 +503,24 @@ class MusicApplication : Application() {
     }
 
     fun recordTrackPlay(track: MusicTrack) {
-        mutableHistory.update { list ->
-            (listOf(track) + list.filterNot { it.id == track.id }).take(50)
+        val updatedHistory = (listOf(track) + mutableHistory.value.filterNot { it.id == track.id }).take(50)
+        mutableHistory.value = updatedHistory
+        val updatedCounts = mutablePlayCounts.value.let { counts ->
+            counts + (track.id to ((counts[track.id] ?: 0) + 1))
         }
-        mutablePlayCounts.update { counts ->
-            val current = counts[track.id] ?: 0
-            counts + (track.id to (current + 1))
+        mutablePlayCounts.value = updatedCounts
+        appScope.launch(Dispatchers.IO) {
+            try {
+                val hArr = JSONArray()
+                updatedHistory.forEach { hArr.put(trackToJson(it)) }
+                val cObj = JSONObject()
+                updatedCounts.forEach { (k, v) -> cObj.put(k, v) }
+                prefs.edit()
+                    .putString(PREF_HISTORY, hArr.toString())
+                    .putString(PREF_PLAY_COUNTS, cObj.toString())
+                    .apply()
+            } catch (_: Exception) {}
         }
-        try {
-            val hArr = JSONArray()
-            mutableHistory.value.forEach { hArr.put(trackToJson(it)) }
-            val cObj = JSONObject()
-            mutablePlayCounts.value.forEach { (k, v) -> cObj.put(k, v) }
-            prefs.edit()
-                .putString(PREF_HISTORY, hArr.toString())
-                .putString(PREF_PLAY_COUNTS, cObj.toString())
-                .apply()
-        } catch (_: Exception) {}
     }
 
     fun isFavorite(trackId: String): Boolean {

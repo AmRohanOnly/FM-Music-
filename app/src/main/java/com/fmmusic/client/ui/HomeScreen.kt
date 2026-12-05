@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -90,7 +92,10 @@ fun HomeScreen(
     isLoadingHome: Boolean = false,
     favoriteTracks: List<MusicTrack>,
     listeningHistory: List<MusicTrack>,
-    playbackState: PlaybackUiState,
+    suggestedTracks: List<MusicTrack>,
+    activeTrackId: String?,
+    autoplayEnabled: Boolean,
+    listState: LazyListState = rememberLazyListState(),
     selectedMood: String?,
     moodTracks: List<MusicTrack>,
     isLoadingMood: Boolean,
@@ -114,8 +119,8 @@ fun HomeScreen(
     val palette = LocalAppPalette.current
     val scope = rememberCoroutineScope()
 
-    val combinedPool = remember(catalogTracks, favoriteTracks, listeningHistory, playbackState.suggestedTracks) {
-        (listeningHistory + favoriteTracks + playbackState.suggestedTracks + catalogTracks)
+    val combinedPool = remember(catalogTracks, favoriteTracks, listeningHistory, suggestedTracks) {
+        (listeningHistory + favoriteTracks + suggestedTracks + catalogTracks)
             .distinctBy { it.id }
     }
 
@@ -158,6 +163,7 @@ fun HomeScreen(
             .background(if (palette.isLiquidGlass) Color.Transparent else palette.background)
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomContentPadding + 88.dp)
         ) {
@@ -227,7 +233,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(HomeMoodFilters) { mood ->
+                    items(HomeMoodFilters, key = { "hm_mood_$it" }) { mood ->
                         val isSelected = selectedMood == mood
                         Box(
                             modifier = Modifier
@@ -356,7 +362,7 @@ fun HomeScreen(
                                             is SpeedDialSlot.TrackItem -> {
                                                 SpeedDialArtworkTile(
                                                     track = slot.track,
-                                                    isCurrentTrack = playbackState.currentTrack?.id == slot.track.id,
+                                                    isCurrentTrack = activeTrackId == slot.track.id,
                                                     modifier = Modifier
                                                         .weight(1f)
                                                         .aspectRatio(1f),
@@ -474,8 +480,8 @@ fun HomeScreen(
             }
 
             // 4. Recommended Next (YouTube Up Next integration)
-            if (playbackState.suggestedTracks.isNotEmpty() || playbackState.isLoadingSuggestions) {
-                item {
+            if (suggestedTracks.isNotEmpty()) {
+                item(key = "home_rec_next") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -491,7 +497,7 @@ fun HomeScreen(
                                 color = palette.textPrimary
                             )
                             Text(
-                                text = "Based on ${playbackState.currentTrack?.title ?: "your mix"}",
+                                text = "Based on your mix",
                                 fontSize = 12.sp,
                                 color = palette.textSecondary,
                                 maxLines = 1,
@@ -502,21 +508,21 @@ fun HomeScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(
-                                    if (playbackState.autoplayEnabled) palette.accentContainer else palette.surfaceCard
+                                    if (autoplayEnabled) palette.accentContainer else palette.surfaceCard
                                 )
                                 .border(
                                     width = 1.dp,
-                                    color = if (playbackState.autoplayEnabled) palette.accent.copy(alpha = 0.5f) else palette.borderSubtle,
+                                    color = if (autoplayEnabled) palette.accent.copy(alpha = 0.5f) else palette.borderSubtle,
                                     shape = RoundedCornerShape(50)
                                 )
                                 .clickable { onToggleAutoplay() }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = if (playbackState.autoplayEnabled) "Autoplay On" else "Autoplay Off",
+                                text = if (autoplayEnabled) "Autoplay On" else "Autoplay Off",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (playbackState.autoplayEnabled) palette.accent else palette.textSecondary
+                                color = if (autoplayEnabled) palette.accent else palette.textSecondary
                             )
                         }
                     }
@@ -526,10 +532,10 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(playbackState.suggestedTracks, key = { "rec_${it.id}" }) { track ->
+                        items(suggestedTracks, key = { "rec_${it.id}" }, contentType = { "sq_card" }) { track ->
                             HomeMediumSquareCard(
                                 track = track,
-                                isPlayingThis = playbackState.currentTrack?.id == track.id,
+                                isPlayingThis = activeTrackId == track.id,
                                 onClick = { onPlayTrack(track, listOf(track)) },
                                 onQueueClick = { onEnqueueTrack(track) },
                                 onMoreClick = { onOpenTrackOptions(track) }
@@ -542,7 +548,7 @@ fun HomeScreen(
 
             // 5. Quick Picks Horizontal Carousel
             if (quickPicks.isNotEmpty()) {
-                item {
+                item(key = "home_quick_picks") {
                     HomeSectionHeader(
                         title = if (selectedMood != null) "$selectedMood Picks" else "Quick Picks",
                         subtitle = "Live tracks ready to play",
@@ -558,10 +564,10 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(quickPicks, key = { "qp_${it.id}" }) { track ->
+                        items(quickPicks, key = { "qp_${it.id}" }, contentType = { "sq_card" }) { track ->
                             HomeMediumSquareCard(
                                 track = track,
-                                isPlayingThis = playbackState.currentTrack?.id == track.id,
+                                isPlayingThis = activeTrackId == track.id,
                                 onClick = { onPlayTrack(track, listOf(track)) },
                                 onQueueClick = null,
                                 onMoreClick = { onOpenTrackOptions(track) }
@@ -574,7 +580,7 @@ fun HomeScreen(
 
             // 6. Trending & Episodes Compact Vertical Pages
             if (popularEpisodesAndTrending.isNotEmpty()) {
-                item {
+                item(key = "home_trending") {
                     HomeSectionHeader(
                         title = "Trending",
                         subtitle = "Charts & recent releases",
@@ -606,7 +612,7 @@ fun HomeScreen(
                                 rows.forEach { track ->
                                     CompactTrendingRow(
                                         track = track,
-                                        isActive = playbackState.currentTrack?.id == track.id,
+                                        isActive = activeTrackId == track.id,
                                         onClick = { onPlayTrack(track, listOf(track)) },
                                         onMoreClick = { onOpenTrackOptions(track) }
                                     )
@@ -619,7 +625,7 @@ fun HomeScreen(
             }
 
             // 7. Mood & Genre Grid (Multi-row Horizontal Grid with Accent Left Bar)
-            item {
+            item(key = "home_moods_genres") {
                 HomeSectionHeader(
                     title = "Moods & genres",
                     subtitle = "Browse by mood",
@@ -632,7 +638,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(columns) { columnItems ->
+                    items(columns, key = { "mcol_${it.first().title}" }) { columnItems ->
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             columnItems.forEach { itemSpec ->
                                 MoodGenreTileCard(
@@ -652,7 +658,6 @@ fun HomeScreen(
                 .align(Alignment.BottomEnd)
                 .padding(end = 20.dp, bottom = bottomContentPadding + 14.dp)
                 .size(54.dp)
-                .shadow(16.dp, CircleShape)
                 .then(
                     if (palette.isLiquidGlass) {
                         Modifier.liquidGlassSurface(CircleShape, palette, elevated = true)
@@ -933,10 +938,16 @@ private fun HomeMediumSquareCard(
                 contentDescription = track.title,
                 modifier = Modifier
                     .fillMaxSize()
-                    .border(
-                        width = if (isPlayingThis) 2.dp else 1.dp,
-                        color = if (isPlayingThis) palette.accent else palette.borderSubtle,
-                        shape = RoundedCornerShape(18.dp)
+                    .then(
+                        if (isPlayingThis) {
+                            Modifier.border(
+                                width = 2.dp,
+                                color = palette.accent,
+                                shape = RoundedCornerShape(18.dp)
+                            )
+                        } else {
+                            Modifier
+                        }
                     ),
                 cornerRadius = 18.dp
             )

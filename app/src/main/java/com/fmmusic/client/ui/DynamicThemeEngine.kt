@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -40,11 +41,21 @@ import androidx.compose.ui.unit.dp
 import androidx.palette.graphics.Palette
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.SyncedLyricLine
+import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
+@Immutable
 data class AppThemeSpec(
     val id: String,
     val name: String,
@@ -67,6 +78,7 @@ data class AccentPreset(
     val color: Color
 )
 
+@Immutable
 data class ExtractedAlbumPalette(
     val accent: Color,
     val containerTint: Color,
@@ -75,6 +87,7 @@ data class ExtractedAlbumPalette(
     val isExtracted: Boolean
 )
 
+@Immutable
 data class AppResolvedPalette(
     val theme: AppThemeSpec,
     val accent: Color,
@@ -204,7 +217,32 @@ data class CachedArtworkEntry(
  * Caches decoded album artwork bitmaps alongside extracted Material You / Palette colors.
  */
 object ArtworkPaletteCache {
-    private val cache = object : LruCache<String, CachedArtworkEntry>(64) {}
+    private val cache = object : LruCache<String, CachedArtworkEntry>(96) {}
+    private val networkSemaphore = Semaphore(6)
+    private val artHttpClient by lazy {
+        HttpClient(OkHttp) {
+            engine {
+                config {
+                    connectTimeout(5, TimeUnit.SECONDS)
+                    readTimeout(8, TimeUnit.SECONDS)
+                    callTimeout(10, TimeUnit.SECONDS)
+                    followRedirects(true)
+                }
+            }
+        }
+    }
+
+    private fun diskFileForUrl(url: String): File? {
+        return runCatching {
+            val dir = File(com.fmmusic.client.MusicApplication.instance.cacheDir, "artwork_thumbs")
+            if (!dir.exists()) dir.mkdirs()
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(url.toByteArray(Charsets.UTF_8))
+                .take(16)
+                .joinToString("") { "%02x".format(it) }
+            File(dir, "$digest.img")
+        }.getOrNull()
+    }
 
     fun getCached(url: String): CachedArtworkEntry? {
         if (url.isBlank()) return null
@@ -245,7 +283,7 @@ object ArtworkPaletteCache {
         }
     }
 
-    private fun decodeDownsampledStream(bytes: ByteArray, maxDimPx: Int = 320): Bitmap? {
+    private fun decodeDownsampledStream(bytes: ByteArray, maxDimPx: Int = 240): Bitmap? {
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
         var sampleSize = 1
@@ -260,36 +298,40 @@ object ArtworkPaletteCache {
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
     }
 
-    private fun decodeBitmapFromUrl(urlString: String): Bitmap? {
+    private suspend fun decodeBitmapFromUrl(urlString: String): Bitmap? {
         if (urlString.startsWith("content://") || urlString.startsWith("file://")) {
             return runCatching {
                 com.fmmusic.client.MusicApplication.instance.contentResolver
                     .openInputStream(android.net.Uri.parse(urlString))
                     ?.use { input ->
                         val bytes = input.readBytes()
-                        if (bytes.isNotEmpty()) decodeDownsampledStream(bytes, maxDimPx = 320) else null
+                        if (bytes.isNotEmpty()) decodeDownsampledStream(bytes, maxDimPx = 240) else null
                     }
             }.getOrNull()
         }
-        var conn: HttpURLConnection? = null
-        return runCatching {
-            val url = URL(urlString)
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 7000
-                readTimeout = 9000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Android) FM-Music/1.0")
+
+        val cachedDisk = diskFileForUrl(urlString)
+        if (cachedDisk != null && cachedDisk.exists() && cachedDisk.length() > 128L) {
+            runCatching {
+                val diskBytes = cachedDisk.readBytes()
+                val bmp = decodeDownsampledStream(diskBytes, maxDimPx = 240)
+                if (bmp != null) return bmp
             }
-            if (conn?.responseCode in 200..299) {
-                conn?.inputStream?.use { input ->
-                    val bytes = input.readBytes()
-                    if (bytes.isNotEmpty()) decodeDownsampledStream(bytes, maxDimPx = 320) else null
+        }
+
+        return networkSemaphore.withPermit {
+            runCatching {
+                val resp = artHttpClient.get(urlString) {
+                    header("User-Agent", "Mozilla/5.0 (Android) FM-Music/1.0")
                 }
-            } else {
-                null
-            }
-        }.getOrNull().also {
-            runCatching { conn?.disconnect() }
+                if (!resp.status.isSuccess()) return@withPermit null
+                val bytes = resp.body<ByteArray>()
+                if (bytes.isEmpty()) return@withPermit null
+                cachedDisk?.let { file ->
+                    runCatching { file.writeBytes(bytes) }
+                }
+                decodeDownsampledStream(bytes, maxDimPx = 240)
+            }.getOrNull()
         }
     }
 
@@ -376,44 +418,46 @@ fun DynamicThemeProvider(
 
     val useExtracted = dynamicColorEnabled && extracted.isExtracted
     val targetAccent = if (useExtracted) extracted.accent else manualAccent
-    val targetOnAccent = if (targetAccent.luminance() > 0.34f) Color(0xFF0A0A0C) else Color.White
-    val targetMiniBg = when {
-        themeSpec.isLiquidGlass && useExtracted -> lerp(Color(0x9E0E0E11), extracted.ambientTop, 0.38f)
-        themeSpec.isLiquidGlass -> Color(0x9C111114)
-        useExtracted -> extracted.containerTint
-        else -> lerp(themeSpec.surfaceCard, targetAccent, 0.10f)
+    val resolved = remember(themeSpec, targetAccent, useExtracted, extracted) {
+        val targetOnAccent = if (targetAccent.luminance() > 0.34f) Color(0xFF0A0A0C) else Color.White
+        val targetMiniBg = when {
+            themeSpec.isLiquidGlass && useExtracted -> lerp(Color(0xA60E0E11), extracted.ambientTop, 0.38f)
+            themeSpec.isLiquidGlass -> Color(0xA4111114)
+            useExtracted -> extracted.containerTint
+            else -> lerp(themeSpec.surfaceCard, targetAccent, 0.10f)
+        }
+        val targetAmbientTop = when {
+            useExtracted -> extracted.ambientTop
+            themeSpec.isLiquidGlass -> Color(0xFF0A0A0C)
+            else -> lerp(Color(0xFF060608), targetAccent, 0.14f)
+        }
+        val targetAmbientMid = when {
+            useExtracted -> extracted.ambientMid
+            else -> themeSpec.background
+        }
+        AppResolvedPalette(
+            theme = themeSpec,
+            accent = targetAccent,
+            onAccent = targetOnAccent,
+            accentContainer = targetAccent.copy(alpha = 0.18f),
+            miniPlayerBg = targetMiniBg,
+            ambientTop = targetAmbientTop,
+            ambientMid = targetAmbientMid,
+            isDynamicActive = useExtracted
+        )
     }
-    val targetAmbientTop = when {
-        useExtracted -> extracted.ambientTop
-        themeSpec.isLiquidGlass -> Color(0xFF0A0A0C)
-        else -> lerp(Color(0xFF060608), targetAccent, 0.14f)
-    }
-    val targetAmbientMid = when {
-        useExtracted -> extracted.ambientMid
-        else -> themeSpec.background
-    }
-
-    val animatedAccent by animateColorAsState(targetAccent, tween(550), label = "accentColor")
-    val animatedOnAccent by animateColorAsState(targetOnAccent, tween(450), label = "onAccentColor")
-    val animatedMiniBg by animateColorAsState(targetMiniBg, tween(550), label = "miniPlayerBg")
-    val animatedAmbientTop by animateColorAsState(targetAmbientTop, tween(650), label = "ambientTop")
-    val animatedAmbientMid by animateColorAsState(targetAmbientMid, tween(650), label = "ambientMid")
-
-    val resolved = AppResolvedPalette(
-        theme = themeSpec,
-        accent = animatedAccent,
-        onAccent = animatedOnAccent,
-        accentContainer = animatedAccent.copy(alpha = 0.18f),
-        miniPlayerBg = animatedMiniBg,
-        ambientTop = animatedAmbientTop,
-        ambientMid = animatedAmbientMid,
-        isDynamicActive = useExtracted
-    )
 
     CompositionLocalProvider(LocalAppPalette provides resolved) {
         content()
     }
 }
+
+private val LiquidGlassElevatedTopHighlight = Brush.verticalGradient(
+    colors = listOf(Color(0x28FFFFFF), Color(0x06FFFFFF), Color(0x14FFFFFF))
+)
+private val LiquidGlassStandardTopHighlight = Brush.verticalGradient(
+    colors = listOf(Color(0x1AFFFFFF), Color(0x04FFFFFF), Color(0x0EFFFFFF))
+)
 
 fun Modifier.liquidGlassSurface(
     shape: Shape,
@@ -421,37 +465,14 @@ fun Modifier.liquidGlassSurface(
     elevated: Boolean = false
 ): Modifier {
     return if (palette.isLiquidGlass) {
-        val baseVeil = if (elevated) Color(0x9E0D0D10) else Color(0x6E09090B)
-        val topHighlight = if (elevated) Color(0x28FFFFFF) else Color(0x1CFFFFFF)
-        val midClear = if (elevated) Color(0x09FFFFFF) else Color(0x06FFFFFF)
-        val bottomSpecular = if (elevated) Color(0x18FFFFFF) else Color(0x12FFFFFF)
-        val artworkGlow = if (palette.isDynamicActive && elevated) {
-            palette.accent.copy(alpha = 0.08f)
-        } else {
-            Color.Transparent
-        }
+        val baseVeil = if (elevated) Color(0xA40D0D10) else Color(0x7409090B)
+        val sheen = if (elevated) LiquidGlassElevatedTopHighlight else LiquidGlassStandardTopHighlight
+        val borderColor = if (elevated) Color(0x5AFFFFFF) else Color(0x38FFFFFF)
         this
             .clip(shape)
             .background(baseVeil, shape = shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(topHighlight, midClear, bottomSpecular)
-                ),
-                shape = shape
-            )
-            .background(artworkGlow, shape = shape)
-            .border(
-                width = 1.dp,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        if (elevated) Color(0xBAFFFFFF) else Color(0x88FFFFFF),
-                        Color(0x20FFFFFF),
-                        Color(0x14FFFFFF),
-                        if (elevated) Color(0x70FFFFFF) else Color(0x48FFFFFF)
-                    )
-                ),
-                shape = shape
-            )
+            .background(sheen, shape = shape)
+            .border(width = 1.dp, color = borderColor, shape = shape)
     } else {
         this
             .clip(shape)
@@ -460,6 +481,7 @@ fun Modifier.liquidGlassSurface(
     }
 }
 
+@Immutable
 data class LyricsThemeSpec(
     val id: String,
     val label: String,
@@ -572,21 +594,20 @@ fun TrackArtworkImage(
         }
     }
 
+    val loaded = bitmap
     Box(
         modifier = modifier
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        palette.surfaceElevated,
-                        palette.surfaceCard
-                    )
-                )
+            .then(
+                if (loaded == null) {
+                    Modifier.background(palette.surfaceElevated)
+                } else {
+                    Modifier
+                }
             )
             .border(1.dp, palette.borderSubtle, shape),
         contentAlignment = Alignment.Center
     ) {
-        val loaded = bitmap
         if (loaded != null) {
             Image(
                 bitmap = loaded,
@@ -603,6 +624,7 @@ fun TrackArtworkImage(
     }
 }
 
+@Immutable
 data class EqPresetSpec(
     val name: String,
     val bandsDb: List<Float> // 5 bands: 60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz

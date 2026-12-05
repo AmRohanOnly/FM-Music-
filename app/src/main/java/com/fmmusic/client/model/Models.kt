@@ -1,10 +1,17 @@
 package com.fmmusic.client.model
 
+import androidx.compose.runtime.Immutable
+
+private val THUMB_SIZE_REGEX = Regex("=w\\d+-h\\d+[^\"&\\s]*")
+private val YT_VIDEO_ID_REGEX = Regex("[a-zA-Z0-9_-]{11}")
+
+@Immutable
 data class SyncedLyricLine(
     val timestampMs: Long,
     val text: String
 )
 
+@Immutable
 data class MusicTrack(
     val id: String,
     val title: String,
@@ -34,7 +41,7 @@ data class MusicTrack(
                 raw.startsWith("//") -> "https:$raw"
                 raw.startsWith("http://") -> "https://" + raw.removePrefix("http://")
                 else -> raw
-            }.replace(Regex("=w\\d+-h\\d+[^\"&\\s]*"), "=w544-h544-l90-rj")
+            }.replace(THUMB_SIZE_REGEX, "=w544-h544-l90-rj")
 
             if (normalized.startsWith("https://") ||
                 normalized.startsWith("content://") ||
@@ -44,7 +51,7 @@ data class MusicTrack(
             }
 
             val vid = youtubeId.ifBlank { id }.trim()
-            return if (vid.matches(Regex("[a-zA-Z0-9_-]{11}")) && !vid.startsWith("dyn")) {
+            return if (vid.matches(YT_VIDEO_ID_REGEX) && !vid.startsWith("dyn")) {
                 "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
             } else {
                 ""
@@ -56,6 +63,7 @@ enum class RepeatMode {
     OFF, ALL, ONE
 }
 
+@Immutable
 data class UserPlaylist(
     val id: String,
     val name: String,
@@ -63,6 +71,7 @@ data class UserPlaylist(
     val createdAt: Long = System.currentTimeMillis()
 )
 
+@Immutable
 data class PlaybackUiState(
     val currentTrack: MusicTrack? = null,
     val isPlaying: Boolean = false,

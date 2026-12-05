@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -60,6 +62,7 @@ fun SearchScreen(
     results: List<MusicTrack>,
     favorites: Set<String>,
     activeTrackId: String?,
+    listState: LazyListState = rememberLazyListState(),
     bottomContentPadding: Dp,
     onQueryChange: (String) -> Unit,
     onSubmitSearch: (String) -> Unit,
@@ -153,7 +156,7 @@ fun SearchScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(bottom = 14.dp)
         ) {
-            items(TrendingSearchChips) { chip ->
+            items(TrendingSearchChips, key = { "srch_chip_$it" }) { chip ->
                 val active = query.equals(chip, ignoreCase = true)
                 Box(
                     modifier = Modifier
@@ -199,6 +202,7 @@ fun SearchScreen(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomContentPadding + 24.dp)
         ) {
@@ -269,7 +273,7 @@ fun SearchScreen(
                 }
             }
 
-            items(results, key = { "srch_${it.id}" }) { track ->
+            items(results, key = { "srch_${it.id}" }, contentType = { "track_row" }) { track ->
                 val isLiked = favorites.contains(track.id)
                 val isActive = track.id == activeTrackId
                 Row(

@@ -3,6 +3,7 @@ package com.fmmusic.client.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -26,15 +27,15 @@ fun PlayIcon(
     modifier: Modifier = Modifier.size(24.dp),
     tint: Color = Color.White
 ) {
+    val path = remember { Path() }
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val path = Path().apply {
-            moveTo(w * 0.30f, h * 0.20f)
-            lineTo(w * 0.82f, h * 0.50f)
-            lineTo(w * 0.30f, h * 0.80f)
-            close()
-        }
+        path.reset()
+        path.moveTo(w * 0.30f, h * 0.20f)
+        path.lineTo(w * 0.82f, h * 0.50f)
+        path.lineTo(w * 0.30f, h * 0.80f)
+        path.close()
         drawPath(path, color = tint, style = Fill)
     }
 }
@@ -226,18 +227,17 @@ fun HeartIcon(
     isFilled: Boolean = false,
     tint: Color = Color.White
 ) {
+    val path = remember { Path() }
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-
-        val path = Path().apply {
-            moveTo(w * 0.5f, h * 0.82f)
-            cubicTo(w * 0.15f, h * 0.55f, w * 0.08f, h * 0.32f, w * 0.24f, h * 0.20f)
-            cubicTo(w * 0.38f, h * 0.10f, w * 0.48f, h * 0.22f, w * 0.5f, h * 0.30f)
-            cubicTo(w * 0.52f, h * 0.22f, w * 0.62f, h * 0.10f, w * 0.76f, h * 0.20f)
-            cubicTo(w * 0.92f, h * 0.32f, w * 0.85f, h * 0.55f, w * 0.5f, h * 0.82f)
-            close()
-        }
+        path.reset()
+        path.moveTo(w * 0.5f, h * 0.82f)
+        path.cubicTo(w * 0.15f, h * 0.55f, w * 0.08f, h * 0.32f, w * 0.24f, h * 0.20f)
+        path.cubicTo(w * 0.38f, h * 0.10f, w * 0.48f, h * 0.22f, w * 0.5f, h * 0.30f)
+        path.cubicTo(w * 0.52f, h * 0.22f, w * 0.62f, h * 0.10f, w * 0.76f, h * 0.20f)
+        path.cubicTo(w * 0.92f, h * 0.32f, w * 0.85f, h * 0.55f, w * 0.5f, h * 0.82f)
+        path.close()
 
         if (isFilled) {
             drawPath(path, color = tint, style = Fill)
@@ -351,20 +351,20 @@ fun HomeIcon(
     tint: Color = Color.White,
     isFilled: Boolean = false
 ) {
+    val path = remember { Path() }
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         val strokeW = w * 0.08f
-        val path = Path().apply {
-            moveTo(w * 0.50f, h * 0.16f)
-            lineTo(w * 0.84f, h * 0.46f)
-            lineTo(w * 0.74f, h * 0.46f)
-            lineTo(w * 0.74f, h * 0.84f)
-            lineTo(w * 0.26f, h * 0.84f)
-            lineTo(w * 0.26f, h * 0.46f)
-            lineTo(w * 0.16f, h * 0.46f)
-            close()
-        }
+        path.reset()
+        path.moveTo(w * 0.50f, h * 0.16f)
+        path.lineTo(w * 0.84f, h * 0.46f)
+        path.lineTo(w * 0.74f, h * 0.46f)
+        path.lineTo(w * 0.74f, h * 0.84f)
+        path.lineTo(w * 0.26f, h * 0.84f)
+        path.lineTo(w * 0.26f, h * 0.46f)
+        path.lineTo(w * 0.16f, h * 0.46f)
+        path.close()
         if (isFilled) {
             drawPath(path, color = tint, style = Fill)
         } else {
@@ -403,6 +403,7 @@ fun LibraryIcon(
     tint: Color = Color.White,
     isFilled: Boolean = false
 ) {
+    val tilted = remember { Path() }
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -417,13 +418,12 @@ fun LibraryIcon(
         drawRoundRect(color = tint, topLeft = Offset(w * 0.42f, h * 0.22f), size = Size(w * 0.15f, h * 0.54f), cornerRadius = CornerRadius(r, r), style = if (isFilled) Fill else Stroke(width = strokeW))
 
         // Tilted card
-        val tilted = Path().apply {
-            moveTo(w * 0.64f, h * 0.26f)
-            lineTo(w * 0.78f, h * 0.32f)
-            lineTo(w * 0.70f, h * 0.76f)
-            lineTo(w * 0.58f, h * 0.70f)
-            close()
-        }
+        tilted.reset()
+        tilted.moveTo(w * 0.64f, h * 0.26f)
+        tilted.lineTo(w * 0.78f, h * 0.32f)
+        tilted.lineTo(w * 0.70f, h * 0.76f)
+        tilted.lineTo(w * 0.58f, h * 0.70f)
+        tilted.close()
         drawPath(tilted, color = tint, style = if (isFilled) Fill else Stroke(width = strokeW, join = StrokeJoin.Round))
     }
 }
@@ -535,37 +535,37 @@ fun MusicNoteLogo(
     modifier: Modifier = Modifier.size(24.dp),
     tint: Color = Color.White
 ) {
+    val path = remember { Path().apply { fillType = PathFillType.EvenOdd } }
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val path = Path().apply {
-            fillType = PathFillType.EvenOdd
+        path.reset()
+        path.fillType = PathFillType.EvenOdd
 
-            // Outer contour of the eighth note
-            moveTo(w * 0.523f, h * 0.222f)
-            cubicTo(w * 0.523f, h * 0.222f, w * 0.542f, h * 0.287f, w * 0.593f, h * 0.343f)
-            cubicTo(w * 0.639f, h * 0.394f, w * 0.699f, h * 0.426f, w * 0.704f, h * 0.509f)
-            cubicTo(w * 0.708f, h * 0.565f, w * 0.685f, h * 0.593f, w * 0.676f, h * 0.597f)
-            cubicTo(w * 0.667f, h * 0.597f, w * 0.667f, h * 0.574f, w * 0.653f, h * 0.523f)
-            cubicTo(w * 0.634f, h * 0.458f, w * 0.583f, h * 0.412f, w * 0.551f, h * 0.384f)
-            lineTo(w * 0.551f, h * 0.628f)
-            cubicTo(w * 0.537f, h * 0.619f, w * 0.514f, h * 0.609f, w * 0.481f, h * 0.604f)
-            cubicTo(w * 0.398f, h * 0.589f, w * 0.319f, h * 0.628f, w * 0.306f, h * 0.690f)
-            cubicTo(w * 0.292f, h * 0.752f, w * 0.347f, h * 0.813f, w * 0.431f, h * 0.828f)
-            cubicTo(w * 0.514f, h * 0.843f, w * 0.581f, h * 0.807f, w * 0.595f, h * 0.745f)
-            cubicTo(w * 0.600f, h * 0.722f, w * 0.597f, h * 0.696f, w * 0.588f, h * 0.671f)
-            lineTo(w * 0.588f, h * 0.278f)
-            cubicTo(w * 0.588f, h * 0.250f, w * 0.583f, h * 0.222f, w * 0.523f, h * 0.222f)
-            close()
+        // Outer contour of the eighth note
+        path.moveTo(w * 0.523f, h * 0.222f)
+        path.cubicTo(w * 0.523f, h * 0.222f, w * 0.542f, h * 0.287f, w * 0.593f, h * 0.343f)
+        path.cubicTo(w * 0.639f, h * 0.394f, w * 0.699f, h * 0.426f, w * 0.704f, h * 0.509f)
+        path.cubicTo(w * 0.708f, h * 0.565f, w * 0.685f, h * 0.593f, w * 0.676f, h * 0.597f)
+        path.cubicTo(w * 0.667f, h * 0.597f, w * 0.667f, h * 0.574f, w * 0.653f, h * 0.523f)
+        path.cubicTo(w * 0.634f, h * 0.458f, w * 0.583f, h * 0.412f, w * 0.551f, h * 0.384f)
+        path.lineTo(w * 0.551f, h * 0.628f)
+        path.cubicTo(w * 0.537f, h * 0.619f, w * 0.514f, h * 0.609f, w * 0.481f, h * 0.604f)
+        path.cubicTo(w * 0.398f, h * 0.589f, w * 0.319f, h * 0.628f, w * 0.306f, h * 0.690f)
+        path.cubicTo(w * 0.292f, h * 0.752f, w * 0.347f, h * 0.813f, w * 0.431f, h * 0.828f)
+        path.cubicTo(w * 0.514f, h * 0.843f, w * 0.581f, h * 0.807f, w * 0.595f, h * 0.745f)
+        path.cubicTo(w * 0.600f, h * 0.722f, w * 0.597f, h * 0.696f, w * 0.588f, h * 0.671f)
+        path.lineTo(w * 0.588f, h * 0.278f)
+        path.cubicTo(w * 0.588f, h * 0.250f, w * 0.583f, h * 0.222f, w * 0.523f, h * 0.222f)
+        path.close()
 
-            // Inner hole for the hollow note head
-            moveTo(w * 0.449f, h * 0.650f)
-            cubicTo(w * 0.495f, h * 0.658f, w * 0.532f, h * 0.693f, w * 0.525f, h * 0.727f)
-            cubicTo(w * 0.518f, h * 0.761f, w * 0.469f, h * 0.782f, w * 0.422f, h * 0.774f)
-            cubicTo(w * 0.376f, h * 0.766f, w * 0.350f, h * 0.731f, w * 0.357f, h * 0.697f)
-            cubicTo(w * 0.365f, h * 0.663f, w * 0.403f, h * 0.642f, w * 0.449f, h * 0.650f)
-            close()
-        }
+        // Inner hole for the hollow note head
+        path.moveTo(w * 0.449f, h * 0.650f)
+        path.cubicTo(w * 0.495f, h * 0.658f, w * 0.532f, h * 0.693f, w * 0.525f, h * 0.727f)
+        path.cubicTo(w * 0.518f, h * 0.761f, w * 0.469f, h * 0.782f, w * 0.422f, h * 0.774f)
+        path.cubicTo(w * 0.376f, h * 0.766f, w * 0.350f, h * 0.731f, w * 0.357f, h * 0.697f)
+        path.cubicTo(w * 0.365f, h * 0.663f, w * 0.403f, h * 0.642f, w * 0.449f, h * 0.650f)
+        path.close()
         drawPath(path, color = tint, style = Fill)
     }
 }
@@ -663,14 +663,14 @@ fun ChevronRightIcon(
     modifier: Modifier = Modifier.size(20.dp),
     tint: Color = Color.White
 ) {
+    val path = remember { Path() }
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val path = Path().apply {
-            moveTo(w * 0.36f, h * 0.22f)
-            lineTo(w * 0.66f, h * 0.50f)
-            lineTo(w * 0.36f, h * 0.78f)
-        }
+        path.reset()
+        path.moveTo(w * 0.36f, h * 0.22f)
+        path.lineTo(w * 0.66f, h * 0.50f)
+        path.lineTo(w * 0.36f, h * 0.78f)
         drawPath(path, color = tint, style = Stroke(width = w * 0.10f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }

@@ -918,7 +918,6 @@ class ExoPlaybackManager(context: Context) {
         }
         val upcoming = nextCandidateTrack(mutableState.value) ?: return
         if (prefetchedTrackId == upcoming.id) return
-        if (MusicApplication.instance.getLocalTrackFile(upcoming.id) != null) return
 
         val vid = upcoming.youtubeId.ifBlank { upcoming.id }.trim()
         if (vid.isBlank() || MusicApplication.instance.innerTubeService.hasValidCachedStream(vid)) {
@@ -929,6 +928,7 @@ class ExoPlaybackManager(context: Context) {
         prefetchedTrackId = upcoming.id
         prefetchJob?.cancel()
         prefetchJob = scope.launch(Dispatchers.IO) {
+            if (MusicApplication.instance.getLocalTrackFile(upcoming.id) != null) return@launch
             MusicApplication.instance.innerTubeService.prefetchStream(vid)
         }
     }

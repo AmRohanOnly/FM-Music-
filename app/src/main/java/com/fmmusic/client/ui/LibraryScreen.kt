@@ -368,7 +368,7 @@ fun LibraryScreen(
                                             if (isSelected) palette.accent else palette.borderSubtle,
                                             RoundedCornerShape(50)
                                         )
-                                        .springClickable(pressedScale = 0.93f) {
+                                        .clickable {
                                             selectedFilter = if (isSelected) null else pill
                                         }
                                         .padding(horizontal = 16.dp, vertical = 9.dp)

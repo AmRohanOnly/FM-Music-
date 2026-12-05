@@ -6,6 +6,7 @@ import com.fmmusic.client.network.LyricsLanguageMode
 import com.fmmusic.client.network.LyricsRepository
 import com.fmmusic.client.network.LyricsResult
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
@@ -14,8 +15,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -161,7 +160,6 @@ fun NowPlayingExpandedSheet(
                 onDragStopped = { velocity ->
                     if (!showSyncedLyrics && (dragOffsetY.value > 250f || velocity > 1300f)) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        sheetScope.launch { dragOffsetY.snapTo(0f) }
                         onDismiss()
                     } else {
                         sheetScope.launch {
@@ -277,14 +275,11 @@ fun NowPlayingExpandedSheet(
                                 isPlaying = state.isPlaying
                             )
                         } else {
-                            AnimatedContent(
-                                targetState = track.id,
-                                transitionSpec = {
-                                    (fadeIn(tween(220)) + scaleIn(initialScale = 0.94f, animationSpec = tween(220))) togetherWith
-                                        (fadeOut(tween(160)) + scaleOut(targetScale = 1.03f, animationSpec = tween(160)))
-                                },
-                                label = "artworkSkipMorph"
-                            ) { _ ->
+                            Crossfade(
+                                targetState = track.resolvedThumbnailUrl,
+                                animationSpec = tween(durationMillis = 180),
+                                label = "artworkCrossfade"
+                            ) { thumbUrl ->
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth(0.88f)
@@ -293,10 +288,11 @@ fun NowPlayingExpandedSheet(
                                         .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(22.dp))
                                 ) {
                                     TrackArtworkImage(
-                                        url = track.resolvedThumbnailUrl,
+                                        url = thumbUrl,
                                         contentDescription = track.title,
                                         modifier = Modifier.fillMaxSize(),
-                                        cornerRadius = 22.dp
+                                        cornerRadius = 22.dp,
+                                        showBorder = false
                                     )
                                 }
                             }

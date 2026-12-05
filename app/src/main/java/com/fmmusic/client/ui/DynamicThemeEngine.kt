@@ -229,7 +229,7 @@ data class CachedArtworkEntry(
  * Caches decoded album artwork bitmaps alongside extracted Material You / Palette colors.
  */
 object ArtworkPaletteCache {
-    private val cache = object : LruCache<String, CachedArtworkEntry>(96) {}
+    private val cache = object : LruCache<String, CachedArtworkEntry>(180) {}
     private val networkSemaphore = Semaphore(6)
     private val artHttpClient by lazy {
         HttpClient(OkHttp) {
@@ -295,7 +295,17 @@ object ArtworkPaletteCache {
         }
     }
 
-    private fun decodeDownsampledStream(bytes: ByteArray, maxDimPx: Int = 240): Bitmap? {
+    suspend fun prefetchThumbnails(urls: List<String>) {
+        if (urls.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            for (url in urls) {
+                if (url.isBlank() || getCached(url) != null) continue
+                loadOrFetch(url, extractPalette = false)
+            }
+        }
+    }
+
+    private fun decodeDownsampledStream(bytes: ByteArray, maxDimPx: Int = 200): Bitmap? {
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
         var sampleSize = 1
@@ -310,6 +320,22 @@ object ArtworkPaletteCache {
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
     }
 
+    private fun decodeDownsampledFile(filePath: String, maxDimPx: Int = 200): Bitmap? {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(filePath, boundsOpts)
+        val maxSide = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+        if (maxSide <= 0) return null
+        var sampleSize = 1
+        while (maxSide / (sampleSize * 2) >= maxDimPx) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        return BitmapFactory.decodeFile(filePath, decodeOpts)
+    }
+
     private suspend fun decodeBitmapFromUrl(urlString: String): Bitmap? {
         if (urlString.startsWith("content://") || urlString.startsWith("file://")) {
             return runCatching {
@@ -317,7 +343,7 @@ object ArtworkPaletteCache {
                     .openInputStream(android.net.Uri.parse(urlString))
                     ?.use { input ->
                         val bytes = input.readBytes()
-                        if (bytes.isNotEmpty()) decodeDownsampledStream(bytes, maxDimPx = 240) else null
+                        if (bytes.isNotEmpty()) decodeDownsampledStream(bytes, maxDimPx = 200) else null
                     }
             }.getOrNull()
         }
@@ -325,8 +351,7 @@ object ArtworkPaletteCache {
         val cachedDisk = diskFileForUrl(urlString)
         if (cachedDisk != null && cachedDisk.exists() && cachedDisk.length() > 128L) {
             runCatching {
-                val diskBytes = cachedDisk.readBytes()
-                val bmp = decodeDownsampledStream(diskBytes, maxDimPx = 240)
+                val bmp = decodeDownsampledFile(cachedDisk.path, maxDimPx = 200)
                 if (bmp != null) return bmp
             }
         }
@@ -342,7 +367,7 @@ object ArtworkPaletteCache {
                 cachedDisk?.let { file ->
                     runCatching { file.writeBytes(bytes) }
                 }
-                decodeDownsampledStream(bytes, maxDimPx = 240)
+                decodeDownsampledStream(bytes, maxDimPx = 200)
             }.getOrNull()
         }
     }
@@ -625,13 +650,13 @@ fun TrackArtworkImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 14.dp,
-    fallbackTint: Color? = null
+    fallbackTint: Color? = null,
+    showBorder: Boolean = true
 ) {
     val palette = LocalAppPalette.current
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    val initialBitmap = remember(url) { ArtworkPaletteCache.getCached(url)?.imageBitmap }
     var bitmap by remember(url) {
-        mutableStateOf(initialBitmap)
+        mutableStateOf(ArtworkPaletteCache.getCached(url)?.imageBitmap)
     }
 
     LaunchedEffect(url) {
@@ -641,15 +666,9 @@ fun TrackArtworkImage(
     }
 
     val loaded = bitmap
-    val artAlpha = remember(url) { Animatable(if (initialBitmap != null) 1f else 0f) }
-    LaunchedEffect(url, loaded != null) {
-        if (loaded != null && artAlpha.value < 1f) {
-            artAlpha.animateTo(1f, tween(durationMillis = 160))
-        }
-    }
     Box(
         modifier = modifier
-            .clip(shape)
+            .then(if (showBorder) Modifier.clip(shape) else Modifier)
             .then(
                 if (loaded == null) {
                     Modifier.background(palette.surfaceElevated)
@@ -657,7 +676,9 @@ fun TrackArtworkImage(
                     Modifier
                 }
             )
-            .border(1.dp, palette.borderSubtle, shape),
+            .then(
+                if (showBorder) Modifier.border(1.dp, palette.borderSubtle, shape) else Modifier
+            ),
         contentAlignment = Alignment.Center
     ) {
         if (loaded != null) {
@@ -666,9 +687,7 @@ fun TrackArtworkImage(
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 filterQuality = FilterQuality.Low,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = artAlpha.value }
+                modifier = Modifier.fillMaxSize()
             )
         } else {
             MusicNoteLogo(

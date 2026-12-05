@@ -180,7 +180,7 @@ fun SearchScreen(
                             if (active) palette.accent else palette.borderSubtle,
                             RoundedCornerShape(50)
                         )
-                        .springClickable(pressedScale = 0.93f) {
+                        .clickable {
                             keyboardController?.hide()
                             onQueryChange(chip)
                             onSubmitSearch(chip)

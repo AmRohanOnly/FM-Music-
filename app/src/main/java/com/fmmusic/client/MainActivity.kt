@@ -526,15 +526,17 @@ private fun ModernMusicAppRoot(
         }
     }
 
-    val navigateToTab: (NavigationTab) -> Unit = { target ->
-        if (target != currentTab) {
-            if (tabBackStack.lastOrNull() != currentTab) {
-                tabBackStack.add(currentTab)
+    val navigateToTab: (NavigationTab) -> Unit = remember {
+        { target ->
+            if (target != currentTab) {
+                if (tabBackStack.lastOrNull() != currentTab) {
+                    tabBackStack.add(currentTab)
+                }
+                if (tabBackStack.size > 16) {
+                    tabBackStack.removeAt(0)
+                }
+                currentTab = target
             }
-            if (tabBackStack.size > 16) {
-                tabBackStack.removeAt(0)
-            }
-            currentTab = target
         }
     }
 
@@ -727,6 +729,82 @@ private fun ModernMusicAppRoot(
     val onRemoveCustomFolder = remember(app) { { uri: String -> app.removeCustomLocalFolderUri(uri) } }
     val onRescanLocalClick = remember(app) { { app.refreshLocalMusic() } }
     val onDeletePlaylistClick = remember(app) { { pl: com.fmmusic.client.model.UserPlaylist -> app.deletePlaylist(pl.id) } }
+    val onExpandMiniPlayer = remember { { showNowPlayingSheet = true } }
+    val onDismissNowPlaying = remember { { showNowPlayingSheet = false } }
+    val onOpenQueue = remember { { showQueueSheet = true } }
+    val onSelectMoodCb = remember { { mood: String? -> selectedMood = mood } }
+    val onOpenHistoryCb = remember { { showHistorySheet = true } }
+    val onOpenCommunityCb = remember { { showCommunitySheet = true } }
+    val onOpenProfileCb = remember { { showProfileSheet = true } }
+    val onOpenImportPlaylistCb = remember { { showImportPlaylistDialog = true } }
+    val onFocusSearchCb = remember(navigateToTab) { { navigateToTab(NavigationTab.SEARCH) } }
+    val onRunMoodSearchCb = remember(navigateToTab) {
+        { query: String ->
+            searchQuery = query
+            navigateToTab(NavigationTab.SEARCH)
+        }
+    }
+    val onQueryChangeCb = remember { { q: String -> searchQuery = q } }
+    val onClearQueryCb = remember { { searchQuery = "" } }
+    val onCreatePlaylistCb = remember { { showNewPlaylistDialog = true } }
+    val onRequestAudioPermissionCb = remember(audioPermissionLauncher) {
+        {
+            val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Manifest.permission.READ_MEDIA_AUDIO
+            } else {
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            }
+            audioPermissionLauncher.launch(perm)
+        }
+    }
+    val onExportPlaylistCb = remember(rootContext) {
+        { pl: UserPlaylist ->
+            val exportLines = buildString {
+                appendLine("#EXTM3U")
+                appendLine("#PLAYLIST:${pl.name}")
+                pl.tracks.forEach { t ->
+                    appendLine("#EXTINF:${t.durationSeconds},${t.artist} - ${t.title}")
+                    if (t.youtubeId.isNotBlank()) {
+                        appendLine("https://music.youtube.com/watch?v=${t.youtubeId}")
+                    } else {
+                        appendLine("${t.title} - ${t.artist}")
+                    }
+                }
+            }.trim()
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "${pl.name} - FM Music Playlist")
+                putExtra(Intent.EXTRA_TEXT, exportLines)
+            }
+            rootContext.startActivity(
+                Intent.createChooser(shareIntent, "Export Playlist (${pl.name})")
+            )
+        }
+    }
+    val onRenamePlaylistCb = remember { { pl: UserPlaylist -> playlistToRename = pl } }
+    val onOpenEqualizerCb = remember { { showEqualizerSheet = true } }
+    val onToggleShuffleCb = remember(playbackManager) { { playbackManager.toggleShuffle() } }
+    val onStartRadioCb = remember(playbackManager) {
+        {
+            playbackManager.state.value.currentTrack?.let { tr ->
+                playbackManager.startRadio(tr) { count ->
+                    bottomPillMessage = if (count > 0) {
+                        "Radio started • $count related tracks"
+                    } else {
+                        "No related tracks found"
+                    }
+                }
+            }
+            Unit
+        }
+    }
+    val onToggleCurFavoriteCb = remember(app, playbackManager) {
+        {
+            playbackManager.state.value.currentTrack?.let { app.toggleFavorite(it) }
+            Unit
+        }
+    }
+    val onShareTrackCb = remember(context) { { track: MusicTrack -> shareTrackIntent(context, track) } }
 
     Box(
         modifier = Modifier
@@ -752,9 +830,9 @@ private fun ModernMusicAppRoot(
                             state = playbackState,
                             playbackManager = playbackManager,
                             isFavorite = favorites.contains(playbackState.currentTrack?.id.orEmpty()),
-                            onExpand = { showNowPlayingSheet = true },
+                            onExpand = onExpandMiniPlayer,
                             onTogglePlay = playbackManager::togglePlayPause,
-                            onOpenQueue = { showQueueSheet = true },
+                            onOpenQueue = onOpenQueue,
                             onToggleFavorite = onToggleCurrentFavorite
                         )
                     }
@@ -800,21 +878,18 @@ private fun ModernMusicAppRoot(
                             notificationsAllowed = notificationsAllowed,
                             onEnableNotifications = onEnableNotifications,
                             bottomContentPadding = floatingBottomPad,
-                            onSelectMood = { selectedMood = it },
+                            onSelectMood = onSelectMoodCb,
                             onPlayTrack = onPlayTrack,
                             onEnqueueTrack = onEnqueueTrack,
                             onToggleAutoplay = playbackManager::toggleAutoplay,
                             onShuffleMix = onShuffleMix,
                             onOpenTrackOptions = onOpenTrackOptions,
-                            onOpenHistory = { showHistorySheet = true },
-                            onOpenCommunity = { showCommunitySheet = true },
-                            onOpenProfile = { showProfileSheet = true },
-                            onOpenImportPlaylist = { showImportPlaylistDialog = true },
-                            onFocusSearch = { navigateToTab(NavigationTab.SEARCH) },
-                            onRunMoodSearch = { query ->
-                                searchQuery = query
-                                navigateToTab(NavigationTab.SEARCH)
-                            }
+                            onOpenHistory = onOpenHistoryCb,
+                            onOpenCommunity = onOpenCommunityCb,
+                            onOpenProfile = onOpenProfileCb,
+                            onOpenImportPlaylist = onOpenImportPlaylistCb,
+                            onFocusSearch = onFocusSearchCb,
+                            onRunMoodSearch = onRunMoodSearchCb
                         )
                     }
                 }
@@ -830,9 +905,9 @@ private fun ModernMusicAppRoot(
                             activeTrackId = playbackState.currentTrack?.id,
                             listState = searchListState,
                             bottomContentPadding = floatingBottomPad,
-                            onQueryChange = { searchQuery = it },
-                            onSubmitSearch = { searchQuery = it },
-                            onClearQuery = { searchQuery = "" },
+                            onQueryChange = onQueryChangeCb,
+                            onSubmitSearch = onQueryChangeCb,
+                            onClearQuery = onClearQueryCb,
                             onPlayTrack = onPlayTrack,
                             onToggleFavorite = onToggleFavorite,
                             onOpenTrackOptions = onOpenTrackOptions
@@ -863,46 +938,18 @@ private fun ModernMusicAppRoot(
                             bottomContentPadding = floatingBottomPad,
                             onPlayTrack = onPlayTrack,
                             onOpenTrackOptions = onOpenTrackOptions,
-                            onCreatePlaylistClick = { showNewPlaylistDialog = true },
-                            onImportPlaylistClick = { showImportPlaylistDialog = true },
-                            onRequestAudioPermission = {
-                                val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    Manifest.permission.READ_MEDIA_AUDIO
-                                } else {
-                                    Manifest.permission.READ_EXTERNAL_STORAGE
-                                }
-                                audioPermissionLauncher.launch(perm)
-                            },
+                            onCreatePlaylistClick = onCreatePlaylistCb,
+                            onImportPlaylistClick = onOpenImportPlaylistCb,
+                            onRequestAudioPermission = onRequestAudioPermissionCb,
                             onToggleMediaFolder = onToggleMediaFolder,
                             onClearFolderFilters = onClearFolderFilters,
                             onAddCustomFolderClick = onAddCustomFolderClick,
                             onRemoveCustomFolder = onRemoveCustomFolder,
                             onRescanLocalClick = onRescanLocalClick,
-                            onExportPlaylistClick = { pl ->
-                                val exportLines = buildString {
-                                    appendLine("#EXTM3U")
-                                    appendLine("#PLAYLIST:${pl.name}")
-                                    pl.tracks.forEach { t ->
-                                        appendLine("#EXTINF:${t.durationSeconds},${t.artist} - ${t.title}")
-                                        if (t.youtubeId.isNotBlank()) {
-                                            appendLine("https://music.youtube.com/watch?v=${t.youtubeId}")
-                                        } else {
-                                            appendLine("${t.title} - ${t.artist}")
-                                        }
-                                    }
-                                }.trim()
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, "${pl.name} - FM Music Playlist")
-                                    putExtra(Intent.EXTRA_TEXT, exportLines)
-                                }
-                                rootContext.startActivity(
-                                    Intent.createChooser(shareIntent, "Export Playlist (${pl.name})")
-                                )
-                            },
-                            onRenamePlaylistClick = { playlistToRename = it },
+                            onExportPlaylistClick = onExportPlaylistCb,
+                            onRenamePlaylistClick = onRenamePlaylistCb,
                             onDeletePlaylistClick = onDeletePlaylistClick,
-                            onOpenSettingsClick = { showProfileSheet = true }
+                            onOpenSettingsClick = onOpenProfileCb
                         )
                     }
                 }
@@ -954,42 +1001,30 @@ private fun ModernMusicAppRoot(
         }
     }
 
-    // Full-Screen Now Playing Sheet
+    // Full-Screen Now Playing Sheet (pure GPU vertical translation — no full-screen SaveLayer alpha)
     AnimatedVisibility(
         visible = showNowPlayingSheet && playbackState.hasMedia,
-        enter = slideInVertically(animationSpec = tween(220)) { it } + fadeIn(tween(160)),
-        exit = slideOutVertically(animationSpec = tween(180)) { it } + fadeOut(tween(140))
+        enter = slideInVertically(animationSpec = tween(240)) { it },
+        exit = slideOutVertically(animationSpec = tween(200)) { it }
     ) {
         NowPlayingExpandedSheet(
             state = playbackState,
             isFavorite = favorites.contains(playbackState.currentTrack?.id.orEmpty()),
-            onDismiss = { showNowPlayingSheet = false },
+            onDismiss = onDismissNowPlaying,
             onTogglePlay = playbackManager::togglePlayPause,
             onSeek = playbackManager::seekTo,
             onNext = playbackManager::next,
             onPrev = playbackManager::prev,
-            onToggleShuffle = { playbackManager.toggleShuffle() },
+            onToggleShuffle = onToggleShuffleCb,
             onCycleRepeat = playbackManager::cycleRepeatMode,
-            onStartRadio = {
-                playbackState.currentTrack?.let { tr ->
-                    playbackManager.startRadio(tr) { count ->
-                        bottomPillMessage = if (count > 0) {
-                            "Radio started • $count related tracks"
-                        } else {
-                            "No related tracks found"
-                        }
-                    }
-                }
-            },
+            onStartRadio = onStartRadioCb,
             onVolumeChange = playbackManager::setVolume,
             onToggleMute = playbackManager::toggleMute,
-            onOpenEqualizer = { showEqualizerSheet = true },
-            onOpenQueue = { showQueueSheet = true },
-            onToggleFavorite = {
-                playbackState.currentTrack?.let { app.toggleFavorite(it) }
-            },
-            onShareTrack = { shareTrackIntent(context, it) },
-            onOpenOverflowMenu = { optionsSheetTrack = it },
+            onOpenEqualizer = onOpenEqualizerCb,
+            onOpenQueue = onOpenQueue,
+            onToggleFavorite = onToggleCurFavoriteCb,
+            onShareTrack = onShareTrackCb,
+            onOpenOverflowMenu = onOpenTrackOptions,
             onRetryTrack = playbackManager::retryCurrentTrack
         )
     }
@@ -1643,15 +1678,10 @@ private fun KeepAliveTab(
     visible: Boolean,
     content: @Composable () -> Unit
 ) {
-    val animAlpha by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(durationMillis = 150),
-        label = "tabFade"
-    )
     Box(
         modifier = Modifier
             .layout { measurable, constraints ->
-                if (!visible && animAlpha <= 0.01f) {
+                if (!visible) {
                     layout(0, 0) {}
                 } else {
                     val placeable = measurable.measure(constraints)
@@ -1659,10 +1689,6 @@ private fun KeepAliveTab(
                         placeable.placeRelative(0, 0)
                     }
                 }
-            }
-            .graphicsLayer {
-                alpha = animAlpha
-                translationY = (1f - animAlpha) * 14f
             }
             .fillMaxSize()
     ) {

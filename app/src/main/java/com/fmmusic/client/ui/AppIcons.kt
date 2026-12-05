@@ -73,15 +73,15 @@ fun NextIcon(
     modifier: Modifier = Modifier.size(24.dp),
     tint: Color = Color.White
 ) {
+    val path = remember { Path() }
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val path = Path().apply {
-            moveTo(w * 0.20f, h * 0.22f)
-            lineTo(w * 0.64f, h * 0.50f)
-            lineTo(w * 0.20f, h * 0.78f)
-            close()
-        }
+        path.reset()
+        path.moveTo(w * 0.20f, h * 0.22f)
+        path.lineTo(w * 0.64f, h * 0.50f)
+        path.lineTo(w * 0.20f, h * 0.78f)
+        path.close()
         drawPath(path, color = tint, style = Fill)
         val barW = w * 0.12f
         drawRoundRect(
@@ -98,6 +98,7 @@ fun PrevIcon(
     modifier: Modifier = Modifier.size(24.dp),
     tint: Color = Color.White
 ) {
+    val path = remember { Path() }
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -108,12 +109,11 @@ fun PrevIcon(
             size = Size(barW, h * 0.56f),
             cornerRadius = CornerRadius(barW * 0.3f, barW * 0.3f)
         )
-        val path = Path().apply {
-            moveTo(w * 0.80f, h * 0.22f)
-            lineTo(w * 0.36f, h * 0.50f)
-            lineTo(w * 0.80f, h * 0.78f)
-            close()
-        }
+        path.reset()
+        path.moveTo(w * 0.80f, h * 0.22f)
+        path.lineTo(w * 0.36f, h * 0.50f)
+        path.lineTo(w * 0.80f, h * 0.78f)
+        path.close()
         drawPath(path, color = tint, style = Fill)
     }
 }
@@ -297,15 +297,15 @@ fun ChevronDownIcon(
     modifier: Modifier = Modifier.size(24.dp),
     tint: Color = Color.White
 ) {
+    val path = remember { Path() }
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         val strokeW = w * 0.10f
-        val path = Path().apply {
-            moveTo(w * 0.22f, h * 0.38f)
-            lineTo(w * 0.50f, h * 0.66f)
-            lineTo(w * 0.78f, h * 0.38f)
-        }
+        path.reset()
+        path.moveTo(w * 0.22f, h * 0.38f)
+        path.lineTo(w * 0.50f, h * 0.66f)
+        path.lineTo(w * 0.78f, h * 0.38f)
         drawPath(path, color = tint, style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
@@ -1110,19 +1110,19 @@ fun VolumeIcon(
     modifier: Modifier = Modifier.size(18.dp),
     tint: Color = Color.White
 ) {
+    val speakerPath = remember { Path() }
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         val strokeW = w * 0.085f
-        val speakerPath = Path().apply {
-            moveTo(w * 0.14f, h * 0.38f)
-            lineTo(w * 0.32f, h * 0.38f)
-            lineTo(w * 0.54f, h * 0.20f)
-            lineTo(w * 0.54f, h * 0.80f)
-            lineTo(w * 0.32f, h * 0.62f)
-            lineTo(w * 0.14f, h * 0.62f)
-            close()
-        }
+        speakerPath.reset()
+        speakerPath.moveTo(w * 0.14f, h * 0.38f)
+        speakerPath.lineTo(w * 0.32f, h * 0.38f)
+        speakerPath.lineTo(w * 0.54f, h * 0.20f)
+        speakerPath.lineTo(w * 0.54f, h * 0.80f)
+        speakerPath.lineTo(w * 0.32f, h * 0.62f)
+        speakerPath.lineTo(w * 0.14f, h * 0.62f)
+        speakerPath.close()
         drawPath(speakerPath, color = tint)
         if (muted) {
             drawLine(color = tint, start = Offset(w * 0.68f, h * 0.36f), end = Offset(w * 0.90f, h * 0.64f), strokeWidth = strokeW, cap = StrokeCap.Round)

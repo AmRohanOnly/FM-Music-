@@ -31,6 +31,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -84,6 +85,11 @@ private sealed interface SpeedDialSlot {
     data class TrackItem(val track: MusicTrack) : SpeedDialSlot
     data object RandomizeTile : SpeedDialSlot
 }
+
+private val PillShape = RoundedCornerShape(50)
+private val SpeedDialTileShape = RoundedCornerShape(16.dp)
+private val SquareCardShape = RoundedCornerShape(18.dp)
+private val MoodTileShape = RoundedCornerShape(14.dp)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -157,6 +163,19 @@ fun HomeScreen(
     val speedDialPagerState = rememberPagerState(pageCount = { speedDialPages.size.coerceAtLeast(1) })
     val trendingPagerState = rememberPagerState(pageCount = { popularEpisodesAndTrending.size.coerceAtLeast(1) })
 
+    val prefetchUrls = remember(combinedPool, quickPicks) {
+        (combinedPool + quickPicks)
+            .asSequence()
+            .map { it.resolvedThumbnailUrl }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(28)
+            .toList()
+    }
+    LaunchedEffect(prefetchUrls) {
+        ArtworkPaletteCache.prefetchThumbnails(prefetchUrls)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -168,7 +187,7 @@ fun HomeScreen(
             contentPadding = PaddingValues(bottom = bottomContentPadding + 88.dp)
         ) {
             // 1. Minimalist Material You Top App Bar
-            item {
+            item(key = "home_header", contentType = "header") {
                 HomeTopHeaderBar(
                     updateAvailable = updateAvailable,
                     onOpenHistory = onOpenHistory,
@@ -178,7 +197,7 @@ fun HomeScreen(
             }
 
             if (!notificationsAllowed) {
-                item {
+                item(key = "home_notif", contentType = "banner") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -225,7 +244,7 @@ fun HomeScreen(
             }
 
             // 2. Horizontal Mood / Genre Filter Pills
-            item {
+            item(key = "home_mood_chips", contentType = "mood_chips") {
                 LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -237,16 +256,16 @@ fun HomeScreen(
                         val isSelected = selectedMood == mood
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(PillShape)
                                 .background(
                                     if (isSelected) palette.accent else palette.surfaceCard
                                 )
                                 .border(
                                     width = 1.dp,
                                     color = if (isSelected) palette.accent else palette.borderSubtle,
-                                    shape = RoundedCornerShape(50)
+                                    shape = PillShape
                                 )
-                                .springClickable(pressedScale = 0.93f) {
+                                .clickable {
                                     onSelectMood(if (isSelected) null else mood)
                                 }
                                 .padding(horizontal = 16.dp, vertical = 9.dp),
@@ -265,7 +284,7 @@ fun HomeScreen(
 
             // Optional mood discovery status banner when a mood pill is active
             if (selectedMood != null) {
-                item {
+                item(key = "home_mood_status", contentType = "banner") {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -328,7 +347,7 @@ fun HomeScreen(
 
             // 3. Speed Dial Section (or clean New-User Discovery Card when starting fresh)
             if (combinedPool.isNotEmpty()) {
-                item {
+                item(key = "home_speed_dial", contentType = "speed_dial") {
                     HomeSectionHeader(
                         title = "Speed dial",
                         subtitle = if (listeningHistory.isNotEmpty()) "Recently played" else "Trending now",
@@ -341,7 +360,7 @@ fun HomeScreen(
 
                     HorizontalPager(
                         state = speedDialPagerState,
-                        beyondViewportPageCount = 1,
+                        beyondViewportPageCount = 0,
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         pageSpacing = 14.dp
@@ -420,7 +439,7 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(24.dp))
                 }
             } else {
-                item {
+                item(key = "home_discovery_empty", contentType = "banner") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -594,7 +613,7 @@ fun HomeScreen(
 
                     HorizontalPager(
                         state = trendingPagerState,
-                        beyondViewportPageCount = 1,
+                        beyondViewportPageCount = 0,
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         pageSpacing = 14.dp
@@ -815,7 +834,7 @@ private fun SpeedDialArtworkTile(
     onMoreClick: () -> Unit
 ) {
     val palette = LocalAppPalette.current
-    val shape = remember { RoundedCornerShape(16.dp) }
+    val shape = SpeedDialTileShape
 
     Box(
         modifier = modifier
@@ -826,13 +845,14 @@ private fun SpeedDialArtworkTile(
                 color = if (isCurrentTrack) palette.accent else palette.borderSubtle,
                 shape = shape
             )
-            .springClickable(pressedScale = 0.95f, onClick = onClick)
+            .clickable(onClick = onClick)
     ) {
         TrackArtworkImage(
             url = track.resolvedThumbnailUrl,
             contentDescription = track.title,
             modifier = Modifier.fillMaxSize(),
-            cornerRadius = 16.dp
+            cornerRadius = 16.dp,
+            showBorder = false
         )
 
         // Dark bottom scrim gradient for clean readable overlay text
@@ -931,7 +951,7 @@ private fun HomeMediumSquareCard(
     Column(
         modifier = Modifier
             .width(146.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(SquareCardShape)
             .clickable(onClick = onClick)
     ) {
         Box(modifier = Modifier.size(146.dp)) {
@@ -945,13 +965,14 @@ private fun HomeMediumSquareCard(
                             Modifier.border(
                                 width = 2.dp,
                                 color = palette.accent,
-                                shape = RoundedCornerShape(18.dp)
+                                shape = SquareCardShape
                             )
                         } else {
                             Modifier
                         }
                     ),
-                cornerRadius = 18.dp
+                cornerRadius = 18.dp,
+                showBorder = !isPlayingThis
             )
             Box(
                 modifier = Modifier
@@ -1059,7 +1080,7 @@ private fun MoodGenreTileCard(
     onClick: () -> Unit
 ) {
     val palette = LocalAppPalette.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = MoodTileShape
 
     Row(
         modifier = Modifier

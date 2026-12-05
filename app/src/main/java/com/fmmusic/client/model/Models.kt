@@ -29,34 +29,34 @@ data class MusicTrack(
 ) {
     val durationFormatted: String
         get() {
-            val mins = durationSeconds / 60
-            val secs = durationSeconds % 60
-            return "%d:%02d".format(mins, secs)
+            val total = durationSeconds.coerceAtLeast(0L)
+            val mins = total / 60L
+            val secs = total % 60L
+            return if (secs < 10L) "$mins:0$secs" else "$mins:$secs"
         }
 
-    val resolvedThumbnailUrl: String
-        get() {
-            val raw = thumbnailUrl.trim()
-            val normalized = when {
-                raw.startsWith("//") -> "https:$raw"
-                raw.startsWith("http://") -> "https://" + raw.removePrefix("http://")
-                else -> raw
-            }.replace(THUMB_SIZE_REGEX, "=w544-h544-l90-rj")
+    val resolvedThumbnailUrl: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val raw = thumbnailUrl.trim()
+        val normalized = when {
+            raw.startsWith("//") -> "https:$raw"
+            raw.startsWith("http://") -> "https://" + raw.removePrefix("http://")
+            else -> raw
+        }.replace(THUMB_SIZE_REGEX, "=w544-h544-l90-rj")
 
-            if (normalized.startsWith("https://") ||
-                normalized.startsWith("content://") ||
-                normalized.startsWith("file://")
-            ) {
-                return normalized
-            }
-
+        if (normalized.startsWith("https://") ||
+            normalized.startsWith("content://") ||
+            normalized.startsWith("file://")
+        ) {
+            normalized
+        } else {
             val vid = youtubeId.ifBlank { id }.trim()
-            return if (vid.matches(YT_VIDEO_ID_REGEX) && !vid.startsWith("dyn")) {
+            if (vid.matches(YT_VIDEO_ID_REGEX) && !vid.startsWith("dyn")) {
                 "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
             } else {
                 ""
             }
         }
+    }
 }
 
 enum class RepeatMode {

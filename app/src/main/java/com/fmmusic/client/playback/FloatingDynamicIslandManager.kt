@@ -254,9 +254,10 @@ class FloatingDynamicIslandManager(
                     setColor(barColor)
                 }
             }
-            val barLp = LinearLayout.LayoutParams(dp(3), dp(10)).apply {
+            val barLp = LinearLayout.LayoutParams(dp(3), dp(14)).apply {
                 if (idx > 0) leftMargin = dp(2)
             }
+            bar.scaleY = 0.38f
             waveRow.addView(bar, barLp)
             bars.add(bar)
         }
@@ -465,9 +466,7 @@ class FloatingDynamicIslandManager(
         waveAnimator = null
         if (!playing) {
             barViews.forEach { bar ->
-                val lp = bar.layoutParams ?: return@forEach
-                lp.height = dp(5)
-                bar.layoutParams = lp
+                bar.scaleY = 0.38f
             }
             return
         }
@@ -479,12 +478,7 @@ class FloatingDynamicIslandManager(
                 val phase = anim.animatedValue as Float
                 barViews.forEachIndexed { idx, bar ->
                     val factor = abs(sin(phase + idx * 1.15f))
-                    val targetH = dp(4) + (dp(11) * factor).toInt()
-                    val lp = bar.layoutParams ?: return@forEachIndexed
-                    if (lp.height != targetH) {
-                        lp.height = targetH
-                        bar.layoutParams = lp
-                    }
+                    bar.scaleY = 0.32f + 0.68f * factor
                 }
             }
             start()

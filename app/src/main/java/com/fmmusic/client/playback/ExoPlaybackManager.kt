@@ -94,6 +94,7 @@ class ExoPlaybackManager(context: Context) {
     private var sleepTimerJob: Job? = null
     private var loadTrackJob: Job? = null
     private var suggestionsJob: Job? = null
+    private var recordPlayJob: Job? = null
     private var prefetchJob: Job? = null
     private var prefetchedTrackId: String? = null
     private val failedSourcesForTrack = mutableSetOf<String>()
@@ -153,15 +154,14 @@ class ExoPlaybackManager(context: Context) {
                     val pos = newPosition.positionMs.coerceAtLeast(0L)
                     val dur = if (player.duration > 0) player.duration else mutableState.value.durationMs
                     mutableProgressState.value = pos to dur
-                    mutableState.update {
-                        it.copy(currentPositionMs = pos)
-                    }
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 val track = mutableState.value.currentTrack
-                val currentPos = player.currentPosition.coerceAtLeast(mutableState.value.currentPositionMs)
+                val currentPos = player.currentPosition
+                    .coerceAtLeast(mutableProgressState.value.first)
+                    .coerceAtLeast(mutableState.value.currentPositionMs)
                 val totalDur = player.duration.takeIf { it > 0 } ?: mutableState.value.durationMs
 
                 // If stream failed within the final 3 seconds, treat it as track completion rather than aborting.
@@ -283,7 +283,13 @@ class ExoPlaybackManager(context: Context) {
         ensurePlaybackServiceStarted(allowForeground = true)
 
         if (!isRetry) {
-            MusicApplication.instance.recordTrackPlay(track)
+            recordPlayJob?.cancel()
+            recordPlayJob = scope.launch {
+                delay(700L)
+                if (mutableState.value.currentTrack?.id == track.id) {
+                    MusicApplication.instance.recordTrackPlay(track)
+                }
+            }
             loadSuggestionsForTrack(track, effectiveQueue)
         }
 
@@ -396,7 +402,6 @@ class ExoPlaybackManager(context: Context) {
 
                 mutableState.update {
                     it.copy(
-                        currentTrack = track.copy(streamUrl = streamInfo.streamUrl),
                         streamSource = streamInfo.source,
                         streamBitrate = streamInfo.bitrate,
                         streamMimeType = streamInfo.mimeType,
@@ -635,14 +640,8 @@ class ExoPlaybackManager(context: Context) {
         val thumb = track.resolvedThumbnailUrl
         if (thumb.isNotBlank()) {
             builder.setArtworkUri(Uri.parse(thumb))
-            com.fmmusic.client.ui.ArtworkPaletteCache.getCached(thumb)?.androidBitmap?.let { bmp ->
-                runCatching {
-                    java.io.ByteArrayOutputStream().use { out ->
-                        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
-                        builder.setArtworkData(out.toByteArray(), MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                    }
-                }
-            }
+            // Avoid synchronous Bitmap.compress(JPEG) on the Main thread during track switches;
+            // artworkUri + PlaybackService async IO cache handle lockscreen/notification artwork cleanly.
         }
         return builder.build()
     }
@@ -667,7 +666,9 @@ class ExoPlaybackManager(context: Context) {
 
     fun retryCurrentTrack() {
         val track = mutableState.value.currentTrack ?: return
-        val resumePos = mutableState.value.currentPositionMs.takeIf { it > 0L } ?: 0L
+        val resumePos = mutableProgressState.value.first.takeIf { it > 0L }
+            ?: mutableState.value.currentPositionMs.takeIf { it > 0L }
+            ?: 0L
         val vid = track.youtubeId.ifBlank { track.id }
         MusicApplication.instance.innerTubeService.invalidateStream(vid)
         failedSourcesForTrack.clear()
@@ -704,7 +705,6 @@ class ExoPlaybackManager(context: Context) {
         val clamped = positionMs.coerceIn(0L, maxDur.coerceAtLeast(0L))
         isSeeking = true
         mutableProgressState.value = clamped to maxDur
-        mutableState.update { it.copy(currentPositionMs = clamped) }
         if (player.mediaItemCount > 0) {
             player.seekTo(clamped)
         }
@@ -990,6 +990,7 @@ class ExoPlaybackManager(context: Context) {
     fun release() {
         loadTrackJob?.cancel()
         suggestionsJob?.cancel()
+        recordPlayJob?.cancel()
         prefetchJob?.cancel()
         stopProgressTracker()
         sleepTimerJob?.cancel()

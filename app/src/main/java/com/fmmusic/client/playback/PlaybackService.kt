@@ -43,9 +43,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.util.IdentityHashMap
 import java.util.concurrent.CopyOnWriteArraySet
@@ -115,70 +118,71 @@ class PlaybackService : MediaSessionService() {
         // Sync Dynamic Island capsule smoothly (progress updates ONLY when enabled & every ~1s)
         serviceScope.launch {
             var lastIslandPosSec = -1L
-            var lastIslandTrackId: String? = null
-            var lastIslandPlaying: Boolean? = null
-            var lastIslandLiked: Boolean? = null
-            var lastIslandShuffled: Boolean? = null
-            var wasEnabled = false
-            combine(
-                app.favorites,
-                playbackManager.state,
-                app.dynamicIslandEnabled,
-                playbackManager.progressState
-            ) { favs, st, islandEnabled, prog ->
-                listOf(favs, st, islandEnabled, prog)
-            }.collect { parts ->
-                @Suppress("UNCHECKED_CAST")
-                val favs = parts[0] as Set<String>
-                val st = parts[1] as com.fmmusic.client.model.PlaybackUiState
-                val islandEnabled = parts[2] as Boolean
-                @Suppress("UNCHECKED_CAST")
-                val prog = parts[3] as Pair<Long, Long>
-
-                val track = st.currentTrack
-                val thumbUrl = track?.resolvedThumbnailUrl.orEmpty()
-                if (thumbUrl.isNotBlank()) {
-                    ensureArtworkLoaded(thumbUrl)
-                } else {
-                    cachedArtworkUrl = null
-                    cachedArtworkBitmap = null
-                    cachedArtworkBytes = null
+        serviceScope.launch {
+            playbackManager.state
+                .map { it.currentTrack?.resolvedThumbnailUrl.orEmpty() }
+                .distinctUntilChanged()
+                .collect { thumbUrl ->
+                    if (thumbUrl.isNotBlank()) {
+                        ensureArtworkLoaded(thumbUrl)
+                    } else {
+                        cachedArtworkUrl = null
+                        cachedArtworkBitmap = null
+                        cachedArtworkBytes = null
+                    }
                 }
+        }
 
+        serviceScope.launch {
+            var wasEnabled = false
+            app.dynamicIslandEnabled.collectLatest { islandEnabled ->
                 if (!islandEnabled) {
                     if (wasEnabled) {
                         wasEnabled = false
                         dynamicIslandManager.hide()
                     }
-                    return@collect
+                    return@collectLatest
                 }
                 wasEnabled = true
+                var lastIslandTrackId: String? = null
+                var lastIslandPlaying: Boolean? = null
+                var lastIslandLiked: Boolean? = null
+                var lastIslandShuffled: Boolean? = null
+                combine(
+                    app.favorites,
+                    playbackManager.state,
+                    playbackManager.progressState
+                ) { favs, st, prog ->
+                    Triple(favs, st, prog)
+                }.collect { (favs, st, prog) ->
+                    val track = st.currentTrack
+                    val thumbUrl = track?.resolvedThumbnailUrl.orEmpty()
+                    val isLiked = track?.id?.let { it in favs } == true
+                    val posSec = prog.first / 1000L
+                    val sameMeta = track?.id == lastIslandTrackId &&
+                        st.isPlaying == lastIslandPlaying &&
+                        isLiked == lastIslandLiked &&
+                        st.isShuffled == lastIslandShuffled
+                    if (sameMeta && st.isPlaying && posSec == lastIslandPosSec) {
+                        return@collect
+                    }
+                    lastIslandTrackId = track?.id
+                    lastIslandPlaying = st.isPlaying
+                    lastIslandLiked = isLiked
+                    lastIslandShuffled = st.isShuffled
+                    lastIslandPosSec = posSec
 
-                val isLiked = track?.id?.let { it in favs } == true
-                val posSec = prog.first / 1000L
-                val sameMeta = track?.id == lastIslandTrackId &&
-                    st.isPlaying == lastIslandPlaying &&
-                    isLiked == lastIslandLiked &&
-                    st.isShuffled == lastIslandShuffled
-                if (sameMeta && st.isPlaying && posSec == lastIslandPosSec) {
-                    return@collect
+                    val artworkBmp = if (thumbUrl == cachedArtworkUrl) cachedArtworkBitmap else null
+                    dynamicIslandManager.update(
+                        enabled = true,
+                        state = st.copy(
+                            currentPositionMs = prog.first,
+                            durationMs = prog.second.takeIf { it > 0L } ?: st.durationMs
+                        ),
+                        isFavorite = isLiked,
+                        artworkBitmap = artworkBmp
+                    )
                 }
-                lastIslandTrackId = track?.id
-                lastIslandPlaying = st.isPlaying
-                lastIslandLiked = isLiked
-                lastIslandShuffled = st.isShuffled
-                lastIslandPosSec = posSec
-
-                val artworkBmp = if (thumbUrl == cachedArtworkUrl) cachedArtworkBitmap else null
-                dynamicIslandManager.update(
-                    enabled = true,
-                    state = st.copy(
-                        currentPositionMs = prog.first,
-                        durationMs = prog.second.takeIf { it > 0L } ?: st.durationMs
-                    ),
-                    isFavorite = isLiked,
-                    artworkBitmap = artworkBmp
-                )
             }
         }
 
@@ -196,9 +200,7 @@ class PlaybackService : MediaSessionService() {
                     isLiked,
                     st.isPlaying,
                     st.isBuffering,
-                    st.isShuffled,
-                    st.queue.size,
-                    st.suggestedTracks.size
+                    st.isShuffled
                 )
             }
                 .distinctUntilChanged()
@@ -368,6 +370,8 @@ class PlaybackService : MediaSessionService() {
         }.getOrNull()
     }
 
+    private var compressingArtworkUrl: String? = null
+
     private fun ensureArtworkLoaded(thumbUrl: String) {
         if (thumbUrl.isBlank()) return
         val cached = ArtworkPaletteCache.getCached(thumbUrl)
@@ -375,10 +379,25 @@ class PlaybackService : MediaSessionService() {
             val changed = cachedArtworkUrl != thumbUrl || cachedArtworkBitmap !== cached.androidBitmap
             cachedArtworkUrl = thumbUrl
             cachedArtworkBitmap = cached.androidBitmap
-            if (changed || cachedArtworkBytes == null) {
-                cachedArtworkBytes = compressBitmapToJpeg(cached.androidBitmap)
-                sessionPlayerRef?.notifyMetadataChanged()
-                runCatching { triggerNotificationUpdate() }
+            if ((changed || cachedArtworkBytes == null) && compressingArtworkUrl != thumbUrl) {
+                compressingArtworkUrl = thumbUrl
+                if (changed) {
+                    cachedArtworkBytes = null
+                }
+                val bmp = cached.androidBitmap
+                serviceScope.launch {
+                    val bytes = withContext(Dispatchers.IO) { compressBitmapToJpeg(bmp) }
+                    if (compressingArtworkUrl == thumbUrl) {
+                        compressingArtworkUrl = null
+                    }
+                    if (playbackManager.state.value.currentTrack?.resolvedThumbnailUrl == thumbUrl) {
+                        cachedArtworkUrl = thumbUrl
+                        cachedArtworkBitmap = bmp
+                        cachedArtworkBytes = bytes
+                        sessionPlayerRef?.notifyMetadataChanged()
+                        runCatching { triggerNotificationUpdate() }
+                    }
+                }
             }
             return
         }
@@ -390,20 +409,25 @@ class PlaybackService : MediaSessionService() {
                 loadingArtworkUrl = null
             }
             if (entry != null) {
-                cachedArtworkUrl = thumbUrl
-                cachedArtworkBitmap = entry.androidBitmap
-                cachedArtworkBytes = compressBitmapToJpeg(entry.androidBitmap)
+                val bytes = withContext(Dispatchers.IO) { compressBitmapToJpeg(entry.androidBitmap) }
                 val app = MusicApplication.instance
                 val st = app.playbackManager.state.value
-                val isLiked = st.currentTrack?.id?.let { it in app.favorites.value } == true
-                dynamicIslandManager.update(
-                    enabled = app.dynamicIslandEnabled.value,
-                    state = st,
-                    isFavorite = isLiked,
-                    artworkBitmap = entry.androidBitmap
-                )
-                sessionPlayerRef?.notifyMetadataChanged()
-                runCatching { triggerNotificationUpdate() }
+                if (st.currentTrack?.resolvedThumbnailUrl == thumbUrl) {
+                    cachedArtworkUrl = thumbUrl
+                    cachedArtworkBitmap = entry.androidBitmap
+                    cachedArtworkBytes = bytes
+                    if (app.dynamicIslandEnabled.value) {
+                        val isLiked = st.currentTrack?.id?.let { it in app.favorites.value } == true
+                        dynamicIslandManager.update(
+                            enabled = true,
+                            state = st,
+                            isFavorite = isLiked,
+                            artworkBitmap = entry.androidBitmap
+                        )
+                    }
+                    sessionPlayerRef?.notifyMetadataChanged()
+                    runCatching { triggerNotificationUpdate() }
+                }
             }
         }
     }
@@ -727,13 +751,7 @@ class PlaybackService : MediaSessionService() {
 
             if (thumbUrl.isNotBlank()) {
                 builder.setArtworkUri(Uri.parse(thumbUrl))
-                val artBytes = if (thumbUrl == cachedArtworkUrl) {
-                    cachedArtworkBytes
-                } else {
-                    ArtworkPaletteCache.getCached(thumbUrl)?.androidBitmap?.let { bmp ->
-                        compressBitmapToJpeg(bmp)
-                    }
-                }
+                val artBytes = if (thumbUrl == cachedArtworkUrl) cachedArtworkBytes else null
                 if (artBytes != null) {
                     builder.setArtworkData(artBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
                 }

@@ -8,7 +8,6 @@ import com.fmmusic.client.network.LyricsResult
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -611,20 +610,7 @@ private fun NowPlayingSeekBarSection(
         .coerceAtLeast(trackDurationSeconds * 1000L)
         .coerceAtLeast(1000L)
     val liveFraction = (livePosMs.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
-    val smoothFraction = remember(trackKey) { Animatable(liveFraction) }
-    LaunchedEffect(trackKey, liveFraction, isScrubbing) {
-        if (!isScrubbing) {
-            if (kotlin.math.abs(liveFraction - smoothFraction.value) > 0.12f) {
-                smoothFraction.snapTo(liveFraction)
-            } else {
-                smoothFraction.animateTo(
-                    targetValue = liveFraction,
-                    animationSpec = tween(durationMillis = 250, easing = LinearEasing)
-                )
-            }
-        }
-    }
-    val sliderFraction = if (isScrubbing) scrubFraction else smoothFraction.value
+    val sliderFraction = if (isScrubbing) scrubFraction else liveFraction
 
     Slider(
         value = sliderFraction.coerceIn(0f, 1f),

@@ -19,7 +19,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -76,13 +75,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -107,6 +104,7 @@ import com.fmmusic.client.ui.CommunitySocialSheet
 import com.fmmusic.client.ui.CreatePlaylistDialog
 import com.fmmusic.client.ui.ImportPlaylistDialog
 import com.fmmusic.client.ui.MusicNoteLogo
+import com.fmmusic.client.ui.DefaultIdleAccent
 import com.fmmusic.client.ui.DynamicThemeProvider
 import com.fmmusic.client.ui.EqualizerSheet
 import com.fmmusic.client.ui.HeartIcon
@@ -130,13 +128,17 @@ import com.fmmusic.client.ui.ThemeCustomizationDialog
 import com.fmmusic.client.ui.TrackArtworkImage
 import com.fmmusic.client.ui.TrackOptionsSheet
 import com.fmmusic.client.ui.UpNextQueueSheet
+import com.fmmusic.client.ui.findThemeSpec
 import com.fmmusic.client.ui.liquidGlassSurface
+import com.fmmusic.client.ui.parseHexColor
 import com.fmmusic.client.ui.springClickable
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class NavigationTab(val label: String) {
     HOME("Home"),
@@ -217,10 +219,11 @@ class MainActivity : ComponentActivity() {
                 dynamicColorEnabled = dynamicColorEnabled,
                 activeArtworkUrl = activeArtworkUrl
             ) {
-                val palette = LocalAppPalette.current
-                val colorScheme = remember(palette) {
+                val themeSpec = remember(themeId) { findThemeSpec(themeId) }
+                val staticAccent = remember(accentHex) { parseHexColor(accentHex, DefaultIdleAccent) }
+                val colorScheme = remember(themeSpec, staticAccent) {
                     darkColorScheme(
-                        background = palette.background,
+                        background = themeSpec.background,
                         surface = Color(0xFF141416),
                         surfaceContainer = Color(0xFF131316),
                         surfaceContainerLow = Color(0xFF101012),
@@ -229,23 +232,23 @@ class MainActivity : ComponentActivity() {
                         surfaceContainerLowest = Color(0xFF0A0A0C),
                         surfaceVariant = Color(0xFF141416),
                         surfaceTint = Color.Transparent,
-                        primary = palette.accent,
-                        onPrimary = palette.onAccent,
-                        primaryContainer = palette.accentContainer,
-                        onPrimaryContainer = palette.textPrimary,
-                        secondary = palette.accent,
-                        secondaryContainer = palette.accentContainer,
-                        onBackground = palette.textPrimary,
-                        onSurface = palette.textPrimary,
-                        onSurfaceVariant = palette.textSecondary,
-                        outline = palette.borderSubtle
+                        primary = staticAccent,
+                        onPrimary = if (staticAccent.luminance() > 0.34f) Color(0xFF0A0A0C) else Color.White,
+                        primaryContainer = themeSpec.surfaceElevated,
+                        onPrimaryContainer = themeSpec.textPrimary,
+                        secondary = staticAccent,
+                        secondaryContainer = themeSpec.surfaceElevated,
+                        onBackground = themeSpec.textPrimary,
+                        onSurface = themeSpec.textPrimary,
+                        onSurfaceVariant = themeSpec.textSecondary,
+                        outline = themeSpec.borderSubtle
                     )
                 }
 
                 MaterialTheme(colorScheme = colorScheme) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
-                        color = palette.background
+                        color = themeSpec.background
                     ) {
                         ModernMusicAppRoot(
                             playbackManager = playbackManager,
@@ -435,9 +438,19 @@ private fun ModernMusicAppRoot(
 ) {
     val context = LocalContext.current
     val app = MusicApplication.instance
-    val palette = LocalAppPalette.current
 
-    val playbackState by playbackManager.state.collectAsState()
+    val hasMedia by remember(playbackManager) {
+        playbackManager.state.map { it.hasMedia }.distinctUntilChanged()
+    }.collectAsState(initial = playbackManager.state.value.hasMedia)
+    val activeTrackId by remember(playbackManager) {
+        playbackManager.state.map { it.currentTrack?.id }.distinctUntilChanged()
+    }.collectAsState(initial = playbackManager.state.value.currentTrack?.id)
+    val autoplayEnabled by remember(playbackManager) {
+        playbackManager.state.map { it.autoplayEnabled }.distinctUntilChanged()
+    }.collectAsState(initial = playbackManager.state.value.autoplayEnabled)
+    val suggestedTracks by remember(playbackManager) {
+        playbackManager.state.map { it.suggestedTracks }.distinctUntilChanged()
+    }.collectAsState(initial = playbackManager.state.value.suggestedTracks)
     val favorites by app.favorites.collectAsState()
     val favoriteTracksMap by app.favoriteTracks.collectAsState()
     val playlists by app.playlists.collectAsState()
@@ -455,6 +468,7 @@ private fun ModernMusicAppRoot(
     val dynamicColorEnabled by app.dynamicColorEnabled.collectAsState()
     val dynamicIslandEnabled by app.dynamicIslandEnabled.collectAsState()
     val themeId by app.currentThemeId.collectAsState()
+    val themeSpec = remember(themeId) { findThemeSpec(themeId) }
     val accentHex by app.currentAccentHex.collectAsState()
     val sessionState by app.innerTubeService.sessionState.collectAsState()
 
@@ -584,9 +598,10 @@ private fun ModernMusicAppRoot(
         }
     }
 
-    // Bind equalizer to ExoPlayer audio session whenever playback starts/switches
-    LaunchedEffect(playbackState.currentTrack?.id, playbackState.isPlaying) {
-        if (playbackState.hasMedia) {
+    // Bind equalizer to ExoPlayer audio session once playback settles
+    LaunchedEffect(hasMedia, activeTrackId) {
+        if (hasMedia) {
+            delay(450L)
             MusicEqualizerController.ensureAttached(playbackManager.exoPlayer.audioSessionId)
         }
     }
@@ -659,24 +674,16 @@ private fun ModernMusicAppRoot(
         favoriteTracksMap.values.toList()
     }
 
-    val cachedSizeBytes = remember(currentTab, playbackState.currentTrack?.id) {
-        runCatching { app.mediaCache.cacheSpace }.getOrDefault(0L)
-    }
-
-    val nextTrackArtworkUrl = remember(
-        playbackState.queue,
-        playbackState.queueIndex,
-        playbackState.suggestedTracks
-    ) {
-        playbackState.queue.getOrNull(playbackState.queueIndex + 1)?.resolvedThumbnailUrl
-            ?: playbackState.suggestedTracks.firstOrNull()?.resolvedThumbnailUrl
-    }
-    LaunchedEffect(nextTrackArtworkUrl) {
-        val url = nextTrackArtworkUrl
-        if (!url.isNullOrBlank()) {
-            com.fmmusic.client.ui.ArtworkPaletteCache.loadOrFetch(url, extractPalette = true)
+    var cachedSizeBytes by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(currentTab == NavigationTab.LIBRARY, showProfileSheet) {
+        if (currentTab == NavigationTab.LIBRARY || showProfileSheet) {
+            cachedSizeBytes = withContext(Dispatchers.IO) {
+                runCatching { app.mediaCache.cacheSpace }.getOrDefault(0L)
+            }
         }
     }
+
+    NextTrackArtworkPrefetcher(playbackManager = playbackManager)
 
     val downloadedTracks = remember(downloads, downloadedTracksMap, allKnownTracks) {
         (downloadedTracksMap.values + allKnownTracks)
@@ -809,29 +816,23 @@ private fun ModernMusicAppRoot(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
+            .background(themeSpec.background)
     ) {
-        AmbientBackdrop(
-            visible = palette.isLiquidGlass && playbackState.hasMedia && palette.isDynamicActive,
-            topColor = palette.ambientTop,
-            midColor = palette.ambientMid
-        )
+        AmbientBackdropHost(playbackManager = playbackManager)
 
         Scaffold(
-            containerColor = if (palette.isLiquidGlass) Color.Transparent else palette.background,
+            containerColor = if (themeSpec.isLiquidGlass) Color.Transparent else themeSpec.background,
             bottomBar = {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(if (palette.isLiquidGlass) Color.Transparent else palette.background)
+                        .background(if (themeSpec.isLiquidGlass) Color.Transparent else themeSpec.background)
                 ) {
-                    if (playbackState.hasMedia) {
-                        FloatingMiniPlayerCard(
-                            state = playbackState,
+                    if (hasMedia) {
+                        MiniPlayerHost(
                             playbackManager = playbackManager,
-                            isFavorite = favorites.contains(playbackState.currentTrack?.id.orEmpty()),
+                            favorites = favorites,
                             onExpand = onExpandMiniPlayer,
-                            onTogglePlay = playbackManager::togglePlayPause,
                             onOpenQueue = onOpenQueue,
                             onToggleFavorite = onToggleCurrentFavorite
                         )
@@ -844,7 +845,7 @@ private fun ModernMusicAppRoot(
                 }
             }
         ) { paddingValues ->
-            val floatingBottomPad = if (palette.isLiquidGlass) {
+            val floatingBottomPad = if (themeSpec.isLiquidGlass) {
                 paddingValues.calculateBottomPadding() + 6.dp
             } else {
                 16.dp
@@ -853,7 +854,7 @@ private fun ModernMusicAppRoot(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
-                        if (palette.isLiquidGlass) {
+                        if (themeSpec.isLiquidGlass) {
                             Modifier.padding(top = paddingValues.calculateTopPadding())
                         } else {
                             Modifier.padding(paddingValues)
@@ -867,9 +868,9 @@ private fun ModernMusicAppRoot(
                             isLoadingHome = isLoadingHomeDiscovery,
                             favoriteTracks = favoriteTracksList,
                             listeningHistory = listeningHistory,
-                            suggestedTracks = playbackState.suggestedTracks,
-                            activeTrackId = playbackState.currentTrack?.id,
-                            autoplayEnabled = playbackState.autoplayEnabled,
+                            suggestedTracks = suggestedTracks,
+                            activeTrackId = activeTrackId,
+                            autoplayEnabled = autoplayEnabled,
                             listState = homeListState,
                             selectedMood = selectedMood,
                             moodTracks = moodTracks,
@@ -902,7 +903,7 @@ private fun ModernMusicAppRoot(
                             searchError = searchError,
                             results = searchResults,
                             favorites = favorites,
-                            activeTrackId = playbackState.currentTrack?.id,
+                            activeTrackId = activeTrackId,
                             listState = searchListState,
                             bottomContentPadding = floatingBottomPad,
                             onQueryChange = onQueryChangeCb,
@@ -931,7 +932,7 @@ private fun ModernMusicAppRoot(
                             playCounts = playCounts,
                             cachedSizeBytes = cachedSizeBytes,
                             userPlaylists = playlists,
-                            activeTrackId = playbackState.currentTrack?.id,
+                            activeTrackId = activeTrackId,
                             openLocalTrigger = openLocalTrigger,
                             isTabVisible = currentTab == NavigationTab.LIBRARY,
                             listState = libraryListState,
@@ -980,12 +981,12 @@ private fun ModernMusicAppRoot(
                         modifier = Modifier
                             .size(22.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(palette.accent.copy(alpha = 0.25f)),
+                            .background(LocalAppPalette.current.accent.copy(alpha = 0.25f)),
                         contentAlignment = Alignment.Center
                     ) {
                         MusicNoteLogo(
                             modifier = Modifier.size(14.dp),
-                            tint = palette.accent
+                            tint = LocalAppPalette.current.accent
                         )
                     }
                     Text(
@@ -1003,10 +1004,11 @@ private fun ModernMusicAppRoot(
 
     // Full-Screen Now Playing Sheet (pure GPU vertical translation — no full-screen SaveLayer alpha)
     AnimatedVisibility(
-        visible = showNowPlayingSheet && playbackState.hasMedia,
+        visible = showNowPlayingSheet && hasMedia,
         enter = slideInVertically(animationSpec = tween(240)) { it },
         exit = slideOutVertically(animationSpec = tween(200)) { it }
     ) {
+        val playbackState by playbackManager.state.collectAsState()
         NowPlayingExpandedSheet(
             state = playbackState,
             isFavorite = favorites.contains(playbackState.currentTrack?.id.orEmpty()),
@@ -1030,6 +1032,7 @@ private fun ModernMusicAppRoot(
     }
 
     if (showQueueSheet) {
+        val playbackState by playbackManager.state.collectAsState()
         UpNextQueueSheet(
             state = playbackState,
             onPlayQueueIndex = { idx -> playbackManager.playFromQueue(idx) },
@@ -1053,9 +1056,12 @@ private fun ModernMusicAppRoot(
     }
 
     if (showCommunitySheet) {
+        val currentTrack by remember(playbackManager) {
+            playbackManager.state.map { it.currentTrack }.distinctUntilChanged()
+        }.collectAsState(initial = playbackManager.state.value.currentTrack)
         CommunitySocialSheet(
-            curatedCommunityTracks = (playbackState.suggestedTracks + homeDiscoveryTracks + listeningHistory).distinctBy { it.id },
-            currentTrack = playbackState.currentTrack,
+            curatedCommunityTracks = (suggestedTracks + homeDiscoveryTracks + listeningHistory).distinctBy { it.id },
+            currentTrack = currentTrack,
             sessionState = sessionState,
             onPlayTrack = { t, q -> playbackManager.playTrack(t, q) },
             onShareCurrentTrack = { shareTrackIntent(context, it) },
@@ -1096,12 +1102,15 @@ private fun ModernMusicAppRoot(
     }
 
     optionsSheetTrack?.let { selectedTrack ->
+        val sleepTimerMinutes by remember(playbackManager) {
+            playbackManager.state.map { it.sleepTimerMinutesRemaining }.distinctUntilChanged()
+        }.collectAsState(initial = playbackManager.state.value.sleepTimerMinutesRemaining)
         TrackOptionsSheet(
             track = selectedTrack,
             isFavorite = favorites.contains(selectedTrack.id),
             isDownloaded = downloads.contains(selectedTrack.id),
             isDownloading = downloading.contains(selectedTrack.id),
-            sleepTimerMinutesRemaining = playbackState.sleepTimerMinutesRemaining,
+            sleepTimerMinutesRemaining = sleepTimerMinutes,
             onPlayNow = { playbackManager.playTrack(selectedTrack, listOf(selectedTrack)) },
             onPlayNext = {
                 playbackManager.playNext(selectedTrack)
@@ -1179,8 +1188,11 @@ private fun ModernMusicAppRoot(
     }
 
     if (showSleepTimerDialog) {
+        val sleepTimerMinutes by remember(playbackManager) {
+            playbackManager.state.map { it.sleepTimerMinutesRemaining }.distinctUntilChanged()
+        }.collectAsState(initial = playbackManager.state.value.sleepTimerMinutesRemaining)
         SleepTimerDialog(
-            currentMinutes = playbackState.sleepTimerMinutesRemaining,
+            currentMinutes = sleepTimerMinutes,
             onSetTimer = { mins ->
                 playbackManager.setSleepTimer(mins)
                 showSleepTimerDialog = false
@@ -1432,25 +1444,12 @@ private fun FloatingMiniPlayerCard(
 
 @Composable
 private fun MiniPlayerProgressBar(
-    trackKey: String,
+    @Suppress("UNUSED_PARAMETER") trackKey: String,
     playbackManager: ExoPlaybackManager,
     fallbackDurationMs: Long
 ) {
     val palette = LocalAppPalette.current
-    val progress by playbackManager.progressState.collectAsState()
-    val durMs = (progress.second.takeIf { it > 0L } ?: fallbackDurationMs).coerceAtLeast(1000L)
-    val targetFraction = (progress.first.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
-    val smoothFraction = remember(trackKey) { Animatable(targetFraction) }
-    LaunchedEffect(trackKey, targetFraction) {
-        if (kotlin.math.abs(targetFraction - smoothFraction.value) > 0.12f) {
-            smoothFraction.snapTo(targetFraction)
-        } else {
-            smoothFraction.animateTo(
-                targetValue = targetFraction,
-                animationSpec = tween(durationMillis = 250, easing = LinearEasing)
-            )
-        }
-    }
+    val progressState = playbackManager.progressState.collectAsState()
     val accentColor = palette.accent
 
     Box(
@@ -1458,13 +1457,19 @@ private fun MiniPlayerProgressBar(
             .fillMaxWidth()
             .height(2.5.dp)
             .background(Color(0x20FFFFFF))
-            .drawBehind {
-                val fillW = size.width * smoothFraction.value.coerceIn(0f, 1f)
-                if (fillW > 0f) {
-                    drawRect(color = accentColor, size = Size(fillW, size.height))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val progress = progressState.value
+                    val durMs = (progress.second.takeIf { it > 0L } ?: fallbackDurationMs).coerceAtLeast(1000L)
+                    scaleX = (progress.first.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                 }
-            }
-    )
+                .background(accentColor)
+        )
+    }
 }
 
 @Composable
@@ -1652,6 +1657,57 @@ private fun shareTrackIntent(context: Context, track: MusicTrack) {
 }
 
 @Composable
+private fun MiniPlayerHost(
+    playbackManager: ExoPlaybackManager,
+    favorites: Set<String>,
+    onExpand: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onToggleFavorite: () -> Unit
+) {
+    val playbackState by playbackManager.state.collectAsState()
+    FloatingMiniPlayerCard(
+        state = playbackState,
+        playbackManager = playbackManager,
+        isFavorite = favorites.contains(playbackState.currentTrack?.id.orEmpty()),
+        onExpand = onExpand,
+        onTogglePlay = playbackManager::togglePlayPause,
+        onOpenQueue = onOpenQueue,
+        onToggleFavorite = onToggleFavorite
+    )
+}
+
+@Composable
+private fun NextTrackArtworkPrefetcher(playbackManager: ExoPlaybackManager) {
+    val nextTrackArtworkUrl by remember(playbackManager) {
+        playbackManager.state
+            .map { st ->
+                st.queue.getOrNull(st.queueIndex + 1)?.resolvedThumbnailUrl
+                    ?: st.suggestedTracks.firstOrNull()?.resolvedThumbnailUrl
+            }
+            .distinctUntilChanged()
+    }.collectAsState(initial = null)
+    LaunchedEffect(nextTrackArtworkUrl) {
+        val url = nextTrackArtworkUrl
+        if (!url.isNullOrBlank()) {
+            com.fmmusic.client.ui.ArtworkPaletteCache.loadOrFetch(url, extractPalette = true)
+        }
+    }
+}
+
+@Composable
+private fun AmbientBackdropHost(playbackManager: ExoPlaybackManager) {
+    val palette = LocalAppPalette.current
+    val hasMedia by remember(playbackManager) {
+        playbackManager.state.map { it.hasMedia }.distinctUntilChanged()
+    }.collectAsState(initial = playbackManager.state.value.hasMedia)
+    AmbientBackdrop(
+        visible = palette.isLiquidGlass && hasMedia && palette.isDynamicActive,
+        topColor = palette.ambientTop,
+        midColor = palette.ambientMid
+    )
+}
+
+@Composable
 private fun AmbientBackdrop(
     visible: Boolean,
     topColor: Color,
@@ -1668,7 +1724,7 @@ private fun AmbientBackdrop(
             1.0f to Color.Black
         )
     }
-    Canvas(modifier = Modifier.fillMaxSize()) {
+    Canvas(modifier = Modifier.fillMaxSize().graphicsLayer {}) {
         drawRect(brush = ambientBrush)
     }
 }

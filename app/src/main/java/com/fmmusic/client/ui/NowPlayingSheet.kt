@@ -13,9 +13,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,26 +43,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -97,7 +98,6 @@ fun NowPlayingExpandedSheet(
 ) {
     val palette = LocalAppPalette.current
     val track = state.currentTrack ?: return
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var mediaMode by remember { mutableStateOf(NowPlayingMediaMode.AUDIO) }
     var showSyncedLyrics by remember { mutableStateOf(false) }
@@ -106,40 +106,47 @@ fun NowPlayingExpandedSheet(
         showSyncedLyrics = false
     }
 
-    var isScrubbing by remember { mutableStateOf(false) }
-    var scrubFraction by remember { mutableFloatStateOf(0f) }
+    val baseDurationMs = remember(state.durationMs, track.durationSeconds) {
+        state.durationMs
+            .coerceAtLeast(track.durationSeconds * 1000L)
+            .coerceAtLeast(1000L)
+    }
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    val bgBrush = remember(palette.ambientTop, palette.ambientMid) {
+        Brush.verticalGradient(
+            0.0f to palette.ambientTop,
+            0.45f to palette.ambientMid,
+            1.0f to Color(0xFF000000)
+        )
+    }
 
-    val progressPair by MusicApplication.instance.playbackManager.progressState.collectAsState()
-    val livePosMs = progressPair.first.coerceAtLeast(0L)
-    val effectiveDurationMs = (progressPair.second.takeIf { it > 0L } ?: state.durationMs)
-        .coerceAtLeast(track.durationSeconds * 1000L)
-        .coerceAtLeast(1000L)
-    val liveFraction = (livePosMs.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
-    val sliderFraction = if (isScrubbing) scrubFraction else liveFraction
-
-    ModalBottomSheet(
-        onDismissRequest = {
-            if (showSyncedLyrics && sheetState.isVisible) {
-                showSyncedLyrics = false
-            } else {
-                onDismiss()
-            }
-        },
-        sheetState = sheetState,
-        containerColor = Color.Black,
-        contentColor = palette.textPrimary,
-        dragHandle = null
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { translationY = dragOffsetPx.coerceAtLeast(0f) }
+            .draggable(
+                orientation = Orientation.Vertical,
+                state = rememberDraggableState { delta ->
+                    if (!showSyncedLyrics) {
+                        dragOffsetPx = (dragOffsetPx + delta).coerceAtLeast(0f)
+                    }
+                },
+                onDragStopped = { velocity ->
+                    if (!showSyncedLyrics && (dragOffsetPx > 260f || velocity > 1400f)) {
+                        dragOffsetPx = 0f
+                        onDismiss()
+                    } else {
+                        dragOffsetPx = 0f
+                    }
+                }
+            ),
+        color = Color.Black,
+        contentColor = palette.textPrimary
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to palette.ambientTop,
-                        0.45f to palette.ambientMid,
-                        1.0f to Color(0xFF000000)
-                    )
-                )
+                .background(bgBrush)
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
@@ -223,8 +230,7 @@ fun NowPlayingExpandedSheet(
                         if (lyricsOpen) {
                             InteractiveSyncedLyricsPanel(
                                 track = track,
-                                currentPositionMs = livePosMs,
-                                totalDurationMs = effectiveDurationMs,
+                                totalDurationMs = baseDurationMs,
                                 onSeek = onSeek
                             )
                         } else if (currentMediaMode == NowPlayingMediaMode.VIDEO) {
@@ -239,7 +245,8 @@ fun NowPlayingExpandedSheet(
                                 modifier = Modifier
                                     .fillMaxWidth(0.88f)
                                     .aspectRatio(1f)
-                                    .shadow(22.dp, RoundedCornerShape(22.dp))
+                                    .clip(RoundedCornerShape(22.dp))
+                .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(22.dp))
                             ) {
                                 TrackArtworkImage(
                                     url = track.resolvedThumbnailUrl,
@@ -308,7 +315,7 @@ fun NowPlayingExpandedSheet(
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             maxLines = 1,
-                            modifier = Modifier.basicMarquee()
+                            overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
@@ -358,47 +365,12 @@ fun NowPlayingExpandedSheet(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // 4. Interactive Seekbar & Timestamps
-                Slider(
-                    value = sliderFraction.coerceIn(0f, 1f),
-                    onValueChange = { fraction ->
-                        isScrubbing = true
-                        scrubFraction = fraction
-                    },
-                    onValueChangeFinished = {
-                        val targetMs = (scrubFraction * effectiveDurationMs.toFloat()).toLong()
-                        onSeek(targetMs)
-                        isScrubbing = false
-                    },
-                    colors = SliderDefaults.colors(
-                        thumbColor = palette.accent,
-                        activeTrackColor = palette.accent,
-                        inactiveTrackColor = Color(0x33FFFFFF)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                // 4. Interactive Seekbar & Timestamps (isolated from parent sheet recompositions)
+                NowPlayingSeekBarSection(
+                    stateDurationMs = state.durationMs,
+                    trackDurationSeconds = track.durationSeconds,
+                    onSeek = onSeek
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    val displayedPosMs = if (isScrubbing) {
-                        (scrubFraction * effectiveDurationMs).toLong()
-                    } else {
-                        livePosMs
-                    }
-                    Text(
-                        text = formatDurationMs(displayedPosMs),
-                        fontSize = 12.sp,
-                        color = palette.textSecondary
-                    )
-                    Text(
-                        text = formatDurationMs(effectiveDurationMs),
-                        fontSize = 12.sp,
-                        color = palette.textSecondary
-                    )
-                }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -426,7 +398,7 @@ fun NowPlayingExpandedSheet(
                         modifier = Modifier
                             .width(92.dp)
                             .height(64.dp)
-                            .shadow(10.dp, RoundedCornerShape(32.dp))
+                            .clip(RoundedCornerShape(32.dp))
                             .clip(RoundedCornerShape(32.dp))
                             .background(palette.accent)
                             .clickable(onClick = onTogglePlay),
@@ -582,6 +554,66 @@ fun NowPlayingExpandedSheet(
 }
 
 @Composable
+private fun NowPlayingSeekBarSection(
+    stateDurationMs: Long,
+    trackDurationSeconds: Int,
+    onSeek: (Long) -> Unit
+) {
+    val palette = LocalAppPalette.current
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+
+    val progressPair by MusicApplication.instance.playbackManager.progressState.collectAsState()
+    val livePosMs = progressPair.first.coerceAtLeast(0L)
+    val effectiveDurationMs = (progressPair.second.takeIf { it > 0L } ?: stateDurationMs)
+        .coerceAtLeast(trackDurationSeconds * 1000L)
+        .coerceAtLeast(1000L)
+    val liveFraction = (livePosMs.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
+    val sliderFraction = if (isScrubbing) scrubFraction else liveFraction
+
+    Slider(
+        value = sliderFraction.coerceIn(0f, 1f),
+        onValueChange = { fraction ->
+            isScrubbing = true
+            scrubFraction = fraction
+        },
+        onValueChangeFinished = {
+            val targetMs = (scrubFraction * effectiveDurationMs.toFloat()).toLong()
+            onSeek(targetMs)
+            isScrubbing = false
+        },
+        colors = SliderDefaults.colors(
+            thumbColor = palette.accent,
+            activeTrackColor = palette.accent,
+            inactiveTrackColor = Color(0x33FFFFFF)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        val displayedPosMs = if (isScrubbing) {
+            (scrubFraction * effectiveDurationMs).toLong()
+        } else {
+            livePosMs
+        }
+        Text(
+            text = formatDurationMs(displayedPosMs),
+            fontSize = 12.sp,
+            color = palette.textSecondary
+        )
+        Text(
+            text = formatDurationMs(effectiveDurationMs),
+            fontSize = 12.sp,
+            color = palette.textSecondary
+        )
+    }
+}
+
+@Composable
 private fun MediaModePillSegment(
     label: String,
     selected: Boolean,
@@ -677,7 +709,6 @@ private fun VideoModeStageCard(
 @Composable
 private fun InteractiveSyncedLyricsPanel(
     track: MusicTrack,
-    currentPositionMs: Long,
     totalDurationMs: Long,
     onSeek: (Long) -> Unit
 ) {
@@ -714,9 +745,18 @@ private fun InteractiveSyncedLyricsPanel(
         }
     }
 
-    val activeIdx = remember(currentPositionMs, lines) {
-        if (lines.isEmpty()) -1
-        else lines.indexOfLast { currentPositionMs >= it.timestampMs }
+    var activeIdx by remember(track.id, lines) { mutableIntStateOf(-1) }
+    LaunchedEffect(track.id, lines) {
+        if (lines.isEmpty()) {
+            activeIdx = -1
+            return@LaunchedEffect
+        }
+        app.playbackManager.progressState.collect { (posMs, _) ->
+            val nextIdx = lines.indexOfLast { posMs >= it.timestampMs }
+            if (nextIdx != activeIdx) {
+                activeIdx = nextIdx
+            }
+        }
     }
     val listState = rememberLazyListState()
 
@@ -930,7 +970,11 @@ private fun InteractiveSyncedLyricsPanel(
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        itemsIndexed(lines) { index, lyricLine ->
+                        itemsIndexed(
+            items = lines,
+            key = { index, lyricLine -> "${index}_${lyricLine.timestampMs}" },
+            contentType = { _, _ -> "lyric_line" }
+        ) { index, lyricLine ->
                             val isCurrent = index == activeIdx
                             val distance = if (activeIdx < 0) index + 1 else kotlin.math.abs(index - activeIdx)
                             val alpha = when {

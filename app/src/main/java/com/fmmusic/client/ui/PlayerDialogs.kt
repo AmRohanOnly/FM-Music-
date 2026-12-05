@@ -699,7 +699,11 @@ fun UpNextQueueSheet(
                 }
             }
 
-            itemsIndexed(state.queue) { idx, track ->
+            itemsIndexed(
+                items = state.queue,
+                key = { idx, track -> "q_${idx}_${track.id}" },
+                contentType = { _, _ -> "queue_track" }
+            ) { idx, track ->
                 val isCurrent = idx == state.queueIndex
                 Row(
                     modifier = Modifier

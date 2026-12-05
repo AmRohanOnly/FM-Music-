@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -628,26 +629,58 @@ private fun ModernMusicAppRoot(
     val searchListState = rememberLazyListState()
     val libraryListState = rememberLazyListState()
 
+    val visitedTabs = remember { HashSet<NavigationTab>(3).apply { add(NavigationTab.HOME) } }
+    visitedTabs.add(currentTab)
+    val onPlayTrack = remember(playbackManager) {
+        { track: MusicTrack, queue: List<MusicTrack> -> playbackManager.playTrack(track, queue) }
+    }
+    val onEnqueueTrack = remember(playbackManager) {
+        { track: MusicTrack ->
+            if (playbackManager.state.value.queue.isEmpty()) {
+                playbackManager.playTrack(track)
+            } else {
+                playbackManager.enqueueSuggestion(track)
+            }
+        }
+    }
+    val onToggleFavorite = remember(app) {
+        { track: MusicTrack -> app.toggleFavorite(track) }
+    }
+    val onToggleCurrentFavorite = remember(app, playbackManager) {
+        {
+            playbackManager.state.value.currentTrack?.let { app.toggleFavorite(it) }
+            Unit
+        }
+    }
+    val onOpenTrackOptions = remember { { track: MusicTrack -> optionsSheetTrack = track } }
+    val onShuffleMix = remember(playbackManager, homeDiscoveryTracks) {
+        { pool: List<MusicTrack> ->
+            val mix = pool.ifEmpty { homeDiscoveryTracks }.shuffled()
+            if (mix.isNotEmpty()) {
+                playbackManager.toggleShuffle(true)
+                playbackManager.playTrack(mix.first(), mix)
+            } else {
+                navigateToTab(NavigationTab.SEARCH)
+            }
+        }
+    }
+    val onToggleMediaFolder = remember(app) { { folder: String -> app.toggleMediaFolderFilter(folder) } }
+    val onClearFolderFilters = remember(app) { { app.clearAllFolderFilters() } }
+    val onAddCustomFolderClick = remember(folderPickerLauncher) { { folderPickerLauncher.launch(null) } }
+    val onRemoveCustomFolder = remember(app) { { uri: String -> app.removeCustomLocalFolderUri(uri) } }
+    val onRescanLocalClick = remember(app) { { app.refreshLocalMusic() } }
+    val onDeletePlaylistClick = remember(app) { { pl: com.fmmusic.client.model.UserPlaylist -> app.deletePlaylist(pl.id) } }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.background)
     ) {
-        if (palette.isLiquidGlass && playbackState.hasMedia && palette.isDynamicActive) {
-            val animTop by animateColorAsState(palette.ambientTop, tween(450), label = "ambTop")
-            val animMid by animateColorAsState(palette.ambientMid, tween(450), label = "ambMid")
-            val ambientBrush = remember(animTop, animMid) {
-                Brush.verticalGradient(
-                    0.0f to animTop.copy(alpha = 0.72f),
-                    0.38f to animMid.copy(alpha = 0.34f),
-                    0.72f to Color.Black,
-                    1.0f to Color.Black
-                )
-            }
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(brush = ambientBrush)
-            }
-        }
+        AmbientBackdrop(
+            visible = palette.isLiquidGlass && playbackState.hasMedia && palette.isDynamicActive,
+            topColor = palette.ambientTop,
+            midColor = palette.ambientMid
+        )
 
         Scaffold(
             containerColor = if (palette.isLiquidGlass) Color.Transparent else palette.background,
@@ -665,9 +698,7 @@ private fun ModernMusicAppRoot(
                             onExpand = { showNowPlayingSheet = true },
                             onTogglePlay = playbackManager::togglePlayPause,
                             onOpenQueue = { showQueueSheet = true },
-                            onToggleFavorite = {
-                                playbackState.currentTrack?.let { app.toggleFavorite(it) }
-                            }
+                            onToggleFavorite = onToggleCurrentFavorite
                         )
                     }
 
@@ -694,8 +725,8 @@ private fun ModernMusicAppRoot(
                         }
                     )
             ) {
-                when (currentTab) {
-                    NavigationTab.HOME -> {
+                if (NavigationTab.HOME in visitedTabs) {
+                    KeepAliveTab(visible = currentTab == NavigationTab.HOME) {
                         HomeScreen(
                             catalogTracks = homeDiscoveryTracks,
                             isLoadingHome = isLoadingHomeDiscovery,
@@ -713,25 +744,11 @@ private fun ModernMusicAppRoot(
                             onEnableNotifications = onEnableNotifications,
                             bottomContentPadding = floatingBottomPad,
                             onSelectMood = { selectedMood = it },
-                            onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
-                            onEnqueueTrack = { track ->
-                                if (playbackManager.state.value.queue.isEmpty()) {
-                                    playbackManager.playTrack(track)
-                                } else {
-                                    playbackManager.enqueueSuggestion(track)
-                                }
-                            },
+                            onPlayTrack = onPlayTrack,
+                            onEnqueueTrack = onEnqueueTrack,
                             onToggleAutoplay = playbackManager::toggleAutoplay,
-                            onShuffleMix = { pool ->
-                                val mix = pool.ifEmpty { homeDiscoveryTracks }.shuffled()
-                                if (mix.isNotEmpty()) {
-                                    playbackManager.toggleShuffle(true)
-                                    playbackManager.playTrack(mix.first(), mix)
-                                } else {
-                                    navigateToTab(NavigationTab.SEARCH)
-                                }
-                            },
-                            onOpenTrackOptions = { optionsSheetTrack = it },
+                            onShuffleMix = onShuffleMix,
+                            onOpenTrackOptions = onOpenTrackOptions,
                             onOpenHistory = { showHistorySheet = true },
                             onOpenCommunity = { showCommunitySheet = true },
                             onOpenProfile = { showProfileSheet = true },
@@ -743,8 +760,10 @@ private fun ModernMusicAppRoot(
                             }
                         )
                     }
+                }
 
-                    NavigationTab.SEARCH -> {
+                if (NavigationTab.SEARCH in visitedTabs) {
+                    KeepAliveTab(visible = currentTab == NavigationTab.SEARCH) {
                         SearchScreen(
                             query = searchQuery,
                             isSearching = isSearching,
@@ -757,13 +776,15 @@ private fun ModernMusicAppRoot(
                             onQueryChange = { searchQuery = it },
                             onSubmitSearch = { searchQuery = it },
                             onClearQuery = { searchQuery = "" },
-                            onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
-                            onToggleFavorite = { app.toggleFavorite(it) },
-                            onOpenTrackOptions = { optionsSheetTrack = it }
+                            onPlayTrack = onPlayTrack,
+                            onToggleFavorite = onToggleFavorite,
+                            onOpenTrackOptions = onOpenTrackOptions
                         )
                     }
+                }
 
-                    NavigationTab.LIBRARY -> {
+                if (NavigationTab.LIBRARY in visitedTabs) {
+                    KeepAliveTab(visible = currentTab == NavigationTab.LIBRARY) {
                         LibraryScreen(
                             allKnownTracks = allKnownTracks,
                             favoriteTracks = favoriteTracksList,
@@ -780,10 +801,11 @@ private fun ModernMusicAppRoot(
                             userPlaylists = playlists,
                             activeTrackId = playbackState.currentTrack?.id,
                             openLocalTrigger = openLocalTrigger,
+                            isTabVisible = currentTab == NavigationTab.LIBRARY,
                             listState = libraryListState,
                             bottomContentPadding = floatingBottomPad,
-                            onPlayTrack = { track, queue -> playbackManager.playTrack(track, queue) },
-                            onOpenTrackOptions = { optionsSheetTrack = it },
+                            onPlayTrack = onPlayTrack,
+                            onOpenTrackOptions = onOpenTrackOptions,
                             onCreatePlaylistClick = { showNewPlaylistDialog = true },
                             onImportPlaylistClick = { showImportPlaylistDialog = true },
                             onRequestAudioPermission = {
@@ -794,11 +816,11 @@ private fun ModernMusicAppRoot(
                                 }
                                 audioPermissionLauncher.launch(perm)
                             },
-                            onToggleMediaFolder = { app.toggleMediaFolderFilter(it) },
-                            onClearFolderFilters = { app.clearAllFolderFilters() },
-                            onAddCustomFolderClick = { folderPickerLauncher.launch(null) },
-                            onRemoveCustomFolder = { app.removeCustomLocalFolderUri(it) },
-                            onRescanLocalClick = { app.refreshLocalMusic() },
+                            onToggleMediaFolder = onToggleMediaFolder,
+                            onClearFolderFilters = onClearFolderFilters,
+                            onAddCustomFolderClick = onAddCustomFolderClick,
+                            onRemoveCustomFolder = onRemoveCustomFolder,
+                            onRescanLocalClick = onRescanLocalClick,
                             onExportPlaylistClick = { pl ->
                                 val exportLines = buildString {
                                     appendLine("#EXTM3U")
@@ -822,7 +844,7 @@ private fun ModernMusicAppRoot(
                                 )
                             },
                             onRenamePlaylistClick = { playlistToRename = it },
-                            onDeletePlaylistClick = { app.deletePlaylist(it.id) },
+                            onDeletePlaylistClick = onDeletePlaylistClick,
                             onOpenSettingsClick = { showProfileSheet = true }
                         )
                     }
@@ -876,7 +898,11 @@ private fun ModernMusicAppRoot(
     }
 
     // Full-Screen Now Playing Sheet
-    if (showNowPlayingSheet && playbackState.hasMedia) {
+    AnimatedVisibility(
+        visible = showNowPlayingSheet && playbackState.hasMedia,
+        enter = slideInVertically(animationSpec = tween(220)) { it } + fadeIn(tween(160)),
+        exit = slideOutVertically(animationSpec = tween(180)) { it } + fadeOut(tween(140))
+    ) {
         NowPlayingExpandedSheet(
             state = playbackState,
             isFavorite = favorites.contains(playbackState.currentTrack?.id.orEmpty()),
@@ -1450,5 +1476,50 @@ private fun shareTrackIntent(context: Context, track: MusicTrack) {
     }
     runCatching {
         context.startActivity(Intent.createChooser(intent, "Share track"))
+    }
+}
+
+@Composable
+private fun AmbientBackdrop(
+    visible: Boolean,
+    topColor: Color,
+    midColor: Color
+) {
+    if (!visible) return
+    val animTop by animateColorAsState(topColor, tween(450), label = "ambTop")
+    val animMid by animateColorAsState(midColor, tween(450), label = "ambMid")
+    val ambientBrush = remember(animTop, animMid) {
+        Brush.verticalGradient(
+            0.0f to animTop.copy(alpha = 0.72f),
+            0.38f to animMid.copy(alpha = 0.34f),
+            0.72f to Color.Black,
+            1.0f to Color.Black
+        )
+    }
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        drawRect(brush = ambientBrush)
+    }
+}
+
+@Composable
+private fun KeepAliveTab(
+    visible: Boolean,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .layout { measurable, constraints ->
+                if (!visible) {
+                    layout(0, 0) {}
+                } else {
+                    val placeable = measurable.measure(constraints)
+                    layout(placeable.width, placeable.height) {
+                        placeable.placeRelative(0, 0)
+                    }
+                }
+            }
+            .fillMaxSize()
+    ) {
+        content()
     }
 }

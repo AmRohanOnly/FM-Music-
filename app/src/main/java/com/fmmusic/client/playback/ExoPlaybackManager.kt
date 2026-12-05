@@ -16,6 +16,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.fmmusic.client.MusicApplication
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(UnstableApi::class)
@@ -51,8 +53,14 @@ class ExoPlaybackManager(context: Context) {
         .setUpstreamDataSourceFactory(boundedDataSourceFactory)
         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
+    private val loadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(15_000, 50_000, 1_000, 2_500)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .build()
+
     private val player: ExoPlayer = ExoPlayer.Builder(appContext)
         .setMediaSourceFactory(DefaultMediaSourceFactory(cacheDataSourceFactory))
+        .setLoadControl(loadControl)
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_NETWORK)
         .build()
@@ -283,43 +291,50 @@ class ExoPlaybackManager(context: Context) {
         val directLocalStreamUri = track.streamUrl.trim().takeIf {
             it.startsWith("content://") || it.startsWith("file://")
         }
-        val savedDownloadUri = MusicApplication.instance.getLocalTrackPlaybackUri(track.id)
-        val playableLocalUri = directLocalStreamUri?.let { Uri.parse(it) } ?: savedDownloadUri
-
-        if (playableLocalUri != null) {
-            val mediaItem = MediaItem.Builder()
-                .setUri(playableLocalUri)
-                .setMediaId(track.id)
-                .setMediaMetadata(metadata)
-                .build()
-
-            val localFactory = DefaultMediaSourceFactory(upstreamDataSourceFactory)
-            val localSource = localFactory.createMediaSource(mediaItem)
-
-            player.repeatMode = if (mutableState.value.repeatMode == RepeatMode.ONE) {
-                Player.REPEAT_MODE_ONE
-            } else {
-                Player.REPEAT_MODE_OFF
-            }
-            player.setMediaSource(localSource)
-            player.prepare()
-            if (initialPositionMs > 0L) {
-                player.seekTo(initialPositionMs)
-            }
-            player.play()
-            mutableState.update {
-                it.copy(
-                    streamSource = if (directLocalStreamUri != null) "Local Device Audio" else "Saved Offline (Music/FM Music)",
-                    streamBitrate = 320000,
-                    streamMimeType = "audio/mpeg",
-                    isSignedStream = false,
-                    isBuffering = false
-                )
-            }
-            return
-        }
 
         loadTrackJob = scope.launch {
+            val savedDownloadUri = if (directLocalStreamUri == null) {
+                withContext(Dispatchers.IO) {
+                    MusicApplication.instance.getLocalTrackPlaybackUri(track.id)
+                }
+            } else {
+                null
+            }
+            val playableLocalUri = directLocalStreamUri?.let { Uri.parse(it) } ?: savedDownloadUri
+
+            if (playableLocalUri != null) {
+                val mediaItem = MediaItem.Builder()
+                    .setUri(playableLocalUri)
+                    .setMediaId(track.id)
+                    .setMediaMetadata(metadata)
+                    .build()
+
+                val localFactory = DefaultMediaSourceFactory(upstreamDataSourceFactory)
+                val localSource = localFactory.createMediaSource(mediaItem)
+
+                player.repeatMode = if (mutableState.value.repeatMode == RepeatMode.ONE) {
+                    Player.REPEAT_MODE_ONE
+                } else {
+                    Player.REPEAT_MODE_OFF
+                }
+                player.setMediaSource(localSource)
+                player.prepare()
+                if (initialPositionMs > 0L) {
+                    player.seekTo(initialPositionMs)
+                }
+                player.play()
+                mutableState.update {
+                    it.copy(
+                        streamSource = if (directLocalStreamUri != null) "Local Device Audio" else "Saved Offline (Music/FM Music)",
+                        streamBitrate = 320000,
+                        streamMimeType = "audio/mpeg",
+                        isSignedStream = false,
+                        isBuffering = false
+                    )
+                }
+                return@launch
+            }
+
             acquireResolveWakeLock()
             try {
                 val videoId = track.youtubeId.ifBlank { track.id }

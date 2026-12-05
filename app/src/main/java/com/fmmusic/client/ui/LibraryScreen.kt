@@ -120,6 +120,7 @@ fun LibraryScreen(
     userPlaylists: List<UserPlaylist>,
     activeTrackId: String?,
     openLocalTrigger: Int = 0,
+    isTabVisible: Boolean = true,
     listState: LazyListState = rememberLazyListState(),
     bottomContentPadding: Dp,
     onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
@@ -156,10 +157,12 @@ fun LibraryScreen(
     }
 
     BackHandler(
-        enabled = activeSmartKind != null ||
-            activeUserPlaylistId != null ||
-            showInlineSearch ||
-            selectedFilter != null
+        enabled = isTabVisible && (
+            activeSmartKind != null ||
+                activeUserPlaylistId != null ||
+                showInlineSearch ||
+                selectedFilter != null
+            )
     ) {
         when {
             activeSmartKind != null -> activeSmartKind = null
@@ -332,7 +335,7 @@ fun LibraryScreen(
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(LibraryFilterOptions) { pill ->
+                            items(LibraryFilterOptions, key = { "lib_flt_$it" }) { pill ->
                                 val isSelected = selectedFilter == pill
                                 Box(
                                     modifier = Modifier

@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
@@ -583,7 +584,7 @@ fun TrackArtworkImage(
     fallbackTint: Color? = null
 ) {
     val palette = LocalAppPalette.current
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     var bitmap by remember(url) {
         mutableStateOf(ArtworkPaletteCache.getCached(url)?.imageBitmap)
     }
@@ -613,6 +614,7 @@ fun TrackArtworkImage(
                 bitmap = loaded,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.Low,
                 modifier = Modifier.fillMaxSize()
             )
         } else {

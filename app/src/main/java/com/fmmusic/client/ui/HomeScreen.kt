@@ -798,6 +798,12 @@ private fun HomeSectionHeader(
     }
 }
 
+private val SpeedDialScrimBrush = Brush.verticalGradient(
+    0.0f to Color(0x18000000),
+    0.45f to Color(0x38000000),
+    1.0f to Color(0xE0000000)
+)
+
 @Composable
 private fun SpeedDialArtworkTile(
     track: MusicTrack,
@@ -831,13 +837,7 @@ private fun SpeedDialArtworkTile(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color(0x18000000),
-                        0.45f to Color(0x38000000),
-                        1.0f to Color(0xE0000000)
-                    )
-                )
+                .background(SpeedDialScrimBrush)
         )
 
         // Subtle top-left pin/disc badge

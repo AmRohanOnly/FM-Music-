@@ -805,6 +805,7 @@ fun QueueMusicIcon(
     modifier: Modifier = Modifier.size(24.dp),
     tint: Color = Color.White
 ) {
+    val playTri = remember { Path() }
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -812,12 +813,11 @@ fun QueueMusicIcon(
         drawLine(color = tint, start = Offset(w * 0.16f, h * 0.28f), end = Offset(w * 0.84f, h * 0.28f), strokeWidth = strokeW, cap = StrokeCap.Round)
         drawLine(color = tint, start = Offset(w * 0.16f, h * 0.50f), end = Offset(w * 0.84f, h * 0.50f), strokeWidth = strokeW, cap = StrokeCap.Round)
         drawLine(color = tint, start = Offset(w * 0.16f, h * 0.72f), end = Offset(w * 0.56f, h * 0.72f), strokeWidth = strokeW, cap = StrokeCap.Round)
-        val playTri = Path().apply {
-            moveTo(w * 0.68f, h * 0.62f)
-            lineTo(w * 0.86f, h * 0.72f)
-            lineTo(w * 0.68f, h * 0.82f)
-            close()
-        }
+        playTri.reset()
+        playTri.moveTo(w * 0.68f, h * 0.62f)
+        playTri.lineTo(w * 0.86f, h * 0.72f)
+        playTri.lineTo(w * 0.68f, h * 0.82f)
+        playTri.close()
         drawPath(playTri, color = tint, style = Fill)
     }
 }

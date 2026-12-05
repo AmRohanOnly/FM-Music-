@@ -106,7 +106,7 @@ fun NowPlayingExpandedSheet(
     onOpenOverflowMenu: (MusicTrack) -> Unit,
     onRetryTrack: () -> Unit
 ) {
-    val palette = LocalAppPalette.current
+    val palette = LocalDynamicPalette.current
     val track = state.currentTrack ?: return
 
     var mediaMode by remember { mutableStateOf(NowPlayingMediaMode.AUDIO) }
@@ -600,7 +600,7 @@ private fun NowPlayingSeekBarSection(
     trackDurationSeconds: Long,
     onSeek: (Long) -> Unit
 ) {
-    val palette = LocalAppPalette.current
+    val palette = LocalDynamicPalette.current
     var isScrubbing by remember(trackKey) { mutableStateOf(false) }
     var scrubFraction by remember(trackKey) { mutableFloatStateOf(0f) }
 
@@ -661,7 +661,7 @@ private fun MediaModePillSegment(
     onClick: () -> Unit,
     icon: @Composable (Color) -> Unit
 ) {
-    val palette = LocalAppPalette.current
+    val palette = LocalDynamicPalette.current
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
@@ -689,7 +689,7 @@ private fun VideoModeStageCard(
     bitrate: Int?,
     isPlaying: Boolean
 ) {
-    val palette = LocalAppPalette.current
+    val palette = LocalDynamicPalette.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
@@ -754,7 +754,7 @@ private fun InteractiveSyncedLyricsPanel(
     onSeek: (Long) -> Unit
 ) {
     val app = MusicApplication.instance
-    val palette = LocalAppPalette.current
+    val palette = LocalDynamicPalette.current
     val lyricsThemeId by app.lyricsThemeId.collectAsState()
     val lyricsTheme = remember(lyricsThemeId) { findLyricsThemeSpec(lyricsThemeId) }
     val lyricsLangId by app.lyricsLanguageId.collectAsState()
@@ -1091,7 +1091,7 @@ private fun UtilityControlIconButton(
     onClick: () -> Unit,
     icon: @Composable (Color) -> Unit
 ) {
-    val palette = LocalAppPalette.current
+    val palette = LocalDynamicPalette.current
     Box(
         modifier = Modifier
             .size(44.dp)

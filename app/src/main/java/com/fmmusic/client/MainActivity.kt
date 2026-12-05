@@ -90,8 +90,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
 import com.fmmusic.client.model.UserPlaylist
@@ -114,6 +112,7 @@ import com.fmmusic.client.ui.LibraryIcon
 import com.fmmusic.client.ui.LibraryScreen
 import com.fmmusic.client.ui.ListeningHistorySheet
 import com.fmmusic.client.ui.LocalAppPalette
+import com.fmmusic.client.ui.LocalDynamicPalette
 import com.fmmusic.client.ui.MusicEqualizerController
 import com.fmmusic.client.ui.NowPlayingExpandedSheet
 import com.fmmusic.client.ui.PauseIcon
@@ -132,7 +131,6 @@ import com.fmmusic.client.ui.findThemeSpec
 import com.fmmusic.client.ui.liquidGlassSurface
 import com.fmmusic.client.ui.parseHexColor
 import com.fmmusic.client.ui.springClickable
-import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -147,8 +145,6 @@ enum class NavigationTab(val label: String) {
 }
 
 class MainActivity : ComponentActivity() {
-    private var controllerFuture: ListenableFuture<MediaController>? = null
-    private var mediaController: MediaController? = null
     private val notificationPermissionGranted = mutableStateOf(true)
     private val overlayPermissionGranted = mutableStateOf(true)
     private var promptedNotificationOnLaunch = false
@@ -298,7 +294,6 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         notificationPermissionGranted.value = isNotificationPermissionGranted()
         overlayPermissionGranted.value = (application as MusicApplication).hasOverlayPermission()
-        connectMediaController()
     }
 
     override fun onResume() {
@@ -360,30 +355,6 @@ class MainActivity : ComponentActivity() {
         } else if (allowSettingsFallback) {
             openAppNotificationSettings()
         }
-    }
-
-    override fun onStop() {
-        mediaController = null
-        controllerFuture?.let { MediaController.releaseFuture(it) }
-        controllerFuture = null
-        super.onStop()
-    }
-
-    private fun connectMediaController() {
-        if (controllerFuture != null) return
-        val sessionToken = SessionToken(this, ComponentName(this, PlaybackService::class.java))
-        val future = MediaController.Builder(this, sessionToken).buildAsync()
-        controllerFuture = future
-        future.addListener(
-            {
-                try {
-                    mediaController = future.get()
-                } catch (_: Exception) {
-                    mediaController = null
-                }
-            },
-            ContextCompat.getMainExecutor(this)
-        )
     }
 
     private fun isNotificationPermissionGranted(): Boolean {
@@ -598,11 +569,11 @@ private fun ModernMusicAppRoot(
         }
     }
 
-    // Bind equalizer to ExoPlayer audio session once playback settles
+    // Notify equalizer controller of active audio session without blocking Main or attaching on Flat preset
     LaunchedEffect(hasMedia, activeTrackId) {
         if (hasMedia) {
             delay(450L)
-            MusicEqualizerController.ensureAttached(playbackManager.exoPlayer.audioSessionId)
+            MusicEqualizerController.onAudioSessionChanged(playbackManager.exoPlayer.audioSessionId)
         }
     }
 
@@ -658,16 +629,31 @@ private fun ModernMusicAppRoot(
         }
     }
 
-    val allKnownTracks = remember(
+    var libraryAllKnownTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    var libraryDownloadedTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    val isLibraryTabActive = currentTab == NavigationTab.LIBRARY
+    LaunchedEffect(
+        isLibraryTabActive,
         listeningHistory,
         favoriteTracksMap,
         playlists,
         downloadedTracksMap,
-        localTracks
+        localTracks,
+        downloads
     ) {
-        val playlistTracks = playlists.flatMap { it.tracks }
-        (listeningHistory + favoriteTracksMap.values + downloadedTracksMap.values + playlistTracks + localTracks)
-            .distinctBy { it.id }
+        if (isLibraryTabActive) {
+            val (known, downloaded) = withContext(Dispatchers.Default) {
+                val playlistTracks = playlists.flatMap { it.tracks }
+                val knownList = (listeningHistory + favoriteTracksMap.values + downloadedTracksMap.values + playlistTracks + localTracks)
+                    .distinctBy { it.id }
+                val dlList = (downloadedTracksMap.values + knownList)
+                    .distinctBy { it.id }
+                    .filter { downloads.contains(it.id) }
+                knownList to dlList
+            }
+            libraryAllKnownTracks = known
+            libraryDownloadedTracks = downloaded
+        }
     }
 
     val favoriteTracksList = remember(favoriteTracksMap) {
@@ -684,12 +670,6 @@ private fun ModernMusicAppRoot(
     }
 
     NextTrackArtworkPrefetcher(playbackManager = playbackManager)
-
-    val downloadedTracks = remember(downloads, downloadedTracksMap, allKnownTracks) {
-        (downloadedTracksMap.values + allKnownTracks)
-            .distinctBy { it.id }
-            .filter { downloads.contains(it.id) }
-    }
 
     val homeListState = rememberLazyListState()
     val searchListState = rememberLazyListState()
@@ -871,6 +851,7 @@ private fun ModernMusicAppRoot(
                             suggestedTracks = suggestedTracks,
                             activeTrackId = activeTrackId,
                             autoplayEnabled = autoplayEnabled,
+                            isTabVisible = currentTab == NavigationTab.HOME,
                             listState = homeListState,
                             selectedMood = selectedMood,
                             moodTracks = moodTracks,
@@ -903,8 +884,7 @@ private fun ModernMusicAppRoot(
                             searchError = searchError,
                             results = searchResults,
                             favorites = favorites,
-                            activeTrackId = activeTrackId,
-                            listState = searchListState,
+                            activeTrackId = if (currentTab == NavigationTab.SEARCH) activeTrackId else null,
                             bottomContentPadding = floatingBottomPad,
                             onQueryChange = onQueryChangeCb,
                             onSubmitSearch = onQueryChangeCb,
@@ -919,9 +899,9 @@ private fun ModernMusicAppRoot(
                 if (NavigationTab.LIBRARY in visitedTabs) {
                     KeepAliveTab(visible = currentTab == NavigationTab.LIBRARY) {
                         LibraryScreen(
-                            allKnownTracks = allKnownTracks,
+                            allKnownTracks = libraryAllKnownTracks,
                             favoriteTracks = favoriteTracksList,
-                            downloadedTracks = downloadedTracks,
+                            downloadedTracks = libraryDownloadedTracks,
                             listeningHistory = listeningHistory,
                             localTracks = localTracks,
                             discoveredLocalFolders = discoveredLocalFolders,
@@ -932,7 +912,7 @@ private fun ModernMusicAppRoot(
                             playCounts = playCounts,
                             cachedSizeBytes = cachedSizeBytes,
                             userPlaylists = playlists,
-                            activeTrackId = activeTrackId,
+                            activeTrackId = if (currentTab == NavigationTab.LIBRARY) activeTrackId else null,
                             openLocalTrigger = openLocalTrigger,
                             isTabVisible = currentTab == NavigationTab.LIBRARY,
                             listState = libraryListState,
@@ -1276,7 +1256,7 @@ private fun FloatingMiniPlayerCard(
     onOpenQueue: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
-    val palette = LocalAppPalette.current
+    val palette = LocalDynamicPalette.current
     val track = state.currentTrack ?: return
     val cardShape = remember { RoundedCornerShape(26.dp) }
     val dragOffsetX = remember { Animatable(0f) }
@@ -1348,7 +1328,7 @@ private fun FloatingMiniPlayerCard(
                     }
                 }
             )
-            .springClickable(pressedScale = 0.985f, haptic = false, onClick = onExpand)
+            .clickable(onClick = onExpand)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -1388,7 +1368,7 @@ private fun FloatingMiniPlayerCard(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .springClickable(pressedScale = 0.88f, onClick = onOpenQueue),
+                        .clickable(onClick = onOpenQueue),
                     contentAlignment = Alignment.Center
                 ) {
                     QueueMusicIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)
@@ -1398,7 +1378,7 @@ private fun FloatingMiniPlayerCard(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .springClickable(pressedScale = 0.86f, onClick = onToggleFavorite),
+                        .clickable(onClick = onToggleFavorite),
                     contentAlignment = Alignment.Center
                 ) {
                     HeartIcon(
@@ -1415,7 +1395,7 @@ private fun FloatingMiniPlayerCard(
                         .size(38.dp)
                         .clip(CircleShape)
                         .background(palette.accent)
-                        .springClickable(pressedScale = 0.88f, onClick = onTogglePlay),
+                        .clickable(onClick = onTogglePlay),
                     contentAlignment = Alignment.Center
                 ) {
                     if (state.isBuffering) {
@@ -1448,7 +1428,7 @@ private fun MiniPlayerProgressBar(
     playbackManager: ExoPlaybackManager,
     fallbackDurationMs: Long
 ) {
-    val palette = LocalAppPalette.current
+    val palette = LocalDynamicPalette.current
     val progressState = playbackManager.progressState.collectAsState()
     val accentColor = palette.accent
 
@@ -1696,7 +1676,7 @@ private fun NextTrackArtworkPrefetcher(playbackManager: ExoPlaybackManager) {
 
 @Composable
 private fun AmbientBackdropHost(playbackManager: ExoPlaybackManager) {
-    val palette = LocalAppPalette.current
+    val palette = LocalDynamicPalette.current
     val hasMedia by remember(playbackManager) {
         playbackManager.state.map { it.hasMedia }.distinctUntilChanged()
     }.collectAsState(initial = playbackManager.state.value.hasMedia)
@@ -1718,13 +1698,16 @@ private fun AmbientBackdrop(
     val animMid by animateColorAsState(midColor, tween(450), label = "ambMid")
     val ambientBrush = remember(animTop, animMid) {
         Brush.verticalGradient(
-            0.0f to animTop.copy(alpha = 0.72f),
-            0.38f to animMid.copy(alpha = 0.34f),
-            0.72f to Color.Black,
-            1.0f to Color.Black
+            0.0f to animTop.copy(alpha = 0.68f),
+            0.52f to animMid.copy(alpha = 0.28f),
+            1.0f to Color.Transparent
         )
     }
-    Canvas(modifier = Modifier.fillMaxSize().graphicsLayer {}) {
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.48f)
+    ) {
         drawRect(brush = ambientBrush)
     }
 }

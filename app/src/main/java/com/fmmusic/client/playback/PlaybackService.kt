@@ -41,8 +41,10 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -207,14 +209,17 @@ class PlaybackService : MediaSessionService() {
                 .collect {
                     val st = playbackManager.state.value
                     val isLiked = st.currentTrack?.id?.let { it in app.favorites.value } == true
-                    val updated = buildMediaButtons(isLiked = isLiked, isShuffled = st.isShuffled)
-                    mediaSession?.let { activeSession ->
-                        activeSession.setMediaButtonPreferences(updated)
-                        activeSession.setCustomLayout(updated)
+                    val buttonsKey = isLiked to st.isShuffled
+                    if (lastButtonsKey != buttonsKey) {
+                        lastButtonsKey = buttonsKey
+                        val updated = buildMediaButtons(isLiked = isLiked, isShuffled = st.isShuffled)
+                        mediaSession?.let { activeSession ->
+                            activeSession.setMediaButtonPreferences(updated)
+                            activeSession.setCustomLayout(updated)
+                        }
                     }
-                    sessionPlayerRef?.notifyMetadataChanged()
                     if (st.hasMedia) {
-                        runCatching { triggerNotificationUpdate() }
+                        scheduleNotificationSync(notifyMetadata = true)
                     }
                 }
         }
@@ -234,10 +239,7 @@ class PlaybackService : MediaSessionService() {
             promoteToForegroundImmediately()
         }
         if (st.hasMedia) {
-            if (requestForeground) {
-                sessionPlayerRef?.notifyMetadataChanged()
-            }
-            runCatching { triggerNotificationUpdate() }
+            scheduleNotificationSync(notifyMetadata = requestForeground)
         }
         return super.onStartCommand(intent, flags, startId)
     }
@@ -371,6 +373,27 @@ class PlaybackService : MediaSessionService() {
     }
 
     private var compressingArtworkUrl: String? = null
+    private var lastButtonsKey: Pair<Boolean, Boolean>? = null
+    private var notificationSyncJob: Job? = null
+    private var pendingNotifyMetadata = false
+
+    private fun scheduleNotificationSync(notifyMetadata: Boolean = false) {
+        if (notifyMetadata) {
+            pendingNotifyMetadata = true
+        }
+        notificationSyncJob?.cancel()
+        notificationSyncJob = serviceScope.launch {
+            delay(80L)
+            val shouldNotifyMeta = pendingNotifyMetadata
+            pendingNotifyMetadata = false
+            if (shouldNotifyMeta) {
+                sessionPlayerRef?.notifyMetadataChanged()
+            }
+            if (MusicApplication.instance.playbackManager.state.value.hasMedia) {
+                runCatching { triggerNotificationUpdate() }
+            }
+        }
+    }
 
     private fun ensureArtworkLoaded(thumbUrl: String) {
         if (thumbUrl.isBlank()) return
@@ -394,8 +417,7 @@ class PlaybackService : MediaSessionService() {
                         cachedArtworkUrl = thumbUrl
                         cachedArtworkBitmap = bmp
                         cachedArtworkBytes = bytes
-                        sessionPlayerRef?.notifyMetadataChanged()
-                        runCatching { triggerNotificationUpdate() }
+                        scheduleNotificationSync(notifyMetadata = true)
                     }
                 }
             }
@@ -425,8 +447,7 @@ class PlaybackService : MediaSessionService() {
                             artworkBitmap = entry.androidBitmap
                         )
                     }
-                    sessionPlayerRef?.notifyMetadataChanged()
-                    runCatching { triggerNotificationUpdate() }
+                    scheduleNotificationSync(notifyMetadata = true)
                 }
             }
         }

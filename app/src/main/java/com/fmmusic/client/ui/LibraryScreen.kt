@@ -182,20 +182,29 @@ fun LibraryScreen(
         }
     }
 
-    val top100Tracks = remember(allKnownTracks, playCounts, listeningHistory) {
-        val ranked = allKnownTracks.sortedByDescending { playCounts[it.id] ?: 0 }
-        (listeningHistory + ranked).distinctBy { it.id }.take(100)
+    var activePlayCounts by remember { mutableStateOf(playCounts) }
+    var activeHistory by remember { mutableStateOf(listeningHistory) }
+    androidx.compose.runtime.LaunchedEffect(isTabVisible, playCounts, listeningHistory) {
+        if (isTabVisible) {
+            activePlayCounts = playCounts
+            activeHistory = listeningHistory
+        }
     }
 
-    val cachedTracks = remember(listeningHistory) {
-        listeningHistory
+    val top100Tracks = remember(allKnownTracks, activePlayCounts, activeHistory) {
+        val ranked = allKnownTracks.sortedByDescending { activePlayCounts[it.id] ?: 0 }
+        (activeHistory + ranked).distinctBy { it.id }.take(100)
+    }
+
+    val cachedTracks = remember(activeHistory) {
+        activeHistory
     }
 
     val uploadedTracks = remember(allKnownTracks) {
         allKnownTracks.filter { it.id.startsWith("local_") || it.streamUrl.startsWith("file://") }
     }
 
-    val sortedKnownTracks = remember(allKnownTracks, sortOrder, playCounts, inlineQuery) {
+    val sortedKnownTracks = remember(allKnownTracks, sortOrder, activePlayCounts, inlineQuery) {
         val q = inlineQuery.trim().lowercase()
         val filtered = if (q.isEmpty()) {
             allKnownTracks
@@ -209,7 +218,7 @@ fun LibraryScreen(
         when (sortOrder) {
             LibrarySortOrder.DATE_ADDED -> filtered
             LibrarySortOrder.TITLE_AZ -> filtered.sortedBy { it.title.lowercase() }
-            LibrarySortOrder.MOST_PLAYED -> filtered.sortedByDescending { playCounts[it.id] ?: 0 }
+            LibrarySortOrder.MOST_PLAYED -> filtered.sortedByDescending { activePlayCounts[it.id] ?: 0 }
         }
     }
 
@@ -859,25 +868,25 @@ private fun SmartAutoPlaylistBentoCard(
             .springClickable(pressedScale = 0.95f, onClick = onClick)
     ) {
         // Custom-illustrated fluid wave background
+        val wave1 = remember { Path() }
+        val wave2 = remember { Path() }
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val wave1 = Path().apply {
-                moveTo(0f, h * 0.58f)
-                cubicTo(w * 0.28f, h * 0.36f, w * 0.62f, h * 0.78f, w, h * 0.44f)
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
-            }
+            wave1.reset()
+            wave1.moveTo(0f, h * 0.58f)
+            wave1.cubicTo(w * 0.28f, h * 0.36f, w * 0.62f, h * 0.78f, w, h * 0.44f)
+            wave1.lineTo(w, h)
+            wave1.lineTo(0f, h)
+            wave1.close()
             drawPath(wave1, color = Color(0x28FFFFFF))
 
-            val wave2 = Path().apply {
-                moveTo(0f, h * 0.76f)
-                cubicTo(w * 0.35f, h * 0.92f, w * 0.72f, h * 0.54f, w, h * 0.70f)
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
-            }
+            wave2.reset()
+            wave2.moveTo(0f, h * 0.76f)
+            wave2.cubicTo(w * 0.35f, h * 0.92f, w * 0.72f, h * 0.54f, w, h * 0.70f)
+            wave2.lineTo(w, h)
+            wave2.lineTo(0f, h)
+            wave2.close()
             drawPath(wave2, color = Color(0x1E000000))
             drawCircle(
                 color = Color(0x20FFFFFF),

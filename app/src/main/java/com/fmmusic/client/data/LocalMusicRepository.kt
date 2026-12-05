@@ -117,7 +117,11 @@ object LocalMusicRepository {
             relCol
         )
 
-        val selection = "${MediaStore.Audio.Media.DURATION} >= 5000"
+        val selection = if (selectedFolders.isNotEmpty()) {
+            "${MediaStore.Audio.Media.DURATION} >= 5000"
+        } else {
+            "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 15000"
+        }
         val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
 
         runCatching {

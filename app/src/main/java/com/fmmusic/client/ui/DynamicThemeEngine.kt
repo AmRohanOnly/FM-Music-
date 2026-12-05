@@ -34,12 +34,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -59,7 +61,10 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -206,18 +211,20 @@ private val DefaultExtractedPalette = ExtractedAlbumPalette(
     isExtracted = false
 )
 
-val LocalAppPalette = compositionLocalOf {
-    AppResolvedPalette(
-        theme = AppThemes.first(),
-        accent = DefaultIdleAccent,
-        onAccent = Color(0xFF0A0A0C),
-        accentContainer = Color(0x26FFFFFF),
-        miniPlayerBg = Color(0x9C111114),
-        ambientTop = Color(0xFF0B0B0D),
-        ambientMid = Color(0xFF040405),
-        isDynamicActive = false
-    )
-}
+private val DefaultResolvedPalette = AppResolvedPalette(
+    theme = AppThemes.first(),
+    accent = DefaultIdleAccent,
+    onAccent = Color(0xFF0A0A0C),
+    accentContainer = Color(0x26FFFFFF),
+    miniPlayerBg = Color(0x9C111114),
+    ambientTop = Color(0xFF0B0B0D),
+    ambientMid = Color(0xFF040405),
+    isDynamicActive = false
+)
+
+val LocalAppPalette = compositionLocalOf { DefaultResolvedPalette }
+
+val LocalDynamicPalette = compositionLocalOf { DefaultResolvedPalette }
 
 data class CachedArtworkEntry(
     val imageBitmap: ImageBitmap,
@@ -337,14 +344,39 @@ object ArtworkPaletteCache {
     }
 
     private suspend fun decodeBitmapFromUrl(urlString: String): Bitmap? {
+        if (urlString.startsWith("file://")) {
+            val path = android.net.Uri.parse(urlString).path
+            if (!path.isNullOrBlank()) {
+                return runCatching { decodeDownsampledFile(path, maxDimPx = 200) }.getOrNull()
+            }
+        }
         if (urlString.startsWith("content://") || urlString.startsWith("file://")) {
             return runCatching {
-                com.fmmusic.client.MusicApplication.instance.contentResolver
-                    .openInputStream(android.net.Uri.parse(urlString))
-                    ?.use { input ->
+                val resolver = com.fmmusic.client.MusicApplication.instance.contentResolver
+                val uri = android.net.Uri.parse(urlString)
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openInputStream(uri)?.use { input ->
+                    BitmapFactory.decodeStream(input, null, boundsOpts)
+                }
+                val maxSide = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+                if (maxSide > 0) {
+                    var sampleSize = 1
+                    while (maxSide / (sampleSize * 2) >= 200) {
+                        sampleSize *= 2
+                    }
+                    val decodeOpts = BitmapFactory.Options().apply {
+                        inSampleSize = sampleSize
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                    resolver.openInputStream(uri)?.use { input ->
+                        BitmapFactory.decodeStream(input, null, decodeOpts)
+                    }
+                } else {
+                    resolver.openInputStream(uri)?.use { input ->
                         val bytes = input.readBytes()
                         if (bytes.isNotEmpty()) decodeDownsampledStream(bytes, maxDimPx = 200) else null
                     }
+                }
             }.getOrNull()
         }
 
@@ -442,15 +474,29 @@ fun DynamicThemeProvider(
             extracted = DefaultExtractedPalette
         } else {
             val cached = ArtworkPaletteCache.getCached(activeArtworkUrl)
-            if (cached != null) {
+            if (cached != null && cached.palette.isExtracted) {
                 extracted = cached.palette
             } else {
                 val loaded = withContext(Dispatchers.IO) {
-                    ArtworkPaletteCache.loadOrFetch(activeArtworkUrl)
+                    ArtworkPaletteCache.loadOrFetch(activeArtworkUrl, extractPalette = true)
                 }
                 extracted = loaded?.palette ?: DefaultExtractedPalette
             }
         }
+    }
+
+    val staticPalette = remember(themeSpec, manualAccent) {
+        val manualOnAccent = if (manualAccent.luminance() > 0.34f) Color(0xFF0A0A0C) else Color.White
+        AppResolvedPalette(
+            theme = themeSpec,
+            accent = manualAccent,
+            onAccent = manualOnAccent,
+            accentContainer = manualAccent.copy(alpha = 0.18f),
+            miniPlayerBg = if (themeSpec.isLiquidGlass) Color(0xA4111114) else lerp(themeSpec.surfaceCard, manualAccent, 0.10f),
+            ambientTop = if (themeSpec.isLiquidGlass) Color(0xFF0A0A0C) else lerp(Color(0xFF060608), manualAccent, 0.14f),
+            ambientMid = themeSpec.background,
+            isDynamicActive = false
+        )
     }
 
     val useExtracted = dynamicColorEnabled && extracted.isExtracted
@@ -484,7 +530,10 @@ fun DynamicThemeProvider(
         )
     }
 
-    CompositionLocalProvider(LocalAppPalette provides resolved) {
+    CompositionLocalProvider(
+        LocalAppPalette provides staticPalette,
+        LocalDynamicPalette provides resolved
+    ) {
         content()
     }
 }
@@ -620,7 +669,7 @@ fun Modifier.springClickable(
 ): Modifier {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isPressed) pressedScale else 1f,
         animationSpec = spring(
             dampingRatio = 0.64f,
@@ -630,9 +679,15 @@ fun Modifier.springClickable(
     )
     val hapticFeedback = if (haptic) LocalHapticFeedback.current else null
     return this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+        .drawWithContent {
+            val s = scaleState.value
+            if (s >= 0.999f) {
+                drawContent()
+            } else {
+                scale(scaleX = s, scaleY = s) {
+                    this@drawWithContent.drawContent()
+                }
+            }
         }
         .clickable(
             interactionSource = interactionSource,
@@ -644,6 +699,9 @@ fun Modifier.springClickable(
         }
 }
 
+private val StaticArtworkPlaceholderBg = Color(0xFF151519)
+private val StaticArtworkBorder = Color(0x1EFFFFFF)
+
 @Composable
 fun TrackArtworkImage(
     url: String,
@@ -653,7 +711,6 @@ fun TrackArtworkImage(
     fallbackTint: Color? = null,
     showBorder: Boolean = true
 ) {
-    val palette = LocalAppPalette.current
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     var bitmap by remember(url) {
         mutableStateOf(ArtworkPaletteCache.getCached(url)?.imageBitmap)
@@ -671,13 +728,13 @@ fun TrackArtworkImage(
             .then(if (showBorder) Modifier.clip(shape) else Modifier)
             .then(
                 if (loaded == null) {
-                    Modifier.background(palette.surfaceElevated)
+                    Modifier.background(StaticArtworkPlaceholderBg)
                 } else {
                     Modifier
                 }
             )
             .then(
-                if (showBorder) Modifier.border(1.dp, palette.borderSubtle, shape) else Modifier
+                if (showBorder) Modifier.border(1.dp, StaticArtworkBorder, shape) else Modifier
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -692,7 +749,7 @@ fun TrackArtworkImage(
         } else {
             MusicNoteLogo(
                 modifier = Modifier.size(26.dp),
-                tint = (fallbackTint ?: palette.accent).copy(alpha = 0.55f)
+                tint = (fallbackTint ?: DefaultIdleAccent).copy(alpha = 0.55f)
             )
         }
     }
@@ -724,20 +781,33 @@ object MusicEqualizerController {
     var isAttachedToHardware by mutableStateOf(false)
         private set
 
+    private val eqScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var equalizer: Equalizer? = null
     private var attachedSessionId: Int = -1
+    private var latestAudioSessionId: Int = -1
+    private val failedSessionIds = mutableSetOf<Int>()
+
+    private fun isFlatCurve(): Boolean =
+        bandGainsDb.all { kotlin.math.abs(it) < 0.05f }
+
+    fun onAudioSessionChanged(audioSessionId: Int) {
+        if (audioSessionId <= 0) return
+        latestAudioSessionId = audioSessionId
+        if (!isFlatCurve()) {
+            ensureAttached(audioSessionId)
+        }
+    }
 
     fun ensureAttached(audioSessionId: Int) {
-        if (audioSessionId <= 0 || audioSessionId == attachedSessionId) return
-        runCatching {
-            equalizer?.release()
-            val eq = Equalizer(0, audioSessionId).apply { enabled = true }
-            equalizer = eq
-            attachedSessionId = audioSessionId
-            isAttachedToHardware = true
-            applyBandsToHardware()
-        }.onFailure {
-            isAttachedToHardware = false
+        if (audioSessionId <= 0) return
+        latestAudioSessionId = audioSessionId
+        if (isFlatCurve() || audioSessionId == attachedSessionId || failedSessionIds.contains(audioSessionId)) {
+            return
+        }
+        val gainsSnapshot = bandGainsDb.toList()
+        eqScope.launch {
+            attachAndApplyInternal(audioSessionId, gainsSnapshot)
         }
     }
 
@@ -746,25 +816,88 @@ object MusicEqualizerController {
         preset.bandsDb.forEachIndexed { idx, value ->
             if (idx < bandGainsDb.size) bandGainsDb[idx] = value
         }
-        applyBandsToHardware()
+        val flat = isFlatCurve()
+        val gainsSnapshot = bandGainsDb.toList()
+        val sessionId = latestAudioSessionId
+        eqScope.launch {
+            if (flat) {
+                releaseHardwareEqualizer()
+            } else if (sessionId > 0) {
+                if (attachedSessionId != sessionId) {
+                    attachAndApplyInternal(sessionId, gainsSnapshot)
+                } else {
+                    applyGainsSynchronized(gainsSnapshot)
+                }
+            }
+        }
     }
 
     fun setBandGainDb(index: Int, db: Float) {
         if (index !in 0 until bandGainsDb.size) return
         selectedPresetName = "Custom"
         bandGainsDb[index] = db.coerceIn(-12f, 12f)
-        applyBandsToHardware()
+        val gainsSnapshot = bandGainsDb.toList()
+        val sessionId = latestAudioSessionId
+        val flat = isFlatCurve()
+        eqScope.launch {
+            if (flat) {
+                releaseHardwareEqualizer()
+            } else if (sessionId > 0) {
+                if (attachedSessionId != sessionId) {
+                    attachAndApplyInternal(sessionId, gainsSnapshot)
+                } else {
+                    applyGainsSynchronized(gainsSnapshot)
+                }
+            }
+        }
     }
 
-    private fun applyBandsToHardware() {
+    @Synchronized
+    private fun attachAndApplyInternal(audioSessionId: Int, gains: List<Float>) {
+        if (audioSessionId <= 0 || failedSessionIds.contains(audioSessionId)) return
+        if (attachedSessionId != audioSessionId || equalizer == null) {
+            runCatching {
+                equalizer?.release()
+                val eq = Equalizer(0, audioSessionId).apply { enabled = true }
+                equalizer = eq
+                attachedSessionId = audioSessionId
+                mainScope.launch {
+                    isAttachedToHardware = true
+                }
+            }.onFailure {
+                failedSessionIds.add(audioSessionId)
+                mainScope.launch {
+                    isAttachedToHardware = false
+                }
+                return
+            }
+        }
+        applyGainsSynchronized(gains)
+    }
+
+    @Synchronized
+    private fun releaseHardwareEqualizer() {
+        runCatching {
+            equalizer?.enabled = false
+            equalizer?.release()
+        }
+        equalizer = null
+        attachedSessionId = -1
+        mainScope.launch {
+            isAttachedToHardware = false
+        }
+    }
+
+    @Synchronized
+    private fun applyGainsSynchronized(gains: List<Float>) {
         val eq = equalizer ?: return
         runCatching {
             val range = eq.bandLevelRange
             val minMb = range[0].toInt()
             val maxMb = range[1].toInt()
-            val numBands = eq.numberOfBands.toInt().coerceAtMost(bandGainsDb.size)
+            val numBands = eq.numberOfBands.toInt().coerceAtMost(gains.size)
             for (i in 0 until numBands) {
-                val targetMb = (bandGainsDb[i] * 100f).toInt().coerceIn(minMb, maxMb).toShort()
+                val targetMb = (gains[i] * 100f).toInt().coerceIn(minMb, maxMb).toShort()
                 eq.setBandLevel(i.toShort(), targetMb)
             }
         }

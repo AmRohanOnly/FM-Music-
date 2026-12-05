@@ -142,7 +142,9 @@ class MusicApplication : Application() {
         innerTubeService = InnerTubeClientService(appScope)
         updateManager = AppUpdateManager(this, appScope)
         updateManager.checkForUpdates(forceManual = false)
-        scanExistingDownloads()
+        appScope.launch(Dispatchers.IO) {
+            scanExistingDownloads()
+        }
         refreshLocalMusic()
     }
 
@@ -615,7 +617,8 @@ class MusicApplication : Application() {
             }
 
             val staleIds = mutableListOf<String>()
-            savedDownloadUris.forEach { (trackId, rawUri) ->
+            val downloadSnapshot = savedDownloadUris.toMap()
+            downloadSnapshot.forEach { (trackId, rawUri) ->
                 if (isUriAccessible(rawUri)) {
                     activeIds.add(trackId)
                 } else {
@@ -629,7 +632,9 @@ class MusicApplication : Application() {
                 mutableDownloadedTracksMap.update { cur -> cur - staleIds.toSet() }
                 saveDownloadMetadata()
             }
-            mutableDownloads.value = activeIds
+            if (activeIds.isNotEmpty()) {
+                mutableDownloads.update { cur -> cur + activeIds }
+            }
         } catch (_: Exception) {}
     }
 

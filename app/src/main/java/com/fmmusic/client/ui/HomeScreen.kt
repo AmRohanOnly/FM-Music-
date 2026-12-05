@@ -32,8 +32,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val HomeMoodFilters = listOf(
@@ -101,6 +107,7 @@ fun HomeScreen(
     suggestedTracks: List<MusicTrack>,
     activeTrackId: String?,
     autoplayEnabled: Boolean,
+    isTabVisible: Boolean = true,
     listState: LazyListState = rememberLazyListState(),
     selectedMood: String?,
     moodTracks: List<MusicTrack>,
@@ -125,8 +132,16 @@ fun HomeScreen(
     val palette = LocalAppPalette.current
     val scope = rememberCoroutineScope()
 
-    val combinedPool = remember(catalogTracks, favoriteTracks, listeningHistory, suggestedTracks) {
-        (listeningHistory + favoriteTracks + suggestedTracks + catalogTracks)
+    val latestHistory by rememberUpdatedState(listeningHistory)
+    var pinnedHistory by remember { mutableStateOf(listeningHistory) }
+    LaunchedEffect(isTabVisible) {
+        if (isTabVisible && pinnedHistory != latestHistory) {
+            pinnedHistory = latestHistory
+        }
+    }
+
+    val combinedPool = remember(catalogTracks, favoriteTracks, pinnedHistory) {
+        (pinnedHistory + favoriteTracks + catalogTracks)
             .distinctBy { it.id }
     }
 
@@ -163,17 +178,20 @@ fun HomeScreen(
     val speedDialPagerState = rememberPagerState(pageCount = { speedDialPages.size.coerceAtLeast(1) })
     val trendingPagerState = rememberPagerState(pageCount = { popularEpisodesAndTrending.size.coerceAtLeast(1) })
 
-    val prefetchUrls = remember(combinedPool, quickPicks) {
-        (combinedPool + quickPicks)
+    val prefetchUrls = remember(catalogTracks, favoriteTracks) {
+        (catalogTracks + favoriteTracks)
             .asSequence()
             .map { it.resolvedThumbnailUrl }
             .filter { it.isNotBlank() }
             .distinct()
-            .take(28)
+            .take(24)
             .toList()
     }
     LaunchedEffect(prefetchUrls) {
-        ArtworkPaletteCache.prefetchThumbnails(prefetchUrls)
+        if (prefetchUrls.isNotEmpty()) {
+            delay(500L)
+            ArtworkPaletteCache.prefetchThumbnails(prefetchUrls)
+        }
     }
 
     Box(
@@ -350,7 +368,7 @@ fun HomeScreen(
                 item(key = "home_speed_dial", contentType = "speed_dial") {
                     HomeSectionHeader(
                         title = "Speed dial",
-                        subtitle = if (listeningHistory.isNotEmpty()) "Recently played" else "Trending now",
+                        subtitle = if (pinnedHistory.isNotEmpty()) "Recently played" else "Trending now",
                         onAction = {
                             val nextPage = (speedDialPagerState.currentPage + 1) % speedDialPages.size.coerceAtLeast(1)
                             scope.launch { speedDialPagerState.animateScrollToPage(nextPage) }
@@ -360,7 +378,7 @@ fun HomeScreen(
 
                     HorizontalPager(
                         state = speedDialPagerState,
-                        beyondViewportPageCount = 0,
+                        beyondViewportPageCount = 1,
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         pageSpacing = 14.dp
@@ -380,15 +398,17 @@ fun HomeScreen(
                                         val slot = pageSlots.getOrNull(idx)
                                         when (slot) {
                                             is SpeedDialSlot.TrackItem -> {
-                                                SpeedDialArtworkTile(
-                                                    track = slot.track,
-                                                    isCurrentTrack = activeTrackId == slot.track.id,
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .aspectRatio(1f),
-                                                    onClick = { onPlayTrack(slot.track, listOf(slot.track)) },
-                                                    onMoreClick = { onOpenTrackOptions(slot.track) }
-                                                )
+                                                key("sd_${pageIndex}_${idx}_${slot.track.id}") {
+                                                    SpeedDialArtworkTile(
+                                                        track = slot.track,
+                                                        isCurrentTrack = activeTrackId == slot.track.id,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .aspectRatio(1f),
+                                                        onClick = { onPlayTrack(slot.track, listOf(slot.track)) },
+                                                        onMoreClick = { onOpenTrackOptions(slot.track) }
+                                                    )
+                                                }
                                             }
                                             SpeedDialSlot.RandomizeTile -> {
                                                 SpeedDialRandomizeTile(
@@ -613,7 +633,7 @@ fun HomeScreen(
 
                     HorizontalPager(
                         state = trendingPagerState,
-                        beyondViewportPageCount = 0,
+                        beyondViewportPageCount = 1,
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         pageSpacing = 14.dp

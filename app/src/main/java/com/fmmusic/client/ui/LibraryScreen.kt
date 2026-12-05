@@ -2,6 +2,13 @@ package com.fmmusic.client.ui
 
 import androidx.activity.compose.BackHandler
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -213,9 +220,24 @@ fun LibraryScreen(
             .fillMaxSize()
             .background(if (palette.isLiquidGlass) Color.Transparent else palette.background)
     ) {
-        when {
-            activeSmartKind != null -> {
-                val kind = activeSmartKind!!
+        AnimatedContent(
+            targetState = Pair(activeSmartKind, activePlaylist),
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                val isDestinationDetail = targetState.first != null || targetState.second != null
+                val isSourceRoot = initialState.first == null && initialState.second == null
+                if (isDestinationDetail && isSourceRoot) {
+                    (slideInHorizontally(tween(220)) { it / 5 } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(tween(220)) { -it / 8 } + fadeOut(tween(140)))
+                } else {
+                    (slideInHorizontally(tween(210)) { -it / 6 } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(tween(210)) { it / 5 } + fadeOut(tween(140)))
+                }
+            },
+            label = "libraryNavTransition"
+        ) { (kind, playlist) ->
+            when {
+            kind != null -> {
                 val tracksForKind = when (kind) {
                     SmartCollectionKind.LIKED -> favoriteTracks
                     SmartCollectionKind.DOWNLOADED -> downloadedTracks
@@ -271,25 +293,25 @@ fun LibraryScreen(
                 )
             }
 
-            activePlaylist != null -> {
+            playlist != null -> {
                 LibraryDetailView(
-                    title = activePlaylist.name,
-                    subtitle = "${activePlaylist.tracks.size} songs in playlist",
+                    title = playlist.name,
+                    subtitle = "${playlist.tracks.size} songs in playlist",
                     accentGradient = listOf(palette.accent.copy(alpha = 0.5f), palette.surfaceElevated, palette.background),
-                    tracks = activePlaylist.tracks,
+                    tracks = playlist.tracks,
                     activeTrackId = activeTrackId,
                     bottomContentPadding = bottomContentPadding,
                     onBack = { activeUserPlaylistId = null },
                     onPlayTrack = { t -> onPlayTrack(t, listOf(t)) },
                     onShuffleAll = {
-                        if (activePlaylist.tracks.isNotEmpty()) {
-                            val shuffled = activePlaylist.tracks.shuffled()
+                        if (playlist.tracks.isNotEmpty()) {
+                            val shuffled = playlist.tracks.shuffled()
                             onPlayTrack(shuffled.first(), shuffled)
                         }
                     },
                     onOpenTrackOptions = onOpenTrackOptions,
                     extraHeaderActionLabel = "Rename",
-                    onExtraHeaderAction = { onRenamePlaylistClick(activePlaylist) }
+                    onExtraHeaderAction = { onRenamePlaylistClick(playlist) }
                 )
             }
 
@@ -346,7 +368,7 @@ fun LibraryScreen(
                                             if (isSelected) palette.accent else palette.borderSubtle,
                                             RoundedCornerShape(50)
                                         )
-                                        .clickable {
+                                        .springClickable(pressedScale = 0.93f) {
                                             selectedFilter = if (isSelected) null else pill
                                         }
                                         .padding(horizontal = 16.dp, vertical = 9.dp)
@@ -750,6 +772,7 @@ fun LibraryScreen(
                                     )
                                 }
                             }
+                            }
                         }
                     }
                 }
@@ -776,7 +799,7 @@ fun LibraryScreen(
                                 .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
                         }
                     )
-                    .clickable(onClick = onImportPlaylistClick)
+                    .springClickable(pressedScale = 0.94f, onClick = onImportPlaylistClick)
                     .padding(horizontal = 15.dp, vertical = 13.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -796,7 +819,7 @@ fun LibraryScreen(
                     .clip(RoundedCornerShape(50))
                     .background(palette.accent)
                     .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(50))
-                    .clickable(onClick = onCreatePlaylistClick)
+                    .springClickable(pressedScale = 0.94f, onClick = onCreatePlaylistClick)
                     .padding(horizontal = 18.dp, vertical = 13.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -822,7 +845,7 @@ private fun SmartAutoPlaylistBentoCard(
     onClick: () -> Unit,
     iconContent: @Composable () -> Unit
 ) {
-    val shape = RoundedCornerShape(22.dp)
+    val shape = remember { RoundedCornerShape(22.dp) }
     Box(
         modifier = modifier
             .aspectRatio(1.16f)
@@ -833,7 +856,7 @@ private fun SmartAutoPlaylistBentoCard(
                 )
             )
             .border(1.dp, Color(0x24FFFFFF), shape)
-            .clickable(onClick = onClick)
+            .springClickable(pressedScale = 0.95f, onClick = onClick)
     ) {
         // Custom-illustrated fluid wave background
         Canvas(modifier = Modifier.fillMaxSize()) {

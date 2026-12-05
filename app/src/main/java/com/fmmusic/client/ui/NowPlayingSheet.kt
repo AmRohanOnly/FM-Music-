@@ -6,9 +6,16 @@ import com.fmmusic.client.network.LyricsLanguageMode
 import com.fmmusic.client.network.LyricsRepository
 import com.fmmusic.client.network.LyricsResult
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -55,17 +62,22 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
 import com.fmmusic.client.model.RepeatMode
@@ -111,7 +123,10 @@ fun NowPlayingExpandedSheet(
             .coerceAtLeast(track.durationSeconds * 1000L)
             .coerceAtLeast(1000L)
     }
-    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    val dragOffsetY = remember { Animatable(0f) }
+    val sheetScope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val sheetDragShape = remember { RoundedCornerShape(28.dp) }
     val bgBrush = remember(palette.ambientTop, palette.ambientMid) {
         Brush.verticalGradient(
             0.0f to palette.ambientTop,
@@ -123,20 +138,41 @@ fun NowPlayingExpandedSheet(
     Surface(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer { translationY = dragOffsetPx.coerceAtLeast(0f) }
+            .graphicsLayer {
+                val dy = dragOffsetY.value.coerceAtLeast(0f)
+                translationY = dy
+                val dragScale = (1f - (dy / 4500f)).coerceIn(0.92f, 1f)
+                scaleX = dragScale
+                scaleY = dragScale
+                if (dy > 4f) {
+                    shape = sheetDragShape
+                    clip = true
+                }
+            }
             .draggable(
                 orientation = Orientation.Vertical,
                 state = rememberDraggableState { delta ->
                     if (!showSyncedLyrics) {
-                        dragOffsetPx = (dragOffsetPx + delta).coerceAtLeast(0f)
+                        sheetScope.launch {
+                            dragOffsetY.snapTo((dragOffsetY.value + delta).coerceAtLeast(0f))
+                        }
                     }
                 },
                 onDragStopped = { velocity ->
-                    if (!showSyncedLyrics && (dragOffsetPx > 260f || velocity > 1400f)) {
-                        dragOffsetPx = 0f
+                    if (!showSyncedLyrics && (dragOffsetY.value > 250f || velocity > 1300f)) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        sheetScope.launch { dragOffsetY.snapTo(0f) }
                         onDismiss()
                     } else {
-                        dragOffsetPx = 0f
+                        sheetScope.launch {
+                            dragOffsetY.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.74f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
                     }
                 }
             ),
@@ -166,7 +202,7 @@ fun NowPlayingExpandedSheet(
                         modifier = Modifier
                             .size(40.dp)
                             .liquidGlassSurface(CircleShape, palette)
-                            .clickable(onClick = onDismiss),
+                            .springClickable(pressedScale = 0.90f, onClick = onDismiss),
                         contentAlignment = Alignment.Center
                     ) {
                         ChevronDownIcon(modifier = Modifier.size(20.dp), tint = Color.White)
@@ -241,19 +277,28 @@ fun NowPlayingExpandedSheet(
                                 isPlaying = state.isPlaying
                             )
                         } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.88f)
-                                    .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(22.dp))
-                .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(22.dp))
-                            ) {
-                                TrackArtworkImage(
-                                    url = track.resolvedThumbnailUrl,
-                                    contentDescription = track.title,
-                                    modifier = Modifier.fillMaxSize(),
-                                    cornerRadius = 22.dp
-                                )
+                            AnimatedContent(
+                                targetState = track.id,
+                                transitionSpec = {
+                                    (fadeIn(tween(220)) + scaleIn(initialScale = 0.94f, animationSpec = tween(220))) togetherWith
+                                        (fadeOut(tween(160)) + scaleOut(targetScale = 1.03f, animationSpec = tween(160)))
+                                },
+                                label = "artworkSkipMorph"
+                            ) { _ ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.88f)
+                                        .aspectRatio(1f)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(22.dp))
+                                ) {
+                                    TrackArtworkImage(
+                                        url = track.resolvedThumbnailUrl,
+                                        contentDescription = track.title,
+                                        modifier = Modifier.fillMaxSize(),
+                                        cornerRadius = 22.dp
+                                    )
+                                }
                             }
                         }
                     }
@@ -367,6 +412,7 @@ fun NowPlayingExpandedSheet(
 
                 // 4. Interactive Seekbar & Timestamps (isolated from parent sheet recompositions)
                 NowPlayingSeekBarSection(
+                    trackKey = track.id,
                     stateDurationMs = state.durationMs,
                     trackDurationSeconds = track.durationSeconds,
                     onSeek = onSeek
@@ -386,7 +432,7 @@ fun NowPlayingExpandedSheet(
                             .clip(RoundedCornerShape(18.dp))
                             .background(Color(0x20FFFFFF))
                             .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(18.dp))
-                            .clickable(onClick = onPrev),
+                            .springClickable(pressedScale = 0.90f, onClick = onPrev),
                         contentAlignment = Alignment.Center
                     ) {
                         PrevIcon(modifier = Modifier.size(26.dp), tint = Color.White)
@@ -399,9 +445,8 @@ fun NowPlayingExpandedSheet(
                             .width(92.dp)
                             .height(64.dp)
                             .clip(RoundedCornerShape(32.dp))
-                            .clip(RoundedCornerShape(32.dp))
                             .background(palette.accent)
-                            .clickable(onClick = onTogglePlay),
+                            .springClickable(pressedScale = 0.92f, onClick = onTogglePlay),
                         contentAlignment = Alignment.Center
                     ) {
                         if (state.isBuffering) {
@@ -425,7 +470,7 @@ fun NowPlayingExpandedSheet(
                             .clip(RoundedCornerShape(18.dp))
                             .background(Color(0x20FFFFFF))
                             .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(18.dp))
-                            .clickable(onClick = onNext),
+                            .springClickable(pressedScale = 0.90f, onClick = onNext),
                         contentAlignment = Alignment.Center
                     ) {
                         NextIcon(modifier = Modifier.size(26.dp), tint = Color.White)
@@ -555,13 +600,14 @@ fun NowPlayingExpandedSheet(
 
 @Composable
 private fun NowPlayingSeekBarSection(
+    trackKey: String,
     stateDurationMs: Long,
     trackDurationSeconds: Long,
     onSeek: (Long) -> Unit
 ) {
     val palette = LocalAppPalette.current
-    var isScrubbing by remember { mutableStateOf(false) }
-    var scrubFraction by remember { mutableFloatStateOf(0f) }
+    var isScrubbing by remember(trackKey) { mutableStateOf(false) }
+    var scrubFraction by remember(trackKey) { mutableFloatStateOf(0f) }
 
     val progressPair by MusicApplication.instance.playbackManager.progressState.collectAsState()
     val livePosMs = progressPair.first.coerceAtLeast(0L)
@@ -569,7 +615,20 @@ private fun NowPlayingSeekBarSection(
         .coerceAtLeast(trackDurationSeconds * 1000L)
         .coerceAtLeast(1000L)
     val liveFraction = (livePosMs.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
-    val sliderFraction = if (isScrubbing) scrubFraction else liveFraction
+    val smoothFraction = remember(trackKey) { Animatable(liveFraction) }
+    LaunchedEffect(trackKey, liveFraction, isScrubbing) {
+        if (!isScrubbing) {
+            if (kotlin.math.abs(liveFraction - smoothFraction.value) > 0.12f) {
+                smoothFraction.snapTo(liveFraction)
+            } else {
+                smoothFraction.animateTo(
+                    targetValue = liveFraction,
+                    animationSpec = tween(durationMillis = 250, easing = LinearEasing)
+                )
+            }
+        }
+    }
+    val sliderFraction = if (isScrubbing) scrubFraction else smoothFraction.value
 
     Slider(
         value = sliderFraction.coerceIn(0f, 1f),
@@ -977,14 +1036,33 @@ private fun InteractiveSyncedLyricsPanel(
         ) { index, lyricLine ->
                             val isCurrent = index == activeIdx
                             val distance = if (activeIdx < 0) index + 1 else kotlin.math.abs(index - activeIdx)
-                            val alpha = when {
+                            val targetAlpha = when {
                                 isCurrent -> 1f
                                 distance == 1 -> 0.58f
                                 else -> lyricsTheme.inactiveOpacityFar
                             }
+                            val animAlpha by animateFloatAsState(
+                                targetValue = targetAlpha,
+                                animationSpec = tween(durationMillis = 220),
+                                label = "lyricAlpha"
+                            )
+                            val animScale by animateFloatAsState(
+                                targetValue = if (isCurrent) 1.0f else 0.95f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.78f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                ),
+                                label = "lyricScale"
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .graphicsLayer {
+                                        alpha = animAlpha
+                                        scaleX = animScale
+                                        scaleY = animScale
+                                        transformOrigin = TransformOrigin(0f, 0.5f)
+                                    }
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(
                                         if (isCurrent) lyricsTheme.activePillColor(palette)
@@ -1000,7 +1078,7 @@ private fun InteractiveSyncedLyricsPanel(
                                         fontSize = if (isCurrent) lyricsTheme.activeTextSizeSp.sp else 16.sp,
                                         fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                                         fontFamily = lyricsTheme.fontFamily,
-                                        color = lyricsTheme.activeTextColor(palette).copy(alpha = alpha),
+                                        color = lyricsTheme.activeTextColor(palette),
                                         lineHeight = if (isCurrent) (lyricsTheme.activeTextSizeSp + 7).sp else 22.sp
                                     )
                                 }
@@ -1042,7 +1120,7 @@ private fun UtilityControlIconButton(
                 if (active) palette.accent.copy(alpha = 0.45f) else Color(0x12FFFFFF),
                 RoundedCornerShape(14.dp)
             )
-            .clickable(onClick = onClick),
+            .springClickable(pressedScale = 0.88f, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         icon(if (active) palette.accent else Color.White.copy(alpha = 0.85f))

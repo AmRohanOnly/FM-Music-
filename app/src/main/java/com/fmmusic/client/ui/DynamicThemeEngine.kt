@@ -5,10 +5,18 @@ import android.graphics.BitmapFactory
 import android.media.audiofx.Equalizer
 import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -32,10 +40,13 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -576,6 +587,39 @@ fun findLyricsThemeSpec(id: String): LyricsThemeSpec {
 }
 
 @Composable
+fun Modifier.springClickable(
+    pressedScale: Float = 0.95f,
+    haptic: Boolean = true,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+): Modifier {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.64f,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "springPress"
+    )
+    val hapticFeedback = if (haptic) LocalHapticFeedback.current else null
+    return this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            enabled = enabled
+        ) {
+            hapticFeedback?.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        }
+}
+
+@Composable
 fun TrackArtworkImage(
     url: String,
     contentDescription: String?,
@@ -585,8 +629,9 @@ fun TrackArtworkImage(
 ) {
     val palette = LocalAppPalette.current
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val initialBitmap = remember(url) { ArtworkPaletteCache.getCached(url)?.imageBitmap }
     var bitmap by remember(url) {
-        mutableStateOf(ArtworkPaletteCache.getCached(url)?.imageBitmap)
+        mutableStateOf(initialBitmap)
     }
 
     LaunchedEffect(url) {
@@ -596,6 +641,12 @@ fun TrackArtworkImage(
     }
 
     val loaded = bitmap
+    val artAlpha = remember(url) { Animatable(if (initialBitmap != null) 1f else 0f) }
+    LaunchedEffect(url, loaded != null) {
+        if (loaded != null && artAlpha.value < 1f) {
+            artAlpha.animateTo(1f, tween(durationMillis = 160))
+        }
+    }
     Box(
         modifier = modifier
             .clip(shape)
@@ -615,7 +666,9 @@ fun TrackArtworkImage(
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 filterQuality = FilterQuality.Low,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = artAlpha.value }
             )
         } else {
             MusicNoteLogo(

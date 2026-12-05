@@ -319,6 +319,7 @@
   html {
     background-color: var(--fm-bg);
     color: var(--fm-text);
+    scroll-behavior: smooth;
     transition: background-color 0.35s ease, color 0.35s ease;
   }
 
@@ -327,6 +328,11 @@
     color: var(--fm-text);
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     overflow-x: hidden;
+    overscroll-behavior-y: contain;
+  }
+
+  button, a, [role='button'] {
+    touch-action: manipulation;
   }
 }
 
@@ -457,15 +463,16 @@
   -webkit-backdrop-filter: blur(calc(var(--fm-glass-blur) * 0.8)) saturate(var(--fm-glass-sat));
   border: 1px solid var(--fm-glass-border);
   box-shadow: inset 0 1px 0 0 var(--fm-glass-highlight);
-  transition: transform 0.16s ease, background-color 0.2s ease, border-color 0.2s ease;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease;
 }
 
 .liquid-glass-button:hover {
   border-color: var(--fm-glass-highlight);
+  transform: translateY(-1px);
 }
 
 .liquid-glass-button:active {
-  transform: scale(0.97);
+  transform: scale(0.955);
 }
 
 /* Clean themed range slider */

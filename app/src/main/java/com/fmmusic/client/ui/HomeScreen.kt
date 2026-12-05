@@ -246,7 +246,7 @@ fun HomeScreen(
                                     color = if (isSelected) palette.accent else palette.borderSubtle,
                                     shape = RoundedCornerShape(50)
                                 )
-                                .clickable {
+                                .springClickable(pressedScale = 0.93f) {
                                     onSelectMood(if (isSelected) null else mood)
                                 }
                                 .padding(horizontal = 16.dp, vertical = 9.dp),
@@ -341,6 +341,7 @@ fun HomeScreen(
 
                     HorizontalPager(
                         state = speedDialPagerState,
+                        beyondViewportPageCount = 1,
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         pageSpacing = 14.dp
@@ -593,6 +594,7 @@ fun HomeScreen(
 
                     HorizontalPager(
                         state = trendingPagerState,
+                        beyondViewportPageCount = 1,
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         pageSpacing = 14.dp
@@ -813,7 +815,7 @@ private fun SpeedDialArtworkTile(
     onMoreClick: () -> Unit
 ) {
     val palette = LocalAppPalette.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = remember { RoundedCornerShape(16.dp) }
 
     Box(
         modifier = modifier
@@ -824,7 +826,7 @@ private fun SpeedDialArtworkTile(
                 color = if (isCurrentTrack) palette.accent else palette.borderSubtle,
                 shape = shape
             )
-            .clickable(onClick = onClick)
+            .springClickable(pressedScale = 0.95f, onClick = onClick)
     ) {
         TrackArtworkImage(
             url = track.resolvedThumbnailUrl,

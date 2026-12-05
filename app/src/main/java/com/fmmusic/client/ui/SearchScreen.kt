@@ -29,11 +29,13 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -72,6 +74,12 @@ fun SearchScreen(
     onOpenTrackOptions: (MusicTrack) -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            keyboardController?.hide()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -123,7 +131,12 @@ fun SearchScreen(
                         textStyle = TextStyle(color = palette.textPrimary, fontSize = 14.sp),
                         cursorBrush = SolidColor(palette.accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { onSubmitSearch(query) }),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                keyboardController?.hide()
+                                onSubmitSearch(query)
+                            }
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -167,7 +180,8 @@ fun SearchScreen(
                             if (active) palette.accent else palette.borderSubtle,
                             RoundedCornerShape(50)
                         )
-                        .clickable {
+                        .springClickable(pressedScale = 0.93f) {
+                            keyboardController?.hide()
                             onQueryChange(chip)
                             onSubmitSearch(chip)
                         }
@@ -229,7 +243,10 @@ fun SearchScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(palette.accentContainer)
-                                .clickable { onPlayTrack(results.first(), results) }
+                                .springClickable(pressedScale = 0.94f) {
+                                    keyboardController?.hide()
+                                    onPlayTrack(results.first(), results)
+                                }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text(

@@ -18,6 +18,11 @@ import com.fmmusic.client.data.LocalMusicRepository
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -28,6 +33,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,15 +71,22 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -116,10 +131,12 @@ import com.fmmusic.client.ui.TrackArtworkImage
 import com.fmmusic.client.ui.TrackOptionsSheet
 import com.fmmusic.client.ui.UpNextQueueSheet
 import com.fmmusic.client.ui.liquidGlassSurface
+import com.fmmusic.client.ui.springClickable
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 enum class NavigationTab(val label: String) {
     HOME("Home"),
@@ -159,6 +176,7 @@ class MainActivity : ComponentActivity() {
 
         notificationPermissionGranted.value = isNotificationPermissionGranted()
         overlayPermissionGranted.value = app.hasOverlayPermission()
+        window.decorView.post { enableHighRefreshRate() }
 
         setContent {
             val themeId by app.currentThemeId.collectAsState()
@@ -244,6 +262,30 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
+                }
+            }
+        }
+    }
+
+    private fun enableHighRefreshRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        runCatching {
+            @Suppress("DEPRECATION")
+            val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                this.display ?: windowManager.defaultDisplay
+            } else {
+                windowManager.defaultDisplay
+            } ?: return
+            val currentMode = display.mode
+            val bestMode = display.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+            if (bestMode != null && bestMode.modeId != currentMode.modeId) {
+                window.attributes = window.attributes.apply {
+                    preferredDisplayModeId = bestMode.modeId
                 }
             }
         }
@@ -617,6 +659,21 @@ private fun ModernMusicAppRoot(
 
     val cachedSizeBytes = remember(currentTab, playbackState.currentTrack?.id) {
         runCatching { app.mediaCache.cacheSpace }.getOrDefault(0L)
+    }
+
+    val nextTrackArtworkUrl = remember(
+        playbackState.queue,
+        playbackState.queueIndex,
+        playbackState.suggestedTracks
+    ) {
+        playbackState.queue.getOrNull(playbackState.queueIndex + 1)?.resolvedThumbnailUrl
+            ?: playbackState.suggestedTracks.firstOrNull()?.resolvedThumbnailUrl
+    }
+    LaunchedEffect(nextTrackArtworkUrl) {
+        val url = nextTrackArtworkUrl
+        if (!url.isNullOrBlank()) {
+            com.fmmusic.client.ui.ArtworkPaletteCache.loadOrFetch(url, extractPalette = true)
+        }
     }
 
     val downloadedTracks = remember(downloads, downloadedTracksMap, allKnownTracks) {
@@ -1152,6 +1209,16 @@ private fun ModernMusicAppRoot(
     }
 }
 
+private val NavPillActiveBrush = Brush.verticalGradient(
+    colors = listOf(Color(0x36FFFFFF), Color(0x18FFFFFF))
+)
+private val NavPillInactiveBrush = Brush.verticalGradient(
+    colors = listOf(Color.Transparent, Color.Transparent)
+)
+private val NavPillBorderBrush = Brush.linearGradient(
+    colors = listOf(Color(0x9CFFFFFF), Color(0x28FFFFFF), Color(0x52FFFFFF))
+)
+
 @Composable
 private fun FloatingMiniPlayerCard(
     state: PlaybackUiState,
@@ -1164,12 +1231,27 @@ private fun FloatingMiniPlayerCard(
 ) {
     val palette = LocalAppPalette.current
     val track = state.currentTrack ?: return
-    val cardShape = RoundedCornerShape(26.dp)
+    val cardShape = remember { RoundedCornerShape(26.dp) }
+    val dragOffsetX = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val skipThresholdPx = remember(density) { with(density) { 82.dp.toPx() } }
+    var thresholdHapticFired by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp)
+            .graphicsLayer {
+                val dx = dragOffsetX.value
+                translationX = dx
+                val ratio = (kotlin.math.abs(dx) / (skipThresholdPx * 2.8f)).coerceIn(0f, 0.35f)
+                alpha = 1f - ratio
+                val tilt = 1f - (ratio * 0.04f)
+                scaleX = tilt
+                scaleY = tilt
+            }
             .then(
                 if (palette.isLiquidGlass) {
                     Modifier.liquidGlassSurface(cardShape, palette, elevated = true)
@@ -1180,7 +1262,46 @@ private fun FloatingMiniPlayerCard(
                         .border(1.dp, palette.borderSubtle, cardShape)
                 }
             )
-            .clickable(onClick = onExpand)
+            .draggable(
+                orientation = Orientation.Horizontal,
+                state = rememberDraggableState { delta ->
+                    scope.launch {
+                        val nextX = (dragOffsetX.value + delta).coerceIn(-skipThresholdPx * 1.55f, skipThresholdPx * 1.55f)
+                        dragOffsetX.snapTo(nextX)
+                        val crossed = kotlin.math.abs(nextX) >= skipThresholdPx
+                        if (crossed && !thresholdHapticFired) {
+                            thresholdHapticFired = true
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        } else if (!crossed) {
+                            thresholdHapticFired = false
+                        }
+                    }
+                },
+                onDragStopped = { velocity ->
+                    thresholdHapticFired = false
+                    val dx = dragOffsetX.value
+                    when {
+                        dx <= -skipThresholdPx || velocity <= -1100f -> {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            playbackManager.next()
+                        }
+                        dx >= skipThresholdPx || velocity >= 1100f -> {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            playbackManager.prev()
+                        }
+                    }
+                    scope.launch {
+                        dragOffsetX.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(
+                                dampingRatio = 0.72f,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )
+                    }
+                }
+            )
+            .springClickable(pressedScale = 0.985f, haptic = false, onClick = onExpand)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -1220,7 +1341,7 @@ private fun FloatingMiniPlayerCard(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onOpenQueue),
+                        .springClickable(pressedScale = 0.88f, onClick = onOpenQueue),
                     contentAlignment = Alignment.Center
                 ) {
                     QueueMusicIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)
@@ -1230,7 +1351,7 @@ private fun FloatingMiniPlayerCard(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onToggleFavorite),
+                        .springClickable(pressedScale = 0.86f, onClick = onToggleFavorite),
                     contentAlignment = Alignment.Center
                 ) {
                     HeartIcon(
@@ -1247,7 +1368,7 @@ private fun FloatingMiniPlayerCard(
                         .size(38.dp)
                         .clip(CircleShape)
                         .background(palette.accent)
-                        .clickable(onClick = onTogglePlay),
+                        .springClickable(pressedScale = 0.88f, onClick = onTogglePlay),
                     contentAlignment = Alignment.Center
                 ) {
                     if (state.isBuffering) {
@@ -1264,8 +1385,9 @@ private fun FloatingMiniPlayerCard(
                 }
             }
 
-            // Thin playback progress bar along bottom edge (isolated from root recomposition)
+            // Thin continuous progress bar along bottom edge (zero layout invalidation)
             MiniPlayerProgressBar(
+                trackKey = track.id,
                 playbackManager = playbackManager,
                 fallbackDurationMs = state.durationMs.coerceAtLeast(track.durationSeconds * 1000L).coerceAtLeast(1000L)
             )
@@ -1275,27 +1397,39 @@ private fun FloatingMiniPlayerCard(
 
 @Composable
 private fun MiniPlayerProgressBar(
+    trackKey: String,
     playbackManager: ExoPlaybackManager,
     fallbackDurationMs: Long
 ) {
     val palette = LocalAppPalette.current
     val progress by playbackManager.progressState.collectAsState()
     val durMs = (progress.second.takeIf { it > 0L } ?: fallbackDurationMs).coerceAtLeast(1000L)
-    val fraction = (progress.first.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+    val targetFraction = (progress.first.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+    val smoothFraction = remember(trackKey) { Animatable(targetFraction) }
+    LaunchedEffect(trackKey, targetFraction) {
+        if (kotlin.math.abs(targetFraction - smoothFraction.value) > 0.12f) {
+            smoothFraction.snapTo(targetFraction)
+        } else {
+            smoothFraction.animateTo(
+                targetValue = targetFraction,
+                animationSpec = tween(durationMillis = 250, easing = LinearEasing)
+            )
+        }
+    }
+    val accentColor = palette.accent
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(2.5.dp)
             .background(Color(0x20FFFFFF))
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(fraction)
-                .fillMaxHeight()
-                .background(palette.accent)
-        )
-    }
+            .drawBehind {
+                val fillW = size.width * smoothFraction.value.coerceIn(0f, 1f)
+                if (fillW > 0f) {
+                    drawRect(color = accentColor, size = Size(fillW, size.height))
+                }
+            }
+    )
 }
 
 @Composable
@@ -1304,7 +1438,8 @@ private fun MaterialBottomNavBar(
     onSelectTab: (NavigationTab) -> Unit
 ) {
     val palette = LocalAppPalette.current
-    val capsuleShape = RoundedCornerShape(36.dp)
+    val capsuleShape = remember { RoundedCornerShape(36.dp) }
+    val pillShape = remember { RoundedCornerShape(30.dp) }
     if (palette.isLiquidGlass) {
         Box(
             modifier = Modifier
@@ -1322,63 +1457,55 @@ private fun MaterialBottomNavBar(
             ) {
                 NavigationTab.entries.forEach { tab ->
                     val selected = tab == currentTab
-                    val pillShape = RoundedCornerShape(30.dp)
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 1.07f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = 0.65f,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        label = "tabScale"
+                    )
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .clip(pillShape)
                             .background(
-                                if (selected) {
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color(0x36FFFFFF),
-                                            Color(0x18FFFFFF)
-                                        )
-                                    )
-                                } else {
-                                    Brush.verticalGradient(
-                                        colors = listOf(Color.Transparent, Color.Transparent)
-                                    )
-                                },
+                                brush = if (selected) NavPillActiveBrush else NavPillInactiveBrush,
                                 shape = pillShape
                             )
                             .then(
                                 if (selected) {
                                     Modifier.border(
                                         width = 1.dp,
-                                        brush = Brush.linearGradient(
-                                            colors = listOf(
-                                                Color(0x9CFFFFFF),
-                                                Color(0x28FFFFFF),
-                                                Color(0x52FFFFFF)
-                                            )
-                                        ),
+                                        brush = NavPillBorderBrush,
                                         shape = pillShape
                                     )
                                 } else {
                                     Modifier
                                 }
                             )
-                            .clickable { onSelectTab(tab) }
+                            .springClickable(pressedScale = 0.93f) { onSelectTab(tab) }
                             .padding(vertical = 7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         val iconTint = if (selected) Color.White else Color(0xB3FFFFFF)
-                        when (tab) {
-                            NavigationTab.HOME -> HomeIcon(
-                                modifier = Modifier.size(21.dp),
-                                tint = iconTint,
-                                isFilled = selected
-                            )
-                            NavigationTab.SEARCH -> SearchIcon(
-                                modifier = Modifier.size(21.dp),
-                                tint = iconTint
-                            )
-                            NavigationTab.LIBRARY -> LibraryIcon(
-                                modifier = Modifier.size(21.dp),
-                                tint = iconTint,
-                                isFilled = selected
-                            )
+                        Box(modifier = Modifier.graphicsLayer { scaleX = iconScale; scaleY = iconScale }) {
+                            when (tab) {
+                                NavigationTab.HOME -> HomeIcon(
+                                    modifier = Modifier.size(21.dp),
+                                    tint = iconTint,
+                                    isFilled = selected
+                                )
+                                NavigationTab.SEARCH -> SearchIcon(
+                                    modifier = Modifier.size(21.dp),
+                                    tint = iconTint
+                                )
+                                NavigationTab.LIBRARY -> LibraryIcon(
+                                    modifier = Modifier.size(21.dp),
+                                    tint = iconTint,
+                                    isFilled = selected
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -1410,11 +1537,19 @@ private fun MaterialBottomNavBar(
         ) {
             NavigationTab.entries.forEach { tab ->
                 val selected = tab == currentTab
+                val iconScale by animateFloatAsState(
+                    targetValue = if (selected) 1.07f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.65f,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "tabScaleStd"
+                )
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { onSelectTab(tab) }
+                        .springClickable(pressedScale = 0.93f) { onSelectTab(tab) }
                         .padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -1427,21 +1562,23 @@ private fun MaterialBottomNavBar(
                         contentAlignment = Alignment.Center
                     ) {
                         val iconTint = if (selected) palette.accent else palette.textSecondary
-                        when (tab) {
-                            NavigationTab.HOME -> HomeIcon(
-                                modifier = Modifier.size(21.dp),
-                                tint = iconTint,
-                                isFilled = selected
-                            )
-                            NavigationTab.SEARCH -> SearchIcon(
-                                modifier = Modifier.size(21.dp),
-                                tint = iconTint
-                            )
-                            NavigationTab.LIBRARY -> LibraryIcon(
-                                modifier = Modifier.size(21.dp),
-                                tint = iconTint,
-                                isFilled = selected
-                            )
+                        Box(modifier = Modifier.graphicsLayer { scaleX = iconScale; scaleY = iconScale }) {
+                            when (tab) {
+                                NavigationTab.HOME -> HomeIcon(
+                                    modifier = Modifier.size(21.dp),
+                                    tint = iconTint,
+                                    isFilled = selected
+                                )
+                                NavigationTab.SEARCH -> SearchIcon(
+                                    modifier = Modifier.size(21.dp),
+                                    tint = iconTint
+                                )
+                                NavigationTab.LIBRARY -> LibraryIcon(
+                                    modifier = Modifier.size(21.dp),
+                                    tint = iconTint,
+                                    isFilled = selected
+                                )
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.height(3.dp))
@@ -1506,10 +1643,15 @@ private fun KeepAliveTab(
     visible: Boolean,
     content: @Composable () -> Unit
 ) {
+    val animAlpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = 150),
+        label = "tabFade"
+    )
     Box(
         modifier = Modifier
             .layout { measurable, constraints ->
-                if (!visible) {
+                if (!visible && animAlpha <= 0.01f) {
                     layout(0, 0) {}
                 } else {
                     val placeable = measurable.measure(constraints)
@@ -1517,6 +1659,10 @@ private fun KeepAliveTab(
                         placeable.placeRelative(0, 0)
                     }
                 }
+            }
+            .graphicsLayer {
+                alpha = animAlpha
+                translationY = (1f - animAlpha) * 14f
             }
             .fillMaxSize()
     ) {

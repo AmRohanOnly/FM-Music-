@@ -109,6 +109,7 @@ class FloatingDynamicIslandManager(
         expandedLikeBtn?.setImageResource(
             if (isFavorite) R.drawable.ic_notif_heart_filled else R.drawable.ic_notif_heart_outline
         )
+        expandedLikeBtn?.contentDescription = if (isFavorite) "Remove from liked songs" else "Like song"
         expandedLikeBtn?.setColorFilter(
             if (isFavorite) Color.parseColor("#FF7CA3") else Color.WHITE
         )
@@ -117,10 +118,12 @@ class FloatingDynamicIslandManager(
         expandedPlayBtn?.setImageResource(
             if (showPause) R.drawable.ic_notif_pause else R.drawable.ic_notif_play
         )
+        expandedPlayBtn?.contentDescription = if (showPause) "Pause playback" else "Play track"
 
         expandedShuffleBtn?.setImageResource(
             if (state.isShuffled) R.drawable.ic_notif_shuffle_on else R.drawable.ic_notif_shuffle_off
         )
+        expandedShuffleBtn?.contentDescription = if (state.isShuffled) "Disable shuffle" else "Enable shuffle"
         expandedShuffleBtn?.setColorFilter(
             if (state.isShuffled) Color.parseColor("#FFFFFF") else Color.parseColor("#8AFFFFFF")
         )
@@ -136,12 +139,46 @@ class FloatingDynamicIslandManager(
         waveAnimator = null
         lastPlaying = false
         isExpanded = false
-        val root = rootContainer ?: return
-        runCatching { windowManager.removeViewImmediate(root) }
+        val root = rootContainer
+        if (root != null) {
+            runCatching { windowManager.removeViewImmediate(root) }
+        }
+        clearViewReferences()
+    }
+
+    private fun clearViewReferences() {
         rootContainer = null
         compactContainer = null
         expandedContainer = null
         layoutParams = null
+        compactArtworkView = null
+        barViews = emptyList()
+        expandedArtworkView = null
+        expandedTitleView = null
+        expandedArtistView = null
+        expandedProgressBar = null
+        expandedTimeElapsed = null
+        expandedTimeTotal = null
+        expandedLikeBtn = null
+        expandedPlayBtn = null
+        expandedShuffleBtn = null
+    }
+
+    private fun computeCutoutSpacerPx(): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val cutout = runCatching {
+                windowManager.currentWindowMetrics.windowInsets.displayCutout
+            }.getOrNull()
+            val topRects = cutout?.boundingRects?.filter { it.top <= dp(28) }.orEmpty()
+            val holeWidth = topRects.maxOfOrNull { it.width() } ?: 0
+            if (holeWidth > 0) {
+                return (holeWidth + dp(18)).coerceIn(dp(44), dp(128))
+            }
+            if (cutout != null) {
+                return dp(44)
+            }
+        }
+        return dp(68)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -174,7 +211,6 @@ class FloatingDynamicIslandManager(
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
-        layoutParams = lp
 
         val root = FrameLayout(context).apply {
             clipChildren = false
@@ -198,9 +234,14 @@ class FloatingDynamicIslandManager(
         root.addView(expanded)
         compactContainer = compact
         expandedContainer = expanded
+        layoutParams = lp
         rootContainer = root
 
-        runCatching { windowManager.addView(root, lp) }
+        try {
+            windowManager.addView(root, lp)
+        } catch (_: Exception) {
+            clearViewReferences()
+        }
     }
 
     private fun buildCompactCapsule(): LinearLayout {
@@ -217,7 +258,8 @@ class FloatingDynamicIslandManager(
             background = pillBg
             setPadding(dp(7), dp(5), dp(10), dp(5))
             elevation = dp(10).toFloat()
-            minimumWidth = dp(164)
+            minimumWidth = dp(148)
+            contentDescription = "Expand mini playback capsule"
             setOnClickListener {
                 setExpandedState(true)
             }
@@ -226,6 +268,7 @@ class FloatingDynamicIslandManager(
         val artView = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             setImageResource(R.drawable.ic_notification)
+            contentDescription = "Playing track artwork"
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
                     outline.setOval(0, 0, view.width, view.height)
@@ -236,9 +279,11 @@ class FloatingDynamicIslandManager(
         compactArtworkView = artView
         compact.addView(artView, LinearLayout.LayoutParams(dp(22), dp(22)))
 
-        // Spacer spanning central punch-hole camera area cleanly
-        val holeSpacer = View(context)
-        compact.addView(holeSpacer, LinearLayout.LayoutParams(dp(92), dp(1)))
+        // Spacer dynamically sized to camera cutout insets when available
+        val holeSpacer = View(context).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        compact.addView(holeSpacer, LinearLayout.LayoutParams(computeCutoutSpacerPx(), dp(1)))
 
         val waveRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -296,6 +341,7 @@ class FloatingDynamicIslandManager(
         val expArt = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             setImageResource(R.drawable.ic_notification)
+            contentDescription = "Now playing album artwork"
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
                     outline.setRoundRect(0, 0, view.width, view.height, dp(12).toFloat())
@@ -333,6 +379,7 @@ class FloatingDynamicIslandManager(
 
         val collapseBtn = TextView(context).apply {
             text = "⌃"
+            contentDescription = "Collapse playback capsule"
             setTextColor(Color.parseColor("#F5F5F7"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             setTypeface(typeface, Typeface.BOLD)
@@ -393,9 +440,16 @@ class FloatingDynamicIslandManager(
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        fun makeIconBtn(resId: Int, sizeDp: Int, pillHighlight: Boolean = false, onClick: () -> Unit): ImageButton {
+        fun makeIconBtn(
+            resId: Int,
+            desc: String,
+            sizeDp: Int,
+            pillHighlight: Boolean = false,
+            onClick: () -> Unit
+        ): ImageButton {
             return ImageButton(context).apply {
                 setImageResource(resId)
+                contentDescription = desc
                 setColorFilter(Color.WHITE)
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 background = GradientDrawable().apply {
@@ -410,21 +464,21 @@ class FloatingDynamicIslandManager(
             }
         }
 
-        val likeBtn = makeIconBtn(R.drawable.ic_notif_heart_outline, 38) {
+        val likeBtn = makeIconBtn(R.drawable.ic_notif_heart_outline, "Toggle favorite", 38) {
             playbackManager.state.value.currentTrack?.let {
                 MusicApplication.instance.toggleFavorite(it)
             }
         }
-        val prevBtn = makeIconBtn(R.drawable.ic_notif_prev, 40) {
+        val prevBtn = makeIconBtn(R.drawable.ic_notif_prev, "Previous track", 40) {
             playbackManager.prev()
         }
-        val playBtn = makeIconBtn(R.drawable.ic_notif_play, 44, pillHighlight = true) {
+        val playBtn = makeIconBtn(R.drawable.ic_notif_play, "Play or pause", 44, pillHighlight = true) {
             playbackManager.togglePlayPause()
         }
-        val nextBtn = makeIconBtn(R.drawable.ic_notif_next, 40) {
+        val nextBtn = makeIconBtn(R.drawable.ic_notif_next, "Next track", 40) {
             playbackManager.next()
         }
-        val shuffleBtn = makeIconBtn(R.drawable.ic_notif_shuffle_off, 38) {
+        val shuffleBtn = makeIconBtn(R.drawable.ic_notif_shuffle_off, "Toggle shuffle", 38) {
             playbackManager.toggleShuffle()
         }
 

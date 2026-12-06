@@ -1,5 +1,6 @@
 package com.fmmusic.client.ui
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.audiofx.Equalizer
@@ -55,9 +56,9 @@ import androidx.compose.ui.unit.dp
 import androidx.palette.graphics.Palette
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.SyncedLyricLine
+import com.fmmusic.client.network.SharedNetworkClient
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
-import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.http.isSuccess
@@ -70,7 +71,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 @Immutable
 data class AppThemeSpec(
@@ -229,23 +230,53 @@ val LocalDynamicPalette = compositionLocalOf { DefaultResolvedPalette }
 data class CachedArtworkEntry(
     val imageBitmap: ImageBitmap,
     val androidBitmap: Bitmap,
-    val palette: ExtractedAlbumPalette
+    val palette: ExtractedAlbumPalette,
+    val decodedMaxDim: Int = 200
 )
 
 /**
  * Caches decoded album artwork bitmaps alongside extracted Material You / Palette colors.
  */
 object ArtworkPaletteCache {
-    private val cache = object : LruCache<String, CachedArtworkEntry>(180) {}
+    private val maxMemoryKb = minOf(
+        32 * 1024,
+        (Runtime.getRuntime().maxMemory() / 1024L / 8L).toInt().coerceAtLeast(8 * 1024)
+    )
+    private val cache = object : LruCache<String, CachedArtworkEntry>(maxMemoryKb) {
+        override fun sizeOf(key: String, value: CachedArtworkEntry): Int {
+            return (value.androidBitmap.allocationByteCount / 1024).coerceAtLeast(1)
+        }
+    }
     private val networkSemaphore = Semaphore(6)
-    private val artHttpClient by lazy {
-        HttpClient(OkHttp) {
-            engine {
-                config {
-                    connectTimeout(5, TimeUnit.SECONDS)
-                    readTimeout(8, TimeUnit.SECONDS)
-                    callTimeout(10, TimeUnit.SECONDS)
-                    followRedirects(true)
+    private val artHttpClient: HttpClient get() = SharedNetworkClient.httpClient
+    private const val MAX_DISK_CACHE_BYTES = 24L * 1024L * 1024L
+    private const val MAX_DISK_CACHE_FILES = 350
+    private val lastTrimCheckAtMs = AtomicLong(0L)
+    private val trimScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private fun scheduleDiskCacheTrim(dir: File?) {
+        dir ?: return
+        val now = System.currentTimeMillis()
+        val prev = lastTrimCheckAtMs.get()
+        if (now - prev < 30_000L || !lastTrimCheckAtMs.compareAndSet(prev, now)) {
+            return
+        }
+        trimScope.launch {
+            runCatching {
+                val files = dir.listFiles { f -> f.isFile }?.toMutableList() ?: return@runCatching
+                var totalBytes = files.sumOf { it.length() }
+                if (files.size <= MAX_DISK_CACHE_FILES && totalBytes <= MAX_DISK_CACHE_BYTES) {
+                    return@runCatching
+                }
+                files.sortBy { it.lastModified() }
+                var remainingCount = files.size
+                for (f in files) {
+                    if (remainingCount <= MAX_DISK_CACHE_FILES && totalBytes <= MAX_DISK_CACHE_BYTES) break
+                    val len = f.length()
+                    if (f.delete()) {
+                        totalBytes -= len
+                        remainingCount -= 1
+                    }
                 }
             }
         }
@@ -263,23 +294,38 @@ object ArtworkPaletteCache {
         }.getOrNull()
     }
 
-    fun getCached(url: String): CachedArtworkEntry? {
+    fun getCached(url: String, minDimPx: Int = 0): CachedArtworkEntry? {
         if (url.isBlank()) return null
         synchronized(cache) {
-            return cache.get(url)
+            val hit = cache.get(url) ?: return null
+            if (minDimPx > 0 && hit.decodedMaxDim < minDimPx &&
+                hit.androidBitmap.width < minDimPx && hit.androidBitmap.height < minDimPx
+            ) {
+                return null
+            }
+            return hit
         }
     }
 
-    suspend fun loadOrFetch(url: String, extractPalette: Boolean = true): CachedArtworkEntry? {
+    suspend fun loadOrFetch(
+        url: String,
+        extractPalette: Boolean = true,
+        maxDimPx: Int = 200
+    ): CachedArtworkEntry? {
         if (url.isBlank()) return null
-        val existing = getCached(url)
-        if (existing != null) {
-            if (!extractPalette || existing.palette.isExtracted) {
-                return existing
+        val existingAny = synchronized(cache) { cache.get(url) }
+        val existingMatchesRes = existingAny != null && (
+            existingAny.decodedMaxDim >= maxDimPx ||
+                existingAny.androidBitmap.width >= maxDimPx ||
+                existingAny.androidBitmap.height >= maxDimPx
+            )
+        if (existingMatchesRes && existingAny != null) {
+            if (!extractPalette || existingAny.palette.isExtracted) {
+                return existingAny
             }
             return withContext(Dispatchers.Default) {
-                val extracted = extractPaletteFromBitmap(existing.androidBitmap)
-                val upgraded = existing.copy(palette = extracted)
+                val extracted = extractPaletteFromBitmap(existingAny.androidBitmap)
+                val upgraded = existingAny.copy(palette = extracted)
                 synchronized(cache) {
                     cache.put(url, upgraded)
                 }
@@ -288,12 +334,19 @@ object ArtworkPaletteCache {
         }
 
         return withContext(Dispatchers.IO) {
-            val bitmap = decodeBitmapFromUrl(url) ?: return@withContext null
-            val extracted = if (extractPalette) extractPaletteFromBitmap(bitmap) else DefaultExtractedPalette
+            val bitmap = decodeBitmapFromUrl(url, maxDimPx = maxDimPx) ?: return@withContext existingAny
+            val extracted = if (existingAny?.palette?.isExtracted == true) {
+                existingAny.palette
+            } else if (extractPalette) {
+                extractPaletteFromBitmap(bitmap)
+            } else {
+                DefaultExtractedPalette
+            }
             val entry = CachedArtworkEntry(
                 imageBitmap = bitmap.asImageBitmap(),
                 androidBitmap = bitmap,
-                palette = extracted
+                palette = extracted,
+                decodedMaxDim = maxDimPx
             )
             synchronized(cache) {
                 cache.put(url, entry)
@@ -307,7 +360,7 @@ object ArtworkPaletteCache {
         withContext(Dispatchers.IO) {
             for (url in urls) {
                 if (url.isBlank() || getCached(url) != null) continue
-                loadOrFetch(url, extractPalette = false)
+                loadOrFetch(url, extractPalette = false, maxDimPx = 200)
             }
         }
     }
@@ -343,11 +396,11 @@ object ArtworkPaletteCache {
         return BitmapFactory.decodeFile(filePath, decodeOpts)
     }
 
-    private suspend fun decodeBitmapFromUrl(urlString: String): Bitmap? {
+    private suspend fun decodeBitmapFromUrl(urlString: String, maxDimPx: Int = 200): Bitmap? {
         if (urlString.startsWith("file://")) {
             val path = android.net.Uri.parse(urlString).path
             if (!path.isNullOrBlank()) {
-                return runCatching { decodeDownsampledFile(path, maxDimPx = 200) }.getOrNull()
+                return runCatching { decodeDownsampledFile(path, maxDimPx = maxDimPx) }.getOrNull()
             }
         }
         if (urlString.startsWith("content://") || urlString.startsWith("file://")) {
@@ -361,7 +414,7 @@ object ArtworkPaletteCache {
                 val maxSide = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
                 if (maxSide > 0) {
                     var sampleSize = 1
-                    while (maxSide / (sampleSize * 2) >= 200) {
+                    while (maxSide / (sampleSize * 2) >= maxDimPx) {
                         sampleSize *= 2
                     }
                     val decodeOpts = BitmapFactory.Options().apply {
@@ -374,7 +427,7 @@ object ArtworkPaletteCache {
                 } else {
                     resolver.openInputStream(uri)?.use { input ->
                         val bytes = input.readBytes()
-                        if (bytes.isNotEmpty()) decodeDownsampledStream(bytes, maxDimPx = 200) else null
+                        if (bytes.isNotEmpty()) decodeDownsampledStream(bytes, maxDimPx = maxDimPx) else null
                     }
                 }
             }.getOrNull()
@@ -383,8 +436,14 @@ object ArtworkPaletteCache {
         val cachedDisk = diskFileForUrl(urlString)
         if (cachedDisk != null && cachedDisk.exists() && cachedDisk.length() > 128L) {
             runCatching {
-                val bmp = decodeDownsampledFile(cachedDisk.path, maxDimPx = 200)
-                if (bmp != null) return bmp
+                val bmp = decodeDownsampledFile(cachedDisk.path, maxDimPx = maxDimPx)
+                if (bmp != null) {
+                    val now = System.currentTimeMillis()
+                    if (now - cachedDisk.lastModified() > 3_600_000L) {
+                        runCatching { cachedDisk.setLastModified(now) }
+                    }
+                    return bmp
+                }
             }
         }
 
@@ -397,9 +456,12 @@ object ArtworkPaletteCache {
                 val bytes = resp.body<ByteArray>()
                 if (bytes.isEmpty()) return@withPermit null
                 cachedDisk?.let { file ->
-                    runCatching { file.writeBytes(bytes) }
+                    runCatching {
+                        file.writeBytes(bytes)
+                        scheduleDiskCacheTrim(file.parentFile)
+                    }
                 }
-                decodeDownsampledStream(bytes, maxDimPx = 200)
+                decodeDownsampledStream(bytes, maxDimPx = maxDimPx)
             }.getOrNull()
         }
     }
@@ -709,23 +771,28 @@ fun TrackArtworkImage(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 14.dp,
     fallbackTint: Color? = null,
-    showBorder: Boolean = true
+    showBorder: Boolean = true,
+    preferredMaxDimPx: Int = 200
 ) {
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    var bitmap by remember(url) {
-        mutableStateOf(ArtworkPaletteCache.getCached(url)?.imageBitmap)
+    var bitmap by remember(url, preferredMaxDimPx) {
+        mutableStateOf(ArtworkPaletteCache.getCached(url, minDimPx = preferredMaxDimPx)?.imageBitmap)
     }
 
-    LaunchedEffect(url) {
+    LaunchedEffect(url, preferredMaxDimPx) {
         if (url.isNotBlank() && bitmap == null) {
-            bitmap = ArtworkPaletteCache.loadOrFetch(url, extractPalette = false)?.imageBitmap
+            bitmap = ArtworkPaletteCache.loadOrFetch(
+                url = url,
+                extractPalette = false,
+                maxDimPx = preferredMaxDimPx
+            )?.imageBitmap
         }
     }
 
     val loaded = bitmap
     Box(
         modifier = modifier
-            .then(if (showBorder) Modifier.clip(shape) else Modifier)
+            .clip(shape)
             .then(
                 if (loaded == null) {
                     Modifier.background(StaticArtworkPlaceholderBg)
@@ -775,14 +842,21 @@ val EqualizerPresets: List<EqPresetSpec> = listOf(
  */
 object MusicEqualizerController {
     val bandLabels = listOf("60Hz", "230Hz", "910Hz", "3.6k", "14k")
+    var isEnabled by mutableStateOf(true)
+            private set
     var selectedPresetName by mutableStateOf("Flat")
         private set
     val bandGainsDb = mutableStateListOf(0f, 0f, 0f, 0f, 0f)
     var isAttachedToHardware by mutableStateOf(false)
         private set
 
+    private const val PREF_EQ_ENABLED = "eq_enabled_v1"
+    private const val PREF_EQ_PRESET = "eq_preset_v1"
+    private const val PREF_EQ_BANDS = "eq_bands_v1"
+
     private val eqScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var appContext: Context? = null
     private var equalizer: Equalizer? = null
     private var attachedSessionId: Int = -1
     private var latestAudioSessionId: Int = -1
@@ -791,10 +865,38 @@ object MusicEqualizerController {
     private fun isFlatCurve(): Boolean =
         bandGainsDb.all { kotlin.math.abs(it) < 0.05f }
 
+    private fun shouldAttachHardware(): Boolean = isEnabled && !isFlatCurve()
+
+    fun initFromPrefs(context: Context) {
+        appContext = context.applicationContext
+        val prefs = appContext?.getSharedPreferences("fm_music_prefs", Context.MODE_PRIVATE) ?: return
+        isEnabled = prefs.getBoolean(PREF_EQ_ENABLED, true)
+        selectedPresetName = prefs.getString(PREF_EQ_PRESET, "Flat") ?: "Flat"
+        val rawBands = prefs.getString(PREF_EQ_BANDS, null)
+        if (!rawBands.isNullOrBlank()) {
+            val parts = rawBands.split(",")
+            for (i in 0 until bandGainsDb.size) {
+                val parsed = parts.getOrNull(i)?.toFloatOrNull()
+                if (parsed != null) {
+                    bandGainsDb[i] = parsed.coerceIn(-12f, 12f)
+                }
+            }
+        }
+    }
+
+    private fun persistSettings() {
+        val prefs = appContext?.getSharedPreferences("fm_music_prefs", Context.MODE_PRIVATE) ?: return
+        prefs.edit()
+            .putBoolean(PREF_EQ_ENABLED, isEnabled)
+            .putString(PREF_EQ_PRESET, selectedPresetName)
+            .putString(PREF_EQ_BANDS, bandGainsDb.joinToString(",") { "%.2f".format(java.util.Locale.US, it) })
+            .apply()
+    }
+
     fun onAudioSessionChanged(audioSessionId: Int) {
         if (audioSessionId <= 0) return
         latestAudioSessionId = audioSessionId
-        if (!isFlatCurve()) {
+        if (shouldAttachHardware()) {
             ensureAttached(audioSessionId)
         }
     }
@@ -802,7 +904,7 @@ object MusicEqualizerController {
     fun ensureAttached(audioSessionId: Int) {
         if (audioSessionId <= 0) return
         latestAudioSessionId = audioSessionId
-        if (isFlatCurve() || audioSessionId == attachedSessionId || failedSessionIds.contains(audioSessionId)) {
+        if (!shouldAttachHardware() || audioSessionId == attachedSessionId || failedSessionIds.contains(audioSessionId)) {
             return
         }
         val gainsSnapshot = bandGainsDb.toList()
@@ -811,16 +913,39 @@ object MusicEqualizerController {
         }
     }
 
+    fun setEqEnabled(enabled: Boolean) {
+        isEnabled = enabled
+        persistSettings()
+        val gainsSnapshot = bandGainsDb.toList()
+        val sessionId = latestAudioSessionId
+        val active = shouldAttachHardware()
+        eqScope.launch {
+            if (!active) {
+                releaseHardwareEqualizer()
+            } else if (sessionId > 0) {
+                if (attachedSessionId != sessionId) {
+                    attachAndApplyInternal(sessionId, gainsSnapshot)
+                } else {
+                    applyGainsSynchronized(gainsSnapshot)
+                }
+            }
+        }
+    }
+
     fun selectPreset(preset: EqPresetSpec) {
         selectedPresetName = preset.name
         preset.bandsDb.forEachIndexed { idx, value ->
             if (idx < bandGainsDb.size) bandGainsDb[idx] = value
         }
-        val flat = isFlatCurve()
+        if (preset.name != "Flat" && !isEnabled) {
+            isEnabled = true
+        }
+        persistSettings()
+        val active = shouldAttachHardware()
         val gainsSnapshot = bandGainsDb.toList()
         val sessionId = latestAudioSessionId
         eqScope.launch {
-            if (flat) {
+            if (!active) {
                 releaseHardwareEqualizer()
             } else if (sessionId > 0) {
                 if (attachedSessionId != sessionId) {
@@ -836,11 +961,15 @@ object MusicEqualizerController {
         if (index !in 0 until bandGainsDb.size) return
         selectedPresetName = "Custom"
         bandGainsDb[index] = db.coerceIn(-12f, 12f)
+        if (!isEnabled && !isFlatCurve()) {
+            isEnabled = true
+        }
+        persistSettings()
         val gainsSnapshot = bandGainsDb.toList()
         val sessionId = latestAudioSessionId
-        val flat = isFlatCurve()
+        val active = shouldAttachHardware()
         eqScope.launch {
-            if (flat) {
+            if (!active) {
                 releaseHardwareEqualizer()
             } else if (sessionId > 0) {
                 if (attachedSessionId != sessionId) {
@@ -852,12 +981,24 @@ object MusicEqualizerController {
         }
     }
 
+    fun release() {
+        latestAudioSessionId = -1
+        eqScope.launch {
+            releaseHardwareEqualizer()
+        }
+    }
+
     @Synchronized
     private fun attachAndApplyInternal(audioSessionId: Int, gains: List<Float>) {
-        if (audioSessionId <= 0 || failedSessionIds.contains(audioSessionId)) return
+        if (audioSessionId <= 0 || failedSessionIds.contains(audioSessionId) || !shouldAttachHardware()) return
         if (attachedSessionId != audioSessionId || equalizer == null) {
             runCatching {
+                equalizer?.enabled = false
                 equalizer?.release()
+            }
+            equalizer = null
+            attachedSessionId = -1
+            runCatching {
                 val eq = Equalizer(0, audioSessionId).apply { enabled = true }
                 equalizer = eq
                 attachedSessionId = audioSessionId
@@ -866,6 +1007,8 @@ object MusicEqualizerController {
                 }
             }.onFailure {
                 failedSessionIds.add(audioSessionId)
+                equalizer = null
+                attachedSessionId = -1
                 mainScope.launch {
                     isAttachedToHardware = false
                 }

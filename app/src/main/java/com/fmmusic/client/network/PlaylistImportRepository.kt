@@ -3,7 +3,6 @@ package com.fmmusic.client.network
 import com.fmmusic.client.MusicApplication
 import com.fmmusic.client.model.MusicTrack
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -29,7 +28,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 data class ImportedPlaylistResult(
     val playlistName: String,
@@ -54,16 +52,7 @@ object PlaylistImportRepository {
         isLenient = true
     }
 
-    private val httpClient = HttpClient(OkHttp) {
-        engine {
-            config {
-                connectTimeout(8, TimeUnit.SECONDS)
-                readTimeout(12, TimeUnit.SECONDS)
-                callTimeout(15, TimeUnit.SECONDS)
-                followRedirects(true)
-            }
-        }
-    }
+    private val httpClient: HttpClient get() = SharedNetworkClient.httpClient
 
     private const val WEB_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"

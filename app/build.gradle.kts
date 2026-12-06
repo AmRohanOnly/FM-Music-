@@ -35,6 +35,8 @@ android {
         ?.takeIf { it.isNotBlank() }
         ?.let { path -> File(path).let { if (it.isAbsolute) it else file("${rootDir}/$path") } }
         ?.takeIf { it.exists() }
+    val allowDebugReleaseSigning = System.getenv("ALLOW_DEBUG_RELEASE_SIGNING")
+        ?.equals("true", ignoreCase = true) == true
 
     val resolvedDebugKeystore: File? = run {
         val rootDebug = file("${rootDir}/debug.keystore")
@@ -63,7 +65,8 @@ android {
             }
         }
         create("release") {
-            val releaseKeystore = resolvedEnvKeystore ?: resolvedDebugKeystore
+            val releaseKeystore = resolvedEnvKeystore
+                ?: if (allowDebugReleaseSigning) resolvedDebugKeystore else null
             if (releaseKeystore != null) {
                 storeFile = releaseKeystore
                 storePassword = if (resolvedEnvKeystore != null) {
@@ -96,10 +99,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = if (resolvedEnvKeystore != null || resolvedDebugKeystore != null) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            signingConfig = when {
+                resolvedEnvKeystore != null -> signingConfigs.getByName("release")
+                allowDebugReleaseSigning && resolvedDebugKeystore != null -> signingConfigs.getByName("release")
+                else -> null
             }
         }
     }
@@ -120,7 +123,7 @@ android {
 
     lint {
         abortOnError = false
-        checkReleaseBuilds = false
+        checkReleaseBuilds = true
     }
 
     packaging {

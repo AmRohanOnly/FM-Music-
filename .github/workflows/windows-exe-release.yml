@@ -92,14 +92,17 @@ jobs:
           & $makensis "/DAPP_VERSION=$ver" "/DOUT_FILE=..\dist-win\FM-Music-Setup-$ver.exe" "desktop-win\installer.nsi"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "dist-win\FM-Music-Setup-$ver.exe" "dist-win\FM-Music-Setup-latest.exe" -Force
-          Get-ChildItem dist-win\*.exe | Select-Object Name, Length
+          $sha = (Get-FileHash "dist-win\FM-Music-Setup-$ver.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  FM-Music-Setup-$ver.exe" | Out-File -FilePath "dist-win\FM-Music-Setup-$ver.exe.sha256" -Encoding ascii
+          "$sha  FM-Music-Setup-latest.exe" | Out-File -FilePath "dist-win\FM-Music-Setup-latest.exe.sha256" -Encoding ascii
+          Get-ChildItem dist-win\*.exe, dist-win\*.sha256 | Select-Object Name, Length
 
       - name: Publish Windows GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag_name }}
           name: "FM Music Windows v${{ steps.meta.outputs.version_name }}"
-          make_latest: true
+          make_latest: false
           body: |
             ### FM Music for Windows v${{ steps.meta.outputs.version_name }}
 
@@ -107,7 +110,9 @@ jobs:
             - **Setup Installer**: `FM-Music-Setup-${{ steps.meta.outputs.version_name }}.exe`
           files: |
             dist-win/FM-Music-Setup-${{ steps.meta.outputs.version_name }}.exe
+            dist-win/FM-Music-Setup-${{ steps.meta.outputs.version_name }}.exe.sha256
             dist-win/FM-Music-Setup-latest.exe
+            dist-win/FM-Music-Setup-latest.exe.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -115,4 +120,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fm-music-windows-v${{ steps.meta.outputs.version_name }}
-          path: dist-win/*.exe
+          path: |
+            dist-win/*.exe
+            dist-win/*.sha256

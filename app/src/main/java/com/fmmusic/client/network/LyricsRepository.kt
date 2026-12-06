@@ -28,8 +28,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.net.URLEncoder
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 enum class LyricsLanguageMode(val id: String, val label: String) {
@@ -60,18 +58,12 @@ object LyricsRepository {
         isLenient = true
     }
 
-    private val httpClient = HttpClient(OkHttp) {
-        engine {
-            config {
-                connectTimeout(5, TimeUnit.SECONDS)
-                readTimeout(7, TimeUnit.SECONDS)
-                callTimeout(8, TimeUnit.SECONDS)
-                followRedirects(true)
-            }
-        }
-    }
+    private val httpClient: HttpClient get() = SharedNetworkClient.httpClient
 
-    private val cache = ConcurrentHashMap<String, LyricsResult>()
+    private val cache = BoundedMemoryCache<String, LyricsResult>(
+        maxEntries = 100,
+        ttlMs = 30 * 60_000L
+    )
     private val lrcLineRegex = Regex("""((?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?])+)(.*)$""")
     private val timestampRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
     private val genericArtistRegex = Regex(
@@ -738,6 +730,48 @@ object LyricsRepository {
         }
     }
 
+    private fun extractGeniusLyricsContainers(html: String): List<String> {
+        val results = mutableListOf<String>()
+        val openRegex = Regex("""<div\b[^>]*data-lyrics-container\s*=\s*(?:"true"|'true')[^>]*>""", RegexOption.IGNORE_CASE)
+        val tagRegex = Regex("""<(/?)div\b([^>]*)>""", RegexOption.IGNORE_CASE)
+
+        var searchPos = 0
+        while (searchPos < html.length) {
+            val openMatch = openRegex.find(html, searchPos) ?: break
+            val contentStart = openMatch.range.last + 1
+            var depth = 1
+            var endContentIdx = -1
+            var cursor = contentStart
+
+            while (cursor < html.length) {
+                val tagMatch = tagRegex.find(html, cursor) ?: break
+                val isClosing = tagMatch.groupValues[1] == "/"
+                val attrs = tagMatch.groupValues[2]
+                val isSelfClosing = !isClosing && attrs.trimEnd().endsWith("/")
+                if (!isSelfClosing) {
+                    if (isClosing) {
+                        depth -= 1
+                        if (depth == 0) {
+                            endContentIdx = tagMatch.range.first
+                            break
+                        }
+                    } else {
+                        depth += 1
+                    }
+                }
+                cursor = tagMatch.range.last + 1
+            }
+
+            if (endContentIdx >= contentStart) {
+                results.add(html.substring(contentStart, endContentIdx))
+                searchPos = (endContentIdx + 6).coerceAtLeast(contentStart + 1)
+            } else {
+                searchPos = contentStart
+            }
+        }
+        return results
+    }
+
     private suspend fun queryGeniusLyrics(
         title: String,
         artist: String,
@@ -773,22 +807,20 @@ object LyricsRepository {
                 }.bodyAsText()
             } ?: return null
 
-            val blocks = Regex("""<div[^>]*data-lyrics-container="true"[^>]*>([\s\S]*?)</div>""")
-                .findAll(html)
-                .map { m ->
-                    m.groupValues[1]
-                        .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
-                        .replace(Regex("""<[^>]+>"""), "")
-                        .replace("&amp;", "&")
-                        .replace("&lt;", "<")
-                        .replace("&gt;", ">")
-                        .replace("&quot;", "\"")
-                        .replace("&#x27;", "'")
-                        .replace("&#39;", "'")
-                        .replace("&apos;", "'")
-                        .replace("&nbsp;", " ")
-                }
-                .toList()
+            val blocks = extractGeniusLyricsContainers(html).map { innerHtml ->
+                innerHtml
+                    .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+                    .replace(Regex("""</(?:div|p)>""", RegexOption.IGNORE_CASE), "\n")
+                    .replace(Regex("""<[^>]+>"""), "")
+                    .replace("&amp;", "&")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .replace("&#x27;", "'")
+                    .replace("&#39;", "'")
+                    .replace("&apos;", "'")
+                    .replace("&nbsp;", " ")
+            }
 
             val plain = blocks
                 .flatMap { it.lines() }
@@ -955,11 +987,34 @@ object LyricsRepository {
     ): List<String>? {
         if (lines.isEmpty()) return emptyList()
         val out = mutableListOf<String>()
-        val chunkSize = 24
-        for (start in lines.indices step chunkSize) {
-            val end = (start + chunkSize).coerceAtMost(lines.size)
-            val chunk = lines.subList(start, end)
-            val payload = chunk.joinToString("\n") { it.replace(Regex("""\r?\n"""), " ").trim() }
+        val maxLinesPerChunk = 24
+        val maxEncodedPayloadChars = 1400
+
+        val chunks = mutableListOf<List<String>>()
+        val currentChunk = mutableListOf<String>()
+        var currentPayload = ""
+        for (rawLine in lines) {
+            val cleaned = rawLine.replace(Regex("""\r?\n"""), " ").trim()
+            val candidate = if (currentChunk.isEmpty()) cleaned else "$currentPayload\n$cleaned"
+            if (
+                currentChunk.isNotEmpty() &&
+                (currentChunk.size >= maxLinesPerChunk || URLEncoder.encode(candidate, "UTF-8").length > maxEncodedPayloadChars)
+            ) {
+                chunks.add(currentChunk.toList())
+                currentChunk.clear()
+                currentChunk.add(cleaned)
+                currentPayload = cleaned
+            } else {
+                currentChunk.add(cleaned)
+                currentPayload = candidate
+            }
+        }
+        if (currentChunk.isNotEmpty()) {
+            chunks.add(currentChunk.toList())
+        }
+
+        for (chunk in chunks) {
+            val payload = chunk.joinToString("\n")
             try {
                 val encPayload = URLEncoder.encode(payload, "UTF-8")
                 val url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$targetLang&dt=t" +

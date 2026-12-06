@@ -707,15 +707,13 @@ export function getStoredAccent(): AccentConfig {
         const mode: AccentMode = ['preset', 'custom', 'dynamic'].includes(parsed.mode)
           ? parsed.mode
           : 'dynamic';
-        const migratedPreset =
-          parsed.presetId === 'periwinkle' || parsed.presetId === 'yt-red'
-            ? 'platinum'
-            : typeof parsed.presetId === 'string'
-              ? parsed.presetId
-              : 'platinum';
+        const resolvedPreset =
+          typeof parsed.presetId === 'string' && CURATED_ACCENTS.some((a) => a.id === parsed.presetId)
+            ? parsed.presetId
+            : 'platinum';
         return {
           mode,
-          presetId: migratedPreset,
+          presetId: resolvedPreset,
           customHex: typeof parsed.customHex === 'string' ? parsed.customHex : undefined,
         };
       }

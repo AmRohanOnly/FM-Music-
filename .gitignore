@@ -11,6 +11,9 @@ local.properties
 .aistudio/
 node_modules/
 dist/
+dist-apk/
+app/release/
+.build-outputs/
 dist-electron/
 dist-server/
 dist-win/

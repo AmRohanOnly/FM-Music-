@@ -26,6 +26,8 @@ import com.fmmusic.client.model.RepeatMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,7 +40,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 @OptIn(UnstableApi::class)
 class ExoPlaybackManager(context: Context) {
     private val appContext = context.applicationContext
-    private val scope = CoroutineScope(Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
         .setUserAgent(DEFAULT_USER_AGENT)
@@ -102,6 +104,7 @@ class ExoPlaybackManager(context: Context) {
     private var consecutiveTrackFailures = 0
     private var lastAdvanceWasAutomatic = false
     private var isSeeking = false
+    private var seekGeneration = 0L
 
     private val resolveWakeLock: PowerManager.WakeLock? by lazy {
         (appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.newWakeLock(
@@ -309,6 +312,9 @@ class ExoPlaybackManager(context: Context) {
             val playableLocalUri = directLocalStreamUri?.let { Uri.parse(it) } ?: savedDownloadUri
 
             if (playableLocalUri != null) {
+                val (localMime, localBitrate) = withContext(Dispatchers.IO) {
+                    resolveLocalAudioMetadata(playableLocalUri, track)
+                }
                 val mediaItem = MediaItem.Builder()
                     .setUri(playableLocalUri)
                     .setMediaId(track.id)
@@ -332,8 +338,8 @@ class ExoPlaybackManager(context: Context) {
                 mutableState.update {
                     it.copy(
                         streamSource = if (directLocalStreamUri != null) "Local Device Audio" else "Saved Offline (Music/FM Music)",
-                        streamBitrate = 320000,
-                        streamMimeType = "audio/mpeg",
+                        streamBitrate = localBitrate,
+                        streamMimeType = localMime,
                         isSignedStream = false,
                         isBuffering = false
                     )
@@ -700,9 +706,54 @@ class ExoPlaybackManager(context: Context) {
         }
     }
 
+    private fun resolveLocalAudioMetadata(uri: Uri, track: MusicTrack): Pair<String, Int?> {
+        var mime: String? = runCatching { appContext.contentResolver.getType(uri) }
+            .getOrNull()
+            ?.takeIf { it.contains("/") }
+        var bitrate: Int? = null
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                retriever.setDataSource(uri.path)
+            } else {
+                retriever.setDataSource(appContext, uri)
+            }
+            val mmrMime = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+            if (mmrMime != null) {
+                mime = mmrMime
+            }
+            val mmrBitrate = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE)
+                ?.toIntOrNull()
+                ?.takeIf { it > 0 }
+            if (mmrBitrate != null) {
+                bitrate = mmrBitrate
+            }
+        } catch (_: Exception) {
+        } finally {
+            runCatching { retriever.release() }
+        }
+        val resolvedMime = mime ?: run {
+            val lower = (uri.lastPathSegment ?: track.title).lowercase()
+            when {
+                lower.endsWith(".m4a") || lower.endsWith(".mp4") -> "audio/mp4"
+                lower.endsWith(".webm") -> "audio/webm"
+                lower.endsWith(".flac") -> "audio/flac"
+                lower.endsWith(".wav") -> "audio/wav"
+                lower.endsWith(".ogg") -> "audio/ogg"
+                lower.endsWith(".opus") -> "audio/opus"
+                lower.endsWith(".aac") -> "audio/aac"
+                else -> "audio/mpeg"
+            }
+        }
+        return resolvedMime to bitrate
+    }
+
     fun seekTo(positionMs: Long) {
         val maxDur = if (player.duration > 0) player.duration else mutableState.value.durationMs
         val clamped = positionMs.coerceIn(0L, maxDur.coerceAtLeast(0L))
+        val seekToken = ++seekGeneration
         isSeeking = true
         mutableProgressState.value = clamped to maxDur
         if (player.mediaItemCount > 0) {
@@ -710,7 +761,9 @@ class ExoPlaybackManager(context: Context) {
         }
         scope.launch {
             delay(500L)
-            isSeeking = false
+            if (seekGeneration == seekToken) {
+                isSeeking = false
+            }
         }
     }
 
@@ -995,6 +1048,8 @@ class ExoPlaybackManager(context: Context) {
         stopProgressTracker()
         sleepTimerJob?.cancel()
         releaseResolveWakeLock()
+        com.fmmusic.client.ui.MusicEqualizerController.release()
+        scope.cancel()
         player.release()
     }
 

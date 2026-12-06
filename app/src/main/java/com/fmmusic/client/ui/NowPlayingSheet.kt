@@ -291,7 +291,8 @@ fun NowPlayingExpandedSheet(
                                         contentDescription = track.title,
                                         modifier = Modifier.fillMaxSize(),
                                         cornerRadius = 22.dp,
-                                        showBorder = false
+                                        showBorder = false,
+                                        preferredMaxDimPx = 720
                                     )
                                 }
                             }
@@ -727,7 +728,7 @@ private fun VideoModeStageCard(
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = if (isPlaying) "AUDIO-VIDEO SYNC" else "VIDEO PAUSED",
+                        text = if (isPlaying) "ARTWORK STAGE • AUDIO" else "ARTWORK STAGE • PAUSED",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.accent
@@ -735,7 +736,7 @@ private fun VideoModeStageCard(
                 }
                 val kbps = ((bitrate ?: 128000) / 1000).coerceAtLeast(64)
                 Text(
-                    text = "${streamSource ?: "Adaptive"} • $kbps kbps",
+                    text = "${streamSource ?: "Adaptive"} • $kbps kbps • Static artwork",
                     fontSize = 12.sp,
                     color = Color.White,
                     modifier = Modifier

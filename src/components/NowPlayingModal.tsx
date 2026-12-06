@@ -231,7 +231,7 @@ export function NowPlayingModal({
 
   const activeLineIdx = useMemo(() => {
     let idx = -1;
-    const t = state.currentTime + 0.15;
+    const t = liveProgress.currentTime + 0.15;
     for (let i = 0; i < syncedLines.length; i++) {
       if (t >= syncedLines[i].timeSec) {
         idx = i;
@@ -240,7 +240,7 @@ export function NowPlayingModal({
       }
     }
     return idx;
-  }, [state.currentTime, syncedLines]);
+  }, [liveProgress.currentTime, syncedLines]);
 
   useEffect(() => {
     if (activeLineIdx >= 0 && activeLineRef.current) {
@@ -507,10 +507,10 @@ export function NowPlayingModal({
                       }}
                     />
                     <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-black/70 text-[10px] font-bold tracking-wider text-[var(--fm-accent)]">
-                      {state.isPlaying ? 'AUDIO-VIDEO SYNC' : 'VIDEO PAUSED'}
+                      {state.isPlaying ? 'ARTWORK STAGE · AUDIO' : 'ARTWORK STAGE · PAUSED'}
                     </span>
                     <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between text-xs text-white/90">
-                      <span>{formatAudioQualityLabel(state.streamMimeType, state.streamBitrate)}</span>
+                      <span>{formatAudioQualityLabel(state.streamMimeType, state.streamBitrate)} · Static Artwork</span>
                       <span className="text-white/60">{state.streamSource || 'Adaptive'}</span>
                     </div>
                   </div>

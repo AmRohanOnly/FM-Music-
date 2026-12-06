@@ -411,6 +411,9 @@ export class MusicNetworkClient {
       }
     }
 
+    if (!this.visitorSession.isInitialized) {
+      this.startVisitorSession();
+    }
     const visitorData = this.session.visitorData || this.visitorSession.visitorData;
 
     // 3. Direct InnerTube player attempt (for server/Node environment)
@@ -671,6 +674,4 @@ export class MusicNetworkClient {
 }
 
 export const musicNetworkClient = new MusicNetworkClient();
-// Automatically initialize on module load
-musicNetworkClient.startVisitorSession();
 

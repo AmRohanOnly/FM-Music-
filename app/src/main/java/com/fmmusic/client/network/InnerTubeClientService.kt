@@ -9,8 +9,6 @@ import com.metrolist.innertubex.extraction.InnerTubeExtractor
 import com.metrolist.innertubex.extraction.YtConfigParserImpl
 import com.metrolist.innertubex.models.YouTubeClient
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -18,7 +16,6 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
-import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,8 +35,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 
 data class VisitorSessionState(
     val isInitialized: Boolean = false,
@@ -78,19 +73,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         isLenient = true
     }
 
-    private val httpClient = HttpClient(OkHttp) {
-        engine {
-            config {
-                connectTimeout(8, TimeUnit.SECONDS)
-                readTimeout(12, TimeUnit.SECONDS)
-                callTimeout(15, TimeUnit.SECONDS)
-                followRedirects(true)
-            }
-        }
-        install(ContentNegotiation) {
-            json(json)
-        }
-    }
+    private val httpClient: HttpClient = SharedNetworkClient.createJsonHttpClient(json)
 
     val innerTube = InnerTube(httpClient)
 
@@ -121,8 +104,11 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
 
     private var visitorFetchJob: Job? = null
 
-    private val streamCache = ConcurrentHashMap<String, PlayerStreamInfo>()
-    private val suggestionsCache = ConcurrentHashMap<String, List<MusicTrack>>()
+    private val streamCache = BoundedMemoryCache<String, PlayerStreamInfo>(maxEntries = 120)
+    private val suggestionsCache = BoundedMemoryCache<String, List<MusicTrack>>(
+        maxEntries = 80,
+        ttlMs = 20 * 60_000L
+    )
 
     init {
         initializeVisitorSession()
@@ -234,6 +220,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         return@withContext emptyList()
     }
 
+    @Volatile
     private var cachedHomeDiscoveryTracks: List<MusicTrack> = emptyList()
 
     /**
@@ -241,8 +228,9 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
      * populate dynamically instead of showing baked-in default songs.
      */
     suspend fun fetchHomeDiscoveryTracks(forceRefresh: Boolean = false): List<MusicTrack> = withContext(Dispatchers.IO) {
-        if (!forceRefresh && cachedHomeDiscoveryTracks.isNotEmpty()) {
-            return@withContext cachedHomeDiscoveryTracks
+        val existingSnapshot = cachedHomeDiscoveryTracks
+        if (!forceRefresh && existingSnapshot.isNotEmpty()) {
+            return@withContext existingSnapshot
         }
         val combined = mutableListOf<MusicTrack>()
         val queries = listOf("trending music hits", "popular new songs")
@@ -256,6 +244,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         val distinct = combined
             .filter { it.youtubeId.isNotBlank() && it.title.isNotBlank() }
             .distinctBy { it.youtubeId }
+            .toList()
         if (distinct.isNotEmpty()) {
             cachedHomeDiscoveryTracks = distinct
         }

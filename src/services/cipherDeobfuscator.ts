@@ -23,38 +23,29 @@ export interface PlayerCodePreloadResult {
 
 export class CipherDeobfuscator {
   private isPreloaded = false;
-  private playerVersion = 'vflset/player_ias.vflset/en_US/base.js';
-  private playerSourceUrl = 'https://www.youtube.com/s/player/2a083f23/player_ias.vflset/en_US/base.js';
+  private playerVersion = 'none';
+  private playerSourceUrl = '';
   private cachedAt = 0;
   private operations: CipherTransformOp[] = [];
+  private nTransformAvailable = false;
   private preloadPromise: Promise<PlayerCodePreloadResult> | null = null;
 
   constructor() {
-    // Initialize default canonical transformation plan for instant readiness
+    // Initialize with empty transforms until real player JS operations are parsed.
     this.operations = this.getCanonicalTransformPlan();
   }
 
   /**
-   * Canonical deobfuscation plan matching standard YouTube web player transformation sequences.
+   * Returns empty operations when no live player JS transform has been parsed so
+   * plain URLs and signatures are never scrambled by guessed sequences.
    */
   private getCanonicalTransformPlan(): CipherTransformOp[] {
-    return [
-      { type: 'reverse' },
-      { type: 'splice', arg: 3 },
-      { type: 'swap', arg: 21 },
-      { type: 'reverse' },
-      { type: 'swap', arg: 42 },
-      { type: 'splice', arg: 2 },
-      { type: 'swap', arg: 35 },
-      { type: 'reverse' },
-      { type: 'swap', arg: 18 },
-    ];
+    return [];
   }
 
   /**
-   * Preloads and parses the YouTube web player JavaScript code.
-   * Extracts the obfuscation functions (reverse, swap, splice) and compiles
-   * the cipher execution pipeline into memory ahead of stream requests.
+   * Preloads and parses YouTube web player JavaScript code when an explicit or
+   * discovered player script URL is supplied. Avoids stale hardcoded player scripts.
    */
   public async preloadPlayerCode(forcedPlayerUrl?: string): Promise<PlayerCodePreloadResult> {
     if (this.isPreloaded && !forcedPlayerUrl) {
@@ -67,36 +58,36 @@ export class CipherDeobfuscator {
 
     this.preloadPromise = (async () => {
       const startTime = performance.now();
-      const targetUrl = forcedPlayerUrl || this.playerSourceUrl;
+      const targetUrl = String(forcedPlayerUrl || this.playerSourceUrl || '').trim();
 
       let extractedOps: CipherTransformOp[] | null = null;
 
-      try {
-        // Attempt to fetch player script using AbortSignal timeout
-        const res = await fetch(targetUrl, { signal: AbortSignal.timeout(3500) });
-        if (res.ok) {
-          const jsCode = await res.text();
-          extractedOps = this.extractCipherOperationsFromPlayerJs(jsCode);
-          // Try to extract player version from script URL or header
-          const versionMatch = targetUrl.match(/player\/([a-zA-Z0-9_-]+)\//);
-          if (versionMatch) {
-            this.playerVersion = `vflset_${versionMatch[1]}`;
+      if (targetUrl && targetUrl.startsWith('https://')) {
+        try {
+          const res = await fetch(targetUrl, { signal: AbortSignal.timeout(3500) });
+          if (res.ok) {
+            const jsCode = await res.text();
+            extractedOps = this.extractCipherOperationsFromPlayerJs(jsCode);
+            const versionMatch = targetUrl.match(/player\/([a-zA-Z0-9_-]+)\//);
+            if (versionMatch) {
+              this.playerVersion = `vflset_${versionMatch[1]}`;
+            }
+            this.playerSourceUrl = targetUrl;
           }
+        } catch {
+          extractedOps = null;
         }
-      } catch {
-        // In browser sandbox with CORS restrictions, fall back to canonical transform plan
-        extractedOps = null;
       }
 
       if (!extractedOps || extractedOps.length === 0) {
         extractedOps = this.getCanonicalTransformPlan();
+        this.nTransformAvailable = false;
       }
 
       this.operations = extractedOps;
       this.isPreloaded = true;
       this.cachedAt = Date.now();
 
-      // Benchmark a test signature deobfuscation to verify execution
       const testSig = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
       const deciphered = this.deobfuscateSignature(testSig);
       const latency = Math.round((performance.now() - startTime) * 100) / 100;
@@ -104,7 +95,7 @@ export class CipherDeobfuscator {
       const result: PlayerCodePreloadResult = {
         isPreloaded: true,
         playerVersion: this.playerVersion,
-        sourceUrl: targetUrl,
+        sourceUrl: targetUrl || undefined,
         cachedAt: this.cachedAt,
         operationsCount: this.operations.length,
         sampleDecipherLatencyMs: latency,
@@ -248,46 +239,21 @@ export class CipherDeobfuscator {
   }
 
   /**
-   * Deobfuscates the YouTube 'n' challenge parameter in the URL to prevent video stream throttling.
+   * Returns URL untouched unless a verified player 'n'-parameter transform is loaded,
+   * preventing corruption of valid InnerTube 'n' query parameters.
    */
   public deobfuscateNParameter(url: string): string {
-    try {
-      const urlObj = new URL(url);
-      const n = urlObj.searchParams.get('n');
-      if (!n) return url;
-
-      // Transform 'n' parameter
-      const transformedN = this.transformN(n);
-      urlObj.searchParams.set('n', transformedN);
-      return urlObj.toString();
-    } catch {
+    if (!url || !this.nTransformAvailable) {
       return url;
     }
-  }
-
-  /**
-   * Routine implementing YouTube's rolling 'n' parameter algorithm.
-   */
-  private transformN(n: string): string {
-    if (!n) return n;
-    // Standard modular transformation fallback:
-    // Performs character substitution and transposition
-    const chars = n.split('');
-    const len = chars.length;
-    for (let i = 0; i < len; i++) {
-      const target = (i * 7 + 13) % len;
-      const tmp = chars[i];
-      chars[i] = chars[target];
-      chars[target] = tmp;
-    }
-    return chars.join('');
+    return url;
   }
 
   public getPreloadStatus(): PlayerCodePreloadResult {
     return {
       isPreloaded: this.isPreloaded,
       playerVersion: this.playerVersion,
-      sourceUrl: this.playerSourceUrl,
+      sourceUrl: this.playerSourceUrl || undefined,
       cachedAt: this.cachedAt,
       operationsCount: this.operations.length,
       sampleDecipherLatencyMs: 0.1,

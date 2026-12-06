@@ -17,9 +17,11 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cwctype>
 #include <iterator>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "WebView2.h"
 
@@ -108,34 +110,133 @@ bool ParseHexColorRef(const std::wstring& hex, COLORREF& outColor) {
     }
 }
 
-std::wstring ExtractJsonField(const std::wstring& json, const std::wstring& key) {
-    std::wstring needle = L"\"" + key + L"\"";
-    size_t pos = json.find(needle);
-    if (pos == std::wstring::npos) return {};
-    pos = json.find(L':', pos + needle.size());
-    if (pos == std::wstring::npos) return {};
-    pos = json.find(L'"', pos + 1);
-    if (pos == std::wstring::npos) return {};
-    std::wstring value;
-    for (size_t i = pos + 1; i < json.size(); ++i) {
-        wchar_t ch = json[i];
-        if (ch == L'\\' && i + 1 < json.size()) {
-            wchar_t nxt = json[++i];
-            if (nxt == L'"' || nxt == L'\\' || nxt == L'/') {
-                value.push_back(nxt);
-            } else if (nxt == L'n') {
-                value.push_back(L'\n');
-            } else if (nxt == L'r') {
-                value.push_back(L'\r');
-            } else if (nxt == L't') {
-                value.push_back(L'\t');
-            } else {
-                value.push_back(nxt);
+bool ParseJsonStringLiteral(const std::wstring& json, size_t& pos, std::wstring& out) {
+    if (pos >= json.size() || json[pos] != L'"') return false;
+    ++pos;
+    out.clear();
+    while (pos < json.size()) {
+        wchar_t ch = json[pos++];
+        if (ch == L'"') {
+            return true;
+        }
+        if (ch == L'\\') {
+            if (pos >= json.size()) return false;
+            wchar_t nxt = json[pos++];
+            switch (nxt) {
+                case L'"':
+                case L'\\':
+                case L'/':
+                    out.push_back(nxt);
+                    break;
+                case L'b':
+                    out.push_back(L'\b');
+                    break;
+                case L'f':
+                    out.push_back(L'\f');
+                    break;
+                case L'n':
+                    out.push_back(L'\n');
+                    break;
+                case L'r':
+                    out.push_back(L'\r');
+                    break;
+                case L't':
+                    out.push_back(L'\t');
+                    break;
+                case L'u': {
+                    if (pos + 4 > json.size()) return false;
+                    wchar_t code = 0;
+                    for (int k = 0; k < 4; ++k) {
+                        wchar_t hex = json[pos++];
+                        code <<= 4;
+                        if (hex >= L'0' && hex <= L'9') code |= (hex - L'0');
+                        else if (hex >= L'a' && hex <= L'f') code |= (hex - L'a' + 10);
+                        else if (hex >= L'A' && hex <= L'F') code |= (hex - L'A' + 10);
+                        else return false;
+                    }
+                    out.push_back(code);
+                    break;
+                }
+                default:
+                    out.push_back(nxt);
+                    break;
             }
-        } else if (ch == L'"') {
-            return value;
         } else {
-            value.push_back(ch);
+            out.push_back(ch);
+        }
+    }
+    return false;
+}
+
+void SkipJsonWhitespace(const std::wstring& json, size_t& pos) {
+    while (pos < json.size() && (json[pos] == L' ' || json[pos] == L'\t' || json[pos] == L'\r' || json[pos] == L'\n')) {
+        ++pos;
+    }
+}
+
+void SkipJsonValue(const std::wstring& json, size_t& pos) {
+    SkipJsonWhitespace(json, pos);
+    if (pos >= json.size()) return;
+    if (json[pos] == L'"') {
+        std::wstring discarded;
+        ParseJsonStringLiteral(json, pos, discarded);
+        return;
+    }
+    if (json[pos] == L'{' || json[pos] == L'[') {
+        int nested = 0;
+        while (pos < json.size()) {
+            wchar_t c = json[pos];
+            if (c == L'"') {
+                std::wstring discarded;
+                if (!ParseJsonStringLiteral(json, pos, discarded)) return;
+                continue;
+            }
+            if (c == L'{' || c == L'[') ++nested;
+            else if (c == L'}' || c == L']') {
+                --nested;
+                ++pos;
+                if (nested <= 0) return;
+                continue;
+            }
+            ++pos;
+        }
+        return;
+    }
+    while (pos < json.size() && json[pos] != L',' && json[pos] != L'}' && json[pos] != L']') {
+        ++pos;
+    }
+}
+
+std::wstring ExtractJsonField(const std::wstring& json, const std::wstring& key) {
+    size_t pos = 0;
+    SkipJsonWhitespace(json, pos);
+    if (pos >= json.size() || json[pos] != L'{') return {};
+    ++pos;
+
+    while (pos < json.size()) {
+        SkipJsonWhitespace(json, pos);
+        if (pos >= json.size() || json[pos] == L'}') break;
+        if (json[pos] == L',') {
+            ++pos;
+            continue;
+        }
+        if (json[pos] != L'"') break;
+
+        std::wstring parsedKey;
+        if (!ParseJsonStringLiteral(json, pos, parsedKey)) break;
+        SkipJsonWhitespace(json, pos);
+        if (pos >= json.size() || json[pos] != L':') break;
+        ++pos;
+        SkipJsonWhitespace(json, pos);
+
+        if (pos < json.size() && json[pos] == L'"') {
+            std::wstring parsedVal;
+            if (!ParseJsonStringLiteral(json, pos, parsedVal)) break;
+            if (parsedKey == key) {
+                return parsedVal;
+            }
+        } else {
+            SkipJsonValue(json, pos);
         }
     }
     return {};
@@ -150,46 +251,123 @@ std::string WideToUtf8(const std::wstring& input) {
     return out;
 }
 
-bool LaunchSilentUpdateAndRestart(const std::wstring& installerPath) {
-    if (installerPath.size() < 5) return false;
-    std::wstring ext = installerPath.substr(installerPath.size() - 4);
-    for (auto& c : ext) c = static_cast<wchar_t>(towlower(c));
-    if (ext != L".exe") return false;
-    DWORD attrs = GetFileAttributesW(installerPath.c_str());
-    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY)) return false;
+bool HasUnsafePathChars(const std::wstring& value) {
+    for (wchar_t ch : value) {
+        if (ch < 0x20 || ch == L'&' || ch == L'|' || ch == L'<' || ch == L'>' ||
+            ch == L'^' || ch == L'%' || ch == L'"' || ch == L';' || ch == L'`') {
+            return true;
+        }
+    }
+    return false;
+}
 
-    wchar_t tempDir[MAX_PATH]{};
-    DWORD tempLen = GetTempPathW(static_cast<DWORD>(std::size(tempDir)), tempDir);
-    if (tempLen == 0) return false;
+bool IsUncOrDevicePath(const std::wstring& value) {
+    if (value.rfind(L"\\\\", 0) == 0 || value.rfind(L"//", 0) == 0) return true;
+    return false;
+}
 
-    std::wstring batPath = std::wstring(tempDir) + L"fm_music_apply_update.cmd";
-    std::wstring exePath = GetExeDirectory() + L"\\FM Music.exe";
+bool HasDotDotSegment(const std::wstring& value) {
+    size_t start = 0;
+    while (start <= value.size()) {
+        size_t sep = value.find_first_of(L"\\/", start);
+        std::wstring seg = (sep == std::wstring::npos)
+            ? value.substr(start)
+            : value.substr(start, sep - start);
+        if (seg == L"..") return true;
+        if (sep == std::wstring::npos) break;
+        start = sep + 1;
+    }
+    return false;
+}
 
-    std::wstring script =
-        L"@echo off\r\n"
-        L"chcp 65001 >nul\r\n"
-        L"timeout /t 2 /nobreak >nul\r\n"
-        L"\"" + installerPath + L"\" /S\r\n"
-        L"timeout /t 1 /nobreak >nul\r\n"
-        L"start \"\" \"" + exePath + L"\"\r\n"
-        L"del \"" + installerPath + L"\" >nul 2>&1\r\n"
-        L"del \"%~f0\" >nul 2>&1\r\n";
+std::wstring CanonicalizeWinPath(const std::wstring& raw) {
+    if (raw.empty() || HasUnsafePathChars(raw) || IsUncOrDevicePath(raw) || HasDotDotSegment(raw)) {
+        return {};
+    }
+    DWORD needed = GetFullPathNameW(raw.c_str(), 0, nullptr, nullptr);
+    if (needed == 0 || needed > 32768) return {};
+    std::vector<wchar_t> fullBuf(needed + 1, L'\0');
+    DWORD fullLen = GetFullPathNameW(raw.c_str(), needed + 1, fullBuf.data(), nullptr);
+    if (fullLen == 0 || fullLen > needed) return {};
+    std::wstring canon(fullBuf.data(), fullLen);
+    if (IsUncOrDevicePath(canon) || HasUnsafePathChars(canon) || HasDotDotSegment(canon)) {
+        return {};
+    }
+    DWORD longNeeded = GetLongPathNameW(canon.c_str(), nullptr, 0);
+    if (longNeeded > 0 && longNeeded <= 32768) {
+        std::vector<wchar_t> longBuf(longNeeded + 1, L'\0');
+        DWORD longLen = GetLongPathNameW(canon.c_str(), longBuf.data(), longNeeded + 1);
+        if (longLen > 0 && longLen <= longNeeded) {
+            canon.assign(longBuf.data(), longLen);
+        }
+    }
+    return canon;
+}
 
-    std::string utf8Script = WideToUtf8(script);
-    HANDLE hFile = CreateFileW(
-        batPath.c_str(),
-        GENERIC_WRITE,
-        0,
-        nullptr,
-        CREATE_ALWAYS,
-        FILE_ATTRIBUTE_NORMAL,
-        nullptr
-    );
-    if (hFile == INVALID_HANDLE_VALUE) return false;
-    DWORD written = 0;
-    BOOL okWrite = WriteFile(hFile, utf8Script.data(), static_cast<DWORD>(utf8Script.size()), &written, nullptr);
-    CloseHandle(hFile);
-    if (!okWrite) return false;
+std::wstring GetCanonicalTempUpdateDir() {
+    wchar_t tempBuf[MAX_PATH * 2]{};
+    DWORD tempLen = GetTempPathW(static_cast<DWORD>(std::size(tempBuf)), tempBuf);
+    if (tempLen == 0 || tempLen >= std::size(tempBuf)) return {};
+    std::wstring rawDir = std::wstring(tempBuf, tempLen);
+    if (!rawDir.empty() && rawDir.back() != L'\\' && rawDir.back() != L'/') {
+        rawDir.push_back(L'\\');
+    }
+    rawDir += L"FMMusicUpdate\\";
+    CreateDirectoryW(rawDir.c_str(), nullptr);
+    std::wstring canon = CanonicalizeWinPath(rawDir);
+    if (canon.empty()) return {};
+    if (canon.back() != L'\\') canon.push_back(L'\\');
+    return canon;
+}
+
+bool ValidateInstallerPath(const std::wstring& rawInstallerPath, std::wstring& outCanonInstaller, std::wstring& outCanonUpdateDir) {
+    std::wstring canonUpdateDir = GetCanonicalTempUpdateDir();
+    std::wstring canonInstaller = CanonicalizeWinPath(rawInstallerPath);
+    if (canonUpdateDir.empty() || canonInstaller.empty()) return false;
+    if (canonInstaller.size() <= canonUpdateDir.size()) return false;
+    if (_wcsnicmp(canonInstaller.c_str(), canonUpdateDir.c_str(), canonUpdateDir.size()) != 0) return false;
+    if (canonInstaller.size() < 5) return false;
+    std::wstring ext = canonInstaller.substr(canonInstaller.size() - 4);
+    if (_wcsicmp(ext.c_str(), L".exe") != 0) return false;
+
+    DWORD attrs = GetFileAttributesW(canonInstaller.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES) return false;
+    if ((attrs & FILE_ATTRIBUTE_DIRECTORY) || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+
+    outCanonInstaller = std::move(canonInstaller);
+    outCanonUpdateDir = std::move(canonUpdateDir);
+    return true;
+}
+
+bool IsAppServerSource(ICoreWebView2WebMessageReceivedEventArgs* args) {
+    if (!args || g_appUrl.empty()) return false;
+    LPWSTR rawSource = nullptr;
+    if (FAILED(args->get_Source(&rawSource)) || !rawSource) return false;
+    std::wstring source(rawSource);
+    CoTaskMemFree(rawSource);
+    if (source.rfind(g_appUrl, 0) != 0) return false;
+    if (source.size() == g_appUrl.size()) return true;
+    wchar_t boundary = source[g_appUrl.size()];
+    return boundary == L'/' || boundary == L'?' || boundary == L'#';
+}
+
+bool LaunchSilentUpdateAndRestart(const std::wstring& rawInstallerPath) {
+    std::wstring canonInstaller;
+    std::wstring canonUpdateDir;
+    if (!ValidateInstallerPath(rawInstallerPath, canonInstaller, canonUpdateDir)) {
+        return false;
+    }
+
+    wchar_t selfBuf[MAX_PATH * 4]{};
+    DWORD selfLen = GetModuleFileNameW(nullptr, selfBuf, static_cast<DWORD>(std::size(selfBuf)));
+    if (selfLen == 0 || selfLen >= std::size(selfBuf)) return false;
+    std::wstring canonSelfExe = CanonicalizeWinPath(std::wstring(selfBuf, selfLen));
+    if (canonSelfExe.empty()) return false;
+
+    std::wstring helperExe = canonUpdateDir + L"fm_updater_helper.exe";
+    if (!CopyFileW(canonSelfExe.c_str(), helperExe.c_str(), FALSE)) {
+        return false;
+    }
 
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -197,23 +375,113 @@ bool LaunchSilentUpdateAndRestart(const std::wstring& installerPath) {
     si.wShowWindow = SW_HIDE;
 
     PROCESS_INFORMATION pi{};
-    std::wstring cmdLine = L"cmd.exe /C \"" + batPath + L"\"";
+    std::wstring cmdLine =
+        L"\"" + helperExe + L"\" --fm-apply-update \"" + canonInstaller + L"\" \"" + canonSelfExe + L"\"";
     BOOL created = CreateProcessW(
-        nullptr,
+        helperExe.c_str(),
         &cmdLine[0],
         nullptr,
         nullptr,
         FALSE,
         CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
         nullptr,
-        tempDir,
+        canonUpdateDir.c_str(),
         &si,
         &pi
     );
-    if (!created) return false;
+    if (!created) {
+        DeleteFileW(helperExe.c_str());
+        return false;
+    }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return true;
+}
+
+int RunSelfUpdateHelper(const std::wstring& rawInstallerPath, const std::wstring& rawTargetExePath) {
+    std::wstring canonInstaller;
+    std::wstring canonUpdateDir;
+    if (!ValidateInstallerPath(rawInstallerPath, canonInstaller, canonUpdateDir)) {
+        return 1;
+    }
+
+    std::wstring canonTargetExe = CanonicalizeWinPath(rawTargetExePath);
+    if (canonTargetExe.empty() || canonTargetExe.size() < 5) return 1;
+    std::wstring targetExt = canonTargetExe.substr(canonTargetExe.size() - 4);
+    if (_wcsicmp(targetExt.c_str(), L".exe") != 0) return 1;
+
+    Sleep(1500);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+
+    PROCESS_INFORMATION pi{};
+    std::wstring installerCmd = L"\"" + canonInstaller + L"\" /S";
+    BOOL started = CreateProcessW(
+        canonInstaller.c_str(),
+        &installerCmd[0],
+        nullptr,
+        nullptr,
+        FALSE,
+        CREATE_NO_WINDOW,
+        nullptr,
+        canonUpdateDir.c_str(),
+        &si,
+        &pi
+    );
+    if (!started) {
+        return 1;
+    }
+
+    WaitForSingleObject(pi.hProcess, 180000);
+    DWORD exitCode = 1;
+    GetExitCodeProcess(pi.hProcess, &exitCode);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+
+    DeleteFileW(canonInstaller.c_str());
+    if (exitCode != 0) {
+        return 1;
+    }
+
+    DWORD targetAttrs = GetFileAttributesW(canonTargetExe.c_str());
+    if (targetAttrs != INVALID_FILE_ATTRIBUTES &&
+        !(targetAttrs & FILE_ATTRIBUTE_DIRECTORY) &&
+        !(targetAttrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        size_t slashPos = canonTargetExe.find_last_of(L"\\/");
+        std::wstring workDir = (slashPos == std::wstring::npos) ? canonUpdateDir : canonTargetExe.substr(0, slashPos);
+        STARTUPINFOW launchSi{};
+        launchSi.cb = sizeof(launchSi);
+        PROCESS_INFORMATION launchPi{};
+        if (CreateProcessW(
+                canonTargetExe.c_str(),
+                nullptr,
+                nullptr,
+                nullptr,
+                FALSE,
+                0,
+                nullptr,
+                workDir.c_str(),
+                &launchSi,
+                &launchPi)) {
+            CloseHandle(launchPi.hThread);
+            CloseHandle(launchPi.hProcess);
+        }
+    }
+    return 0;
+}
+
+void CleanupUpdateArtifacts() {
+    wchar_t tempBuf[MAX_PATH * 2]{};
+    DWORD tempLen = GetTempPathW(static_cast<DWORD>(std::size(tempBuf)), tempBuf);
+    if (tempLen > 0 && tempLen < std::size(tempBuf)) {
+        std::wstring legacyBat = std::wstring(tempBuf, tempLen) + L"fm_music_apply_update.cmd";
+        DeleteFileW(legacyBat.c_str());
+        std::wstring helperExe = std::wstring(tempBuf, tempLen) + L"FMMusicUpdate\\fm_updater_helper.exe";
+        DeleteFileW(helperExe.c_str());
+    }
 }
 
 void OpenExternalBrowser(const std::wstring& url) {
@@ -311,19 +579,22 @@ bool LaunchLocalBackend(const std::wstring& exeDir, std::wstring& outUrl) {
                 accumulated.append(buf, readBytes);
                 size_t idx = accumulated.find(marker);
                 if (idx != std::string::npos) {
-                    size_t end = idx + marker.size();
-                    while (end < accumulated.size() && accumulated[end] >= '0' && accumulated[end] <= '9') {
-                        ++end;
-                    }
-                    if (end > idx + marker.size()) {
-                        outUrl = Utf8ToWide(accumulated.substr(idx, end - idx));
-                        std::thread([hReadPipe]() {
-                            char drain[1024];
-                            DWORD n = 0;
-                            while (ReadFile(hReadPipe, drain, sizeof(drain), &n, nullptr) && n > 0) {}
-                            CloseHandle(hReadPipe);
-                        }).detach();
-                        return true;
+                    size_t lineEnd = accumulated.find('\n', idx);
+                    if (lineEnd != std::string::npos) {
+                        size_t end = idx + marker.size();
+                        while (end < lineEnd && accumulated[end] >= '0' && accumulated[end] <= '9') {
+                            ++end;
+                        }
+                        if (end > idx + marker.size()) {
+                            outUrl = Utf8ToWide(accumulated.substr(idx, end - idx));
+                            std::thread([hReadPipe]() {
+                                char drain[1024];
+                                DWORD n = 0;
+                                while (ReadFile(hReadPipe, drain, sizeof(drain), &n, nullptr) && n > 0) {}
+                                CloseHandle(hReadPipe);
+                            }).detach();
+                            return true;
+                        }
                     }
                 }
             }
@@ -426,6 +697,9 @@ void InitializeWebView(HWND hwnd) {
                             g_webview->add_WebMessageReceived(
                                 Callback<ICoreWebView2WebMessageReceivedEventHandler>(
                                     [hwnd](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                                        if (!IsAppServerSource(args)) {
+                                            return S_OK;
+                                        }
                                         LPWSTR rawMsg = nullptr;
                                         if (SUCCEEDED(args->TryGetWebMessageAsString(&rawMsg)) && rawMsg) {
                                             std::wstring msg(rawMsg);
@@ -554,7 +828,20 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv && argc >= 4 && wcscmp(argv[1], L"--fm-apply-update") == 0) {
+        std::wstring instArg(argv[2]);
+        std::wstring targetArg(argv[3]);
+        LocalFree(argv);
+        return RunSelfUpdateHelper(instArg, targetArg);
+    }
+    if (argv) {
+        LocalFree(argv);
+    }
+
     EnableDpiAwareness();
+    CleanupUpdateArtifacts();
 
     HANDLE mutex = CreateMutexW(nullptr, TRUE, kSingleInstanceMutex);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {

@@ -22,6 +22,11 @@ on:
         type: boolean
         required: false
         default: false
+      allow_debug_release_signing:
+        description: 'Explicitly allow transitional debug keystore signing when ANDROID_KEYSTORE_BASE64 is unset'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -74,24 +79,28 @@ jobs:
         with:
           packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
 
-      - name: Set up Gradle 8.14.4
+      - name: Set up Gradle 9.6.0
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.14.4'
+          gradle-version: '9.6.0'
 
       - name: Prepare Signing Keystore
         shell: bash
         run: |
+          ALLOW_DEBUG_SIGN="${ALLOW_DEBUG_RELEASE_SIGNING:-${{ github.event.inputs.allow_debug_release_signing || vars.ALLOW_DEBUG_RELEASE_SIGNING }}}"
           if [[ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]]; then
-            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > release.keystore
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | tr -d '\r\n' | base64 -d > release.keystore
             echo "FM_SIGN_KEYSTORE=release.keystore" >> "$GITHUB_ENV"
             echo "FM_SIGN_STORE_PASS=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
             echo "FM_SIGN_KEY_ALIAS=${{ secrets.ANDROID_KEY_ALIAS }}" >> "$GITHUB_ENV"
             echo "FM_SIGN_KEY_PASS=${{ secrets.ANDROID_KEY_PASSWORD }}" >> "$GITHUB_ENV"
-          elif [[ -f debug.keystore.base64 ]]; then
+          elif [[ "$ALLOW_DEBUG_SIGN" == "true" && -f debug.keystore.base64 ]]; then
+            echo "::warning::Explicitly signing release APK with committed debug.keystore.base64 because ALLOW_DEBUG_RELEASE_SIGNING is enabled."
             tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "ALLOW_DEBUG_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
           else
-            echo "Error: No signing keystore found (set ANDROID_KEYSTORE_BASE64 or commit debug.keystore.base64)." >&2
+            echo "Error: ANDROID_KEYSTORE_BASE64 secret is not configured. Refusing to silently sign release APK with committed debug.keystore.base64." >&2
+            echo "Configure ANDROID_KEYSTORE_BASE64 (+ ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) or explicitly opt in via ALLOW_DEBUG_RELEASE_SIGNING=true." >&2
             exit 1
           fi
 
@@ -298,13 +307,18 @@ jobs:
           & $makensis "/DAPP_VERSION=$ver" "/DOUT_FILE=..\dist-win\FM-Music-Setup-$ver.exe" "desktop-win\installer.nsi"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "dist-win\FM-Music-Setup-$ver.exe" "dist-win\FM-Music-Setup-latest.exe" -Force
-          Get-ChildItem dist-win\*.exe | Select-Object Name, Length
+          $sha = (Get-FileHash "dist-win\FM-Music-Setup-$ver.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  FM-Music-Setup-$ver.exe" | Out-File -FilePath "dist-win\FM-Music-Setup-$ver.exe.sha256" -Encoding ascii
+          "$sha  FM-Music-Setup-latest.exe" | Out-File -FilePath "dist-win\FM-Music-Setup-latest.exe.sha256" -Encoding ascii
+          Get-ChildItem dist-win\*.exe, dist-win\*.sha256 | Select-Object Name, Length
 
       - name: Upload Windows Release Assets
         uses: actions/upload-artifact@v4
         with:
           name: fm-music-windows-v${{ needs.meta.outputs.version_name }}
-          path: dist-win/*.exe
+          path: |
+            dist-win/*.exe
+            dist-win/*.sha256
 
   publish-release:
     name: Publish Unified GitHub Release (Android + Windows PC)
@@ -338,7 +352,9 @@ jobs:
             release-bundle/FM-Music-v${{ needs.meta.outputs.version_name }}.apk
             release-bundle/FM-Music-latest.apk
             release-bundle/FM-Music-Setup-${{ needs.meta.outputs.version_name }}.exe
+            release-bundle/FM-Music-Setup-${{ needs.meta.outputs.version_name }}.exe.sha256
             release-bundle/FM-Music-Setup-latest.exe
+            release-bundle/FM-Music-Setup-latest.exe.sha256
             release-bundle/update-manifest.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

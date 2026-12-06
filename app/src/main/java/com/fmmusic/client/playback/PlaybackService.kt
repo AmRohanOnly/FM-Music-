@@ -22,6 +22,7 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
@@ -440,9 +441,16 @@ class PlaybackService : MediaSessionService() {
                     cachedArtworkBytes = bytes
                     if (app.dynamicIslandEnabled.value) {
                         val isLiked = st.currentTrack?.id?.let { it in app.favorites.value } == true
+                        val prog = app.playbackManager.progressState.value
+                        val livePos = prog.first.takeIf { it > 0L }
+                            ?: app.playbackManager.exoPlayer.currentPosition.coerceAtLeast(0L)
+                        val liveDur = prog.second.takeIf { it > 0L } ?: st.durationMs
                         dynamicIslandManager.update(
                             enabled = true,
-                            state = st,
+                            state = st.copy(
+                                currentPositionMs = livePos,
+                                durationMs = liveDur
+                            ),
                             isFavorite = isLiked,
                             artworkBitmap = entry.androidBitmap
                         )
@@ -801,6 +809,56 @@ class PlaybackService : MediaSessionService() {
                 .setMediaId(track.id)
                 .setMediaMetadata(buildEffectiveMediaMetadata(MediaMetadata.EMPTY))
                 .build()
+        }
+
+        override fun getCurrentTimeline(): Timeline {
+            val baseTimeline = super.getCurrentTimeline()
+            if (!baseTimeline.isEmpty || !playbackManager.state.value.hasMedia) {
+                return baseTimeline
+            }
+            val item = currentMediaItem ?: MediaItem.EMPTY
+            val durMs = duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: C.TIME_UNSET
+            val durUs = if (durMs != C.TIME_UNSET) durMs * 1000L else C.TIME_UNSET
+            return object : Timeline() {
+                override fun getWindowCount(): Int = 1
+
+                override fun getWindow(windowIndex: Int, window: Window, defaultPositionProjectionUs: Long): Window {
+                    return window.set(
+                        Window.SINGLE_WINDOW_UID,
+                        item,
+                        null,
+                        C.TIME_UNSET,
+                        C.TIME_UNSET,
+                        C.TIME_UNSET,
+                        true,
+                        false,
+                        null,
+                        0L,
+                        durUs,
+                        0,
+                        0,
+                        0L
+                    )
+                }
+
+                override fun getPeriodCount(): Int = 1
+
+                override fun getPeriod(periodIndex: Int, period: Period, setIds: Boolean): Period {
+                    return period.set(0, 0, 0, durUs, 0L)
+                }
+
+                override fun getIndexOfPeriod(uid: Any): Int = if (uid == 0) 0 else C.INDEX_UNSET
+
+                override fun getUidOfPeriod(periodIndex: Int): Any = 0
+            }
+        }
+
+        override fun getCurrentMediaItemIndex(): Int {
+            val baseTimeline = super.getCurrentTimeline()
+            if (baseTimeline.isEmpty && playbackManager.state.value.hasMedia) {
+                return 0
+            }
+            return super.getCurrentMediaItemIndex()
         }
 
         override fun getMediaItemCount(): Int {

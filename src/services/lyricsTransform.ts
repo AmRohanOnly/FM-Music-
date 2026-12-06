@@ -43,6 +43,7 @@ const GUR_CONSONANTS: Record<string, string> = {
   'ਯ': 'y', 'ਰ': 'r', 'ਲ': 'l', 'ਲ਼': 'l', 'ਵ': 'v',
   'ਸ਼': 'sh', 'ਸ': 's', 'ਹ': 'h',
   'ਖ਼': 'kh', 'ਗ਼': 'gh', 'ਜ਼': 'z', 'ੜ': 'r', 'ਫ਼': 'f',
+  'ਸ\u0A3C': 'sh', 'ਖ\u0A3C': 'kh', 'ਗ\u0A3C': 'gh', 'ਜ\u0A3C': 'z', 'ਫ\u0A3C': 'f', 'ਲ\u0A3C': 'l',
 };
 
 const GUR_VOWELS: Record<string, string> = {
@@ -72,12 +73,12 @@ export function romanizeIndicToHinglish(input: string): string {
     const ch = chars[i];
     const next = chars[i + 1] || '';
 
-    // Check Nukta pairs (consonant + \u093C / \u0A3C)
-    if ((next === '\u093C' || next === '\u0A3C') && DEVA_CONSONANTS[ch + next]) {
-      const base = DEVA_CONSONANTS[ch + next];
+    // Check Devanagari Nukta pairs (consonant + \u093C)
+    if (next === '\u093C' && (DEVA_CONSONANTS[ch + next] || DEVA_CONSONANTS[ch])) {
+      const base = DEVA_CONSONANTS[ch + next] || DEVA_CONSONANTS[ch];
       i += 2;
       const after = chars[i] || '';
-      if (after === '्' || after === '੍') {
+      if (after === '्') {
         out += base;
         i++;
       } else if (DEVA_MATRAS[after]) {
@@ -88,6 +89,29 @@ export function romanizeIndicToHinglish(input: string): string {
         out += base + (atWordEnd ? '' : 'a');
       }
       continue;
+    }
+
+    // Check Gurmukhi Nukta (Pairi Bindi) pairs (consonant + \u0A3C)
+    if (next === '\u0A3C') {
+      const gurBase = GUR_CONSONANTS[ch + next] || GUR_CONSONANTS[ch];
+      if (gurBase) {
+        i += 2;
+        const after = chars[i] || '';
+        if (after === '੍' || after === 'ੱ') {
+          out += gurBase;
+          i++;
+        } else if (GUR_MATRAS[after]) {
+          out += gurBase + GUR_MATRAS[after];
+          i++;
+        } else {
+          const atWordEnd =
+            !after ||
+            /\s|[.,!?।॥"'()\-]/.test(after) ||
+            (!GUR_CONSONANTS[after] && !DEVA_CONSONANTS[after] && after !== 'ਂ' && after !== 'ੰ');
+          out += gurBase + (atWordEnd ? '' : 'a');
+        }
+        continue;
+      }
     }
 
     if (ch === '\u093C' || ch === '\u0A3C') {
@@ -169,12 +193,34 @@ export function romanizeIndicToHinglish(input: string): string {
 async function googleGtxBatch(lines: string[], targetLang: string, wantRoman: boolean): Promise<string[] | null> {
   if (lines.length === 0) return [];
   const results: string[] = [];
-  const chunkSize = 24;
+  const maxLinesPerChunk = 24;
+  const maxEncodedQueryChars = 1400;
 
-  for (let start = 0; start < lines.length; start += chunkSize) {
-    const chunk = lines.slice(start, start + chunkSize);
-    // Use numbered delimiter lines to force 1:1 line preservation across translation
-    const payload = chunk.map((l) => l.replace(/\r?\n/g, ' ').trim()).join('\n');
+  const chunks: string[][] = [];
+  let currentChunk: string[] = [];
+  let currentPayload = '';
+
+  for (const rawLine of lines) {
+    const cleaned = rawLine.replace(/\r?\n/g, ' ').trim();
+    const candidatePayload = currentChunk.length === 0 ? cleaned : `${currentPayload}\n${cleaned}`;
+    if (
+      currentChunk.length > 0 &&
+      (currentChunk.length >= maxLinesPerChunk || encodeURIComponent(candidatePayload).length > maxEncodedQueryChars)
+    ) {
+      chunks.push(currentChunk);
+      currentChunk = [cleaned];
+      currentPayload = cleaned;
+    } else {
+      currentChunk.push(cleaned);
+      currentPayload = candidatePayload;
+    }
+  }
+  if (currentChunk.length > 0) {
+    chunks.push(currentChunk);
+  }
+
+  for (const chunk of chunks) {
+    const payload = chunk.join('\n');
     try {
       const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
         targetLang

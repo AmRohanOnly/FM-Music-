@@ -200,8 +200,14 @@ fun LibraryScreen(
         activeHistory
     }
 
-    val uploadedTracks = remember(allKnownTracks) {
-        allKnownTracks.filter { it.id.startsWith("local_") || it.streamUrl.startsWith("file://") }
+    val localTrackIds = remember(localTracks) {
+        localTracks.mapTo(HashSet(localTracks.size.coerceAtLeast(4))) { it.id }
+    }
+    val uploadedTracks = remember(allKnownTracks, localTrackIds) {
+        allKnownTracks.filter {
+            it.id !in localTrackIds &&
+                (it.id.startsWith("uploaded_") || it.streamUrl.startsWith("file://"))
+        }
     }
 
     val sortedKnownTracks = remember(allKnownTracks, sortOrder, activePlayCounts, inlineQuery) {
@@ -274,7 +280,7 @@ fun LibraryScreen(
                     activeTrackId = activeTrackId,
                     bottomContentPadding = bottomContentPadding,
                     onBack = { activeSmartKind = null },
-                    onPlayTrack = { t -> onPlayTrack(t, listOf(t)) },
+                    onPlayTrack = { t -> onPlayTrack(t, tracksForKind) },
                     onShuffleAll = {
                         if (tracksForKind.isNotEmpty()) {
                             val shuffled = tracksForKind.shuffled()
@@ -311,7 +317,7 @@ fun LibraryScreen(
                     activeTrackId = activeTrackId,
                     bottomContentPadding = bottomContentPadding,
                     onBack = { activeUserPlaylistId = null },
-                    onPlayTrack = { t -> onPlayTrack(t, listOf(t)) },
+                    onPlayTrack = { t -> onPlayTrack(t, playlist.tracks) },
                     onShuffleAll = {
                         if (playlist.tracks.isNotEmpty()) {
                             val shuffled = playlist.tracks.shuffled()
@@ -328,7 +334,7 @@ fun LibraryScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = bottomContentPadding + 88.dp)
+                    contentPadding = PaddingValues(bottom = bottomContentPadding + 96.dp)
                 ) {
                     // Header
                     item {
@@ -706,7 +712,7 @@ fun LibraryScreen(
                                     LibraryTrackListRow(
                                         track = track,
                                         isActive = track.id == activeTrackId,
-                                        onClick = { onPlayTrack(track, listOf(track)) },
+                                        onClick = { onPlayTrack(track, podTracks) },
                                         onMoreClick = { onOpenTrackOptions(track) }
                                     )
                                 }
@@ -740,7 +746,7 @@ fun LibraryScreen(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .clip(RoundedCornerShape(16.dp))
-                                                    .clickable { onPlayTrack(track, listOf(track)) }
+                                                    .clickable { onPlayTrack(track, sortedKnownTracks) }
                                             ) {
                                                 TrackArtworkImage(
                                                     url = track.resolvedThumbnailUrl,
@@ -776,7 +782,7 @@ fun LibraryScreen(
                                     LibraryTrackListRow(
                                         track = track,
                                         isActive = track.id == activeTrackId,
-                                        onClick = { onPlayTrack(track, listOf(track)) },
+                                        onClick = { onPlayTrack(track, sortedKnownTracks) },
                                         onMoreClick = { onOpenTrackOptions(track) }
                                     )
                                 }
@@ -788,58 +794,60 @@ fun LibraryScreen(
             }
         }
 
-        // Floating "Import" + "+ New playlist" pills anchored above mini-player on the right
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = bottomContentPadding + 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
+        // Floating "Import" + "+ New playlist" pills shown only on main Library root
+        if (activeSmartKind == null && activeUserPlaylistId == null) {
+            Row(
                 modifier = Modifier
-                    .then(
-                        if (palette.isLiquidGlass) {
-                            Modifier.liquidGlassSurface(RoundedCornerShape(50), palette, elevated = true)
-                        } else {
-                            Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(palette.surfaceCard)
-                                .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
-                        }
-                    )
-                    .springClickable(pressedScale = 0.94f, onClick = onImportPlaylistClick)
-                    .padding(horizontal = 15.dp, vertical = 13.dp)
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = bottomContentPadding + 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CloudUploadIcon(modifier = Modifier.size(16.dp), tint = palette.accent)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Import",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary
-                    )
+                Box(
+                    modifier = Modifier
+                        .then(
+                            if (palette.isLiquidGlass) {
+                                Modifier.liquidGlassSurface(RoundedCornerShape(50), palette, elevated = true)
+                            } else {
+                                Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palette.surfaceCard)
+                                    .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                            }
+                        )
+                        .springClickable(pressedScale = 0.94f, onClick = onImportPlaylistClick)
+                        .padding(horizontal = 15.dp, vertical = 13.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CloudUploadIcon(modifier = Modifier.size(16.dp), tint = palette.accent)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Import",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary
+                        )
+                    }
                 }
-            }
 
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(palette.accent)
-                    .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(50))
-                    .springClickable(pressedScale = 0.94f, onClick = onCreatePlaylistClick)
-                    .padding(horizontal = 18.dp, vertical = 13.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    PlusIcon(modifier = Modifier.size(16.dp), tint = palette.onAccent)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "New playlist",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.onAccent
-                    )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.accent)
+                        .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(50))
+                        .springClickable(pressedScale = 0.94f, onClick = onCreatePlaylistClick)
+                        .padding(horizontal = 18.dp, vertical = 13.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PlusIcon(modifier = Modifier.size(16.dp), tint = palette.onAccent)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "New playlist",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.onAccent
+                        )
+                    }
                 }
             }
         }
@@ -1078,7 +1086,7 @@ private fun LibraryDetailView(
     val palette = LocalAppPalette.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = bottomContentPadding + 88.dp)
+        contentPadding = PaddingValues(bottom = bottomContentPadding + 36.dp)
     ) {
         item {
             Box(

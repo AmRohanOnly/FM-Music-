@@ -88,6 +88,10 @@ class WebAudioEqualizerService {
     return this.audioCtx;
   }
 
+  public isAttachedTo(audio: HTMLAudioElement | null): boolean {
+    return Boolean(audio && this.attachedElement === audio && this.sourceNode);
+  }
+
   public attachAudioElement(audio: HTMLAudioElement): boolean {
     if (this.attachedElement === audio && this.sourceNode) {
       return true;

@@ -1,8 +1,8 @@
 {
   "name": "FM Music",
-  "description": "Music discovery and player client with YouTube Music search and licensed playback architecture.",
+  "description": "Music discovery, InnerTube audio stream extraction, lyrics, and local library player client for Android, Web/PWA, and Windows desktop.",
   "requestFeedback": false,
   "userFacing": true,
   "permissions": [],
-  "capabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "capabilities": []
 }

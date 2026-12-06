@@ -107,83 +107,99 @@ class BoundedRangeDataSource(
         }
 
         // When current chunk is exhausted, advance and open the next bounded chunk
-        while (bytesRemainingInCurrentChunk <= 0L) {
+        var readInCurrentChunk = 0L
+        while (true) {
+            while (bytesRemainingInCurrentChunk <= 0L) {
+                if (totalStreamLength != C.LENGTH_UNSET.toLong() && currentPosition >= totalStreamLength) {
+                    return C.RESULT_END_OF_INPUT
+                }
+                if (bytesToReadTotal != C.LENGTH_UNSET.toLong() && currentPosition >= (originalDataSpec!!.position + bytesToReadTotal)) {
+                    return C.RESULT_END_OF_INPUT
+                }
+
+                try {
+                    currentUpstream?.close()
+                } catch (_: Exception) {}
+
+                val nextChunkLength = if (totalStreamLength != C.LENGTH_UNSET.toLong()) {
+                    val remainingTotal = totalStreamLength - currentPosition
+                    minOf(chunkSize, remainingTotal)
+                } else if (bytesToReadTotal != C.LENGTH_UNSET.toLong()) {
+                    val remainingTotal = (originalDataSpec!!.position + bytesToReadTotal) - currentPosition
+                    minOf(chunkSize, remainingTotal)
+                } else {
+                    chunkSize
+                }
+
+                if (nextChunkLength <= 0) {
+                    return C.RESULT_END_OF_INPUT
+                }
+
+                val nextSpec = originalDataSpec!!.buildUpon()
+                    .setPosition(currentPosition)
+                    .setLength(nextChunkLength)
+                    .build()
+
+                var attempts = 0
+                var opened = false
+
+                while (attempts < 3 && !opened) {
+                    attempts++
+                    try {
+                        val nextUpstream = upstreamFactory.createDataSource()
+                        listeners.forEach { nextUpstream.addTransferListener(it) }
+                        val chunkOpened = nextUpstream.open(nextSpec)
+                        currentUpstream = nextUpstream
+                        bytesRemainingInCurrentChunk = if (chunkOpened > 0) chunkOpened else nextChunkLength
+                        readInCurrentChunk = 0L
+                        opened = true
+
+                        if (totalStreamLength == C.LENGTH_UNSET.toLong()) {
+                            val respHeaders = nextUpstream.responseHeaders
+                            val crList = respHeaders["Content-Range"] ?: respHeaders["content-range"]
+                            val cr = crList?.firstOrNull()
+                            if (!cr.isNullOrBlank() && cr.contains("/")) {
+                                val totalStr = cr.substringAfter("/").trim()
+                                totalStreamLength = totalStr.toLongOrNull() ?: C.LENGTH_UNSET.toLong()
+                            }
+                        }
+                    } catch (e: Exception) {
+                        if (attempts >= 3) throw e
+                        try {
+                            Thread.sleep(100L * attempts)
+                        } catch (ie: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            throw java.io.InterruptedIOException("Stream retry interrupted").apply {
+                                initCause(ie)
+                            }
+                        }
+                    }
+                }
+            }
+
+            val toRead = minOf(length.toLong(), bytesRemainingInCurrentChunk).toInt()
+            val bytesRead = currentUpstream?.read(buffer, offset, toRead) ?: C.RESULT_END_OF_INPUT
+
+            if (bytesRead > 0) {
+                bytesRemainingInCurrentChunk -= bytesRead
+                currentPosition += bytesRead
+                readInCurrentChunk += bytesRead
+                return bytesRead
+            }
+
+            // End of current bounded chunk: close it and advance to next chunk if more stream remains.
+            bytesRemainingInCurrentChunk = 0L
             if (totalStreamLength != C.LENGTH_UNSET.toLong() && currentPosition >= totalStreamLength) {
                 return C.RESULT_END_OF_INPUT
             }
             if (bytesToReadTotal != C.LENGTH_UNSET.toLong() && currentPosition >= (originalDataSpec!!.position + bytesToReadTotal)) {
                 return C.RESULT_END_OF_INPUT
             }
-
-            try {
-                currentUpstream?.close()
-            } catch (_: Exception) {}
-
-            val nextChunkLength = if (totalStreamLength != C.LENGTH_UNSET.toLong()) {
-                val remainingTotal = totalStreamLength - currentPosition
-                minOf(chunkSize, remainingTotal)
-            } else if (bytesToReadTotal != C.LENGTH_UNSET.toLong()) {
-                val remainingTotal = (originalDataSpec!!.position + bytesToReadTotal) - currentPosition
-                minOf(chunkSize, remainingTotal)
-            } else {
-                chunkSize
-            }
-
-            if (nextChunkLength <= 0) {
+            if (totalStreamLength == C.LENGTH_UNSET.toLong() && readInCurrentChunk == 0L) {
                 return C.RESULT_END_OF_INPUT
             }
-
-            val nextSpec = originalDataSpec!!.buildUpon()
-                .setPosition(currentPosition)
-                .setLength(nextChunkLength)
-                .build()
-
-            var attempts = 0
-            var opened = false
-
-            while (attempts < 3 && !opened) {
-                attempts++
-                try {
-                    val nextUpstream = upstreamFactory.createDataSource()
-                    listeners.forEach { nextUpstream.addTransferListener(it) }
-                    val chunkOpened = nextUpstream.open(nextSpec)
-                    currentUpstream = nextUpstream
-                    bytesRemainingInCurrentChunk = if (chunkOpened > 0) chunkOpened else nextChunkLength
-                    opened = true
-
-                    if (totalStreamLength == C.LENGTH_UNSET.toLong()) {
-                        val respHeaders = nextUpstream.responseHeaders
-                        val crList = respHeaders["Content-Range"] ?: respHeaders["content-range"]
-                        val cr = crList?.firstOrNull()
-                        if (!cr.isNullOrBlank() && cr.contains("/")) {
-                            val totalStr = cr.substringAfter("/").trim()
-                            totalStreamLength = totalStr.toLongOrNull() ?: C.LENGTH_UNSET.toLong()
-                        }
-                    }
-                } catch (e: Exception) {
-                    if (attempts >= 3) throw e
-                    try {
-                        Thread.sleep(100L * attempts)
-                    } catch (_: InterruptedException) {}
-                }
-            }
+            readInCurrentChunk = 0L
         }
-
-        val toRead = minOf(length.toLong(), bytesRemainingInCurrentChunk).toInt()
-        val bytesRead = currentUpstream?.read(buffer, offset, toRead) ?: C.RESULT_END_OF_INPUT
-
-        if (bytesRead > 0) {
-            bytesRemainingInCurrentChunk -= bytesRead
-            currentPosition += bytesRead
-        } else if (bytesRead == C.RESULT_END_OF_INPUT) {
-            // End of this chunk: do NOT declare entire stream finished unless totalStreamLength is reached
-            bytesRemainingInCurrentChunk = 0L
-            if (totalStreamLength != C.LENGTH_UNSET.toLong() && currentPosition >= totalStreamLength) {
-                return C.RESULT_END_OF_INPUT
-            }
-        }
-
-        return bytesRead
     }
 
     override fun getUri(): Uri? = currentUpstream?.uri ?: originalDataSpec?.uri

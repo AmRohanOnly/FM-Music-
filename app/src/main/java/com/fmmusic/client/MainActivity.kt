@@ -1066,7 +1066,6 @@ private fun ModernMusicAppRoot(
             dynamicIslandEnabled = dynamicIslandEnabled,
             overlayAllowed = overlayAllowed,
             updateState = updateState,
-            onRefreshVisitorSession = { app.innerTubeService.startVisitorSession() },
             onToggleDynamicColor = { app.setDynamicColorEnabled(it) },
             onOpenThemePicker = { showCustomizationDialog = true },
             onOpenEqualizer = { showEqualizerSheet = true },
@@ -1134,7 +1133,10 @@ private fun ModernMusicAppRoot(
             dynamicColorEnabled = dynamicColorEnabled,
             onToggleDynamicColor = { app.setDynamicColorEnabled(it) },
             onSelectTheme = { app.setTheme(it) },
-            onSelectAccent = { app.setAccent(it) },
+            onSelectAccent = {
+                app.setAccent(it)
+                app.setDynamicColorEnabled(false)
+            },
             onDismiss = { showCustomizationDialog = false }
         )
     }
@@ -1615,8 +1617,11 @@ private fun MaterialBottomNavBar(
 }
 
 private fun shareTrackIntent(context: Context, track: MusicTrack) {
+    val isLocalTrack = track.id.startsWith("local_") ||
+        track.streamUrl.startsWith("file://") ||
+        track.streamUrl.startsWith("content://")
     val vid = track.youtubeId.ifBlank { track.id }
-    val shareUrl = if (vid.isNotBlank() && !vid.startsWith("dyn")) {
+    val shareUrl = if (!isLocalTrack && vid.isNotBlank() && !vid.startsWith("dyn") && !vid.startsWith("uploaded_")) {
         "https://music.youtube.com/watch?v=$vid"
     } else {
         ""

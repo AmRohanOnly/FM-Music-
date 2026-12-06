@@ -13,9 +13,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class MusicAppTest {
+    private fun requireNetworkTestsEnabled() {
+        assumeTrue(
+            "Skipping live network assertion unless RUN_NETWORK_TESTS=true",
+            System.getenv("RUN_NETWORK_TESTS")?.equals("true", ignoreCase = true) == true
+        )
+    }
     @Test
     fun testDurationFormatting() {
         val track = MusicTrack(
@@ -116,6 +123,7 @@ class MusicAppTest {
 
     @Test
     fun testExtractPlayerStreamReturnsSignedStreamUrl() = runBlocking {
+        requireNetworkTestsEnabled()
         val service = InnerTubeClientService(CoroutineScope(Dispatchers.Default))
         try {
             val streamInfo = service.extractPlayerStream("nyxlL-uCt4g", allowFallback = true)
@@ -184,6 +192,7 @@ class MusicAppTest {
             assertEquals("Arijit Singh", parsed.first().artist)
             assertTrue(parsed.first().resolvedThumbnailUrl.startsWith("https://"))
 
+            requireNetworkTestsEnabled()
             val seedTrack = MusicTrack(
                 id = "nyxlL-uCt4g",
                 title = "Seed Track",

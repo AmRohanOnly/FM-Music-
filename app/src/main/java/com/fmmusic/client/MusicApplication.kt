@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -42,6 +44,8 @@ import androidx.media3.datasource.cache.SimpleCache
 @OptIn(UnstableApi::class)
 class MusicApplication : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val prefsMutex = Mutex()
+    private val prefsLock = Any()
 
     val mediaCache: SimpleCache by lazy {
         val databaseProvider = StandaloneDatabaseProvider(this)
@@ -136,6 +140,7 @@ class MusicApplication : Application() {
         prefs = getSharedPreferences("fm_music_prefs", Context.MODE_PRIVATE)
 
         loadPreferences()
+        com.fmmusic.client.ui.MusicEqualizerController.initFromPrefs(this)
         PlaybackService.ensureNotificationChannel(this)
 
         playbackManager = ExoPlaybackManager(this)
@@ -172,7 +177,7 @@ class MusicApplication : Application() {
                 val arr = JSONArray(historyJson)
                 val list = mutableListOf<MusicTrack>()
                 for (i in 0 until arr.length()) {
-                    list.add(parseTrackFromJson(arr.getJSONObject(i)).copy(isFavorite = false))
+                    list.add(parseTrackFromJson(arr.getJSONObject(i), defaultIsFavorite = false).copy(isFavorite = false))
                 }
                 mutableHistory.value = list
             }
@@ -196,9 +201,9 @@ class MusicApplication : Application() {
                 val favMap = mutableMapOf<String, MusicTrack>()
                 for (i in 0 until jsonArr.length()) {
                     val obj = jsonArr.getJSONObject(i)
-                    val track = parseTrackFromJson(obj)
+                    val track = parseTrackFromJson(obj, defaultIsFavorite = true).copy(isFavorite = true)
                     favIds.add(track.id)
-                    favMap[track.id] = track.copy(isFavorite = true)
+                    favMap[track.id] = track
                 }
                 val legacySeedFavIds = setOf("hindi-1", "hindi-2", "hindi-3", "pop-1")
                 if (!migratedNeutralV47 &&
@@ -231,7 +236,7 @@ class MusicApplication : Application() {
                     val tArr = pObj.optJSONArray("tracks") ?: JSONArray()
                     val tracksList = mutableListOf<MusicTrack>()
                     for (j in 0 until tArr.length()) {
-                        tracksList.add(parseTrackFromJson(tArr.getJSONObject(j)))
+                        tracksList.add(parseTrackFromJson(tArr.getJSONObject(j), defaultIsFavorite = false))
                     }
                     loaded.add(UserPlaylist(id = pId, name = pName, tracks = tracksList, createdAt = pCreated))
                 }
@@ -291,45 +296,55 @@ class MusicApplication : Application() {
                 val arr = JSONArray(dlTracksRaw)
                 val map = linkedMapOf<String, MusicTrack>()
                 for (i in 0 until arr.length()) {
-                    val tr = parseTrackFromJson(arr.getJSONObject(i)).copy(isFavorite = false, isDownloaded = true)
+                    val tr = parseTrackFromJson(arr.getJSONObject(i), defaultIsFavorite = false).copy(isDownloaded = true)
                     if (tr.id.isNotBlank()) map[tr.id] = tr
                 }
                 mutableDownloadedTracksMap.value = map
             }
 
             if (!migratedNeutralV47) {
-                prefs.edit()
-                    .putBoolean(PREF_CLEAN_SLATE_V47, true)
-                    .putString(PREF_ACCENT_HEX, mutableAccentHex.value)
-                    .apply()
+                synchronized(prefsLock) {
+                    prefs.edit()
+                        .putBoolean(PREF_CLEAN_SLATE_V47, true)
+                        .putString(PREF_ACCENT_HEX, mutableAccentHex.value)
+                        .apply()
+                }
             }
         } catch (_: Exception) {}
     }
 
     private fun saveDownloadMetadata() {
         try {
-            val uriObj = JSONObject()
-            savedDownloadUris.forEach { (k, v) -> uriObj.put(k, v) }
-            val tracksArr = JSONArray()
-            mutableDownloadedTracksMap.value.values.forEach { t -> tracksArr.put(trackToJson(t)) }
-            prefs.edit()
-                .putString(PREF_DOWNLOAD_URIS, uriObj.toString())
-                .putString(PREF_DOWNLOADED_TRACKS, tracksArr.toString())
-                .apply()
+            synchronized(prefsLock) {
+                val uriObj = JSONObject()
+                savedDownloadUris.forEach { (k, v) -> uriObj.put(k, v) }
+                val tracksArr = JSONArray()
+                mutableDownloadedTracksMap.value.values.forEach { t -> tracksArr.put(trackToJson(t)) }
+                prefs.edit()
+                    .putString(PREF_DOWNLOAD_URIS, uriObj.toString())
+                    .putString(PREF_DOWNLOADED_TRACKS, tracksArr.toString())
+                    .apply()
+            }
         } catch (_: Exception) {}
     }
 
     private fun saveLocalFolderFilters() {
-        try {
-            val mfArr = JSONArray()
-            mutableSelectedMediaFolders.value.forEach { mfArr.put(it) }
-            val trArr = JSONArray()
-            mutableSelectedTreeUris.value.forEach { trArr.put(it) }
-            prefs.edit()
-                .putString(PREF_LOCAL_MEDIA_FOLDERS, mfArr.toString())
-                .putString(PREF_LOCAL_TREE_URIS, trArr.toString())
-                .apply()
-        } catch (_: Exception) {}
+        appScope.launch(Dispatchers.IO) {
+            prefsMutex.withLock {
+                try {
+                    val mfArr = JSONArray()
+                    mutableSelectedMediaFolders.value.forEach { mfArr.put(it) }
+                    val trArr = JSONArray()
+                    mutableSelectedTreeUris.value.forEach { trArr.put(it) }
+                    synchronized(prefsLock) {
+                        prefs.edit()
+                            .putString(PREF_LOCAL_MEDIA_FOLDERS, mfArr.toString())
+                            .putString(PREF_LOCAL_TREE_URIS, trArr.toString())
+                            .apply()
+                    }
+                } catch (_: Exception) {}
+            }
+        }
     }
 
     fun refreshLocalMusicIfNeeded(minIntervalMs: Long = 60_000L) {
@@ -406,7 +421,7 @@ class MusicApplication : Application() {
         refreshLocalMusic()
     }
 
-    private fun parseTrackFromJson(obj: JSONObject): MusicTrack {
+    private fun parseTrackFromJson(obj: JSONObject, defaultIsFavorite: Boolean = false): MusicTrack {
         return MusicTrack(
             id = obj.optString("id", ""),
             title = obj.optString("title", "Unknown Title"),
@@ -415,10 +430,10 @@ class MusicApplication : Application() {
             durationSeconds = obj.optLong("durationSeconds", 210L),
             vibe = obj.optString("vibe", "Top hits"),
             youtubeId = obj.optString("youtubeId", obj.optString("id", "")),
-            streamUrl = "",
+            streamUrl = obj.optString("streamUrl", ""),
             lyrics = emptyList(),
-            isFavorite = true,
-            isDownloaded = false,
+            isFavorite = if (obj.has("isFavorite")) obj.optBoolean("isFavorite", defaultIsFavorite) else defaultIsFavorite,
+            isDownloaded = obj.optBoolean("isDownloaded", false),
             thumbnailUrl = obj.optString("thumbnailUrl", "")
         )
     }
@@ -432,41 +447,52 @@ class MusicApplication : Application() {
             put("durationSeconds", track.durationSeconds)
             put("vibe", track.vibe)
             put("youtubeId", track.youtubeId.ifBlank { track.id })
+            put("streamUrl", track.streamUrl)
+            put("isFavorite", track.isFavorite)
+            put("isDownloaded", track.isDownloaded)
             put("thumbnailUrl", track.resolvedThumbnailUrl)
         }
     }
 
     private fun saveFavorites() {
-        val favSnapshot = mutableFavoriteTracks.value.values.toList()
         appScope.launch(Dispatchers.IO) {
-            try {
-                val arr = JSONArray()
-                favSnapshot.forEach { track ->
-                    arr.put(trackToJson(track))
-                }
-                prefs.edit().putString(PREF_FAVORITES, arr.toString()).apply()
-            } catch (_: Exception) {}
+            prefsMutex.withLock {
+                try {
+                    val favSnapshot = mutableFavoriteTracks.value.values.toList()
+                    val arr = JSONArray()
+                    favSnapshot.forEach { track ->
+                        arr.put(trackToJson(track))
+                    }
+                    synchronized(prefsLock) {
+                        prefs.edit().putString(PREF_FAVORITES, arr.toString()).apply()
+                    }
+                } catch (_: Exception) {}
+            }
         }
     }
 
     private fun savePlaylists() {
-        val playlistSnapshot = mutablePlaylists.value
         appScope.launch(Dispatchers.IO) {
-            try {
-                val arr = JSONArray()
-                playlistSnapshot.forEach { pl ->
-                    val pObj = JSONObject().apply {
-                        put("id", pl.id)
-                        put("name", pl.name)
-                        put("createdAt", pl.createdAt)
-                        val tArr = JSONArray()
-                        pl.tracks.forEach { t -> tArr.put(trackToJson(t)) }
-                        put("tracks", tArr)
+            prefsMutex.withLock {
+                try {
+                    val playlistSnapshot = mutablePlaylists.value
+                    val arr = JSONArray()
+                    playlistSnapshot.forEach { pl ->
+                        val pObj = JSONObject().apply {
+                            put("id", pl.id)
+                            put("name", pl.name)
+                            put("createdAt", pl.createdAt)
+                            val tArr = JSONArray()
+                            pl.tracks.forEach { t -> tArr.put(trackToJson(t)) }
+                            put("tracks", tArr)
+                        }
+                        arr.put(pObj)
                     }
-                    arr.put(pObj)
-                }
-                prefs.edit().putString(PREF_PLAYLISTS, arr.toString()).apply()
-            } catch (_: Exception) {}
+                    synchronized(prefsLock) {
+                        prefs.edit().putString(PREF_PLAYLISTS, arr.toString()).apply()
+                    }
+                } catch (_: Exception) {}
+            }
         }
     }
 
@@ -512,16 +538,22 @@ class MusicApplication : Application() {
         }
         mutablePlayCounts.value = updatedCounts
         appScope.launch(Dispatchers.IO) {
-            try {
-                val hArr = JSONArray()
-                updatedHistory.forEach { hArr.put(trackToJson(it)) }
-                val cObj = JSONObject()
-                updatedCounts.forEach { (k, v) -> cObj.put(k, v) }
-                prefs.edit()
-                    .putString(PREF_HISTORY, hArr.toString())
-                    .putString(PREF_PLAY_COUNTS, cObj.toString())
-                    .apply()
-            } catch (_: Exception) {}
+            prefsMutex.withLock {
+                try {
+                    val hSnap = mutableHistory.value
+                    val cSnap = mutablePlayCounts.value
+                    val hArr = JSONArray()
+                    hSnap.forEach { hArr.put(trackToJson(it)) }
+                    val cObj = JSONObject()
+                    cSnap.forEach { (k, v) -> cObj.put(k, v) }
+                    synchronized(prefsLock) {
+                        prefs.edit()
+                            .putString(PREF_HISTORY, hArr.toString())
+                            .putString(PREF_PLAY_COUNTS, cObj.toString())
+                            .apply()
+                    }
+                } catch (_: Exception) {}
+            }
         }
     }
 
@@ -775,14 +807,23 @@ class MusicApplication : Application() {
                         setRequestProperty("User-Agent", userAgent)
                         connect()
                     }
-                    if (conn.responseCode in 200..299) {
-                        conn.inputStream.use { input ->
+                    try {
+                        val code = conn.responseCode
+                        if (code !in 200..299) {
+                            throw IllegalStateException("Download failed (HTTP $code)")
+                        }
+                        val expectedLen = conn.contentLengthLong
+                        val copied = conn.inputStream.use { input ->
                             FileOutputStream(stagingFile).use { output ->
                                 input.copyTo(output)
                             }
                         }
+                        if (expectedLen > 0L && copied < expectedLen) {
+                            throw IllegalStateException("Incomplete download ($copied / $expectedLen bytes)")
+                        }
+                    } finally {
+                        conn.disconnect()
                     }
-                    conn.disconnect()
                 } else {
                     val chunkSize = 512 * 1024L
                     var startByte = 0L
@@ -806,8 +847,11 @@ class MusicApplication : Application() {
                                 connect()
                             }
 
-                            val code = conn.responseCode
-                            if (code in 200..299) {
+                            try {
+                                val code = conn.responseCode
+                                if (code !in 200..299) {
+                                    throw IllegalStateException("Download chunk failed (HTTP $code)")
+                                }
                                 if (totalLength <= 0L) {
                                     val cr = conn.getHeaderField("Content-Range")
                                     if (!cr.isNullOrBlank() && cr.contains("/")) {
@@ -825,11 +869,13 @@ class MusicApplication : Application() {
                                         hasMore = false
                                     }
                                 }
-                            } else {
-                                hasMore = false
+                            } finally {
+                                conn.disconnect()
                             }
-                            conn.disconnect()
                         }
+                    }
+                    if (totalLength > 0L && startByte < totalLength) {
+                        throw IllegalStateException("Incomplete chunked download ($startByte / $totalLength bytes)")
                     }
                 }
 
@@ -918,6 +964,7 @@ class MusicApplication : Application() {
 
     override fun onTerminate() {
         innerTubeService.close()
+        com.fmmusic.client.network.SharedNetworkClient.close()
         playbackManager.release()
         super.onTerminate()
     }

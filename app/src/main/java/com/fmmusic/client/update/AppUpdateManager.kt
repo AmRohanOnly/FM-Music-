@@ -20,6 +20,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 @JvmField
 val CURRENT_APP_VERSION: String = BuildConfig.VERSION_NAME
@@ -34,7 +35,8 @@ data class ReleaseUpdateInfo(
     val releasePageUrl: String,
     val apkSizeBytes: Long,
     val publishedAt: String,
-    val isMandatory: Boolean = false
+    val isMandatory: Boolean = false,
+    val sha256: String = ""
 ) {
     val sizeFormatted: String
         get() {
@@ -213,56 +215,73 @@ class AppUpdateManager(
         scope.launch {
             try {
                 val apkFile = withContext(Dispatchers.IO) {
+                    if (!isHttpsUrl(release.apkDownloadUrl)) {
+                        throw IllegalStateException("Insecure APK download URL rejected; HTTPS is required.")
+                    }
+                    val expectedSha = release.sha256.trim().lowercase()
+                    if (!isValidSha256Hex(expectedSha)) {
+                        android.util.Log.w("AppUpdateManager", "Update manifest missing valid SHA-256 checksum; aborting install.")
+                        throw IllegalStateException("Update manifest is missing a valid SHA-256 checksum; aborting install for safety.")
+                    }
+
                     val updatesDir = File(context.cacheDir, "updates")
                     if (!updatesDir.exists()) updatesDir.mkdirs()
                     updatesDir.listFiles()?.forEach { old -> runCatching { old.delete() } }
                     val safeVer = release.versionName.replace(Regex("[^A-Za-z0-9._-]"), "").ifBlank { "latest" }
                     val outFile = File(updatesDir, "FM-Music-v$safeVer.apk")
 
-                    val conn = (URL(release.apkDownloadUrl).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 15000
-                        readTimeout = 30000
-                        useCaches = false
-                        instanceFollowRedirects = true
-                        setRequestProperty("Cache-Control", "no-cache")
-                        setRequestProperty("Accept", "application/octet-stream")
-                        setRequestProperty("User-Agent", "FM-Music-Android/$CURRENT_APP_VERSION")
-                    }
-                    conn.connect()
+                    try {
+                        val conn = openHttpsConnection(
+                            rawUrl = release.apkDownloadUrl,
+                            acceptHeader = "application/octet-stream",
+                            timeoutMs = 30000
+                        )
 
-                    if (conn.responseCode !in 200..299) {
-                        throw IllegalStateException("Download failed (HTTP ${conn.responseCode})")
-                    }
+                        if (conn.responseCode !in 200..299) {
+                            conn.disconnect()
+                            throw IllegalStateException("Download failed (HTTP ${conn.responseCode})")
+                        }
 
-                    val totalBytes = conn.contentLengthLong.takeIf { it > 0 } ?: release.apkSizeBytes
-                    var downloaded = 0L
-                    var lastReportedPct = -1
+                        val totalBytes = conn.contentLengthLong.takeIf { it > 0 } ?: release.apkSizeBytes
+                        var downloaded = 0L
+                        var lastReportedPct = -1
+                        val digest = MessageDigest.getInstance("SHA-256")
 
-                    conn.inputStream.use { input ->
-                        FileOutputStream(outFile).use { output ->
-                            val buffer = ByteArray(16 * 1024)
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                output.write(buffer, 0, read)
-                                downloaded += read
-                                if (totalBytes > 0L) {
-                                    val progress = (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                                    val pct = (progress * 100).toInt()
-                                    if (pct != lastReportedPct) {
-                                        lastReportedPct = pct
-                                        mutableState.update { it.copy(downloadProgress = progress) }
+                        conn.inputStream.use { input ->
+                            FileOutputStream(outFile).use { output ->
+                                val buffer = ByteArray(16 * 1024)
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read == -1) break
+                                    digest.update(buffer, 0, read)
+                                    output.write(buffer, 0, read)
+                                    downloaded += read
+                                    if (totalBytes > 0L) {
+                                        val progress = (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                        val pct = (progress * 100).toInt()
+                                        if (pct != lastReportedPct) {
+                                            lastReportedPct = pct
+                                            mutableState.update { it.copy(downloadProgress = progress) }
+                                        }
                                     }
                                 }
+                                output.flush()
                             }
-                            output.flush()
                         }
-                    }
+                        conn.disconnect()
 
-                    if (!outFile.exists() || outFile.length() == 0L) {
-                        throw IllegalStateException("Downloaded APK file was empty.")
+                        if (!outFile.exists() || outFile.length() == 0L) {
+                            throw IllegalStateException("Downloaded APK file was empty.")
+                        }
+                        val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                        if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                            throw IllegalStateException("APK integrity verification failed (SHA-256 mismatch).")
+                        }
+                        outFile
+                    } catch (err: Exception) {
+                        runCatching { outFile.delete() }
+                        throw err
                     }
-                    outFile
                 }
 
                 mutableState.update {
@@ -371,15 +390,21 @@ class AppUpdateManager(
         var apkUrl = ""
         var apkSize = 0L
         var manifestUrl = ""
+        var shaAssetUrl = ""
 
         if (assets != null) {
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
                 val assetName = asset.optString("name", "")
-                val downloadUrl = asset.optString("browser_download_url", "")
-                if (assetName == "update-manifest.json" && downloadUrl.isNotBlank()) {
+                val downloadUrl = asset.optString("browser_download_url", "").trim()
+                if (!isHttpsUrl(downloadUrl)) continue
+                if (assetName == "update-manifest.json") {
                     manifestUrl = downloadUrl
-                } else if (assetName.endsWith(".apk", ignoreCase = true) && downloadUrl.isNotBlank()) {
+                } else if (assetName.endsWith(".apk.sha256", ignoreCase = true)) {
+                    if (shaAssetUrl.isBlank() || !assetName.contains("latest", ignoreCase = true)) {
+                        shaAssetUrl = downloadUrl
+                    }
+                } else if (assetName.endsWith(".apk", ignoreCase = true)) {
                     // Prefer versioned APK over FM-Music-latest.apk if both exist
                     if (apkUrl.isBlank() || !assetName.contains("latest", ignoreCase = true)) {
                         apkUrl = downloadUrl
@@ -393,17 +418,11 @@ class AppUpdateManager(
         var manifestVersionName: String? = null
         var manifestNotes: String? = null
         var manifestMandatory = false
+        var manifestSha256 = ""
 
         if (manifestUrl.isNotBlank()) {
             try {
-                val mConn = (URL(manifestUrl).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6000
-                    readTimeout = 6000
-                    useCaches = false
-                    instanceFollowRedirects = true
-                    setRequestProperty("Cache-Control", "no-cache")
-                }
-                mConn.connect()
+                val mConn = openHttpsConnection(manifestUrl, "application/json", 6000)
                 if (mConn.responseCode in 200..299) {
                     val mJson = JSONObject(mConn.inputStream.bufferedReader().use { it.readText() })
                     if (mJson.has("versionCode")) {
@@ -412,17 +431,36 @@ class AppUpdateManager(
                     manifestVersionName = mJson.optString("versionName", "").takeIf { it.isNotBlank() }
                     manifestNotes = mJson.optString("releaseNotes", "").takeIf { it.isNotBlank() }
                     manifestMandatory = mJson.optBoolean("mandatory", false)
+                    manifestSha256 = mJson.optString("sha256", "").trim().lowercase()
                     if (apkUrl.isBlank()) {
-                        apkUrl = mJson.optString("apkUrl", "")
+                        val candidateUrl = mJson.optString("apkUrl", "").trim()
+                        if (isHttpsUrl(candidateUrl)) {
+                            apkUrl = candidateUrl
+                        }
                     }
                     if (apkSize <= 0L && mJson.has("sizeBytes")) {
                         apkSize = mJson.optLong("sizeBytes", 0L)
                     }
                 }
+                mConn.disconnect()
             } catch (_: Exception) {}
         }
 
-        if (apkUrl.isBlank()) return null
+        if (!isValidSha256Hex(manifestSha256) && shaAssetUrl.isNotBlank()) {
+            try {
+                val sConn = openHttpsConnection(shaAssetUrl, "text/plain", 6000)
+                if (sConn.responseCode in 200..299) {
+                    val rawSha = sConn.inputStream.bufferedReader().use { it.readText() }
+                        .trim().split(Regex("\\s+")).firstOrNull()?.lowercase().orEmpty()
+                    if (isValidSha256Hex(rawSha)) {
+                        manifestSha256 = rawSha
+                    }
+                }
+                sConn.disconnect()
+            } catch (_: Exception) {}
+        }
+
+        if (apkUrl.isBlank() || !isHttpsUrl(apkUrl)) return null
 
         val cleanVersionName = (manifestVersionName ?: tagName).removePrefix("v").removePrefix("V")
         val cleanNotes = (manifestNotes ?: releaseBody)
@@ -438,39 +476,45 @@ class AppUpdateManager(
             releasePageUrl = releasePageUrl,
             apkSizeBytes = apkSize,
             publishedAt = publishedAt,
-            isMandatory = manifestMandatory
+            isMandatory = manifestMandatory,
+            sha256 = manifestSha256
         )
     }
 
     private fun fetchDirectManifest(manifestUrl: String, fallbackRepo: String?): ReleaseUpdateInfo? {
-        val conn = (URL(manifestUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10000
-            readTimeout = 10000
-            useCaches = false
-            instanceFollowRedirects = true
-            setRequestProperty("Cache-Control", "no-cache")
-            setRequestProperty("Pragma", "no-cache")
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "FM-Music-Android/$CURRENT_APP_VERSION")
+        if (!isHttpsUrl(manifestUrl)) {
+            throw IllegalStateException("Insecure update manifest URL rejected; HTTPS is required.")
         }
-        conn.connect()
+        val conn = openHttpsConnection(manifestUrl, "application/json", 10000)
 
-        if (conn.responseCode == 404) return null
+        if (conn.responseCode == 404) {
+            conn.disconnect()
+            return null
+        }
         if (conn.responseCode !in 200..299) {
-            throw IllegalStateException("Update server returned HTTP ${conn.responseCode}")
+            val code = conn.responseCode
+            conn.disconnect()
+            throw IllegalStateException("Update server returned HTTP $code")
         }
 
         val mJson = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        conn.disconnect()
         val rawApkUrl = mJson.optString("apkUrl", "").trim()
         val versionName = mJson.optString("versionName", "1.0.0").removePrefix("v").removePrefix("V")
         val versionCode = if (mJson.has("versionCode")) mJson.optInt("versionCode") else null
         val tagName = mJson.optString("tagName", "v$versionName").ifBlank { "v$versionName" }
+        val sha256 = mJson.optString("sha256", "").trim().lowercase()
 
         val resolvedApkUrl = when {
-            rawApkUrl.startsWith("http://") || rawApkUrl.startsWith("https://") -> rawApkUrl
+            isHttpsUrl(rawApkUrl) -> rawApkUrl
+            rawApkUrl.startsWith("http://", ignoreCase = true) ->
+                throw IllegalStateException("Insecure HTTP APK download URL rejected; HTTPS is required.")
             rawApkUrl.isNotBlank() -> URL(URL(manifestUrl), rawApkUrl).toString()
             !fallbackRepo.isNullOrBlank() -> "https://github.com/$fallbackRepo/releases/latest/download/FM-Music-latest.apk"
             else -> return null
+        }
+        if (!isHttpsUrl(resolvedApkUrl)) {
+            throw IllegalStateException("Insecure resolved APK download URL rejected; HTTPS is required.")
         }
 
         val releaseNotes = mJson.optString("releaseNotes", "").ifBlank {
@@ -495,8 +539,46 @@ class AppUpdateManager(
             releasePageUrl = pageUrl,
             apkSizeBytes = sizeBytes,
             publishedAt = publishedAt,
-            isMandatory = isMandatory
+            isMandatory = isMandatory,
+            sha256 = sha256
         )
+    }
+
+    private fun openHttpsConnection(
+        rawUrl: String,
+        acceptHeader: String,
+        timeoutMs: Int,
+        maxHops: Int = 5
+    ): HttpURLConnection {
+        var current = rawUrl.trim()
+        for (hop in 0..maxHops) {
+            if (!isHttpsUrl(current)) {
+                throw IllegalStateException("Insecure non-HTTPS URL rejected during update fetch.")
+            }
+            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15000.coerceAtMost(timeoutMs)
+                readTimeout = timeoutMs
+                useCaches = false
+                instanceFollowRedirects = false
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("Pragma", "no-cache")
+                setRequestProperty("Accept", acceptHeader)
+                setRequestProperty("User-Agent", "FM-Music-Android/$CURRENT_APP_VERSION")
+            }
+            conn.connect()
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val loc = conn.getHeaderField("Location")?.trim().orEmpty()
+                conn.disconnect()
+                if (loc.isBlank()) {
+                    throw IllegalStateException("Update server returned redirect without Location header.")
+                }
+                current = URL(URL(current), loc).toString()
+                continue
+            }
+            return conn
+        }
+        throw IllegalStateException("Too many redirects while downloading update.")
     }
 
     companion object {
@@ -506,6 +588,15 @@ class AppUpdateManager(
 
         private const val PREFS_NAME = "fm_music_prefs"
         private const val KEY_SKIPPED_TAG = "skipped_update_tag"
+        private val SHA256_REGEX = Regex("^[a-f0-9]{64}$")
+
+        fun isHttpsUrl(url: String): Boolean {
+            return url.trim().startsWith("https://", ignoreCase = true)
+        }
+
+        fun isValidSha256Hex(raw: String): Boolean {
+            return SHA256_REGEX.matches(raw.trim().lowercase())
+        }
 
         fun isDirectManifestUrl(raw: String): Boolean {
             val t = raw.trim().lowercase()

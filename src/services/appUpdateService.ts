@@ -76,6 +76,7 @@ export function compareSemver(remoteVersion: string, currentVersion: string): nu
   const parse = (v: string): number[] =>
     v
       .trim()
+      .replace(/^win-/i, '')
       .replace(/^v/i, '')
       .split('-')[0]
       .split('.')
@@ -103,12 +104,24 @@ export function formatApkSize(bytes: number): string {
 }
 
 export function loadStoredGithubRepo(): string {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_GITHUB_REPO);
+    const cleaned = raw ? sanitizeGithubRepo(raw) : '';
+    if (cleaned) return cleaned;
+  } catch {
+    // ignore storage errors
+  }
   return DEFAULT_GITHUB_REPO || OFFICIAL_GITHUB_REPO;
 }
 
-export function saveStoredGithubRepo(_repo: string): void {
+export function saveStoredGithubRepo(repo: string): void {
   try {
-    localStorage.removeItem(STORAGE_KEY_GITHUB_REPO);
+    const cleaned = sanitizeGithubRepo(repo);
+    if (!cleaned) {
+      localStorage.removeItem(STORAGE_KEY_GITHUB_REPO);
+    } else {
+      localStorage.setItem(STORAGE_KEY_GITHUB_REPO, cleaned);
+    }
   } catch {
     // ignore storage errors
   }
@@ -180,7 +193,7 @@ export function evaluateGithubReleasePayload(
   currentVersion = CURRENT_APP_VERSION
 ): AppUpdateCheckResult {
   const tagName = String(release?.tag_name || '').trim();
-  const latestVersion = tagName.replace(/^v/i, '').trim() || currentVersion;
+  const latestVersion = tagName.replace(/^win-/i, '').replace(/^v/i, '').trim() || currentVersion;
   const assets = Array.isArray(release?.assets) ? release.assets : [];
 
   const isWinDesktop = typeof window !== 'undefined' && Boolean((window as any)?.fmDesktop?.isElectron);
@@ -214,7 +227,11 @@ async function fetchGithubReleaseDirect(
   repo: string,
   currentVersion: string
 ): Promise<AppUpdateCheckResult> {
-  const ghRes = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+  const isWinDesktop = typeof window !== 'undefined' && Boolean((window as any)?.fmDesktop?.isElectron);
+  const apiUrl = isWinDesktop
+    ? `https://api.github.com/repos/${repo}/releases?per_page=15`
+    : `https://api.github.com/repos/${repo}/releases/latest`;
+  const ghRes = await fetch(apiUrl, {
     headers: { Accept: 'application/vnd.github+json' },
     signal: AbortSignal.timeout(7000),
   });
@@ -242,7 +259,37 @@ async function fetchGithubReleaseDirect(
     throw new Error(`GitHub Releases API returned HTTP ${ghRes.status}`);
   }
 
-  const release = await ghRes.json();
+  const rawPayload = await ghRes.json();
+  const release =
+    isWinDesktop && Array.isArray(rawPayload)
+      ? rawPayload.find((r: any) => {
+          if (!r || r.draft) return false;
+          const tag = String(r.tag_name || '').toLowerCase();
+          const relAssets: Array<{ name?: string }> = Array.isArray(r.assets) ? r.assets : [];
+          return (
+            tag.startsWith('win-') ||
+            relAssets.some((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.exe'))
+          );
+        }) || null
+      : rawPayload;
+  if (!release) {
+    return {
+      repo,
+      currentVersion,
+      latestVersion: currentVersion,
+      tagName: '',
+      versionCode: null,
+      updateAvailable: false,
+      releaseTitle: '',
+      releaseNotes: '',
+      apkDownloadUrl: null,
+      releasePageUrl: `https://github.com/${repo}/releases`,
+      packagesUrl: `https://github.com/${repo}?tab=packages`,
+      sizeBytes: 0,
+      publishedAt: '',
+      mandatory: false,
+    };
+  }
   return evaluateGithubReleasePayload(release, repo, currentVersion);
 }
 
@@ -251,6 +298,9 @@ async function fetchLatestManifestDirect(
   currentVersion: string,
   isWinDesktop: boolean
 ): Promise<AppUpdateCheckResult | null> {
+  if (isWinDesktop) {
+    return null;
+  }
   try {
     const res = await fetch(`https://github.com/${repo}/releases/latest/download/update-manifest.json`, {
       headers: { Accept: 'application/json' },
@@ -259,7 +309,7 @@ async function fetchLatestManifestDirect(
     });
     if (!res.ok) return null;
     const m: any = await res.json();
-    const latestVersion = String(m?.versionName || '').replace(/^v/i, '').trim();
+    const latestVersion = String(m?.versionName || '').replace(/^win-/i, '').replace(/^v/i, '').trim();
     if (!latestVersion) return null;
     const tagName = String(m?.tagName || `v${latestVersion}`);
     return {

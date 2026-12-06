@@ -2,6 +2,10 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
+import crypto from 'crypto';
+import dns from 'dns/promises';
+import net from 'net';
+import { once } from 'events';
 import { fileURLToPath } from 'url';
 import { Readable } from 'stream';
 import type { Server } from 'http';
@@ -18,6 +22,334 @@ const currentDir =
   typeof __dirname !== 'undefined' && __dirname
     ? __dirname
     : path.dirname(fileURLToPath(import.meta.url));
+
+function normalizeRemoteIp(raw?: string): string {
+  const trimmed = String(raw || '').trim().split('%')[0];
+  return trimmed.toLowerCase().startsWith('::ffff:') ? trimmed.slice(7) : trimmed;
+}
+
+class BoundedLruCache<K, V> {
+  private map = new Map<K, { value: V; insertedAt: number }>();
+
+  constructor(private readonly maxEntries: number, private readonly ttlMs = 0) {}
+
+  get(key: K): V | undefined {
+    const entry = this.map.get(key);
+    if (!entry) return undefined;
+    if (this.ttlMs > 0 && Date.now() - entry.insertedAt > this.ttlMs) {
+      this.map.delete(key);
+      return undefined;
+    }
+    this.map.delete(key);
+    this.map.set(key, entry);
+    return entry.value;
+  }
+
+  has(key: K): boolean {
+    return this.get(key) !== undefined;
+  }
+
+  set(key: K, value: V): this {
+    if (this.map.has(key)) {
+      this.map.delete(key);
+    } else if (this.map.size >= this.maxEntries) {
+      const oldestKey = this.map.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.map.delete(oldestKey);
+      }
+    }
+    this.map.set(key, { value, insertedAt: Date.now() });
+    return this;
+  }
+
+  delete(key: K): boolean {
+    return this.map.delete(key);
+  }
+
+  clear(): void {
+    this.map.clear();
+  }
+
+  get size(): number {
+    return this.map.size;
+  }
+}
+
+function extractGeniusLyricsContainers(html: string): string[] {
+  const results: string[] = [];
+  const openRegex = /<div\b[^>]*data-lyrics-container=(?:"true"|'true')[^>]*>/gi;
+  const tagRegex = /<(\/?)div\b([^>]*)>/gi;
+
+  let openMatch: RegExpExecArray | null;
+  while ((openMatch = openRegex.exec(html)) !== null) {
+    const contentStart = openMatch.index + openMatch[0].length;
+    tagRegex.lastIndex = contentStart;
+    let depth = 1;
+    let endContentIdx = -1;
+    let tagMatch: RegExpExecArray | null;
+
+    while ((tagMatch = tagRegex.exec(html)) !== null) {
+      const isClosing = tagMatch[1] === '/';
+      const attrs = tagMatch[2] || '';
+      const isSelfClosing = !isClosing && /\/\s*$/.test(attrs);
+      if (isSelfClosing) continue;
+      if (isClosing) {
+        depth -= 1;
+        if (depth === 0) {
+          endContentIdx = tagMatch.index;
+          break;
+        }
+      } else {
+        depth += 1;
+      }
+    }
+
+    if (endContentIdx >= contentStart) {
+      results.push(html.slice(contentStart, endContentIdx));
+      openRegex.lastIndex = endContentIdx + 6;
+    }
+  }
+  return results;
+}
+
+function isLoopbackRequest(req: express.Request): boolean {
+  const ip = normalizeRemoteIp(req.socket?.remoteAddress);
+  return ip === '127.0.0.1' || ip === '::1';
+}
+
+function isLocalFsAllowed(req: express.Request): boolean {
+  return process.env.FM_ALLOW_LAN_LOCAL_FILES === 'true' || isLoopbackRequest(req);
+}
+
+function canonicalizeExistingPath(rawPath: string): string | null {
+  try {
+    if (!rawPath || rawPath.includes('\0')) return null;
+    const resolved = path.resolve(rawPath);
+    if (!fs.existsSync(resolved)) return null;
+    return fs.realpathSync(resolved);
+  } catch {
+    return null;
+  }
+}
+
+function isPathContained(candidateCanon: string, dirCanon: string, allowEqual = false): boolean {
+  const sep = path.sep;
+  const normTarget = process.platform === 'win32' ? candidateCanon.toLowerCase() : candidateCanon;
+  const normBase = (process.platform === 'win32' ? dirCanon.toLowerCase() : dirCanon).replace(/[\\/]+$/, '');
+  if (!normBase) return false;
+  if (allowEqual && normTarget.replace(/[\\/]+$/, '') === normBase) return true;
+  const prefix = normBase.endsWith(sep) ? normBase : `${normBase}${sep}`;
+  return normTarget.startsWith(prefix);
+}
+
+function isBlockedLocalFolder(canonFolder: string): boolean {
+  const norm = (process.platform === 'win32' ? canonFolder.toLowerCase() : canonFolder).replace(/[\\/]+$/, '');
+  const rootNorm = (process.platform === 'win32' ? path.parse(canonFolder).root.toLowerCase() : path.parse(canonFolder).root).replace(/[\\/]+$/, '');
+  if (!norm || norm === rootNorm) return true;
+
+  const sensitiveDirs = [
+    '/etc',
+    '/proc',
+    '/sys',
+    '/dev',
+    '/boot',
+    '/root',
+    '/sbin',
+    '/usr/sbin',
+    '/var/run',
+    '/bin',
+    '/usr/bin',
+    process.env.SystemRoot,
+    process.env.WINDIR,
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)'],
+    'C:\\Windows',
+    'C:\\Program Files',
+    'C:\\Program Files (x86)',
+    'C:\\ProgramData',
+  ].filter((d): d is string => Boolean(d && d.trim()));
+
+  for (const rawDir of sensitiveDirs) {
+    const resolved = canonicalizeExistingPath(rawDir) || path.resolve(rawDir);
+    if (isPathContained(canonFolder, resolved, true)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validateAndCanonicalizeFolder(rawPath: string): { ok: boolean; folder?: string; error?: string } {
+  const trimmed = String(rawPath || '').trim();
+  if (!trimmed || trimmed.includes('\0')) {
+    return { ok: false, error: 'Invalid folder path.' };
+  }
+  const canon = canonicalizeExistingPath(trimmed);
+  if (!canon) {
+    return { ok: false, error: 'Folder path does not exist on this PC.' };
+  }
+  try {
+    if (!fs.statSync(canon).isDirectory()) {
+      return { ok: false, error: 'Selected path is not a directory.' };
+    }
+  } catch {
+    return { ok: false, error: 'Unable to inspect selected directory.' };
+  }
+  if (isBlockedLocalFolder(canon)) {
+    return { ok: false, error: 'Scanning filesystem roots or system folders is not allowed.' };
+  }
+  return { ok: true, folder: canon };
+}
+
+function isPrivateOrReservedIpv4(ip: string): boolean {
+  const parts = ip.split('.').map((p) => Number(p));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b, c] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+function expandIpv6Words(rawIp: string): number[] | null {
+  const ip = rawIp.toLowerCase();
+  const halves = ip.split('::');
+  if (halves.length > 2) return null;
+
+  const parsePart = (part: string): number[] | null => {
+    if (!part) return [];
+    const tokens = part.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok.includes('.')) {
+        if (i !== tokens.length - 1 || net.isIP(tok) !== 4) return null;
+        const oct = tok.split('.').map(Number);
+        out.push((oct[0] << 8) | oct[1], (oct[2] << 8) | oct[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  const left = parsePart(halves[0]);
+  const right = halves.length === 2 ? parsePart(halves[1]) : [];
+  if (!left || !right) return null;
+  if (halves.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array(missing).fill(0), ...right];
+}
+
+function isBlockedIpAddress(rawIp: string): boolean {
+  const clean = String(rawIp || '').trim().replace(/^\[|\]$/g, '').split('%')[0];
+  const ver = net.isIP(clean);
+  if (ver === 4) return isPrivateOrReservedIpv4(clean);
+  if (ver !== 6) return true;
+
+  const w = expandIpv6Words(clean);
+  if (!w || w.length !== 8) return true;
+  const allZero = w.every((x) => x === 0);
+  const isLoopback = w.slice(0, 7).every((x) => x === 0) && w[7] === 1;
+  if (allZero || isLoopback) return true;
+  if ((w[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+  if ((w[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((w[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  if (w[0] === 0x2001 && w[1] === 0x0db8) return true; // 2001:db8::/32 documentation
+
+  const isV4Mapped = w.slice(0, 5).every((x) => x === 0) && w[5] === 0xffff;
+  const isV4Compat = w.slice(0, 6).every((x) => x === 0);
+  const isNat64 = w[0] === 0x0064 && w[1] === 0xff9b && w.slice(2, 6).every((x) => x === 0);
+  if (isV4Mapped || isV4Compat || isNat64) {
+    const v4 = `${w[6] >> 8}.${w[6] & 0xff}.${w[7] >> 8}.${w[7] & 0xff}`;
+    return isPrivateOrReservedIpv4(v4);
+  }
+  return false;
+}
+
+class SsrfBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SsrfBlockedError';
+  }
+}
+
+async function validatePublicHttpUrl(rawUrl: string): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new SsrfBlockedError('Invalid external URL.');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new SsrfBlockedError('Unsupported URL scheme.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new SsrfBlockedError('URL credentials are not allowed.');
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!host) {
+    throw new SsrfBlockedError('Missing hostname.');
+  }
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.home.arpa') ||
+    host.endsWith('.localdomain') ||
+    (!host.includes('.') && net.isIP(host) === 0)
+  ) {
+    throw new SsrfBlockedError('Local or internal hostnames are not allowed.');
+  }
+  if (net.isIP(host) !== 0) {
+    if (isBlockedIpAddress(host)) {
+      throw new SsrfBlockedError('Private or internal IP addresses are not allowed.');
+    }
+    return parsed;
+  }
+  const records = await dns.lookup(host, { all: true }).catch(() => []);
+  if (!records.length) {
+    throw new SsrfBlockedError('Unable to resolve target hostname.');
+  }
+  for (const rec of records) {
+    if (isBlockedIpAddress(rec.address)) {
+      throw new SsrfBlockedError('Target resolves to a private or internal IP address.');
+    }
+  }
+  return parsed;
+}
+
+async function safeExternalFetch(rawUrl: string, init: RequestInit = {}, maxRedirects = 5): Promise<Response> {
+  let current = rawUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const validated = await validatePublicHttpUrl(current);
+    const resp = await fetch(validated.toString(), { ...init, redirect: 'manual' });
+    if (resp.status >= 300 && resp.status < 400) {
+      const loc = resp.headers.get('location');
+      try {
+        await resp.body?.cancel();
+      } catch {
+        // ignore
+      }
+      if (!loc) return resp;
+      current = new URL(loc, validated).toString();
+      continue;
+    }
+    return resp;
+  }
+  throw new SsrfBlockedError('Too many external redirects.');
+}
 
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -333,7 +665,7 @@ function collectPanelVideoRenderers(node: unknown, out: ParsedMusicTrack[], seen
   }
 }
 
-const suggestionsCache = new Map<string, ParsedMusicTrack[]>();
+const suggestionsCache = new BoundedLruCache<string, ParsedMusicTrack[]>(100, 15 * 60_000);
 
 async function fetchUpNextSuggestions(
   videoId: string,
@@ -451,7 +783,7 @@ interface ExtractedStreamEntry {
   expiresAt: number;
 }
 
-const serverStreamCache = new Map<string, ExtractedStreamEntry>();
+const serverStreamCache = new BoundedLruCache<string, ExtractedStreamEntry>(200, 0);
 
 async function extractBestAudioStream(
   cleanId: string,
@@ -966,14 +1298,11 @@ export async function startServer(
       const parsed = JSON.parse(fs.readFileSync(FM_LOCAL_FOLDERS_FILE, 'utf8'));
       const list = Array.isArray(parsed?.selectedFolders)
         ? parsed.selectedFolders
-            .map((p: unknown) => path.resolve(String(p || '').trim()))
-            .filter((p: string) => {
-              try {
-                return Boolean(p) && fs.existsSync(p) && fs.statSync(p).isDirectory();
-              } catch {
-                return false;
-              }
+            .map((p: unknown) => {
+              const check = validateAndCanonicalizeFolder(String(p || ''));
+              return check.ok && check.folder ? check.folder : '';
             })
+            .filter(Boolean)
         : [];
       return { selectedFolders: Array.from(new Set<string>(list)) };
     } catch {
@@ -986,14 +1315,11 @@ export async function startServer(
     const normalized = Array.from(
       new Set(
         selectedFolders
-          .map((p) => path.resolve(String(p || '').trim()))
-          .filter((p) => {
-            try {
-              return Boolean(p) && fs.existsSync(p) && fs.statSync(p).isDirectory();
-            } catch {
-              return false;
-            }
+          .map((p) => {
+            const check = validateAndCanonicalizeFolder(p);
+            return check.ok && check.folder ? check.folder : '';
           })
+          .filter(Boolean)
       )
     );
     fs.writeFileSync(
@@ -1004,10 +1330,10 @@ export async function startServer(
     return normalized;
   };
 
-  const scanAudioCache = new Map<
+  const scanAudioCache = new BoundedLruCache<
     string,
     { ts: number; tracks: Array<Record<string, any>>; discoveredFolders: Array<{ path: string; name: string; trackCount: number }> }
-  >();
+  >(16, 30_000);
   const SKIPPED_DIR_NAMES = new Set([
     'node_modules',
     '$recycle.bin',
@@ -1024,6 +1350,63 @@ export async function startServer(
     'windows',
     'program files',
   ]);
+
+  const computeLocalTrackId = (normalizedPathKey: string): string => {
+    const hash = crypto.createHash('sha256').update(normalizedPathKey).digest('hex').slice(0, 24);
+    return `local_${hash}`;
+  };
+
+  const computeLegacyLocalTrackId = (normalizedPathKey: string): string => {
+    const legacyHash = Buffer.from(normalizedPathKey).toString('base64url').slice(0, 28);
+    return `local_${legacyHash}`;
+  };
+
+  // Tracks legacy base64-prefix IDs -> unique canonical local file targets (null indicates collision/ambiguous).
+  const legacyLocalIdMap = new BoundedLruCache<string, { id: string; filePath: string } | null>(5000, 0);
+  const localIdToPathMap = new BoundedLruCache<string, string>(5000, 0);
+
+  const registerLocalIdMappings = (normalizedPathKey: string, canonicalId: string, fullPath: string) => {
+    localIdToPathMap.set(canonicalId, fullPath);
+    const legacyId = computeLegacyLocalTrackId(normalizedPathKey);
+    if (!legacyLocalIdMap.has(legacyId)) {
+      legacyLocalIdMap.set(legacyId, { id: canonicalId, filePath: fullPath });
+      return;
+    }
+    const existing = legacyLocalIdMap.get(legacyId);
+    if (existing && existing.filePath.toLowerCase() !== normalizedPathKey) {
+      legacyLocalIdMap.set(legacyId, null);
+    }
+  };
+
+  const findDownloadRecordByTrackId = (records: StoredDownloadRecord[], rawTrackId: string): StoredDownloadRecord | undefined => {
+    const trackId = String(rawTrackId || '').trim();
+    if (!trackId) return undefined;
+    const exact = records.find((r) => String(r.track?.id || '') === trackId);
+    if (exact) return exact;
+
+    if (trackId.startsWith('local_')) {
+      const mapped = legacyLocalIdMap.get(trackId);
+      if (mapped) {
+        const byMapped = records.find(
+          (r) =>
+            String(r.track?.id || '') === mapped.id ||
+            (r.filePath && path.resolve(r.filePath).toLowerCase() === mapped.filePath.toLowerCase())
+        );
+        if (byMapped) return byMapped;
+      }
+
+      const pathMatches = records.filter((r) => {
+        const fp = String(r.filePath || r.track?.localFilePath || '').trim();
+        if (!fp) return false;
+        const normKey = path.resolve(fp).toLowerCase();
+        return computeLocalTrackId(normKey) === trackId || computeLegacyLocalTrackId(normKey) === trackId;
+      });
+      if (pathMatches.length === 1) {
+        return pathMatches[0];
+      }
+    }
+    return undefined;
+  };
 
   const scanAudioFoldersAsync = async (roots: string[], force = false) => {
     const cacheKey = roots.map((r) => path.resolve(r).toLowerCase()).sort().join('|');
@@ -1083,7 +1466,8 @@ export async function startServer(
 
         const parentFolder = path.dirname(fullPath);
         const parentName = path.basename(parentFolder) || parentFolder;
-        const idHash = Buffer.from(normKey).toString('base64url').slice(0, 28);
+        const canonicalId = computeLocalTrackId(normKey);
+        registerLocalIdMappings(normKey, canonicalId, fullPath);
 
         const prevMeta = folderCounts.get(parentFolder.toLowerCase()) || {
           path: parentFolder,
@@ -1094,7 +1478,7 @@ export async function startServer(
         folderCounts.set(parentFolder.toLowerCase(), prevMeta);
 
         tracks.push({
-          id: `local_${idHash}`,
+          id: canonicalId,
           youtubeId: '',
           title,
           artist,
@@ -1188,8 +1572,19 @@ export async function startServer(
         totalExpectedBytes = parseInt(entry.contentLength || '0', 10) || 0;
       }
     }
-    if (!streamUrl && typeof track.fallbackAudio === 'string' && track.fallbackAudio.startsWith('http')) {
-      streamUrl = track.fallbackAudio;
+    let usedFallbackUrl = false;
+    if (!streamUrl && typeof track.fallbackAudio === 'string' && track.fallbackAudio.trim()) {
+      const candidateFallback = track.fallbackAudio.trim();
+      if (/^https?:\/\//i.test(candidateFallback)) {
+        try {
+          const validated = await validatePublicHttpUrl(candidateFallback);
+          streamUrl = validated.toString();
+          usedFallbackUrl = true;
+        } catch (err: unknown) {
+          const message = err instanceof Error ? err.message : 'Blocked unsafe fallback audio URL';
+          return res.status(403).json({ error: message });
+        }
+      }
     }
 
     if (!streamUrl) {
@@ -1217,10 +1612,13 @@ export async function startServer(
       let offset = 0;
       let resolvedMime = cleanMime || getMimeForExt(`.${ext}`);
 
+      const fetchDownload = (url: string, init: RequestInit) =>
+        usedFallbackUrl ? safeExternalFetch(url, init) : fetch(url, init);
+
       if (totalExpectedBytes > 0) {
         while (offset < totalExpectedBytes) {
           const end = Math.min(offset + chunkSize - 1, totalExpectedBytes - 1);
-          let up = await fetch(streamUrl, {
+          let up = await fetchDownload(streamUrl, {
             headers: { 'User-Agent': streamUserAgent, Range: `bytes=${offset}-${end}` },
             signal: AbortSignal.timeout(20000),
           });
@@ -1229,7 +1627,7 @@ export async function startServer(
             if (refreshed?.url) {
               streamUrl = refreshed.url;
               streamUserAgent = refreshed.userAgent || USER_AGENT;
-              up = await fetch(streamUrl, {
+              up = await fetchDownload(streamUrl, {
                 headers: { 'User-Agent': streamUserAgent, Range: `bytes=${offset}-${end}` },
                 signal: AbortSignal.timeout(20000),
               });
@@ -1247,7 +1645,7 @@ export async function startServer(
           if (up.status === 200) break;
         }
       } else {
-        const up = await fetch(streamUrl, {
+        const up = await fetchDownload(streamUrl, {
           headers: { 'User-Agent': streamUserAgent },
           signal: AbortSignal.timeout(45000),
         });
@@ -1310,20 +1708,27 @@ export async function startServer(
   });
 
   app.post('/api/downloads/remove', (req, res) => {
+    if (!isLocalFsAllowed(req)) {
+      return res.status(403).json({ error: 'Local filesystem routes are restricted to localhost.' });
+    }
     const trackId = String(req.body?.trackId || '').trim();
     if (!trackId) {
       return res.status(400).json({ error: 'trackId is required' });
     }
     const records = readDownloadsIndex();
-    const target = records.find((r) => r.track?.id === trackId);
-    if (target?.filePath && target.filePath.startsWith(FM_DOWNLOADS_DIR) && fs.existsSync(target.filePath)) {
-      try {
-        fs.unlinkSync(target.filePath);
-      } catch {
-        // ignore
+    const target = findDownloadRecordByTrackId(records, trackId);
+    if (target?.filePath && !String(target.filePath).includes('\0')) {
+      const canonDlDir = canonicalizeExistingPath(FM_DOWNLOADS_DIR) || path.resolve(FM_DOWNLOADS_DIR);
+      const canonTarget = canonicalizeExistingPath(target.filePath);
+      if (canonTarget && isPathContained(canonTarget, canonDlDir, false) && fs.existsSync(canonTarget)) {
+        try {
+          fs.unlinkSync(canonTarget);
+        } catch {
+          // ignore
+        }
       }
     }
-    const remaining = records.filter((r) => r.track?.id !== trackId);
+    const remaining = target ? records.filter((r) => r !== target) : records;
     writeDownloadsIndex(remaining);
     scanAudioCache.clear();
     return res.json({ removed: true, directory: FM_DOWNLOADS_DIR, remainingCount: remaining.length });
@@ -1332,7 +1737,7 @@ export async function startServer(
   app.get('/api/downloads/audio/:trackId', (req, res) => {
     const trackId = String(req.params.trackId || '').trim();
     const records = readDownloadsIndex();
-    const entry = records.find((r) => String(r.track?.id) === trackId);
+    const entry = findDownloadRecordByTrackId(records, trackId);
     if (!entry) {
       return res.status(404).end();
     }
@@ -1359,28 +1764,55 @@ export async function startServer(
   });
 
   app.post('/api/local-songs/folders', async (req, res) => {
+    if (!isLocalFsAllowed(req)) {
+      return res.status(403).json({ error: 'Local filesystem routes are restricted to localhost.' });
+    }
     const { selectedFolders: current } = readLocalFoldersConfig();
     let next = [...current];
     if (Array.isArray(req.body?.selectedFolders)) {
-      next = req.body.selectedFolders.map((p: unknown) => String(p || '').trim()).filter(Boolean);
-    } else if (req.body?.addFolder) {
-      const folderPath = path.resolve(String(req.body.addFolder).trim());
-      if (!fs.existsSync(folderPath) || !fs.statSync(folderPath).isDirectory()) {
-        return res.status(400).json({ error: 'Folder path does not exist on this PC' });
+      const validatedList: string[] = [];
+      for (const rawEntry of req.body.selectedFolders) {
+        const s = String(rawEntry || '').trim();
+        if (!s) continue;
+        const check = validateAndCanonicalizeFolder(s);
+        if (!check.ok || !check.folder) {
+          return res.status(400).json({ error: check.error || 'Invalid folder path.' });
+        }
+        validatedList.push(check.folder);
       }
-      if (!next.some((p) => p.toLowerCase() === folderPath.toLowerCase())) {
+      next = validatedList;
+    } else if (req.body?.addFolder) {
+      const check = validateAndCanonicalizeFolder(String(req.body.addFolder));
+      if (!check.ok || !check.folder) {
+        return res.status(400).json({ error: check.error || 'Invalid folder path.' });
+      }
+      const folderPath = check.folder;
+      if (!next.some((p) => (process.platform === 'win32' ? p.toLowerCase() === folderPath.toLowerCase() : p === folderPath))) {
         next.push(folderPath);
       }
     } else if (req.body?.toggleFolder) {
-      const folderPath = path.resolve(String(req.body.toggleFolder).trim());
-      if (next.some((p) => p.toLowerCase() === folderPath.toLowerCase())) {
-        next = next.filter((p) => p.toLowerCase() !== folderPath.toLowerCase());
-      } else if (fs.existsSync(folderPath) && fs.statSync(folderPath).isDirectory()) {
-        next.push(folderPath);
+      const rawToggle = String(req.body.toggleFolder).trim();
+      const canonOrResolved = canonicalizeExistingPath(rawToggle) || path.resolve(rawToggle);
+      const isExisting = next.some((p) =>
+        process.platform === 'win32' ? p.toLowerCase() === canonOrResolved.toLowerCase() : p === canonOrResolved
+      );
+      if (isExisting) {
+        next = next.filter((p) =>
+          process.platform === 'win32' ? p.toLowerCase() !== canonOrResolved.toLowerCase() : p !== canonOrResolved
+        );
+      } else {
+        const check = validateAndCanonicalizeFolder(rawToggle);
+        if (!check.ok || !check.folder) {
+          return res.status(400).json({ error: check.error || 'Invalid folder path.' });
+        }
+        next.push(check.folder);
       }
     } else if (req.body?.removeFolder) {
-      const folderPath = path.resolve(String(req.body.removeFolder).trim());
-      next = next.filter((p) => p.toLowerCase() !== folderPath.toLowerCase());
+      const rawRemove = String(req.body.removeFolder).trim();
+      const canonOrResolved = canonicalizeExistingPath(rawRemove) || path.resolve(rawRemove);
+      next = next.filter((p) =>
+        process.platform === 'win32' ? p.toLowerCase() !== canonOrResolved.toLowerCase() : p !== canonOrResolved
+      );
     } else if (req.body?.clearAll) {
       next = [];
     }
@@ -1462,25 +1894,44 @@ export async function startServer(
   });
 
   app.get('/api/local-audio', (req, res) => {
-    const requestedPath = String(req.query.path || '').trim();
-    if (!requestedPath) return res.status(400).end();
-    const resolved = path.resolve(requestedPath);
-    const ext = path.extname(resolved).toLowerCase();
+    if (!isLocalFsAllowed(req)) {
+      return res.status(403).end();
+    }
+    let requestedPath = String(req.query.path || '').trim();
+    if (!requestedPath) {
+      const requestedId = String(req.query.id || '').trim();
+      if (requestedId) {
+        requestedPath =
+          localIdToPathMap.get(requestedId) ||
+          legacyLocalIdMap.get(requestedId)?.filePath ||
+          '';
+      }
+    }
+    if (!requestedPath || requestedPath.includes('\0')) return res.status(400).end();
+    const canonTarget = canonicalizeExistingPath(requestedPath);
+    if (!canonTarget) {
+      return res.status(404).end();
+    }
+    try {
+      if (!fs.statSync(canonTarget).isFile()) {
+        return res.status(403).end();
+      }
+    } catch {
+      return res.status(404).end();
+    }
+    const ext = path.extname(canonTarget).toLowerCase();
     if (!AUDIO_EXTENSIONS.has(ext)) {
       return res.status(403).end();
     }
     const { selectedFolders } = readLocalFoldersConfig();
-    const allowedRoots = [...resolveDefaultLocalRoots(), ...selectedFolders].map((r) =>
-      path.resolve(r).toLowerCase()
-    );
-    const targetLower = resolved.toLowerCase();
-    const isInsideAllowed = allowedRoots.some(
-      (root) => targetLower === root || targetLower.startsWith(root + path.sep)
-    );
+    const allowedRoots = [...resolveDefaultLocalRoots(), ...selectedFolders]
+      .map((r) => canonicalizeExistingPath(r))
+      .filter((r): r is string => Boolean(r));
+    const isInsideAllowed = allowedRoots.some((root) => isPathContained(canonTarget, root, false));
     if (!isInsideAllowed) {
       return res.status(403).end();
     }
-    return streamDiskFileWithRange(req, res, resolved);
+    return streamDiskFileWithRange(req, res, canonTarget);
   });
 
   // 3. Server-side InnerTube / VISIONOS / Piped player stream extractor
@@ -1613,8 +2064,20 @@ export async function startServer(
       }
 
       const nodeStream = Readable.fromWeb(upstream.body as any);
+      nodeStream.on('error', () => {
+        if (!nodeStream.destroyed) {
+          nodeStream.destroy();
+        }
+        if (!res.headersSent) {
+          res.status(502).end();
+        } else if (!res.writableEnded) {
+          res.end();
+        }
+      });
       res.on('close', () => {
-        nodeStream.destroy();
+        if (!nodeStream.destroyed) {
+          nodeStream.destroy();
+        }
       });
       nodeStream.pipe(res);
       return;
@@ -2054,19 +2517,20 @@ export async function startServer(
         });
         if (!pageRes.ok) return null;
         const html = await pageRes.text();
-        const blocks = Array.from(
-          html.matchAll(/<div[^>]*data-lyrics-container="true"[^>]*>([\s\S]*?)<\/div>/gi)
-        ).map((m) => m[1]);
+        const blocks = extractGeniusLyricsContainers(html);
         if (blocks.length === 0) return null;
 
         const plainLines = blocks
           .join('\n')
           .replace(/<br\s*\/?>/gi, '\n')
+          .replace(/<\/(?:div|p)>/gi, '\n')
           .replace(/<[^>]+>/g, '')
           .replace(/&amp;/g, '&')
           .replace(/&quot;/g, '"')
           .replace(/&#x27;/g, "'")
+          .replace(/&#39;/g, "'")
           .replace(/&apos;/g, "'")
+          .replace(/&nbsp;/g, ' ')
           .replace(/&lt;/g, '<')
           .replace(/&gt;/g, '>')
           .split(/\r?\n/)
@@ -2294,6 +2758,7 @@ export async function startServer(
       const parse = (v: string) =>
         v
           .trim()
+          .replace(/^win-/i, '')
           .replace(/^v/i, '')
           .split('-')[0]
           .split('.')
@@ -2331,47 +2796,29 @@ export async function startServer(
     const fallbackReleasePage = `https://github.com/${cleanRepo}/releases/latest`;
     const targetPlatform = String(req.query.target || '').trim().toLowerCase();
 
-    // Primary: Direct rate-limit-free latest manifest (always points directly to newest release)
-    try {
-      const manifestUrl = `https://github.com/${cleanRepo}/releases/latest/download/update-manifest.json`;
-      const mRes = await fetch(manifestUrl, {
-        headers: {
-          Accept: 'application/json',
-          'Cache-Control': 'no-cache',
-          'User-Agent': 'FM-Music-Updater/1.0',
-        },
-        signal: AbortSignal.timeout(5500),
-      });
+    // Primary: Direct rate-limit-free latest manifest (for Android, or Windows only if .exe asset matches)
+    if (targetPlatform !== 'windows') {
+      try {
+        const manifestUrl = `https://github.com/${cleanRepo}/releases/latest/download/update-manifest.json`;
+        const mRes = await fetch(manifestUrl, {
+          headers: {
+            Accept: 'application/json',
+            'Cache-Control': 'no-cache',
+            'User-Agent': 'FM-Music-Updater/1.0',
+          },
+          signal: AbortSignal.timeout(5500),
+        });
 
-      if (mRes.ok) {
-        const mJson: any = await mRes.json();
-        const latestVersion = String(mJson?.versionName || '')
-          .replace(/^v/i, '')
-          .trim();
-        if (latestVersion) {
-          const tagName = String(mJson?.tagName || `v${latestVersion}`);
-          const releasePageUrl = `https://github.com/${cleanRepo}/releases/tag/${tagName}`;
-          const updateAvailable = compareVersions(latestVersion, currentVersion) > 0;
-
-          if (targetPlatform === 'windows') {
-            const winVersionedUrl = `https://github.com/${cleanRepo}/releases/download/${tagName}/FM-Music-Setup-${latestVersion}.exe`;
-            const winLatestUrl = `https://github.com/${cleanRepo}/releases/latest/download/FM-Music-Setup-latest.exe`;
-            let resolvedWinUrl = winVersionedUrl;
-            let resolvedWinSize = 0;
-
-            try {
-              const headRes = await fetch(winVersionedUrl, {
-                method: 'HEAD',
-                signal: AbortSignal.timeout(4000),
-              });
-              if (headRes.ok) {
-                resolvedWinSize = Number(headRes.headers.get('content-length') || 0);
-              } else {
-                resolvedWinUrl = winLatestUrl;
-              }
-            } catch {
-              resolvedWinUrl = winLatestUrl;
-            }
+        if (mRes.ok) {
+          const mJson: any = await mRes.json();
+          const latestVersion = String(mJson?.versionName || '')
+            .replace(/^win-/i, '')
+            .replace(/^v/i, '')
+            .trim();
+          if (latestVersion) {
+            const tagName = String(mJson?.tagName || `v${latestVersion}`);
+            const releasePageUrl = `https://github.com/${cleanRepo}/releases/tag/${tagName}`;
+            const updateAvailable = compareVersions(latestVersion, currentVersion) > 0;
 
             return res.json({
               repo: cleanRepo,
@@ -2382,41 +2829,27 @@ export async function startServer(
               updateAvailable,
               releaseTitle: `FM Music ${tagName}`,
               releaseNotes: String(mJson?.releaseNotes || '').trim(),
-              apkDownloadUrl: resolvedWinUrl,
+              apkDownloadUrl:
+                mJson?.apkUrl ||
+                `https://github.com/${cleanRepo}/releases/latest/download/FM-Music-latest.apk`,
               releasePageUrl,
               packagesUrl,
-              sizeBytes: resolvedWinSize,
+              sizeBytes: Number(mJson?.sizeBytes || 0),
               publishedAt: String(mJson?.publishedAt || ''),
               mandatory: Boolean(mJson?.mandatory),
             });
           }
-
-          return res.json({
-            repo: cleanRepo,
-            currentVersion,
-            latestVersion,
-            tagName,
-            versionCode: typeof mJson?.versionCode === 'number' ? mJson.versionCode : null,
-            updateAvailable,
-            releaseTitle: `FM Music ${tagName}`,
-            releaseNotes: String(mJson?.releaseNotes || '').trim(),
-            apkDownloadUrl:
-              mJson?.apkUrl ||
-              `https://github.com/${cleanRepo}/releases/latest/download/FM-Music-latest.apk`,
-            releasePageUrl,
-            packagesUrl,
-            sizeBytes: Number(mJson?.sizeBytes || 0),
-            publishedAt: String(mJson?.publishedAt || ''),
-            mandatory: Boolean(mJson?.mandatory),
-          });
         }
+      } catch {
+        // Fall through cleanly to GitHub Releases API
       }
-    } catch {
-      // Fall through cleanly to GitHub Releases API
     }
 
     try {
-      const apiUrl = `https://api.github.com/repos/${cleanRepo}/releases/latest`;
+      const apiUrl =
+        targetPlatform === 'windows'
+          ? `https://api.github.com/repos/${cleanRepo}/releases?per_page=15`
+          : `https://api.github.com/repos/${cleanRepo}/releases/latest`;
       const ghRes = await fetch(apiUrl, {
         headers: {
           Accept: 'application/vnd.github+json',
@@ -2451,7 +2884,16 @@ export async function startServer(
         });
       }
 
-      const release: any = await ghRes.json();
+      const rawPayload: any = await ghRes.json();
+      const release: any =
+        targetPlatform === 'windows' && Array.isArray(rawPayload)
+          ? rawPayload.find((r: any) => {
+              if (!r || r.draft) return false;
+              const tag = String(r.tag_name || '').toLowerCase();
+              const relAssets: Array<{ name?: string }> = Array.isArray(r.assets) ? r.assets : [];
+              return tag.startsWith('win-') || relAssets.some((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.exe'));
+            }) || null
+          : rawPayload;
 
       if (!release) {
         return res.json({
@@ -2752,10 +3194,16 @@ export async function startServer(
       } catch {
         // ignore
       }
-    } else if (rawUrl && /^https?:\/\//i.test(rawUrl)) {
+    } else if (rawUrl && !spotify && !ytListId) {
+      try {
+        await validatePublicHttpUrl(rawUrl);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Blocked unsafe or private URL.';
+        return res.status(403).json({ error: message });
+      }
       sourcePlatform = rawUrl.includes('music.apple.com') ? 'Apple Music' : 'Web Playlist';
       try {
-        const r = await fetch(rawUrl, {
+        const r = await safeExternalFetch(rawUrl, {
           headers: { 'User-Agent': USER_AGENT },
           signal: AbortSignal.timeout(7000),
         });
@@ -2782,8 +3230,11 @@ export async function startServer(
             }
           }
         }
-      } catch {
-        // ignore
+      } catch (err: unknown) {
+        if (err instanceof SsrfBlockedError) {
+          return res.status(403).json({ error: err.message });
+        }
+        // ignore network errors cleanly
       }
     } else if (rawText) {
       const parsed = parseRawPlaylistTextOrFile(rawText, playlistName);
@@ -2899,37 +3350,95 @@ export async function startServer(
     error: '',
   };
 
+  let winUpdateInProgress = false;
+
   app.get('/api/app/install-windows-update/status', (_req, res) => {
     res.json(winUpdateState);
   });
 
   app.post('/api/app/install-windows-update', async (req, res) => {
-    if (process.platform !== 'win32') {
-      return res.status(400).json({ error: 'In-app NSIS updater is only available on Windows.' });
-    }
-    const remoteIp = req.ip || req.socket.remoteAddress || '';
-    if (!remoteIp.includes('127.0.0.1') && !remoteIp.includes('::1')) {
+    if (!isLoopbackRequest(req)) {
       return res.status(403).json({ error: 'Localhost only.' });
     }
 
     const rawUrl = String(req.body?.downloadUrl || '').trim();
+    const expectedShaInput = String(req.body?.sha256 || '').trim().toLowerCase();
     const ver = String(req.body?.version || 'latest').replace(/[^0-9A-Za-z._-]/g, '');
+    if (expectedShaInput && !/^[a-f0-9]{64}$/.test(expectedShaInput)) {
+      return res.status(400).json({ error: 'Invalid SHA-256 checksum format.' });
+    }
+
     let parsed: URL;
     try {
       parsed = new URL(rawUrl);
     } catch {
       return res.status(400).json({ error: 'Invalid installer download URL.' });
     }
-    const host = parsed.hostname.toLowerCase();
-    const isGitHubHost =
-      parsed.protocol === 'https:' &&
-      (host === 'github.com' ||
-        host.endsWith('.github.com') ||
-        host.endsWith('.githubusercontent.com'));
-    if (!isGitHubHost) {
-      return res.status(403).json({ error: 'Installer URL host is not allowlisted.' });
+
+    const isPinnedGithubReleaseUrl = (u: URL): boolean => {
+      if (u.protocol !== 'https:') return false;
+      const h = u.hostname.toLowerCase();
+      return (
+        h === 'github.com' &&
+        /^\/amrohanonly\/fm-music-\/releases\/(download|latest\/download)\//i.test(u.pathname) &&
+        !u.pathname.includes('..')
+      );
+    };
+    const isAllowedReleaseRedirectHost = (u: URL): boolean => {
+      if (u.protocol !== 'https:') return false;
+      if (isPinnedGithubReleaseUrl(u)) return true;
+      const h = u.hostname.toLowerCase();
+      return (
+        h === 'objects.githubusercontent.com' ||
+        h === 'release-assets.githubusercontent.com' ||
+        h === 'github-releases.githubusercontent.com'
+      );
+    };
+
+    if (!isPinnedGithubReleaseUrl(parsed)) {
+      return res.status(403).json({ error: 'Installer URL is not from the pinned AmRohanOnly/FM-Music- releases path.' });
     }
 
+    if (process.platform !== 'win32') {
+      return res.status(400).json({ error: 'In-app NSIS updater is only available on Windows.' });
+    }
+
+    if (winUpdateInProgress) {
+      return res.status(409).json({ error: 'An update download is already in progress.' });
+    }
+    winUpdateInProgress = true;
+
+    const fetchPinnedReleaseAsset = async (assetUrl: string, timeoutMs = 15000): Promise<Response> => {
+      let current = assetUrl;
+      for (let hop = 0; hop <= 6; hop++) {
+        const u = new URL(current);
+        const ok = hop === 0 ? isPinnedGithubReleaseUrl(u) : isAllowedReleaseRedirectHost(u);
+        if (!ok) {
+          throw new Error('Blocked unpinned redirect target for Windows installer.');
+        }
+        const resp = await fetch(u.toString(), {
+          headers: { 'User-Agent': 'FM-Music-Updater/1.0' },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (resp.status >= 300 && resp.status < 400) {
+          const loc = resp.headers.get('location');
+          try {
+            await resp.body?.cancel();
+          } catch {
+            // ignore
+          }
+          if (!loc) return resp;
+          current = new URL(loc, u).toString();
+          continue;
+        }
+        return resp;
+      }
+      throw new Error('Too many redirects while fetching Windows release asset.');
+    };
+
+    let tempPartPathRef = '';
+    let fileStream: fs.WriteStream | null = null;
     try {
       winUpdateState.phase = 'downloading';
       winUpdateState.percent = 0;
@@ -2938,10 +3447,26 @@ export async function startServer(
       winUpdateState.installerPath = '';
       winUpdateState.error = '';
 
-      const dlRes = await fetch(parsed.toString(), {
-        headers: { 'User-Agent': 'FM-Music-Updater/1.0' },
-        redirect: 'follow',
-      });
+      let expectedSha256 = expectedShaInput;
+      if (!expectedSha256) {
+        try {
+          const shaRes = await fetchPinnedReleaseAsset(`${parsed.toString()}.sha256`, 8000);
+          if (shaRes.ok) {
+            const rawSha = (await shaRes.text()).trim().split(/\s+/)[0]?.toLowerCase() || '';
+            if (!/^[a-f0-9]{64}$/.test(rawSha)) {
+              throw new Error('Release checksum file is malformed.');
+            }
+            expectedSha256 = rawSha;
+          }
+        } catch (shaErr: unknown) {
+          if (shaErr instanceof Error && shaErr.message.includes('malformed')) {
+            throw shaErr;
+          }
+          // Companion .sha256 may not exist on older pre-Phase-3.1 releases
+        }
+      }
+
+      const dlRes = await fetchPinnedReleaseAsset(parsed.toString(), 120000);
       if (!dlRes.ok || !dlRes.body) {
         throw new Error(`Installer download failed (HTTP ${dlRes.status})`);
       }
@@ -2953,17 +3478,29 @@ export async function startServer(
       fs.mkdirSync(updateDir, { recursive: true });
       const targetExe = path.join(updateDir, `FM-Music-Setup-${ver || 'latest'}.exe`);
       const tempPart = `${targetExe}.part`;
+      tempPartPathRef = tempPart;
 
-      const fileStream = fs.createWriteStream(tempPart);
+      fileStream = fs.createWriteStream(tempPart);
+      let streamWriteError: unknown = null;
+      fileStream.on('error', (err) => {
+        streamWriteError = err;
+      });
+
+      const hash = crypto.createHash('sha256');
       const reader = dlRes.body.getReader();
       let received = 0;
 
       while (true) {
+        if (streamWriteError) throw streamWriteError;
         const { done, value } = await reader.read();
         if (done) break;
-        if (value) {
-          received += value.byteLength;
-          fileStream.write(Buffer.from(value));
+        if (value && value.byteLength > 0) {
+          const chunk = Buffer.from(value);
+          hash.update(chunk);
+          received += chunk.byteLength;
+          if (!fileStream.write(chunk)) {
+            await once(fileStream, 'drain');
+          }
           winUpdateState.downloadedBytes = received;
           winUpdateState.percent =
             winUpdateState.totalBytes > 0
@@ -2972,14 +3509,15 @@ export async function startServer(
         }
       }
       await new Promise<void>((resolve, reject) => {
-        fileStream.end(() => resolve());
-        fileStream.on('error', reject);
+        if (streamWriteError) return reject(streamWriteError);
+        fileStream!.once('error', reject);
+        fileStream!.end(() => resolve());
       });
+      fileStream = null;
 
       winUpdateState.phase = 'verifying';
       const stat = fs.statSync(tempPart);
       if (stat.size < 4_000_000) {
-        fs.unlinkSync(tempPart);
         throw new Error('Downloaded installer appears truncated.');
       }
       const fd = fs.openSync(tempPart, 'r');
@@ -2987,22 +3525,42 @@ export async function startServer(
       fs.readSync(fd, magic, 0, 2, 0);
       fs.closeSync(fd);
       if (magic[0] !== 0x4d || magic[1] !== 0x5a) {
-        fs.unlinkSync(tempPart);
         throw new Error('Downloaded file is not a valid Windows executable.');
+      }
+      if (expectedSha256) {
+        const actualSha256 = hash.digest('hex').toLowerCase();
+        if (actualSha256 !== expectedSha256) {
+          throw new Error('Downloaded installer failed SHA-256 checksum verification.');
+        }
       }
 
       if (fs.existsSync(targetExe)) fs.unlinkSync(targetExe);
       fs.renameSync(tempPart, targetExe);
+      tempPartPathRef = '';
 
       winUpdateState.phase = 'ready';
       winUpdateState.percent = 100;
       winUpdateState.installerPath = targetExe;
       return res.json({ ready: true, installerPath: targetExe, sizeBytes: stat.size });
     } catch (err: unknown) {
+      try {
+        fileStream?.destroy();
+      } catch {
+        // ignore
+      }
+      try {
+        if (tempPartPathRef && fs.existsSync(tempPartPathRef)) {
+          fs.unlinkSync(tempPartPathRef);
+        }
+      } catch {
+        // ignore
+      }
       const msg = err instanceof Error ? err.message : 'Update download failed';
       winUpdateState.phase = 'error';
       winUpdateState.error = msg;
       return res.status(502).json({ error: msg });
+    } finally {
+      winUpdateInProgress = false;
     }
   });
 
@@ -3040,7 +3598,7 @@ export async function startServer(
         : process.env.PORT !== undefined && process.env.PORT !== ''
           ? Number(process.env.PORT)
           : 3000;
-  const listenHost = options.host || process.env.HOST || '0.0.0.0';
+  const listenHost = options.host || process.env.HOST || '127.0.0.1';
 
   const server = await new Promise<Server>((resolve, reject) => {
     const s = app.listen(requestedPort, listenHost, () => {

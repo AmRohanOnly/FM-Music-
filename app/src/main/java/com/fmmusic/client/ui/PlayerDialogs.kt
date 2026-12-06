@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
 import com.fmmusic.client.model.UserPlaylist
@@ -328,7 +329,6 @@ fun ProfileSettingsSheet(
     dynamicIslandEnabled: Boolean = false,
     overlayAllowed: Boolean = true,
     updateState: AppUpdateUiState,
-    onRefreshVisitorSession: () -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onOpenThemePicker: () -> Unit,
     onOpenEqualizer: () -> Unit,
@@ -452,7 +452,11 @@ fun ProfileSettingsSheet(
 
                         ProfileActionRow(
                             title = "Audio Equalizer",
-                            subtitle = "Active preset: ${MusicEqualizerController.selectedPresetName}",
+                            subtitle = if (MusicEqualizerController.isEnabled) {
+                                "Active preset: ${MusicEqualizerController.selectedPresetName}"
+                            } else {
+                                "Off • ${MusicEqualizerController.selectedPresetName}"
+                            },
                             onClick = {
                                 onDismiss()
                                 onOpenEqualizer()
@@ -832,12 +836,34 @@ fun EqualizerSheet(
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = "Equalizer",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = palette.textPrimary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Equalizer",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary
+                )
+                val eqOn = MusicEqualizerController.isEnabled
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (eqOn) palette.accent else palette.surfaceCard)
+                        .border(1.dp, if (eqOn) palette.accent else palette.borderSubtle, RoundedCornerShape(50))
+                        .clickable { MusicEqualizerController.setEqEnabled(!eqOn) }
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (eqOn) "On" else "Off",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (eqOn) palette.onAccent else palette.textSecondary
+                    )
+                }
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(EqualizerPresets) { preset ->
                     val selected = MusicEqualizerController.selectedPresetName == preset.name
@@ -999,15 +1025,20 @@ fun TrackOptionsSheet(
             ) {
                 HeartIcon(modifier = Modifier.size(18.dp), tint = palette.accent, isFilled = isFavorite)
             }
-            OptionSheetRow(
-                when {
-                    isDownloading -> "Saving to Music/FM Music..."
-                    isDownloaded -> "Saved in Music/FM Music (Remove)"
-                    else -> "Download to Music/FM Music"
-                },
-                { onToggleDownload(); onDismiss() }
-            ) {
-                DownloadIcon(modifier = Modifier.size(18.dp), tint = palette.textPrimary)
+            val isLocalTrack = track.id.startsWith("local_") ||
+                track.streamUrl.startsWith("file://") ||
+                track.streamUrl.startsWith("content://")
+            if (!isLocalTrack) {
+                OptionSheetRow(
+                    when {
+                        isDownloading -> "Saving to Music/FM Music..."
+                        isDownloaded -> "Saved in Music/FM Music (Remove)"
+                        else -> "Download to Music/FM Music"
+                    },
+                    { onToggleDownload(); onDismiss() }
+                ) {
+                    DownloadIcon(modifier = Modifier.size(18.dp), tint = palette.textPrimary)
+                }
             }
             OptionSheetRow("Add to playlist", { onAddToPlaylist(); onDismiss() }) {
                 PlusIcon(modifier = Modifier.size(18.dp), tint = palette.textPrimary)
@@ -1613,12 +1644,21 @@ fun AutoUpdatePromptDialog(
     onDismiss: () -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val isMandatory = release.isMandatory
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isMandatory) onDismiss() },
+        properties = DialogProperties(
+            dismissOnBackPress = !isMandatory,
+            dismissOnClickOutside = !isMandatory
+        ),
         containerColor = palette.surfaceCard,
         title = {
             Text(
-                text = "Update Available (v${release.versionName})",
+                text = if (isMandatory) {
+                    "Required Update Available (v${release.versionName})"
+                } else {
+                    "Update Available (v${release.versionName})"
+                },
                 color = palette.textPrimary,
                 fontWeight = FontWeight.Bold
             )
@@ -1626,7 +1666,11 @@ fun AutoUpdatePromptDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "A newer version of FM Music (${release.sizeFormatted}) is ready to install.",
+                    text = if (isMandatory) {
+                        "A required update of FM Music (${release.sizeFormatted}) must be installed to continue."
+                    } else {
+                        "A newer version of FM Music (${release.sizeFormatted}) is ready to install."
+                    },
                     color = palette.textSecondary,
                     fontSize = 13.sp
                 )
@@ -1654,13 +1698,13 @@ fun AutoUpdatePromptDialog(
                 Text(if (isDownloading) "Downloading..." else "Update Now")
             }
         },
-        dismissButton = {
-            Row {
-                if (!release.isMandatory) {
+        dismissButton = if (!isMandatory) {
+            {
+                Row {
                     TextButton(onClick = onSkip) { Text("Skip", color = palette.textMuted) }
+                    TextButton(onClick = onDismiss) { Text("Later", color = palette.textSecondary) }
                 }
-                TextButton(onClick = onDismiss) { Text("Later", color = palette.textSecondary) }
             }
-        }
+        } else null
     )
 }

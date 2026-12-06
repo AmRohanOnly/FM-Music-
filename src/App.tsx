@@ -34,6 +34,7 @@ import {
   loadStoredTheme,
   mergePlaylists,
   mergeUniqueTracks,
+  normalizeCustomization,
   renamePlaylist,
   saveDownloadedTracks,
   saveLikedTracks,
@@ -55,7 +56,7 @@ import {
   checkAppUpdate,
   installWindowsUpdateInApp,
 } from './services/appUpdateService';
-import { BUILTIN_EQ_PROFILES } from './services/webAudioEqualizer';
+import { BUILTIN_EQ_PROFILES, webAudioEqualizer } from './services/webAudioEqualizer';
 import { TrackArtwork } from './components/TrackArtwork';
 import { HomeView } from './components/HomeView';
 import { DiscoveredLocalFolder, LibraryView } from './components/LibraryView';
@@ -163,6 +164,7 @@ export function App() {
   const [showCreatePlaylist, setShowCreatePlaylist] = useState(false);
   const [showImportPlaylist, setShowImportPlaylist] = useState(false);
   const [showBackupSettings, setShowBackupSettings] = useState(false);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
 
   const [optionsTrack, setOptionsTrack] = useState<Track | null>(null);
   const [playlistPickerTrack, setPlaylistPickerTrack] = useState<Track | null>(null);
@@ -218,7 +220,7 @@ export function App() {
         if (typeof data?.directory === 'string' && data.directory) {
           setDownloadsDirectory(data.directory);
         }
-        if (Array.isArray(data?.tracks) && data.tracks.length > 0) {
+        if (Array.isArray(data?.tracks)) {
           setDownloadedTracks(data.tracks);
           saveDownloadedTracks(data.tracks);
         }
@@ -247,8 +249,20 @@ export function App() {
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
-          target.isContentEditable);
+          target.tagName === 'SELECT' ||
+          target.isContentEditable ||
+          Boolean(target.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')));
       if (isTyping) return;
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setCurrentTab('search');
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        return;
+      }
 
       const cur = inAppPlayer.getState();
       if (e.code === 'Space') {
@@ -258,9 +272,6 @@ export function App() {
         inAppPlayer.seekTo(cur.currentTime + 5, true);
       } else if (e.code === 'ArrowLeft' && cur.currentTrack) {
         inAppPlayer.seekTo(Math.max(0, cur.currentTime - 5), true);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        setCurrentTab('search');
       } else if (e.key.toLowerCase() === 'm') {
         inAppPlayer.toggleMute();
       }
@@ -269,11 +280,22 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Apply base theme & glass customization + Dynamic Palette Extraction
+  // Apply base theme & glass customization variables
   useEffect(() => {
-    const theme = applyThemeToDocument(themeId);
+    applyThemeToDocument(themeId);
     applyGlassCustomizationToDocument(customization);
+  }, [
+    themeId,
+    accentConfig,
+    customization.dynamicColorEnabled,
+    customization.glassPreset,
+    customization.glassBlurPx,
+    customization.ambientOrbsEnabled,
+  ]);
 
+  // Dynamic Artwork Palette Extraction
+  useEffect(() => {
+    const theme = THEMES.find((t) => t.id === themeId) || THEMES[0];
     const activeThumb = playerState.currentTrack?.thumbnail;
     if (!customization.dynamicColorEnabled || !activeThumb) {
       setDynamicAccentHex(null);
@@ -614,18 +636,29 @@ export function App() {
       if (typeof patch.crossfadeSeconds === 'number') {
         inAppPlayer.setCrossfadeSeconds(patch.crossfadeSeconds);
       }
+      if (typeof patch.smartShuffleEnabled === 'boolean') {
+        inAppPlayer.setSmartShufflePreferred(patch.smartShuffleEnabled);
+      }
       return next;
     });
   };
 
   const handleShareTrack = async (track: Track) => {
-    const vid = track.youtubeId || track.id;
+    const extTrack = track as Track & { source?: string };
+    const isLocalTrack =
+      extTrack.source === 'local_device' ||
+      track.id.startsWith('local_') ||
+      track.id.startsWith('uploaded_') ||
+      (!track.youtubeId && Boolean(track.fallbackAudio?.startsWith('/api/local-audio')));
+    const vid = isLocalTrack ? '' : (track.youtubeId || track.id);
     const url = vid ? `https://music.youtube.com/watch?v=${vid}` : '';
-    const text = `Listening to "${track.title}" by ${track.artist} on FM Music${url ? `\n${url}` : ''}`;
+    const text = isLocalTrack
+      ? `Listening to "${track.title}" by ${track.artist} (Local Audio) on FM Music`
+      : `Listening to "${track.title}" by ${track.artist} on FM Music${url ? `\n${url}` : ''}`;
     try {
       if (navigator.clipboard) {
         await navigator.clipboard.writeText(text);
-        showToast('Track link copied to clipboard');
+        showToast(isLocalTrack ? 'Track details copied to clipboard' : 'Track link copied to clipboard');
       }
     } catch {
       showToast(track.title);
@@ -653,9 +686,17 @@ export function App() {
   };
 
   const activeThemeSpec = THEMES.find((t) => t.id === themeId) || THEMES[0];
-  const activeEqName =
-    BUILTIN_EQ_PROFILES.find((p) => p.id === customization.equalizer.activeProfileId)?.name ||
-    'Custom';
+  const eqConfig = customization.equalizer;
+  const allEqProfiles = [...BUILTIN_EQ_PROFILES, ...(eqConfig.customProfiles || [])];
+  const activeEqName = !eqConfig.enabled
+    ? 'Off'
+    : allEqProfiles.find((p) => p.id === eqConfig.activeProfileId)?.name || 'Custom';
+  const eqActive =
+    eqConfig.enabled &&
+    (eqConfig.activeProfileId !== 'flat' ||
+      Math.abs(eqConfig.bands.bass) > 0.05 ||
+      Math.abs(eqConfig.bands.mids) > 0.05 ||
+      Math.abs(eqConfig.bands.treble) > 0.05);
 
   return (
     <div className="relative h-screen w-screen overflow-hidden flex flex-col bg-[var(--fm-bg)] text-[var(--fm-text)] select-none">
@@ -1003,7 +1044,7 @@ export function App() {
         <NowPlayingModal
           state={playerState}
           isFavorite={favoriteIds.has(playerState.currentTrack.id)}
-          eqActive={customization.equalizer.activeProfileId !== 'flat'}
+          eqActive={eqActive}
           onDismiss={() => setShowNowPlaying(false)}
           onTogglePlay={() => inAppPlayer.togglePlayPause()}
           onSeek={(sec, isFinal = true) => inAppPlayer.seekTo(sec, isFinal)}
@@ -1242,9 +1283,40 @@ export function App() {
             savePlaylists(mPlaylists);
             saveDownloadedTracks(mDownloads);
           }
+
+          if (backup.settings) {
+            if (backup.settings.theme && THEMES.some((t) => t.id === backup.settings.theme)) {
+              setThemeId(backup.settings.theme);
+              saveStoredTheme(backup.settings.theme);
+              applyThemeToDocument(backup.settings.theme);
+            }
+            if (backup.settings.accent) {
+              const rawAcc = backup.settings.accent;
+              const safeMode: AccentConfig['mode'] =
+                rawAcc.mode === 'preset' || rawAcc.mode === 'custom' || rawAcc.mode === 'dynamic'
+                  ? rawAcc.mode
+                  : 'dynamic';
+              const nextAcc: AccentConfig = {
+                mode: safeMode,
+                presetId: typeof rawAcc.presetId === 'string' ? rawAcc.presetId : undefined,
+                customHex: typeof rawAcc.customHex === 'string' ? rawAcc.customHex : undefined,
+              };
+              setAccentConfig(nextAcc);
+              setStoredAccent(nextAcc);
+            }
+            if (backup.settings.customization) {
+              const normalized = normalizeCustomization(backup.settings.customization);
+              setCustomization(normalized);
+              savePlayerCustomization(normalized);
+              inAppPlayer.setEqualizerConfig(normalized.equalizer);
+              inAppPlayer.setPlaybackRate(normalized.playbackRate);
+              inAppPlayer.setCrossfadeSeconds(normalized.crossfadeSeconds);
+              inAppPlayer.setSmartShufflePreferred(normalized.smartShuffleEnabled);
+            }
+          }
           showToast('Backup restored');
         }}
-        onOpenDiagnostics={() => {}}
+        onOpenDiagnostics={() => setShowDiagnostics(true)}
         onNotify={showToast}
         updateCheckResult={updateResult}
         updateCheckError={updateError}
@@ -1316,6 +1388,66 @@ export function App() {
           )}
         </div>
       )}
+
+      {showDiagnostics && (() => {
+        const visitor = musicNetworkClient.getVisitorSession();
+        const preload = musicNetworkClient.getPlayerCodePreloadStatus();
+        const eqStat = webAudioEqualizer.getStatus();
+        return (
+          <div className="fixed inset-0 z-[58] bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
+            <div className="w-full max-w-md rounded-3xl liquid-glass-elevated border border-[var(--fm-glass-border)] p-5 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-bold text-[var(--fm-text)]">Streaming &amp; Session Diagnostics</h3>
+                  <p className="text-xs text-[var(--fm-text-muted)]">Live engine, InnerTube session &amp; EQ status</p>
+                </div>
+                <button
+                  onClick={() => setShowDiagnostics(false)}
+                  className="px-3 py-1 rounded-full liquid-glass-button text-xs font-semibold cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="space-y-2 text-xs">
+                <div className="rounded-xl bg-white/5 border border-white/10 p-3 space-y-1">
+                  <div className="font-semibold text-[var(--fm-accent)]">Visitor Session</div>
+                  <div className="flex justify-between text-[var(--fm-text-muted)]">
+                    <span>Initialized</span>
+                    <span className="text-[var(--fm-text)] font-mono">{visitor.isInitialized ? 'Yes' : 'No'}</span>
+                  </div>
+                  <div className="flex justify-between text-[var(--fm-text-muted)]">
+                    <span>Visitor ID</span>
+                    <span className="text-[var(--fm-text)] font-mono">{visitor.visitorData || 'None'}</span>
+                  </div>
+                  <div className="flex justify-between text-[var(--fm-text-muted)]">
+                    <span>Client</span>
+                    <span className="text-[var(--fm-text)] font-mono">{visitor.clientName}</span>
+                  </div>
+                </div>
+                <div className="rounded-xl bg-white/5 border border-white/10 p-3 space-y-1">
+                  <div className="font-semibold text-[var(--fm-accent)]">Stream &amp; Equalizer</div>
+                  <div className="flex justify-between text-[var(--fm-text-muted)]">
+                    <span>Engine</span>
+                    <span className="text-[var(--fm-text)] font-mono">{playerState.streamEngine}</span>
+                  </div>
+                  <div className="flex justify-between text-[var(--fm-text-muted)]">
+                    <span>Source</span>
+                    <span className="text-[var(--fm-text)] font-mono">{playerState.streamSource || 'Idle'}</span>
+                  </div>
+                  <div className="flex justify-between text-[var(--fm-text-muted)]">
+                    <span>AudioContext</span>
+                    <span className="text-[var(--fm-text)] font-mono">{eqStat.contextState}</span>
+                  </div>
+                  <div className="flex justify-between text-[var(--fm-text-muted)]">
+                    <span>Player Ops Loaded</span>
+                    <span className="text-[var(--fm-text)] font-mono">{preload.operationsCount}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {toastMsg && (
         <div className="fixed top-12 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full bg-[var(--fm-surface-hover)] border border-[var(--fm-glass-border)] text-xs font-semibold text-[var(--fm-text)] shadow-xl">

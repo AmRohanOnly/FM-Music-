@@ -1,13 +1,6 @@
 name: Build & Publish iOS IPA (Unsigned Sideload)
 
 on:
-  push:
-    branches:
-      - main
-      - master
-    paths:
-      - 'ios/**'
-      - '.github/workflows/ios-ipa-release.yml'
   workflow_dispatch:
     inputs:
       version_name:

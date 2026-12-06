@@ -1,4 +1,4 @@
-name: Build & Publish Android + Windows PC Release
+name: Build & Publish Unified Release (Android + Windows + macOS + iOS)
 
 on:
   push:
@@ -320,13 +320,128 @@ jobs:
             dist-win/*.exe
             dist-win/*.sha256
 
+  build-macos-electron:
+    name: Build Unsigned macOS App (DMG & ZIP)
+    needs: meta
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Stamp Version & Build Web + Electron Bundles
+        run: |
+          npm version "${{ needs.meta.outputs.version_name }}" --no-git-tag-version
+          npm run build
+          npm run build:electron
+
+      - name: Package Unsigned macOS DMG & ZIP (Apple Silicon + Intel)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npx electron-builder --mac --arm64 --x64 --publish never
+          mkdir -p dist-mac
+          for f in dist-win/*.dmg dist-win/*.zip; do
+            if [[ -f "$f" ]]; then
+              cp "$f" dist-mac/
+            fi
+          done
+          cd dist-mac
+          for f in *.dmg *.zip; do
+            if [[ -f "$f" ]]; then
+              shasum -a 256 "$f" > "${f}.sha256"
+            fi
+          done
+          ls -lh
+
+      - name: Upload macOS Release Assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-music-macos-v${{ needs.meta.outputs.version_name }}
+          path: dist-mac/*
+
+  build-ios-ipa:
+    name: Build Unsigned iOS IPA (SwiftUI + AVPlayer)
+    needs: meta
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install xcodegen
+
+      - name: Prepare iOS App Icon & Generate Xcode Project
+        run: |
+          if [[ ! -f ios/FMMusic/Resources/Assets.xcassets/AppIcon.appiconset/icon_1024.png ]]; then
+            sips -z 1024 1024 -s format png electron/assets/icon.png \
+              --out ios/FMMusic/Resources/Assets.xcassets/AppIcon.appiconset/icon_1024.png
+          fi
+          cd ios
+          xcodegen generate
+
+      - name: Build Unsigned Release iOS App
+        run: |
+          xcodebuild \
+            -project ios/FMMusic.xcodeproj \
+            -scheme FMMusic \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ios/build \
+            MARKETING_VERSION="${{ needs.meta.outputs.version_name }}" \
+            CURRENT_PROJECT_VERSION="${{ needs.meta.outputs.version_code }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            clean build
+
+      - name: Package Unsigned Sideloadable IPA
+        run: |
+          APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          if [[ -z "$APP_PATH" || ! -d "$APP_PATH" ]]; then
+            echo "Built .app bundle not found!"
+            exit 1
+          fi
+          rm -rf dist-ios staging_ipa
+          mkdir -p dist-ios staging_ipa/Payload
+          cp -R "$APP_PATH" staging_ipa/Payload/
+          IPA_VERSIONED="$(pwd)/dist-ios/FM-Music-iOS-${{ needs.meta.outputs.version_name }}.ipa"
+          IPA_LATEST="$(pwd)/dist-ios/FM-Music-iOS-latest.ipa"
+          (cd staging_ipa && zip -qry "$IPA_VERSIONED" Payload)
+          cp "$IPA_VERSIONED" "$IPA_LATEST"
+          rm -rf staging_ipa
+          cd dist-ios
+          for f in *.ipa; do
+            shasum -a 256 "$f" > "${f}.sha256"
+          done
+          ls -lh
+
+      - name: Upload iOS Release Assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-music-ios-v${{ needs.meta.outputs.version_name }}
+          path: dist-ios/*
+
   publish-release:
-    name: Publish Unified GitHub Release (Android + Windows PC)
-    needs: [meta, build-and-publish-apk, build-windows-setup]
+    name: Publish Unified GitHub Release (All Platforms)
+    needs: [meta, build-and-publish-apk, build-windows-setup, build-macos-electron, build-ios-ipa]
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download Android & Windows Release Artifacts
+      - name: Download All Platform Release Artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-bundle
@@ -336,25 +451,21 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.meta.outputs.tag_name }}
-          name: "FM Music v${{ needs.meta.outputs.version_name }} (Android & Windows PC)"
+          name: "FM Music v${{ needs.meta.outputs.version_name }} (Android, Windows, macOS & iOS)"
           make_latest: true
           body: |
             ### FM Music v${{ needs.meta.outputs.version_name }} (Build ${{ needs.meta.outputs.version_code }})
 
-            ${{ github.event.inputs.release_notes || 'Modern notification panel controls, continuous playback stability fixes, synced LRCLIB lyrics, and lightweight Windows PC Setup.' }}
+            ${{ github.event.inputs.release_notes || 'Unified multi-platform release for Android, Windows PC, macOS (Apple Silicon & Intel), and iOS (sideloadable IPA).' }}
 
             **Downloads**
-            - **Windows PC Setup (x64)**: `FM-Music-Setup-${{ needs.meta.outputs.version_name }}.exe` (lightweight Edge WebView2 software installer)
-            - **Android APK**: `FM-Music-v${{ needs.meta.outputs.version_name }}.apk`
+            - **Android APK**: `FM-Music-v${{ needs.meta.outputs.version_name }}.apk` (`FM-Music-latest.apk`)
+            - **Windows PC Setup (x64)**: `FM-Music-Setup-${{ needs.meta.outputs.version_name }}.exe`
+            - **macOS Desktop (Apple Silicon / Intel)**: `FM-Music-macOS-${{ needs.meta.outputs.version_name }}-arm64.dmg` / `-x64.dmg` (and `.zip`)
+              - *If macOS Sequoia shows "Apple could not verify FM Music":* click **Done**, open **System Settings → Privacy & Security → Open Anyway**, or run `xattr -cr "/Applications/FM Music.app"`.
+            - **iOS Sideload IPA (iOS 16.0+)**: `FM-Music-iOS-${{ needs.meta.outputs.version_name }}.ipa` (`FM-Music-iOS-latest.ipa`)
+              - *Free Apple ID install:* sideload via **Sideloadly**, **SideStore**, or **AltStore**, then trust your Apple ID in **Settings → General → VPN & Device Management** (and enable **Developer Mode** on iOS 16).
             - **GitHub Packages**: `com.fmmusic:fm-music-android:${{ needs.meta.outputs.version_name }}:apk`
-            - **In-App Auto-Update**: Both Android and Windows PC builds automatically detect and install updates from this release.
-          files: |
-            release-bundle/FM-Music-v${{ needs.meta.outputs.version_name }}.apk
-            release-bundle/FM-Music-latest.apk
-            release-bundle/FM-Music-Setup-${{ needs.meta.outputs.version_name }}.exe
-            release-bundle/FM-Music-Setup-${{ needs.meta.outputs.version_name }}.exe.sha256
-            release-bundle/FM-Music-Setup-latest.exe
-            release-bundle/FM-Music-Setup-latest.exe.sha256
-            release-bundle/update-manifest.json
+          files: release-bundle/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

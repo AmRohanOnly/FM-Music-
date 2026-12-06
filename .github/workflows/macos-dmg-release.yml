@@ -1,18 +1,6 @@
 name: Build & Publish macOS Desktop (DMG & ZIP)
 
 on:
-  push:
-    branches:
-      - main
-      - master
-    paths:
-      - 'src/**'
-      - 'electron/**'
-      - 'scripts/**'
-      - 'server.ts'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/macos-dmg-release.yml'
   workflow_dispatch:
     inputs:
       version_name:
@@ -97,7 +85,7 @@ jobs:
 
             Electron desktop packages for Apple Silicon (`arm64`) and Intel (`x64`), built without paid Apple Developer notarization:
             - **Apple Silicon / Intel DMG**: `FM-Music-macOS-${{ steps.meta.outputs.version_name }}-arm64.dmg` / `-x64.dmg`
-            - If macOS shows *"cannot be opened because the developer cannot be verified"*, right-click **FM Music.app → Open**, or run `xattr -cr "/Applications/FM Music.app"`.
+            - On macOS Sequoia (15+), click **Done** → open **System Settings → Privacy & Security → Open Anyway**, or run `xattr -cr "/Applications/FM Music.app"`.
           files: dist-mac/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

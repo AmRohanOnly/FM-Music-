@@ -27,7 +27,7 @@ To ensure future APKs install cleanly over older APKs without uninstalling first
   - `ANDROID_KEYSTORE_PASSWORD`
   - `ANDROID_KEY_ALIAS`
   - `ANDROID_KEY_PASSWORD`
-- Release APK signing fails closed when those secrets are missing unless `allow_debug_release_signing` / `ALLOW_DEBUG_RELEASE_SIGNING=true` is explicitly opted in for transitional builds using the repository's `debug.keystore.base64`. Once your private release keystore is configured, remove `debug.keystore.base64` (note that switching signing keys requires uninstalling prior debug-signed builds first).
+- Release APK signing fails closed when those secrets are missing (local debug builds automatically use the standard Android SDK debug keystore `~/.android/debug.keystore`). Switching from an older debug-signed APK to the private release keystore requires uninstalling the old debug-signed build once.
 
 ### Mandatory vs Optional Updates
 In `update-manifest.json` (or via GitHub Actions **Run workflow → `force_update`**), setting `"mandatory": true` turns the prompt into **"Required Update Available"**, disables dismiss-on-back / outside-tap, and hides **Skip** and **Later**.

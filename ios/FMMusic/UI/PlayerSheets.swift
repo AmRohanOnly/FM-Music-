@@ -384,10 +384,7 @@ struct EqualizerSheetView: View {
             .navigationTitle("Equalizer & Speed")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if audio.queue.count - (audio.currentIndex + 1) > 1 {
-                        EditButton()
-                    }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                 }
             }
@@ -752,10 +749,7 @@ struct SettingsSheetView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if audio.queue.count - (audio.currentIndex + 1) > 1 {
-                        EditButton()
-                    }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                 }
             }

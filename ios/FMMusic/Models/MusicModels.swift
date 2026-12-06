@@ -1,0 +1,310 @@
+import Foundation
+import SwiftUI
+
+struct SyncedLyricLine: Codable, Hashable, Identifiable {
+    let timestampMs: Int64
+    let text: String
+
+    var id: String { "\(timestampMs)-\(text)" }
+    var timeSeconds: TimeInterval { Double(timestampMs) / 1000.0 }
+}
+
+enum LyricsLanguageMode: String, Codable, CaseIterable, Identifiable {
+    case original = "ORIGINAL"
+    case hinglish = "HINGLISH"
+    case hindi = "HINDI"
+    case english = "ENGLISH"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .original: return "Original"
+        case .hinglish: return "Hinglish"
+        case .hindi: return "Hindi"
+        case .english: return "English"
+        }
+    }
+}
+
+struct LyricsResult: Codable, Hashable {
+    let found: Bool
+    let provider: String
+    let isTimeSynced: Bool
+    let syncedLines: [SyncedLyricLine]
+    let plainLines: [String]
+    var languageMode: LyricsLanguageMode = .original
+}
+
+struct MusicTrack: Codable, Identifiable, Hashable {
+    var id: String
+    var title: String
+    var artist: String
+    var album: String
+    var durationSeconds: Int
+    var vibe: String
+    var youtubeId: String
+    var streamUrl: String
+    var lyrics: [String]
+    var isFavorite: Bool
+    var isDownloaded: Bool
+    var thumbnailUrl: String
+    var isPodcast: Bool
+    var localFileName: String?
+
+    init(
+        id: String,
+        title: String,
+        artist: String,
+        album: String = "FM Music",
+        durationSeconds: Int = 210,
+        vibe: String = "Top hits",
+        youtubeId: String = "",
+        streamUrl: String = "",
+        lyrics: [String] = [],
+        isFavorite: Bool = false,
+        isDownloaded: Bool = false,
+        thumbnailUrl: String = "",
+        isPodcast: Bool = false,
+        localFileName: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.durationSeconds = durationSeconds
+        self.vibe = vibe
+        self.youtubeId = youtubeId
+        self.streamUrl = streamUrl
+        self.lyrics = lyrics
+        self.isFavorite = isFavorite
+        self.isDownloaded = isDownloaded
+        self.thumbnailUrl = thumbnailUrl
+        self.isPodcast = isPodcast
+        self.localFileName = localFileName
+    }
+
+    var isLocalTrack: Bool {
+        id.hasPrefix("local_") || id.hasPrefix("uploaded_") || (youtubeId.isEmpty && localFileName != nil)
+    }
+
+    var durationFormatted: String {
+        let total = max(0, durationSeconds)
+        let mins = total / 60
+        let secs = total % 60
+        return String(format: "%d:%02d", mins, secs)
+    }
+
+    var resolvedThumbnailURL: URL? {
+        var raw = thumbnailUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.hasPrefix("//") {
+            raw = "https:" + raw
+        } else if raw.hasPrefix("http://") {
+            raw = "https://" + raw.dropFirst(7)
+        }
+        if let regex = try? NSRegularExpression(pattern: "=w\\d+-h\\d+[^\"&\\s]*") {
+            let range = NSRange(raw.startIndex..<raw.endIndex, in: raw)
+            raw = regex.stringByReplacingMatches(in: raw, range: range, withTemplate: "=w544-h544-l90-rj")
+        }
+        if raw.hasPrefix("https://"), let url = URL(string: raw) {
+            return url
+        }
+        let vid = (youtubeId.isEmpty ? id : youtubeId).trimmingCharacters(in: .whitespacesAndNewlines)
+        if vid.count == 11, !vid.hasPrefix("dyn"),
+           vid.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil {
+            return URL(string: "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg")
+        }
+        return nil
+    }
+}
+
+enum RepeatMode: String, Codable, CaseIterable {
+    case off
+    case all
+    case one
+}
+
+enum ShuffleMode: String, Codable, CaseIterable {
+    case off
+    case smart
+    case standard
+}
+
+struct UserPlaylist: Codable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var tracks: [MusicTrack]
+    var createdAtMs: Int64
+}
+
+struct VisitorSessionState: Hashable {
+    var isInitialized: Bool = false
+    var visitorData: String? = nil
+    var clientName: String = "WEB_REMIX"
+    var clientVersion: String = "1.20260707.12.00"
+    var isPublicBrowsingActive: Bool = false
+    var statusMessage: String = "Ready"
+}
+
+struct PlayerStreamInfo: Hashable {
+    let videoId: String
+    let streamUrl: String
+    let mimeType: String
+    let bitrate: Int
+    let contentLength: Int64
+    let expiresInSeconds: Int64
+    let source: String
+    let headers: [String: String]
+    let extractedAtDate: Date
+
+    var isExpired: Bool {
+        let usable = TimeInterval(max(60, expiresInSeconds - 120))
+        return Date().timeIntervalSince(extractedAtDate) >= usable
+    }
+
+    var formatDescription: String {
+        let kbps = max(64, bitrate / 1000)
+        let codec = mimeType.split(separator: ";").first.map(String.init) ?? mimeType
+        return "\(source) • \(kbps) kbps \(codec)"
+    }
+}
+
+struct EqualizerBands: Codable, Hashable {
+    var bass: Double // -12...12
+    var mids: Double // -12...12
+    var treble: Double // -12...12
+
+    static let flat = EqualizerBands(bass: 0, mids: 0, treble: 0)
+}
+
+struct EqualizerProfile: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let bands: EqualizerBands
+
+    static let builtInProfiles: [EqualizerProfile] = [
+        EqualizerProfile(id: "flat", name: "Flat", bands: .flat),
+        EqualizerProfile(id: "bass-boost", name: "Bass Boost", bands: EqualizerBands(bass: 7, mids: -1, treble: 1)),
+        EqualizerProfile(id: "vocal", name: "Vocal Clarity", bands: EqualizerBands(bass: -2, mids: 5, treble: 3)),
+        EqualizerProfile(id: "warm", name: "Acoustic Warmth", bands: EqualizerBands(bass: 3, mids: 2, treble: 1)),
+        EqualizerProfile(id: "treble", name: "Treble Sparkle", bands: EqualizerBands(bass: 0, mids: 1, treble: 6)),
+        EqualizerProfile(id: "late-night", name: "Late Night", bands: EqualizerBands(bass: 4, mids: -2, treble: -3))
+    ]
+}
+
+struct EqualizerConfig: Codable, Hashable {
+    var enabled: Bool = true
+    var activeProfileId: String = "flat"
+    var bands: EqualizerBands = .flat
+}
+
+enum AppThemeId: String, Codable, CaseIterable, Identifiable {
+    case liquidGlass = "LIQUID_GLASS"
+    case oledDynamic = "OLED_DYNAMIC"
+    case obsidianRose = "OBSIDIAN_ROSE"
+    case azureFrost = "AZURE_FROST"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .liquidGlass: return "Liquid Glass"
+        case .oledDynamic: return "OLED Black"
+        case .obsidianRose: return "Velvet Rose"
+        case .azureFrost: return "Apple Azure"
+        }
+    }
+
+    var defaultAccent: Color {
+        switch self {
+        case .liquidGlass: return Color(red: 0.96, green: 0.96, blue: 0.97)
+        case .oledDynamic: return Color(red: 0.85, green: 0.87, blue: 0.96)
+        case .obsidianRose: return Color(red: 1.0, green: 0.45, blue: 0.62)
+        case .azureFrost: return Color(red: 0.0, green: 0.48, blue: 1.0)
+        }
+    }
+}
+
+struct ReleaseUpdateInfo: Hashable {
+    let currentVersion: String
+    let latestVersion: String
+    let tagName: String
+    let updateAvailable: Bool
+    let releaseTitle: String
+    let releaseNotes: String
+    let downloadUrl: URL?
+    let releasePageUrl: URL
+    let sizeBytes: Int64
+    let isMandatory: Bool
+
+    var sizeFormatted: String {
+        if sizeBytes <= 0 { return "iOS IPA" }
+        let mb = Double(sizeBytes) / (1024.0 * 1024.0)
+        return String(format: "%.1f MB", mb)
+    }
+}
+
+struct FmMusicBackup: Codable {
+    let version: Int
+    let app: String
+    let exportedAt: String
+    let likedTracks: [MusicTrack]
+    let playlists: [UserPlaylist]
+}
+
+final class BoundedMemoryCache<Key: Hashable, Value> {
+    private struct Entry {
+        let value: Value
+        let insertedAt: Date
+        var lastAccessTick: UInt64
+    }
+
+    private let maxEntries: Int
+    private let ttlSeconds: TimeInterval
+    private let lock = NSLock()
+    private var storage: [Key: Entry] = [:]
+    private var accessCounter: UInt64 = 0
+
+    init(maxEntries: Int, ttlSeconds: TimeInterval = 0) {
+        self.maxEntries = max(1, maxEntries)
+        self.ttlSeconds = ttlSeconds
+    }
+
+    func get(_ key: Key) -> Value? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var entry = storage[key] else { return nil }
+        if ttlSeconds > 0, Date().timeIntervalSince(entry.insertedAt) > ttlSeconds {
+            storage.removeValue(forKey: key)
+            return nil
+        }
+        accessCounter &+= 1
+        entry.lastAccessTick = accessCounter
+        storage[key] = entry
+        return entry.value
+    }
+
+    func set(_ key: Key, value: Value) {
+        lock.lock()
+        defer { lock.unlock() }
+        accessCounter &+= 1
+        if storage[key] == nil, storage.count >= maxEntries {
+            if let oldest = storage.min(by: { $0.value.lastAccessTick < $1.value.lastAccessTick })?.key {
+                storage.removeValue(forKey: oldest)
+            }
+        }
+        storage[key] = Entry(value: value, insertedAt: Date(), lastAccessTick: accessCounter)
+    }
+
+    func remove(_ key: Key) {
+        lock.lock()
+        defer { lock.unlock() }
+        storage.removeValue(forKey: key)
+    }
+
+    func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        storage.removeAll()
+    }
+}

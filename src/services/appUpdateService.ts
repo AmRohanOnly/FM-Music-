@@ -76,7 +76,7 @@ export function compareSemver(remoteVersion: string, currentVersion: string): nu
   const parse = (v: string): number[] =>
     v
       .trim()
-      .replace(/^win-/i, '')
+      .replace(/^(win|mac|ios)-/i, '')
       .replace(/^v/i, '')
       .split('-')[0]
       .split('.')
@@ -180,6 +180,13 @@ export async function fetchDefaultUpdateRepo(): Promise<string> {
   }
 }
 
+function getDesktopPlatformTarget(): 'windows' | 'macos' | 'android' {
+  if (typeof window === 'undefined') return 'android';
+  const fmDesktop = (window as any)?.fmDesktop;
+  if (!fmDesktop?.isElectron) return 'android';
+  return fmDesktop.platform === 'darwin' ? 'macos' : 'windows';
+}
+
 export function evaluateGithubReleasePayload(
   release: {
     tag_name?: string;
@@ -193,17 +200,23 @@ export function evaluateGithubReleasePayload(
   currentVersion = CURRENT_APP_VERSION
 ): AppUpdateCheckResult {
   const tagName = String(release?.tag_name || '').trim();
-  const latestVersion = tagName.replace(/^win-/i, '').replace(/^v/i, '').trim() || currentVersion;
+  const latestVersion = tagName.replace(/^(win|mac|ios)-/i, '').replace(/^v/i, '').trim() || currentVersion;
   const assets = Array.isArray(release?.assets) ? release.assets : [];
 
-  const isWinDesktop = typeof window !== 'undefined' && Boolean((window as any)?.fmDesktop?.isElectron);
-  const apkAsset = isWinDesktop
-    ? assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().includes('setup') && a.name.toLowerCase().endsWith('.exe')) ||
-      assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.exe')) ||
-      null
-    : assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('-latest.apk')) ||
-      assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk')) ||
-      null;
+  const target = getDesktopPlatformTarget();
+  const apkAsset =
+    target === 'windows'
+      ? assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().includes('setup') && a.name.toLowerCase().endsWith('.exe')) ||
+        assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.exe')) ||
+        null
+      : target === 'macos'
+        ? assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().includes('arm64') && a.name.toLowerCase().endsWith('.dmg')) ||
+          assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.dmg')) ||
+          assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.zip')) ||
+          null
+        : assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('-latest.apk')) ||
+          assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk')) ||
+          null;
 
   return {
     repo,
@@ -227,8 +240,9 @@ async function fetchGithubReleaseDirect(
   repo: string,
   currentVersion: string
 ): Promise<AppUpdateCheckResult> {
-  const isWinDesktop = typeof window !== 'undefined' && Boolean((window as any)?.fmDesktop?.isElectron);
-  const apiUrl = isWinDesktop
+  const target = getDesktopPlatformTarget();
+  const isDesktop = target === 'windows' || target === 'macos';
+  const apiUrl = isDesktop
     ? `https://api.github.com/repos/${repo}/releases?per_page=15`
     : `https://api.github.com/repos/${repo}/releases/latest`;
   const ghRes = await fetch(apiUrl, {
@@ -261,11 +275,14 @@ async function fetchGithubReleaseDirect(
 
   const rawPayload = await ghRes.json();
   const release =
-    isWinDesktop && Array.isArray(rawPayload)
+    isDesktop && Array.isArray(rawPayload)
       ? rawPayload.find((r: any) => {
           if (!r || r.draft) return false;
           const tag = String(r.tag_name || '').toLowerCase();
           const relAssets: Array<{ name?: string }> = Array.isArray(r.assets) ? r.assets : [];
+          if (target === 'macos') {
+            return tag.startsWith('mac-') || relAssets.some((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.dmg'));
+          }
           return (
             tag.startsWith('win-') ||
             relAssets.some((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.exe'))
@@ -296,9 +313,9 @@ async function fetchGithubReleaseDirect(
 async function fetchLatestManifestDirect(
   repo: string,
   currentVersion: string,
-  isWinDesktop: boolean
+  target: 'windows' | 'macos' | 'android'
 ): Promise<AppUpdateCheckResult | null> {
-  if (isWinDesktop) {
+  if (target !== 'android') {
     return null;
   }
   try {
@@ -309,7 +326,7 @@ async function fetchLatestManifestDirect(
     });
     if (!res.ok) return null;
     const m: any = await res.json();
-    const latestVersion = String(m?.versionName || '').replace(/^win-/i, '').replace(/^v/i, '').trim();
+    const latestVersion = String(m?.versionName || '').replace(/^(win|mac|ios)-/i, '').replace(/^v/i, '').trim();
     if (!latestVersion) return null;
     const tagName = String(m?.tagName || `v${latestVersion}`);
     return {
@@ -321,12 +338,10 @@ async function fetchLatestManifestDirect(
       updateAvailable: compareSemver(tagName, currentVersion) > 0,
       releaseTitle: `FM Music ${tagName}`,
       releaseNotes: String(m?.releaseNotes || '').trim(),
-      apkDownloadUrl: isWinDesktop
-        ? `https://github.com/${repo}/releases/download/${tagName}/FM-Music-Setup-${latestVersion}.exe`
-        : String(m?.apkUrl || `https://github.com/${repo}/releases/latest/download/FM-Music-latest.apk`),
+      apkDownloadUrl: String(m?.apkUrl || `https://github.com/${repo}/releases/latest/download/FM-Music-latest.apk`),
       releasePageUrl: `https://github.com/${repo}/releases/tag/${tagName}`,
       packagesUrl: `https://github.com/${repo}?tab=packages`,
-      sizeBytes: isWinDesktop ? 0 : Number(m?.sizeBytes || 0),
+      sizeBytes: Number(m?.sizeBytes || 0),
       publishedAt: String(m?.publishedAt || ''),
       mandatory: Boolean(m?.mandatory),
     };
@@ -341,11 +356,11 @@ export async function checkAppUpdate(
 ): Promise<AppUpdateCheckResult> {
   const repo = sanitizeGithubRepo(repoInput) || OFFICIAL_GITHUB_REPO;
 
-  const isWinDesktop = typeof window !== 'undefined' && Boolean((window as any)?.fmDesktop?.isElectron);
+  const target = getDesktopPlatformTarget();
   const params = new URLSearchParams({
     repo,
     currentVersion,
-    ...(isWinDesktop ? { target: 'windows' } : {}),
+    ...(target !== 'android' ? { target } : {}),
   });
 
   try {
@@ -361,7 +376,7 @@ export async function checkAppUpdate(
     markAutoUpdateChecked();
     return data as AppUpdateCheckResult;
   } catch {
-    const manifestDirect = await fetchLatestManifestDirect(repo, currentVersion, isWinDesktop);
+    const manifestDirect = await fetchLatestManifestDirect(repo, currentVersion, target);
     if (manifestDirect) {
       markAutoUpdateChecked();
       return manifestDirect;

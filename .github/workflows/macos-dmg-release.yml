@@ -1,0 +1,103 @@
+name: Build & Publish macOS Desktop (DMG & ZIP)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'src/**'
+      - 'electron/**'
+      - 'scripts/**'
+      - 'server.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/macos-dmg-release.yml'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'macOS release version (e.g. 1.0.64 or leave blank for auto)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-electron:
+    name: Build Unsigned macOS Universal App (DMG & ZIP)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Resolve Version Name
+        id: meta
+        run: |
+          INPUT_VER="${{ github.event.inputs.version_name }}"
+          INPUT_VER="${INPUT_VER#v}"
+          if [[ -n "$INPUT_VER" ]]; then
+            VER="$INPUT_VER"
+          else
+            VER="1.0.${{ github.run_number }}"
+          fi
+          echo "version_name=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=mac-v${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Stamp Version & Build Web + Electron Bundles
+        run: |
+          npm version "${{ steps.meta.outputs.version_name }}" --no-git-tag-version
+          npm run build
+          npm run build:electron
+
+      - name: Package Unsigned macOS DMG & ZIP (Apple Silicon + Intel)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npx electron-builder --mac --arm64 --x64 --publish never
+          ls -la dist-win
+          mkdir -p dist-mac
+          for f in dist-win/*.dmg dist-win/*.zip; do
+            if [[ -f "$f" ]]; then
+              cp "$f" dist-mac/
+            fi
+          done
+          cd dist-mac
+          for f in *.dmg *.zip; do
+            if [[ -f "$f" ]]; then
+              shasum -a 256 "$f" > "${f}.sha256"
+            fi
+          done
+          ls -la
+
+      - name: Upload macOS Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-music-macos-v${{ steps.meta.outputs.version_name }}
+          path: dist-mac/*
+
+      - name: Publish macOS GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: "FM Music macOS v${{ steps.meta.outputs.version_name }}"
+          make_latest: false
+          body: |
+            ### FM Music for macOS v${{ steps.meta.outputs.version_name }}
+
+            Electron desktop packages for Apple Silicon (`arm64`) and Intel (`x64`), built without paid Apple Developer notarization:
+            - **Apple Silicon / Intel DMG**: `FM-Music-macOS-${{ steps.meta.outputs.version_name }}-arm64.dmg` / `-x64.dmg`
+            - If macOS shows *"cannot be opened because the developer cannot be verified"*, right-click **FM Music.app → Open**, or run `xattr -cr "/Applications/FM Music.app"`.
+          files: dist-mac/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

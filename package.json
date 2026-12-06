@@ -13,7 +13,8 @@
     "build:server": "node scripts/build-desktop-server.mjs",
     "preview": "vite preview --port 3000",
     "electron:start": "npm run build && npm run build:electron && electron .",
-    "dist:win": "npm run build && npm run build:electron && electron-builder --win"
+    "dist:win": "npm run build && npm run build:electron && electron-builder --win",
+    "dist:mac": "npm run build && npm run build:electron && electron-builder --mac"
   },
   "dependencies": {
     "clsx": "^2.1.1",
@@ -82,6 +83,32 @@
     },
     "portable": {
       "artifactName": "FM-Music-Portable-${version}.exe"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.music",
+      "icon": "electron/assets/icon.png",
+      "artifactName": "FM-Music-macOS-${version}-${arch}.${ext}",
+      "identity": null,
+      "hardenedRuntime": false
+    },
+    "dmg": {
+      "artifactName": "FM-Music-macOS-${version}-${arch}.${ext}"
     }
   }
 }

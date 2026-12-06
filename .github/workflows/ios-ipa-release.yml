@@ -1,0 +1,121 @@
+name: Build & Publish iOS IPA (Unsigned Sideload)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-ipa-release.yml'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'iOS release version (e.g. 1.0.64 or leave blank for auto)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    name: Build Unsigned iOS IPA (SwiftUI + AVPlayer)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve Version Name
+        id: meta
+        run: |
+          INPUT_VER="${{ github.event.inputs.version_name }}"
+          INPUT_VER="${INPUT_VER#v}"
+          if [[ -n "$INPUT_VER" ]]; then
+            VER="$INPUT_VER"
+          else
+            VER="1.0.${{ github.run_number }}"
+          fi
+          echo "version_name=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=ios-v${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install xcodegen
+
+      - name: Prepare iOS App Icon & Generate Xcode Project
+        run: |
+          if [[ ! -f ios/FMMusic/Resources/Assets.xcassets/AppIcon.appiconset/icon_1024.png ]]; then
+            sips -z 1024 1024 -s format png electron/assets/icon.png \
+              --out ios/FMMusic/Resources/Assets.xcassets/AppIcon.appiconset/icon_1024.png
+          fi
+          cd ios
+          xcodegen generate
+
+      - name: Build Unsigned Release iOS App
+        run: |
+          xcodebuild \
+            -project ios/FMMusic.xcodeproj \
+            -scheme FMMusic \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ios/build \
+            MARKETING_VERSION="${{ steps.meta.outputs.version_name }}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            clean build
+
+      - name: Package Unsigned Sideloadable IPA
+        run: |
+          APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          if [[ -z "$APP_PATH" || ! -d "$APP_PATH" ]]; then
+            echo "Built .app bundle not found!"
+            exit 1
+          fi
+          echo "Packaging $APP_PATH"
+          rm -rf dist-ios staging_ipa
+          mkdir -p dist-ios staging_ipa/Payload
+          cp -R "$APP_PATH" staging_ipa/Payload/
+          IPA_VERSIONED="$(pwd)/dist-ios/FM-Music-iOS-${{ steps.meta.outputs.version_name }}.ipa"
+          IPA_LATEST="$(pwd)/dist-ios/FM-Music-iOS-latest.ipa"
+          (cd staging_ipa && zip -qry "$IPA_VERSIONED" Payload)
+          cp "$IPA_VERSIONED" "$IPA_LATEST"
+          rm -rf staging_ipa
+          cd dist-ios
+          for f in *.ipa; do
+            shasum -a 256 "$f" > "${f}.sha256"
+          done
+          ls -lh
+
+      - name: Upload iOS Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-music-ios-v${{ steps.meta.outputs.version_name }}
+          path: dist-ios/*
+
+      - name: Publish iOS GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: "FM Music iOS v${{ steps.meta.outputs.version_name }}"
+          make_latest: false
+          body: |
+            ### FM Music for iOS v${{ steps.meta.outputs.version_name }} (Unsigned Sideload IPA)
+
+            Native SwiftUI + `AVPlayer` client built for iOS 16.0+ with no Apple Developer Account or TestFlight required:
+            - **Download**: `FM-Music-iOS-${{ steps.meta.outputs.version_name }}.ipa` (or `FM-Music-iOS-latest.ipa`)
+            - **How to install with a free Apple ID (no paid Developer Account):**
+              1. **SideStore** or **AltStore** (recommended on-device refresh every 7 days), OR
+              2. **Sideloadly** (Windows/macOS USB/Wi-Fi sideload using your regular Apple ID), OR
+              3. **TrollStore** (permanent install on supported iOS versions).
+            - On first launch on iPhone: open **Settings → General → VPN & Device Management** and tap **Trust** for your Apple ID profile.
+          files: |
+            dist-ios/FM-Music-iOS-${{ steps.meta.outputs.version_name }}.ipa
+            dist-ios/FM-Music-iOS-${{ steps.meta.outputs.version_name }}.ipa.sha256
+            dist-ios/FM-Music-iOS-latest.ipa
+            dist-ios/FM-Music-iOS-latest.ipa.sha256

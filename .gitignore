@@ -17,7 +17,10 @@ app/release/
 dist-electron/
 dist-server/
 dist-win/
+dist-mac/
+dist-ios/
 dist-win-stage/
+ios/*.xcodeproj/
 desktop-win/packages/
 desktop-win/*.res
 

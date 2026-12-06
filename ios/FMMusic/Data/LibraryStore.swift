@@ -1,0 +1,677 @@
+import Foundation
+import AVFoundation
+import CoreMedia
+import CryptoKit
+import SwiftUI
+
+@MainActor
+final class LibraryStore: ObservableObject {
+    static let shared = LibraryStore()
+
+    @Published private(set) var favoriteTracks: [MusicTrack] = []
+    @Published private(set) var playlists: [UserPlaylist] = []
+    @Published private(set) var recentlyPlayed: [MusicTrack] = []
+    @Published private(set) var downloadedTracks: [MusicTrack] = []
+    @Published private(set) var localTracks: [MusicTrack] = []
+    @Published private(set) var playCounts: [String: Int] = [:]
+
+    @Published var selectedTheme: AppThemeId = .liquidGlass {
+        didSet { persistTheme() }
+    }
+    @Published var dynamicColorEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(dynamicColorEnabled, forKey: Keys.dynamicColor) }
+    }
+    @Published var smartShuffleEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(smartShuffleEnabled, forKey: Keys.smartShuffle) }
+    }
+    @Published var equalizerConfig: EqualizerConfig = EqualizerConfig() {
+        didSet { persistEqualizer() }
+    }
+    @Published var playbackSpeed: Double = 1.0 {
+        didSet { UserDefaults.standard.set(playbackSpeed, forKey: Keys.playbackSpeed) }
+    }
+
+    @Published private(set) var downloadingTrackIds: Set<String> = []
+    @Published private(set) var downloadProgress: [String: Double] = [:]
+    @Published var lastStatusBanner: String?
+
+    private enum Keys {
+        static let favorites = "fm_ios_favorites_v1"
+        static let playlists = "fm_ios_playlists_v1"
+        static let recent = "fm_ios_recent_v1"
+        static let playCounts = "fm_ios_play_counts_v1"
+        static let theme = "fm_ios_theme_v1"
+        static let dynamicColor = "fm_ios_dynamic_color_v1"
+        static let smartShuffle = "fm_ios_smart_shuffle_v1"
+        static let equalizer = "fm_ios_eq_v1"
+        static let playbackSpeed = "fm_ios_speed_v1"
+    }
+
+    private let decoder = JSONDecoder()
+    private let encoder: JSONEncoder = {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted]
+        return enc
+    }()
+
+    private var favoriteIds: Set<String> = []
+    private var downloadedIds: Set<String> = []
+
+    let fmMusicDownloadsDir: URL
+    let localMusicDir: URL
+    private let downloadsIndexURL: URL
+    private let localIndexURL: URL
+
+    private init() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        fmMusicDownloadsDir = docs.appendingPathComponent("FM Music", isDirectory: true)
+        localMusicDir = docs.appendingPathComponent("LocalMusic", isDirectory: true)
+        downloadsIndexURL = fmMusicDownloadsDir.appendingPathComponent("downloads.json")
+        localIndexURL = localMusicDir.appendingPathComponent("local_tracks.json")
+
+        ensureDirectories()
+        loadAllState()
+        Task {
+            await scanLocalMusicDirectory()
+        }
+    }
+
+    private func ensureDirectories() {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: fmMusicDownloadsDir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: localMusicDir, withIntermediateDirectories: true)
+    }
+
+    // MARK: - Persistence Load
+
+    private func loadAllState() {
+        let ud = UserDefaults.standard
+
+        if let rawTheme = ud.string(forKey: Keys.theme), let parsed = AppThemeId(rawValue: rawTheme) {
+            selectedTheme = parsed
+        }
+        if ud.object(forKey: Keys.dynamicColor) != nil {
+            dynamicColorEnabled = ud.bool(forKey: Keys.dynamicColor)
+        }
+        if ud.object(forKey: Keys.smartShuffle) != nil {
+            smartShuffleEnabled = ud.bool(forKey: Keys.smartShuffle)
+        }
+        if ud.object(forKey: Keys.playbackSpeed) != nil {
+            let speed = ud.double(forKey: Keys.playbackSpeed)
+            playbackSpeed = min(2.0, max(0.5, speed > 0 ? speed : 1.0))
+        }
+        if let eqData = ud.data(forKey: Keys.equalizer),
+           let eq = try? decoder.decode(EqualizerConfig.self, from: eqData) {
+            equalizerConfig = eq
+        }
+
+        if let favData = ud.data(forKey: Keys.favorites),
+           let favs = try? decoder.decode([MusicTrack].self, from: favData) {
+            favoriteTracks = favs.map { var t = $0; t.isFavorite = true; return t }
+        }
+        favoriteIds = Set(favoriteTracks.map(\.id))
+
+        if let plData = ud.data(forKey: Keys.playlists),
+           let pls = try? decoder.decode([UserPlaylist].self, from: plData) {
+            playlists = pls
+        }
+
+        if let recData = ud.data(forKey: Keys.recent),
+           let rec = try? decoder.decode([MusicTrack].self, from: recData) {
+            recentlyPlayed = Array(rec.prefix(60))
+        }
+
+        if let countData = ud.data(forKey: Keys.playCounts),
+           let counts = try? decoder.decode([String: Int].self, from: countData) {
+            playCounts = counts
+        }
+
+        loadDownloadsIndex()
+        loadLocalIndex()
+        reconcileTrackFlags()
+    }
+
+    private func loadDownloadsIndex() {
+        guard let data = try? Data(contentsOf: downloadsIndexURL),
+              let saved = try? decoder.decode([MusicTrack].self, from: data) else {
+            downloadedTracks = []
+            downloadedIds = []
+            return
+        }
+        let valid = saved.filter { track in
+            guard let name = track.localFileName, !name.isEmpty else { return false }
+            let url = fmMusicDownloadsDir.appendingPathComponent(name)
+            return FileManager.default.fileExists(atPath: url.path)
+        }.map { track -> MusicTrack in
+            var copy = track
+            copy.isDownloaded = true
+            return copy
+        }
+        downloadedTracks = valid
+        downloadedIds = Set(valid.map(\.id))
+    }
+
+    private func loadLocalIndex() {
+        guard let data = try? Data(contentsOf: localIndexURL),
+              let saved = try? decoder.decode([MusicTrack].self, from: data) else {
+            localTracks = []
+            return
+        }
+        localTracks = saved.filter { track in
+            guard let url = resolveStoredLocalFileURL(for: track) else { return false }
+            return FileManager.default.fileExists(atPath: url.path)
+        }
+    }
+
+    private func persistTheme() {
+        UserDefaults.standard.set(selectedTheme.rawValue, forKey: Keys.theme)
+    }
+
+    private func persistEqualizer() {
+        if let data = try? encoder.encode(equalizerConfig) {
+            UserDefaults.standard.set(data, forKey: Keys.equalizer)
+        }
+    }
+
+    private func persistFavorites() {
+        if let data = try? encoder.encode(favoriteTracks) {
+            UserDefaults.standard.set(data, forKey: Keys.favorites)
+        }
+    }
+
+    private func persistPlaylists() {
+        if let data = try? encoder.encode(playlists) {
+            UserDefaults.standard.set(data, forKey: Keys.playlists)
+        }
+    }
+
+    private func persistRecent() {
+        if let data = try? encoder.encode(Array(recentlyPlayed.prefix(60))) {
+            UserDefaults.standard.set(data, forKey: Keys.recent)
+        }
+    }
+
+    private func persistPlayCounts() {
+        if let data = try? encoder.encode(playCounts) {
+            UserDefaults.standard.set(data, forKey: Keys.playCounts)
+        }
+    }
+
+    private func persistDownloadsIndex() {
+        ensureDirectories()
+        if let data = try? encoder.encode(downloadedTracks) {
+            try? data.write(to: downloadsIndexURL, options: [.atomic])
+        }
+    }
+
+    private func persistLocalIndex() {
+        ensureDirectories()
+        if let data = try? encoder.encode(localTracks) {
+            try? data.write(to: localIndexURL, options: [.atomic])
+        }
+    }
+
+    private func reconcileTrackFlags() {
+        favoriteIds = Set(favoriteTracks.map(\.id))
+        downloadedIds = Set(downloadedTracks.map(\.id))
+    }
+
+    // MARK: - Helpers / Track Flags
+
+    func isFavorite(_ trackId: String) -> Bool {
+        favoriteIds.contains(trackId)
+    }
+
+    func isDownloaded(_ trackId: String) -> Bool {
+        downloadedIds.contains(trackId)
+    }
+
+    func normalizedTrack(_ track: MusicTrack) -> MusicTrack {
+        var copy = track
+        copy.isFavorite = favoriteIds.contains(track.id)
+        if !copy.isLocalTrack {
+            copy.isDownloaded = downloadedIds.contains(track.id)
+            if copy.localFileName == nil,
+               let dl = downloadedTracks.first(where: { $0.id == track.id }) {
+                copy.localFileName = dl.localFileName
+            }
+        }
+        return copy
+    }
+
+    func toggleFavorite(_ track: MusicTrack) {
+        if favoriteIds.contains(track.id) {
+            favoriteTracks.removeAll { $0.id == track.id }
+            favoriteIds.remove(track.id)
+        } else {
+            var copy = track
+            copy.isFavorite = true
+            copy.isDownloaded = downloadedIds.contains(track.id)
+            favoriteTracks.insert(copy, at: 0)
+            favoriteIds.insert(track.id)
+        }
+        persistFavorites()
+    }
+
+    func recordTrackPlayed(_ track: MusicTrack) {
+        let count = (playCounts[track.id] ?? 0) + 1
+        playCounts[track.id] = count
+        persistPlayCounts()
+
+        var updated = normalizedTrack(track)
+        updated.streamUrl = "" // Avoid persisting expiring GoogleVideo URLs
+        recentlyPlayed.removeAll { $0.id == updated.id }
+        recentlyPlayed.insert(updated, at: 0)
+        if recentlyPlayed.count > 60 {
+            recentlyPlayed = Array(recentlyPlayed.prefix(60))
+        }
+        persistRecent()
+    }
+
+    func playCount(for trackId: String) -> Int {
+        playCounts[trackId] ?? 0
+    }
+
+    // MARK: - Playlists
+
+    @discardableResult
+    func createPlaylist(name: String, initialTracks: [MusicTrack] = []) -> UserPlaylist {
+        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = cleaned.isEmpty ? "Untitled Playlist" : cleaned
+        let normalized = initialTracks.map { normalizedTrack($0) }
+        let playlist = UserPlaylist(
+            id: "pl_\(UUID().uuidString.prefix(12).lowercased())",
+            name: title,
+            tracks: normalized,
+            createdAtMs: Int64(Date().timeIntervalSince1970 * 1000)
+        )
+        playlists.insert(playlist, at: 0)
+        persistPlaylists()
+        return playlist
+    }
+
+    func deletePlaylist(id: String) {
+        playlists.removeAll { $0.id == id }
+        persistPlaylists()
+    }
+
+    func renamePlaylist(id: String, name: String) {
+        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, let idx = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[idx].name = cleaned
+        persistPlaylists()
+    }
+
+    func addTrack(_ track: MusicTrack, toPlaylist playlistId: String) {
+        guard let idx = playlists.firstIndex(where: { $0.id == playlistId }) else { return }
+        if !playlists[idx].tracks.contains(where: { $0.id == track.id }) {
+            playlists[idx].tracks.append(normalizedTrack(track))
+            persistPlaylists()
+        }
+    }
+
+    func removeTrack(id trackId: String, fromPlaylist playlistId: String) {
+        guard let idx = playlists.firstIndex(where: { $0.id == playlistId }) else { return }
+        playlists[idx].tracks.removeAll { $0.id == trackId }
+        persistPlaylists()
+    }
+
+    // MARK: - Offline Audio Resolution & Downloads
+
+    func resolveStoredLocalFileURL(for track: MusicTrack) -> URL? {
+        guard let name = track.localFileName, !name.isEmpty else { return nil }
+        let safeName = (name as NSString).lastPathComponent
+        let localCandidate = localMusicDir.appendingPathComponent(safeName)
+        if FileManager.default.fileExists(atPath: localCandidate.path) {
+            return localCandidate
+        }
+        let downloadCandidate = fmMusicDownloadsDir.appendingPathComponent(safeName)
+        if FileManager.default.fileExists(atPath: downloadCandidate.path) {
+            return downloadCandidate
+        }
+        return nil
+    }
+
+    func offlineAudioURL(for track: MusicTrack) -> URL? {
+        if let direct = resolveStoredLocalFileURL(for: track) {
+            return direct
+        }
+        if let dl = downloadedTracks.first(where: { $0.id == track.id }),
+           let name = dl.localFileName {
+            let safeName = (name as NSString).lastPathComponent
+            let candidate = fmMusicDownloadsDir.appendingPathComponent(safeName)
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    func downloadTrack(_ track: MusicTrack) async {
+        guard !track.isLocalTrack, !downloadingTrackIds.contains(track.id) else { return }
+        if offlineAudioURL(for: track) != nil {
+            lastStatusBanner = "Already saved offline."
+            return
+        }
+
+        let vid = track.youtubeId.isEmpty ? track.id : track.youtubeId
+        guard !vid.isEmpty else {
+            lastStatusBanner = "Missing video ID for download."
+            return
+        }
+
+        downloadingTrackIds.insert(track.id)
+        downloadProgress[track.id] = 0.05
+        defer {
+            downloadingTrackIds.remove(track.id)
+            downloadProgress.removeValue(forKey: track.id)
+        }
+
+        guard let stream = await InnerTubeClientService.shared.extractPlayerStream(videoId: vid, forceRefresh: true),
+              let url = URL(string: stream.streamUrl) else {
+            lastStatusBanner = "Could not extract downloadable stream for \(track.title)."
+            return
+        }
+
+        var req = URLRequest(url: url, timeoutInterval: 60)
+        for (key, value) in stream.headers {
+            req.setValue(value, forHTTPHeaderField: key)
+        }
+        if req.value(forHTTPHeaderField: "User-Agent") == nil {
+            req.setValue(
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
+                forHTTPHeaderField: "User-Agent"
+            )
+        }
+
+        ensureDirectories()
+        let ext: String
+        let lowerMime = stream.mimeType.lowercased()
+        if lowerMime.contains("webm") {
+            ext = "webm"
+        } else if lowerMime.contains("mpeg") || lowerMime.contains("mp3") {
+            ext = "mp3"
+        } else {
+            ext = "m4a"
+        }
+
+        let sanitizedVid = sanitizeFilenameComponent(vid)
+        let sanitizedTitle = sanitizeFilenameComponent(track.title)
+        let finalFileName = "\(sanitizedVid)_\(String(sanitizedTitle.prefix(40))).\(ext)"
+        let finalURL = fmMusicDownloadsDir.appendingPathComponent(finalFileName)
+        let partURL = fmMusicDownloadsDir.appendingPathComponent(".\(finalFileName).part")
+
+        do {
+            try? FileManager.default.removeItem(at: partURL)
+            let (tempURL, resp) = try await InnerTubeClientService.shared.urlSession.download(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                lastStatusBanner = "Download server rejected request."
+                return
+            }
+
+            let attrs = try FileManager.default.attributesOfItem(atPath: tempURL.path)
+            let fileSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+            guard fileSize >= 16 * 1024 else {
+                try? FileManager.default.removeItem(at: tempURL)
+                lastStatusBanner = "Downloaded file was incomplete."
+                return
+            }
+
+            downloadProgress[track.id] = 0.9
+            try FileManager.default.moveItem(at: tempURL, to: partURL)
+            if FileManager.default.fileExists(atPath: finalURL.path) {
+                try? FileManager.default.removeItem(at: finalURL)
+            }
+            try FileManager.default.moveItem(at: partURL, to: finalURL)
+
+            var saved = track
+            saved.isDownloaded = true
+            saved.isFavorite = favoriteIds.contains(track.id)
+            saved.localFileName = finalFileName
+            saved.streamUrl = ""
+
+            downloadedTracks.removeAll { $0.id == saved.id }
+            downloadedTracks.insert(saved, at: 0)
+            downloadedIds.insert(saved.id)
+            persistDownloadsIndex()
+            lastStatusBanner = "Saved offline: \(track.title)"
+        } catch {
+            try? FileManager.default.removeItem(at: partURL)
+            lastStatusBanner = "Download failed: \(error.localizedDescription)"
+        }
+    }
+
+    func removeDownload(_ track: MusicTrack) {
+        if let name = track.localFileName ?? downloadedTracks.first(where: { $0.id == track.id })?.localFileName {
+            let safeName = (name as NSString).lastPathComponent
+            let target = fmMusicDownloadsDir.appendingPathComponent(safeName).standardizedFileURL
+            let dir = fmMusicDownloadsDir.standardizedFileURL
+            if target.path.hasPrefix(dir.path + "/") {
+                try? FileManager.default.removeItem(at: target)
+            }
+        }
+        downloadedTracks.removeAll { $0.id == track.id }
+        downloadedIds.remove(track.id)
+        persistDownloadsIndex()
+    }
+
+    // MARK: - Local Audio Files Import & Scan
+
+    private static let supportedAudioExtensions: Set<String> = [
+        "mp3", "m4a", "aac", "wav", "flac", "aiff", "aif", "caf", "alac"
+    ]
+
+    func importLocalAudioFiles(from urls: [URL]) async {
+        ensureDirectories()
+        var importedCount = 0
+
+        for url in urls {
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer {
+                if accessing { url.stopAccessingSecurityScopedResource() }
+            }
+
+            let ext = url.pathExtension.lowercased()
+            guard Self.supportedAudioExtensions.contains(ext) else { continue }
+
+            let baseName = url.deletingPathExtension().lastPathComponent
+            let cleanBase = sanitizeFilenameComponent(baseName)
+            var destName = "\(cleanBase).\(ext)"
+            var destURL = localMusicDir.appendingPathComponent(destName)
+            if FileManager.default.fileExists(atPath: destURL.path) {
+                let hash = shortSHA256(destName + "\(Date().timeIntervalSince1970)").prefix(6)
+                destName = "\(cleanBase)_\(hash).\(ext)"
+                destURL = localMusicDir.appendingPathComponent(destName)
+            }
+
+            do {
+                try FileManager.default.copyItem(at: url, to: destURL)
+                importedCount += 1
+            } catch {
+                continue
+            }
+        }
+
+        if importedCount > 0 {
+            await scanLocalMusicDirectory()
+            lastStatusBanner = "Imported \(importedCount) local song\(importedCount == 1 ? "" : "s")."
+        }
+    }
+
+    func removeLocalTrack(_ track: MusicTrack) {
+        if let fileURL = resolveStoredLocalFileURL(for: track) {
+            let stdFile = fileURL.standardizedFileURL
+            let stdLocal = localMusicDir.standardizedFileURL
+            let stdDownloads = fmMusicDownloadsDir.standardizedFileURL
+            if stdFile.path.hasPrefix(stdLocal.path + "/") || stdFile.path.hasPrefix(stdDownloads.path + "/") {
+                try? FileManager.default.removeItem(at: stdFile)
+            }
+        }
+        localTracks.removeAll { $0.id == track.id }
+        persistLocalIndex()
+    }
+
+    func scanLocalMusicDirectory() async {
+        ensureDirectories()
+        let localDir = localMusicDir
+        let downloadsDir = fmMusicDownloadsDir
+        let existingDownloadedNames = Set(downloadedTracks.compactMap(\.localFileName))
+        let existingLocalByFile: [String: MusicTrack] = Dictionary(
+            uniqueKeysWithValues: localTracks.compactMap { track in
+                guard let name = track.localFileName else { return nil }
+                return (name, track)
+            }
+        )
+        let allowed = Self.supportedAudioExtensions
+
+        let scanned: [MusicTrack] = await Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            var fileURLs: [URL] = []
+            for dir in [localDir, downloadsDir] {
+                if let items = try? fm.contentsOfDirectory(
+                    at: dir,
+                    includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
+                    options: [.skipsHiddenFiles]
+                ) {
+                    fileURLs.append(contentsOf: items)
+                }
+            }
+
+            var discovered: [MusicTrack] = []
+            for fileURL in fileURLs {
+                let ext = fileURL.pathExtension.lowercased()
+                guard allowed.contains(ext) else { continue }
+                let fileName = fileURL.lastPathComponent
+                let inDownloads = fileURL.deletingLastPathComponent().standardizedFileURL == downloadsDir.standardizedFileURL
+                if inDownloads && existingDownloadedNames.contains(fileName) {
+                    continue
+                }
+
+                if let cached = existingLocalByFile[fileName] {
+                    discovered.append(cached)
+                    continue
+                }
+
+                let track = await Self.extractLocalTrackMetadata(fileURL: fileURL)
+                discovered.append(track)
+            }
+            return discovered.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        }.value
+
+        localTracks = scanned.map { normalizedTrack($0) }
+        persistLocalIndex()
+    }
+
+    nonisolated private static func extractLocalTrackMetadata(fileURL: URL) async -> MusicTrack {
+        let fileName = fileURL.lastPathComponent
+        let baseName = fileURL.deletingPathExtension().lastPathComponent
+        var title = baseName
+        var artist = "Local Library"
+        var album = "On This iPhone"
+        var durationSeconds = 180
+
+        if let dashRange = baseName.range(of: " - ") {
+            let left = String(baseName[..<dashRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let right = String(baseName[dashRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !left.isEmpty && !right.isEmpty {
+                artist = left
+                title = right
+            }
+        }
+
+        let asset = AVURLAsset(url: fileURL)
+        do {
+            let durationTime = try await asset.load(.duration)
+            let secs = CMTimeGetSeconds(durationTime)
+            if secs.isFinite && secs > 1 {
+                durationSeconds = Int(secs.rounded())
+            }
+            let metadata = try await asset.load(.commonMetadata)
+            for item in metadata {
+                guard let key = item.commonKey else { continue }
+                if key == .commonKeyTitle, let val = try? await item.load(.stringValue), !val.isEmpty {
+                    title = val
+                } else if key == .commonKeyArtist, let val = try? await item.load(.stringValue), !val.isEmpty {
+                    artist = val
+                } else if key == .commonKeyAlbumName, let val = try? await item.load(.stringValue), !val.isEmpty {
+                    album = val
+                }
+            }
+        } catch {
+            // Keep filename-derived fallback metadata
+        }
+
+        let digest = SHA256.hash(data: Data(fileName.utf8))
+        let hexId = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return MusicTrack(
+            id: "local_\(hexId)",
+            title: title,
+            artist: artist,
+            album: album,
+            durationSeconds: durationSeconds,
+            vibe: "Local File",
+            youtubeId: "",
+            streamUrl: "",
+            lyrics: [],
+            isFavorite: false,
+            isDownloaded: true,
+            thumbnailUrl: "",
+            isPodcast: false,
+            localFileName: fileName
+        )
+    }
+
+    // MARK: - Backup Export / Import & Cache Maintenance
+
+    func exportBackupData() throws -> Data {
+        let backup = FmMusicBackup(
+            version: 1,
+            app: "FM Music iOS",
+            exportedAt: ISO8601DateFormatter().string(from: Date()),
+            likedTracks: favoriteTracks,
+            playlists: playlists
+        )
+        return try encoder.encode(backup)
+    }
+
+    func importBackupData(_ data: Data) throws -> (likedCount: Int, playlistCount: Int) {
+        let backup = try decoder.decode(FmMusicBackup.self, from: data)
+        var addedLikes = 0
+        for track in backup.likedTracks.reversed() where !favoriteIds.contains(track.id) {
+            var copy = track
+            copy.isFavorite = true
+            favoriteTracks.insert(copy, at: 0)
+            favoriteIds.insert(track.id)
+            addedLikes += 1
+        }
+        persistFavorites()
+
+        var addedPlaylists = 0
+        let existingIds = Set(playlists.map(\.id))
+        for pl in backup.playlists where !existingIds.contains(pl.id) {
+            playlists.append(pl)
+            addedPlaylists += 1
+        }
+        persistPlaylists()
+
+        return (addedLikes, addedPlaylists)
+    }
+
+    func clearTransientCaches() {
+        ArtworkCacheManager.shared.clearAll()
+        URLCache.shared.removeAllCachedResponses()
+        lastStatusBanner = "Artwork and network caches cleared."
+    }
+
+    private func sanitizeFilenameComponent(_ raw: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_ "))
+        let stripped = raw.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }
+        let collapsed = String(stripped).trimmingCharacters(in: .whitespacesAndNewlines)
+        return collapsed.isEmpty ? "track" : collapsed
+    }
+
+    private func shortSHA256(_ raw: String) -> String {
+        let digest = SHA256.hash(data: Data(raw.utf8))
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+}

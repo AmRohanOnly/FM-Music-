@@ -33,9 +33,20 @@ async function createMainWindow() {
   });
   serverInstance = server;
 
-  Menu.setApplicationMenu(null);
-
   const isWin = process.platform === 'win32';
+  const isMac = process.platform === 'darwin';
+  if (isMac) {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        { role: 'appMenu' },
+        { role: 'editMenu' },
+        { role: 'windowMenu' },
+      ])
+    );
+  } else {
+    Menu.setApplicationMenu(null);
+  }
+
   mainWindow = new BrowserWindow({
     width: 1260,
     height: 840,
@@ -44,7 +55,7 @@ async function createMainWindow() {
     title: 'FM Music',
     backgroundColor: '#000000',
     icon: icon.isEmpty() ? undefined : icon,
-    autoHideMenuBar: true,
+    autoHideMenuBar: !isMac,
     ...(isWin
       ? {
           titleBarStyle: 'hidden',
@@ -53,6 +64,11 @@ async function createMainWindow() {
             symbolColor: '#B8C4FF',
             height: 36,
           },
+        }
+      : isMac
+      ? {
+          titleBarStyle: 'hiddenInset',
+          trafficLightPosition: { x: 14, y: 11 },
         }
       : {}),
     webPreferences: {

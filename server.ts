@@ -1835,33 +1835,56 @@ export async function startServer(
   });
 
   app.post('/api/local-songs/pick-folder', async (_req, res) => {
-    if (process.platform !== 'win32') {
-      return res.status(501).json({ error: 'Native folder picker is only available on Windows desktop' });
+    if (process.platform !== 'win32' && process.platform !== 'darwin') {
+      return res.status(501).json({ error: 'Native folder picker is only available on Windows and macOS desktop' });
     }
     try {
       const { execFile } = await import('node:child_process');
-      const psScript = [
-        'Add-Type -AssemblyName System.Windows.Forms',
-        '$owner = New-Object System.Windows.Forms.Form',
-        '$owner.TopMost = $true',
-        '$d = New-Object System.Windows.Forms.FolderBrowserDialog',
-        '$d.Description = "Select a music folder to scan in FM Music"',
-        '$d.ShowNewFolderButton = $false',
-        'if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }',
-        '$owner.Dispose()',
-      ].join('; ');
+      let chosen = '';
+      if (process.platform === 'win32') {
+        const psScript = [
+          'Add-Type -AssemblyName System.Windows.Forms',
+          '$owner = New-Object System.Windows.Forms.Form',
+          '$owner.TopMost = $true',
+          '$d = New-Object System.Windows.Forms.FolderBrowserDialog',
+          '$d.Description = "Select a music folder to scan in FM Music"',
+          '$d.ShowNewFolderButton = $false',
+          'if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }',
+          '$owner.Dispose()',
+        ].join('; ');
 
-      const chosen = await new Promise<string>((resolve, reject) => {
-        execFile(
-          'powershell.exe',
-          ['-NoProfile', '-STA', '-Command', psScript],
-          { timeout: 120_000, windowsHide: true },
-          (err, stdout) => {
-            if (err) reject(err);
-            else resolve(String(stdout || '').trim());
-          }
-        );
-      });
+        chosen = await new Promise<string>((resolve, reject) => {
+          execFile(
+            'powershell.exe',
+            ['-NoProfile', '-STA', '-Command', psScript],
+            { timeout: 120_000, windowsHide: true },
+            (err, stdout) => {
+              if (err) reject(err);
+              else resolve(String(stdout || '').trim());
+            }
+          );
+        });
+      } else {
+        chosen = await new Promise<string>((resolve, reject) => {
+          execFile(
+            'osascript',
+            ['-e', 'POSIX path of (choose folder with prompt "Select a music folder to scan in FM Music")'],
+            { timeout: 120_000 },
+            (err, stdout, stderr) => {
+              if (err) {
+                // AppleScript exits non-zero (-128) when user cancels dialog
+                if (String(stderr || err.message || '').includes('-128')) {
+                  resolve('');
+                } else {
+                  reject(err);
+                }
+              } else {
+                resolve(String(stdout || '').trim().replace(/\/+$/, '') || '/');
+              }
+            }
+          );
+        });
+      }
 
       if (!chosen) {
         return res.json({ cancelled: true });
@@ -2758,7 +2781,7 @@ export async function startServer(
       const parse = (v: string) =>
         v
           .trim()
-          .replace(/^win-/i, '')
+          .replace(/^(win|mac|ios)-/i, '')
           .replace(/^v/i, '')
           .split('-')[0]
           .split('.')
@@ -2796,8 +2819,8 @@ export async function startServer(
     const fallbackReleasePage = `https://github.com/${cleanRepo}/releases/latest`;
     const targetPlatform = String(req.query.target || '').trim().toLowerCase();
 
-    // Primary: Direct rate-limit-free latest manifest (for Android, or Windows only if .exe asset matches)
-    if (targetPlatform !== 'windows') {
+    // Primary: Direct rate-limit-free latest manifest (for Android)
+    if (targetPlatform !== 'windows' && targetPlatform !== 'macos') {
       try {
         const manifestUrl = `https://github.com/${cleanRepo}/releases/latest/download/update-manifest.json`;
         const mRes = await fetch(manifestUrl, {
@@ -2847,7 +2870,7 @@ export async function startServer(
 
     try {
       const apiUrl =
-        targetPlatform === 'windows'
+        targetPlatform === 'windows' || targetPlatform === 'macos'
           ? `https://api.github.com/repos/${cleanRepo}/releases?per_page=15`
           : `https://api.github.com/repos/${cleanRepo}/releases/latest`;
       const ghRes = await fetch(apiUrl, {
@@ -2893,7 +2916,14 @@ export async function startServer(
               const relAssets: Array<{ name?: string }> = Array.isArray(r.assets) ? r.assets : [];
               return tag.startsWith('win-') || relAssets.some((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.exe'));
             }) || null
-          : rawPayload;
+          : targetPlatform === 'macos' && Array.isArray(rawPayload)
+            ? rawPayload.find((r: any) => {
+                if (!r || r.draft) return false;
+                const tag = String(r.tag_name || '').toLowerCase();
+                const relAssets: Array<{ name?: string }> = Array.isArray(r.assets) ? r.assets : [];
+                return tag.startsWith('mac-') || relAssets.some((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.dmg'));
+              }) || null
+            : rawPayload;
 
       if (!release) {
         return res.json({
@@ -2922,9 +2952,14 @@ export async function startServer(
           ? assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().includes('setup') && a.name.toLowerCase().endsWith('.exe')) ||
             assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.exe')) ||
             null
-          : assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('-latest.apk')) ||
-            assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk')) ||
-            null;
+          : targetPlatform === 'macos'
+            ? assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().includes('arm64') && a.name.toLowerCase().endsWith('.dmg')) ||
+              assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.dmg')) ||
+              assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.zip')) ||
+              null
+            : assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('-latest.apk')) ||
+              assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk')) ||
+              null;
 
       const manifestAsset =
         assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase() === 'update-manifest.json') ||
@@ -2956,20 +2991,20 @@ export async function startServer(
 
       const tagName = String(release?.tag_name || '');
       const latestVersion =
-        targetPlatform === 'windows'
-          ? tagName.replace(/^win-/i, '').replace(/^v/i, '').trim() ||
+        targetPlatform === 'windows' || targetPlatform === 'macos'
+          ? tagName.replace(/^(win|mac|ios)-/i, '').replace(/^v/i, '').trim() ||
             String(manifestData?.versionName || '').trim() ||
             currentVersion
           : String(manifestData?.versionName || '').trim() ||
-            tagName.replace(/^win-/i, '').replace(/^v/i, '').trim() ||
+            tagName.replace(/^(win|mac|ios)-/i, '').replace(/^v/i, '').trim() ||
             currentVersion;
       const versionCode = typeof manifestData?.versionCode === 'number' ? manifestData.versionCode : null;
       const apkDownloadUrl =
-        targetPlatform === 'windows'
+        targetPlatform === 'windows' || targetPlatform === 'macos'
           ? installerAsset?.browser_download_url || null
           : manifestData?.apkUrl || installerAsset?.browser_download_url || null;
       const sizeBytes =
-        targetPlatform === 'windows'
+        targetPlatform === 'windows' || targetPlatform === 'macos'
           ? Number(installerAsset?.size || 0)
           : Number(manifestData?.sizeBytes || installerAsset?.size || 0);
       const releaseNotes = String(manifestData?.releaseNotes || release?.body || '').trim();

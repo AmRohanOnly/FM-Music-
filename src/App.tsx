@@ -732,10 +732,12 @@ export function App() {
         </div>
       ) : null}
 
-      {/* Custom Windows Electron Drag Bar (hidden when native Win32 dark titlebar is used) */}
+      {/* Custom Desktop Drag Bar (offset for macOS traffic lights, hidden when native Win32 dark titlebar is used) */}
       {isElectron && !hasNativeTitleBar && (
         <div
-          className="relative z-10 h-9 shrink-0 px-4 flex items-center gap-2 border-b border-[var(--fm-glass-border)] bg-black/80 backdrop-blur-md"
+          className={`relative z-10 h-9 shrink-0 ${
+            (window as any)?.fmDesktop?.platform === 'darwin' ? 'pl-20 pr-4' : 'px-4'
+          } flex items-center gap-2 border-b border-[var(--fm-glass-border)] bg-black/80 backdrop-blur-md`}
           style={{ WebkitAppRegion: 'drag' } as any}
         >
           <img src="/app-icon.svg" alt="" className="w-4 h-4 rounded" />

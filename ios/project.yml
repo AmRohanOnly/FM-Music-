@@ -1,0 +1,41 @@
+name: FMMusic
+options:
+  bundleIdPrefix: com.fmmusic
+  deploymentTarget:
+    iOS: "16.0"
+  usesTabs: false
+  indentWidth: 4
+  tabWidth: 4
+settings:
+  base:
+    PRODUCT_NAME: "FM Music"
+    PRODUCT_BUNDLE_IDENTIFIER: com.fmmusic.client
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    GENERATE_INFOPLIST_FILE: NO
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: ""
+    DEVELOPMENT_TEAM: ""
+targets:
+  FMMusic:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: FMMusic
+        excludes:
+          - "Resources/Info.plist"
+    resources:
+      - path: FMMusic/Resources/Assets.xcassets
+    info:
+      path: FMMusic/Resources/Info.plist
+    settings:
+      base:
+        INFOPLIST_FILE: FMMusic/Resources/Info.plist
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"

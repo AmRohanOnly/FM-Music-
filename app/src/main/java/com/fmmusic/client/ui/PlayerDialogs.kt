@@ -72,6 +72,10 @@ import com.fmmusic.client.network.ImportedPlaylistResult
 import com.fmmusic.client.network.PlaylistImportRepository
 import com.fmmusic.client.network.VisitorSessionState
 import com.fmmusic.client.update.AppUpdateUiState
+import com.fmmusic.client.model.RadioTunerMode
+import com.fmmusic.client.model.SoundCapsuleSummary
+import com.fmmusic.client.network.HandoffPullResult
+import com.fmmusic.client.network.LanPeerDevice
 import com.fmmusic.client.update.ReleaseUpdateInfo
 import kotlinx.coroutines.launch
 
@@ -82,6 +86,7 @@ fun ListeningHistorySheet(
     playCounts: Map<String, Int>,
     onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
     onOpenTrackOptions: (MusicTrack) -> Unit,
+    onOpenSoundCapsule: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val palette = LocalAppPalette.current
@@ -99,17 +104,45 @@ fun ListeningHistorySheet(
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 10.dp)
         ) {
-            Text(
-                text = "Listening History",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = palette.textPrimary
-            )
-            Text(
-                text = "Recently played sessions in chronological order",
-                fontSize = 12.sp,
-                color = palette.textSecondary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Listening History",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary
+                    )
+                    Text(
+                        text = "Recently played sessions in chronological order",
+                        fontSize = 12.sp,
+                        color = palette.textSecondary
+                    )
+                }
+                if (onOpenSoundCapsule != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(palette.accentContainer)
+                            .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(50))
+                            .clickable {
+                                onDismiss()
+                                onOpenSoundCapsule()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Sound Capsule",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.accent
+                        )
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(14.dp))
 
             if (historyTracks.isEmpty()) {
@@ -322,6 +355,331 @@ fun CommunitySocialSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun SoundCapsuleSheet(
+    capsule: SoundCapsuleSummary,
+    onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val totalMins = (capsule.totalListeningSeconds / 60L).coerceAtLeast(0L)
+    val hrs = totalMins / 60L
+    val mins = totalMins % 60L
+    val formattedTime = if (hrs > 0L) "${hrs}h ${mins}m" else "${mins}m"
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = if (palette.isLiquidGlass) Color(0xEB0C0C0F) else palette.surfaceLow,
+        contentColor = palette.textPrimary
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Text("Your Sound Capsule", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                Text("Local listening recap across your device", fontSize = 12.sp, color = palette.textSecondary)
+            }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = palette.accentContainer,
+                        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.4f)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(formattedTime, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = palette.accent)
+                            Text("Listened", fontSize = 11.sp, color = palette.textSecondary)
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = palette.surfaceCard,
+                        border = BorderStroke(1.dp, palette.borderSubtle),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${capsule.totalPlays}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = palette.textPrimary)
+                            Text("Plays", fontSize = 11.sp, color = palette.textSecondary)
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = palette.surfaceCard,
+                        border = BorderStroke(1.dp, palette.borderSubtle),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${capsule.uniqueTracks}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = palette.textPrimary)
+                            Text("Songs", fontSize = 11.sp, color = palette.textSecondary)
+                        }
+                    }
+                }
+            }
+            if (capsule.topArtists.isNotEmpty()) {
+                item {
+                    Text("Top Artists", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                }
+                items(capsule.topArtists, key = { "cap_art_${it.artist}" }) { art ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.surfaceCard)
+                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                            .clickable {
+                                onDismiss()
+                                onOpenArtist(art.artist)
+                            }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TrackArtworkImage(
+                            url = art.thumbnailUrl,
+                            contentDescription = art.artist,
+                            modifier = Modifier.size(44.dp),
+                            cornerRadius = 22.dp
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(art.artist, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${art.plays} plays", fontSize = 12.sp, color = palette.textSecondary)
+                        }
+                        ChevronRightIcon(modifier = Modifier.size(16.dp), tint = palette.textMuted)
+                    }
+                }
+            }
+            if (capsule.topSongs.isNotEmpty()) {
+                item {
+                    Text("Top Songs", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                }
+                itemsIndexed(capsule.topSongs, key = { idx, it -> "cap_song_${idx}_${it.track.id}" }) { idx, item ->
+                    val queue = capsule.topSongs.map { it.track }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.surfaceCard)
+                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                            .clickable {
+                                onPlayTrack(item.track, queue)
+                                onDismiss()
+                            }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("#${idx + 1}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.accent, modifier = Modifier.width(28.dp))
+                        TrackArtworkImage(
+                            url = item.track.resolvedThumbnailUrl,
+                            contentDescription = item.track.title,
+                            modifier = Modifier.size(44.dp),
+                            cornerRadius = 10.dp
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.track.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${item.track.artist} • ${item.plays} plays", fontSize = 12.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            } else {
+                item {
+                    Text("Play some music first to populate your Sound Capsule.", fontSize = 13.sp, color = palette.textSecondary)
+                }
+            }
+            item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WifiHandoffSheet(
+    savedPeerUrl: String,
+    currentTrack: MusicTrack?,
+    queue: List<MusicTrack>,
+    positionSec: Int,
+    playlists: List<com.fmmusic.client.model.UserPlaylist>,
+    onDiscoverPeers: suspend () -> List<LanPeerDevice>,
+    onSavePeerUrl: (String) -> Unit,
+    onSendPlay: suspend (String, MusicTrack, List<MusicTrack>, Int) -> Boolean,
+    onSendPlaylists: suspend (String, List<com.fmmusic.client.model.UserPlaylist>) -> Boolean,
+    onPullState: suspend (String) -> HandoffPullResult?,
+    onApplyPulledState: (HandoffPullResult) -> Unit,
+    onStatusMessage: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val scope = rememberCoroutineScope()
+    var peerUrlInput by remember(savedPeerUrl) { mutableStateOf(savedPeerUrl) }
+    var discoveredPeers by remember { mutableStateOf<List<LanPeerDevice>>(emptyList()) }
+    var isScanning by remember { mutableStateOf(false) }
+    var isBusy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        isScanning = true
+        discoveredPeers = runCatching { onDiscoverPeers() }.getOrDefault(emptyList())
+        if (peerUrlInput.isBlank() && discoveredPeers.isNotEmpty()) {
+            peerUrlInput = discoveredPeers.first().url
+            onSavePeerUrl(peerUrlInput)
+        }
+        isScanning = false
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = if (palette.isLiquidGlass) Color(0xEB0C0C0F) else palette.surfaceLow,
+        contentColor = palette.textPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Wi-Fi Handoff (PC / Mac)", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+            Text("Beam playback or sync playlists with FM Music Desktop on your local Wi-Fi.", fontSize = 12.sp, color = palette.textSecondary)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = peerUrlInput,
+                    onValueChange = { peerUrlInput = it },
+                    label = { Text("Desktop Wi-Fi URL (e.g. http://192.168.1.42:41337)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary
+                    )
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    enabled = !isScanning,
+                    onClick = {
+                        scope.launch {
+                            isScanning = true
+                            discoveredPeers = runCatching { onDiscoverPeers() }.getOrDefault(emptyList())
+                            if (discoveredPeers.isNotEmpty()) {
+                                peerUrlInput = discoveredPeers.first().url
+                                onSavePeerUrl(peerUrlInput)
+                                onStatusMessage("Found ${discoveredPeers.first().deviceName}")
+                            } else {
+                                onStatusMessage("No desktop responder found; enter LAN URL shown in Desktop Settings")
+                            }
+                            isScanning = false
+                        }
+                    },
+                    border = BorderStroke(1.dp, palette.borderSubtle)
+                ) {
+                    Text(if (isScanning) "Scanning..." else "Scan Wi-Fi", color = palette.textPrimary, fontSize = 12.sp)
+                }
+
+                if (discoveredPeers.isNotEmpty()) {
+                    discoveredPeers.take(2).forEach { peer ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(palette.accentContainer)
+                                .clickable {
+                                    peerUrlInput = peer.url
+                                    onSavePeerUrl(peer.url)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(peer.deviceName, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.accent)
+                        }
+                    }
+                }
+            }
+
+            Button(
+                enabled = !isBusy && peerUrlInput.isNotBlank() && currentTrack != null,
+                onClick = {
+                    val targetUrl = peerUrlInput.trim()
+                    onSavePeerUrl(targetUrl)
+                    val track = currentTrack ?: return@Button
+                    scope.launch {
+                        isBusy = true
+                        val ok = onSendPlay(targetUrl, track, queue, positionSec)
+                        isBusy = false
+                        onStatusMessage(if (ok) "Sent \"${track.title}\" to PC/Mac" else "Could not reach PC/Mac on Wi-Fi")
+                        if (ok) onDismiss()
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Play This Track & Queue on PC / Mac", fontWeight = FontWeight.Bold)
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    enabled = !isBusy && peerUrlInput.isNotBlank(),
+                    onClick = {
+                        val targetUrl = peerUrlInput.trim()
+                        onSavePeerUrl(targetUrl)
+                        scope.launch {
+                            isBusy = true
+                            val res = onPullState(targetUrl)
+                            isBusy = false
+                            if (res != null && res.track != null) {
+                                onApplyPulledState(res)
+                                onStatusMessage("Pulled playback from ${res.deviceName}")
+                                onDismiss()
+                            } else {
+                                onStatusMessage("Nothing active on PC/Mac or unreachable")
+                            }
+                        }
+                    },
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Pull from PC/Mac", fontSize = 12.sp, color = palette.textPrimary)
+                }
+
+                OutlinedButton(
+                    enabled = !isBusy && peerUrlInput.isNotBlank() && playlists.isNotEmpty(),
+                    onClick = {
+                        val targetUrl = peerUrlInput.trim()
+                        onSavePeerUrl(targetUrl)
+                        scope.launch {
+                            isBusy = true
+                            val ok = onSendPlaylists(targetUrl, playlists)
+                            isBusy = false
+                            onStatusMessage(if (ok) "Synced ${playlists.size} playlist(s) to PC/Mac" else "Playlist sync failed")
+                        }
+                    },
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Send Playlists (${playlists.size})", fontSize = 12.sp, color = palette.textPrimary)
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun ProfileSettingsSheet(
     sessionState: VisitorSessionState,
     historyCount: Int,
@@ -341,6 +699,8 @@ fun ProfileSettingsSheet(
     onOpenImportPlaylist: () -> Unit = {},
     onOpenLocalSongs: () -> Unit = {},
     onOpenSleepTimer: () -> Unit = {},
+    onOpenSoundCapsule: () -> Unit = {},
+    onOpenHandoff: () -> Unit = {},
     onOpenUpdatesDialog: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -419,12 +779,35 @@ fun ProfileSettingsSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "Statistics",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.textPrimary
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Statistics",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palette.accentContainer)
+                                    .clickable {
+                                        onDismiss()
+                                        onOpenSoundCapsule()
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = "Sound Capsule",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.accent
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -681,6 +1064,53 @@ fun ProfileSettingsSheet(
                                 onOpenSleepTimer()
                             }
                         )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.surfaceElevated)
+                                .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                                .clickable {
+                                    MusicEqualizerController.setLoudnessNormalization(
+                                        !MusicEqualizerController.loudnessNormalizationEnabled
+                                    )
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Volume Normalization",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = "Consistent perceived loudness via LoudnessEnhancer",
+                                    fontSize = 11.sp,
+                                    color = palette.textSecondary
+                                )
+                            }
+                            Switch(
+                                checked = MusicEqualizerController.loudnessNormalizationEnabled,
+                                onCheckedChange = { MusicEqualizerController.setLoudnessNormalization(it) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = palette.onAccent,
+                                    checkedTrackColor = palette.accent
+                                )
+                            )
+                        }
+
+                        ProfileActionRow(
+                            title = "Wi-Fi Handoff (PC / Mac)",
+                            subtitle = "Beam songs & sync playlists on the same Wi-Fi",
+                            onClick = {
+                                onDismiss()
+                                onOpenHandoff()
+                            }
+                        )
                     }
                 }
             }
@@ -821,6 +1251,7 @@ fun UpNextQueueSheet(
     onEnqueueSuggestion: (MusicTrack) -> Unit,
     onRemoveQueueIndex: (Int) -> Unit = {},
     onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
+    onSelectRadioTuner: (RadioTunerMode) -> Unit = {},
     onClearUpcoming: () -> Unit = {},
     onToggleAutoplay: () -> Unit,
     onDismiss: () -> Unit
@@ -894,6 +1325,33 @@ fun UpNextQueueSheet(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (state.autoplayEnabled) palette.accent else palette.textSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(RadioTunerMode.entries, key = { "tuner_${it.id}" }) { mode ->
+                        val active = state.radioTuner == mode
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (active) palette.accent else palette.surfaceCard)
+                                .border(
+                                    1.dp,
+                                    if (active) palette.accent else palette.borderSubtle,
+                                    RoundedCornerShape(50)
+                                )
+                                .clickable { onSelectRadioTuner(mode) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = mode.label,
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) palette.onAccent else palette.textSecondary
                             )
                         }
                     }
@@ -1182,6 +1640,7 @@ fun TrackOptionsSheet(
     onAddToPlaylist: () -> Unit,
     onOpenArtist: ((String) -> Unit)? = null,
     onOpenAlbum: ((String, String) -> Unit)? = null,
+    onSendToDesktop: (() -> Unit)? = null,
     onShare: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1286,6 +1745,11 @@ fun TrackOptionsSheet(
             if (onOpenAlbum != null && track.album.isNotBlank() && track.album !in ignoredAlbums) {
                 OptionSheetRow("View Album (${track.album})", { onDismiss(); onOpenAlbum(track.album, track.artist) }) {
                     PinDiscIcon(modifier = Modifier.size(18.dp), tint = palette.textPrimary)
+                }
+            }
+            if (onSendToDesktop != null) {
+                OptionSheetRow("Beam to PC / Mac (Wi-Fi)", { onDismiss(); onSendToDesktop() }) {
+                    RadioIcon(modifier = Modifier.size(18.dp), tint = palette.accent)
                 }
             }
             OptionSheetRow("Share track", { onShare(); onDismiss() }) {

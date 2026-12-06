@@ -11,8 +11,11 @@ struct HomeView: View {
     @State private var selectedMood: String = "Top hits"
     @State private var discoveryTracks: [MusicTrack] = []
     @State private var moodTracks: [MusicTrack] = []
+    @State private var chartTracks: [MusicTrack] = []
     @State private var isLoadingHome = false
     @State private var isLoadingMood = false
+    @State private var isLoadingCharts = false
+    @State private var showSoundCapsuleSheet = false
 
     private let moods = [
         "Top hits", "Chill", "Workout", "Focus", "Party",
@@ -33,9 +36,17 @@ struct HomeView: View {
                     moodResultsSection
                 }
 
+                if !store.continueListening.isEmpty {
+                    continueListeningSection
+                }
+
+                personalMixesSections
+
                 if !store.localTracks.isEmpty || !store.downloadedTracks.isEmpty {
                     offlineShelfSection
                 }
+
+                regionalChartsSection
 
                 trendingSection
             }
@@ -205,6 +216,202 @@ struct HomeView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                }
+            }
+        }
+    }
+
+    private var continueListeningSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Continue Listening")
+                        .font(.title3.bold())
+                        .foregroundStyle(.white)
+                    Text("Pick up long mixes & podcasts where you paused")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+                Spacer()
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(store.continueListening) { entry in
+                        let progress = entry.durationSeconds > 0
+                            ? min(0.98, max(0.05, entry.positionSeconds / entry.durationSeconds))
+                            : 0.15
+                        let remainingMins = max(1, Int(((entry.durationSeconds - entry.positionSeconds) / 60.0).rounded()))
+                        ZStack(alignment: .topTrailing) {
+                            Button {
+                                AudioPlaybackManager.shared.playTrack(
+                                    entry.track,
+                                    inQueue: store.continueListening.map(\.track),
+                                    initialTimeSeconds: entry.positionSeconds
+                                )
+                            } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack(spacing: 10) {
+                                        TrackArtworkView(track: entry.track, size: 46, cornerRadius: 10)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(entry.track.title)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(.white)
+                                                .lineLimit(1)
+                                            Text("\(entry.track.artist) • \(remainingMins)m left")
+                                                .font(.caption2)
+                                                .foregroundStyle(.white.opacity(0.68))
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 22)
+                                    }
+
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule()
+                                                .fill(Color.white.opacity(0.14))
+                                                .frame(height: 4)
+                                            Capsule()
+                                                .fill(DynamicThemeManager.shared.primaryAccent)
+                                                .frame(width: max(10, geo.size.width * progress), height: 4)
+                                        }
+                                    }
+                                    .frame(height: 4)
+                                }
+                                .padding(12)
+                                .frame(width: 244)
+                                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16)
+                                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                store.dismissContinueListening(trackId: entry.track.id)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.white.opacity(0.55))
+                                    .padding(10)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var personalMixesSections: some View {
+        let mixes = store.buildPersonalMixes()
+        if !mixes.onRepeat.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("On Repeat")
+                        .font(.title3.bold())
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button {
+                        showSoundCapsuleSheet = true
+                    } label: {
+                        Label("Sound Capsule", systemImage: "chart.bar.xaxis")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.1), in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                homeTrackShelfScroll(tracks: mixes.onRepeat, badgeSuffix: nil)
+            }
+            .sheet(isPresented: $showSoundCapsuleSheet) {
+                SoundCapsuleSheetView()
+            }
+        }
+
+        if !mixes.forgottenFavorites.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Forgotten Favorites")
+                    .font(.title3.bold())
+                    .foregroundStyle(.white)
+                homeTrackShelfScroll(tracks: mixes.forgottenFavorites, badgeSuffix: "Revisit")
+            }
+        }
+    }
+
+    private var regionalChartsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Live Charts")
+                    .font(.title3.bold())
+                    .foregroundStyle(.white)
+                Spacer()
+                if isLoadingCharts {
+                    ProgressView()
+                        .scaleEffect(0.8)
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(ChartsRegionOption.allCases) { region in
+                        let selected = store.chartsRegion == region
+                        Button {
+                            store.chartsRegion = region
+                        } label: {
+                            Text(region.displayName)
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 7)
+                                .background(
+                                    selected ? DynamicThemeManager.shared.primaryAccent : Color.white.opacity(0.08),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(selected ? .black : .white)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if !chartTracks.isEmpty {
+                homeTrackShelfScroll(tracks: chartTracks, badgeSuffix: nil)
+            }
+        }
+        .task(id: store.chartsRegion.rawValue) {
+            isLoadingCharts = true
+            let loaded = await InnerTubeClientService.shared.fetchRegionalCharts(regionCode: store.chartsRegion.rawValue)
+            chartTracks = loaded
+            isLoadingCharts = false
+        }
+    }
+
+    private func homeTrackShelfScroll(tracks: [MusicTrack], badgeSuffix: String?) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                ForEach(tracks) { track in
+                    Button {
+                        AudioPlaybackManager.shared.playTrack(track, inQueue: tracks)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            TrackArtworkView(track: track, size: 128, cornerRadius: 14)
+                            Text(track.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text(badgeSuffix.map { "\(track.artist) • \($0)" } ?? track.artist)
+                                .font(.caption2)
+                                .foregroundStyle(.white.opacity(0.65))
+                                .lineLimit(1)
+                        }
+                        .frame(width: 128, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }

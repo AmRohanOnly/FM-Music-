@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import com.fmmusic.client.data.LocalMusicRepository
 import com.fmmusic.client.model.MusicTrack
+import com.fmmusic.client.model.ResumeProgressEntry
 import com.fmmusic.client.model.UserPlaylist
 import com.fmmusic.client.network.InnerTubeClientService
 import com.fmmusic.client.playback.ExoPlaybackManager
@@ -139,6 +140,15 @@ class MusicApplication : Application() {
     private val mutableLyricsOffsetMs = MutableStateFlow(0L)
     val lyricsOffsetMs = mutableLyricsOffsetMs.asStateFlow()
 
+    private val mutableChartsRegion = MutableStateFlow("ZZ")
+    val chartsRegion = mutableChartsRegion.asStateFlow()
+
+    private val mutableContinueListening = MutableStateFlow<List<ResumeProgressEntry>>(emptyList())
+    val continueListening = mutableContinueListening.asStateFlow()
+
+    private val mutableHandoffPeerUrl = MutableStateFlow("")
+    val handoffPeerUrl = mutableHandoffPeerUrl.asStateFlow()
+
     @Volatile
     private var lastLocalScanMs: Long = 0L
     @Volatile
@@ -183,6 +193,25 @@ class MusicApplication : Application() {
             mutableCrossfadeSeconds.value = prefs.getInt(PREF_CROSSFADE_SECONDS, 0).coerceIn(0, 12)
             mutablePlaybackSpeed.value = prefs.getFloat(PREF_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f)
             mutableLyricsOffsetMs.value = prefs.getLong(PREF_LYRICS_OFFSET_MS, 0L).coerceIn(-5000L, 5000L)
+            mutableChartsRegion.value = prefs.getString(PREF_CHARTS_REGION, "ZZ") ?: "ZZ"
+            mutableHandoffPeerUrl.value = prefs.getString(PREF_HANDOFF_PEER_URL, "") ?: ""
+
+            val resumeJson = prefs.getString(PREF_RESUME_POSITIONS, null)
+            if (!resumeJson.isNullOrBlank()) {
+                val arr = JSONArray(resumeJson)
+                val entries = mutableListOf<ResumeProgressEntry>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val tObj = obj.optJSONObject("track") ?: continue
+                    val posMs = obj.optLong("positionMs", 0L)
+                    val durMs = obj.optLong("durationMs", 0L)
+                    val upd = obj.optLong("updatedAt", 0L)
+                    if (posMs > 10_000L) {
+                        entries.add(ResumeProgressEntry(parseTrackFromJson(tObj), posMs, durMs, upd))
+                    }
+                }
+                mutableContinueListening.value = entries.sortedByDescending { it.updatedAt }.take(15)
+            }
 
             // Load listening history
             val historyJson = prefs.getString(PREF_HISTORY, null)
@@ -567,6 +596,98 @@ class MusicApplication : Application() {
         val clamped = offsetMs.coerceIn(-5000L, 5000L)
         mutableLyricsOffsetMs.value = clamped
         prefs.edit().putLong(PREF_LYRICS_OFFSET_MS, clamped).apply()
+    }
+
+    fun setChartsRegion(region: String) {
+        val clean = if (region in listOf("ZZ", "IN", "US", "GB")) region else "ZZ"
+        mutableChartsRegion.value = clean
+        prefs.edit().putString(PREF_CHARTS_REGION, clean).apply()
+    }
+
+    fun setHandoffPeerUrl(url: String) {
+        val clean = url.trim().trimEnd('/')
+        mutableHandoffPeerUrl.value = clean
+        prefs.edit().putString(PREF_HANDOFF_PEER_URL, clean).apply()
+    }
+
+    fun getResumePositionMs(trackId: String): Long {
+        return mutableContinueListening.value.firstOrNull { it.track.id == trackId }?.positionMs ?: 0L
+    }
+
+    fun dismissContinueListening(trackId: String) {
+        val updated = mutableContinueListening.value.filterNot { it.track.id == trackId }
+        mutableContinueListening.value = updated
+        persistResumeList(updated)
+    }
+
+    fun saveResumePosition(track: MusicTrack, positionMs: Long, durationMs: Long) {
+        val effectiveDur = maxOf(durationMs, track.durationSeconds * 1000L)
+        if (!(effectiveDur >= 600_000L || track.isPodcast)) return
+        val existing = mutableContinueListening.value.toMutableList()
+        if (effectiveDur > 0L && positionMs >= effectiveDur - 15_000L) {
+            if (existing.removeAll { it.track.id == track.id }) {
+                mutableContinueListening.value = existing
+                persistResumeList(existing)
+            }
+            return
+        }
+        if (positionMs < 12_000L) return
+        existing.removeAll { it.track.id == track.id }
+        existing.add(
+            0,
+            ResumeProgressEntry(
+                track = track,
+                positionMs = positionMs,
+                durationMs = effectiveDur,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        val trimmed = existing.take(15)
+        mutableContinueListening.value = trimmed
+        persistResumeList(trimmed)
+    }
+
+    private fun persistResumeList(entries: List<ResumeProgressEntry>) {
+        appScope.launch(Dispatchers.IO) {
+            prefsMutex.withLock {
+                try {
+                    val arr = JSONArray()
+                    entries.forEach { e ->
+                        arr.put(JSONObject().apply {
+                            put("positionMs", e.positionMs)
+                            put("durationMs", e.durationMs)
+                            put("updatedAt", e.updatedAt)
+                            put("track", trackToJson(e.track))
+                        })
+                    }
+                    synchronized(prefsLock) {
+                        prefs.edit().putString(PREF_RESUME_POSITIONS, arr.toString()).apply()
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    fun mergeIncomingPlaylists(incoming: List<UserPlaylist>): Int {
+        if (incoming.isEmpty()) return 0
+        val current = mutablePlaylists.value.toMutableList()
+        val byName = current.associateBy { it.name.lowercase() }.toMutableMap()
+        var addedCount = 0
+        for (pl in incoming) {
+            val match = current.firstOrNull { it.id == pl.id || it.name.equals(pl.name, ignoreCase = true) }
+            if (match != null) {
+                val mergedTracks = (match.tracks + pl.tracks).distinctBy { it.id }
+                val idx = current.indexOfFirst { it.id == match.id }
+                if (idx >= 0) current[idx] = match.copy(tracks = mergedTracks)
+            } else if (!byName.containsKey(pl.name.lowercase())) {
+                current.add(pl)
+                byName[pl.name.lowercase()] = pl
+                addedCount++
+            }
+        }
+        mutablePlaylists.value = current
+        savePlaylists()
+        return addedCount
     }
 
     fun exportBackupJson(): String {
@@ -1144,6 +1265,9 @@ class MusicApplication : Application() {
         private const val PREF_CROSSFADE_SECONDS = "pref_crossfade_seconds_v1"
         private const val PREF_PLAYBACK_SPEED = "pref_playback_speed_v1"
         private const val PREF_LYRICS_OFFSET_MS = "pref_lyrics_offset_ms_v1"
+        private const val PREF_CHARTS_REGION = "pref_charts_region_v1"
+        private const val PREF_RESUME_POSITIONS = "pref_resume_positions_v1"
+        private const val PREF_HANDOFF_PEER_URL = "pref_handoff_peer_url_v1"
         private const val PREF_NOTIF_PROMPT_COUNT = "pref_notif_prompt_count_v1"
         private const val PREF_HISTORY = "pref_history_v1"
         private const val PREF_PLAY_COUNTS = "pref_play_counts_v1"

@@ -47,6 +47,8 @@ class WebAudioEqualizerService {
   private midsFilter: BiquadFilterNode | null = null;
   private trebleFilter: BiquadFilterNode | null = null;
   private limiter: DynamicsCompressorNode | null = null;
+  private makeupGain: GainNode | null = null;
+  private loudnessNormalized = true;
   private currentConfig: EqualizerConfig = { ...DEFAULT_EQUALIZER_CONFIG };
 
   private ensureContextAndFilters(): AudioContext | null {
@@ -71,15 +73,16 @@ class WebAudioEqualizerService {
         this.trebleFilter.frequency.value = 6000;
 
         this.limiter = this.audioCtx.createDynamicsCompressor();
-        this.limiter.threshold.value = -3;
-        this.limiter.ratio.value = 6;
+        this.makeupGain = this.audioCtx.createGain();
 
         this.bassFilter.connect(this.midsFilter);
         this.midsFilter.connect(this.trebleFilter);
         this.trebleFilter.connect(this.limiter);
-        this.limiter.connect(this.audioCtx.destination);
+        this.limiter.connect(this.makeupGain);
+        this.makeupGain.connect(this.audioCtx.destination);
 
         this.syncFilterGains();
+        this.syncLoudnessStage();
       } catch {
         this.audioCtx = null;
       }
@@ -144,6 +147,30 @@ class WebAudioEqualizerService {
     this.bassFilter.gain.setTargetAtTime(bass, now, 0.02);
     this.midsFilter.gain.setTargetAtTime(mids, now, 0.02);
     this.trebleFilter.gain.setTargetAtTime(treble, now, 0.02);
+  }
+
+  public setLoudnessNormalization(enabled: boolean): void {
+    this.loudnessNormalized = Boolean(enabled);
+    this.syncLoudnessStage();
+  }
+
+  private syncLoudnessStage(): void {
+    const ctx = this.audioCtx;
+    if (!ctx || !this.limiter || !this.makeupGain) return;
+    const now = ctx.currentTime;
+    if (this.loudnessNormalized) {
+      this.limiter.threshold.setTargetAtTime(-18, now, 0.03);
+      this.limiter.knee.setTargetAtTime(18, now, 0.03);
+      this.limiter.ratio.setTargetAtTime(4, now, 0.03);
+      this.limiter.attack.setTargetAtTime(0.005, now, 0.03);
+      this.limiter.release.setTargetAtTime(0.2, now, 0.03);
+      this.makeupGain.gain.setTargetAtTime(1.42, now, 0.03);
+    } else {
+      this.limiter.threshold.setTargetAtTime(-2, now, 0.03);
+      this.limiter.knee.setTargetAtTime(6, now, 0.03);
+      this.limiter.ratio.setTargetAtTime(2, now, 0.03);
+      this.makeupGain.gain.setTargetAtTime(1.0, now, 0.03);
+    }
   }
 
   public getStatus(): {

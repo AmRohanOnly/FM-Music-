@@ -2,16 +2,20 @@ import { useMemo, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  Clock,
   Dices,
   Disc3,
+  Globe,
   History,
   MoreVertical,
   Plus,
   Shuffle,
   User,
   Users,
+  X,
 } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
+import { ChartsRegionCode, ResumeProgressEntry } from '../services/libraryStore';
 import { TrackArtwork } from './TrackArtwork';
 
 const HOME_MOOD_FILTERS = [
@@ -50,6 +54,15 @@ interface HomeViewProps {
   favoriteTracks: Track[];
   listeningHistory: Track[];
   suggestedTracks: Track[];
+  continueListening?: ResumeProgressEntry[];
+  onRepeatTracks?: Track[];
+  forgottenFavorites?: Track[];
+  chartsRegion?: ChartsRegionCode;
+  regionalCharts?: Track[];
+  isLoadingCharts?: boolean;
+  onSelectChartsRegion?: (region: ChartsRegionCode) => void;
+  onResumeTrack?: (entry: ResumeProgressEntry) => void;
+  onDismissContinue?: (trackId: string) => void;
   currentTrack: Track | null;
   isPlaying: boolean;
   autoplayEnabled: boolean;
@@ -78,6 +91,15 @@ export function HomeView({
   favoriteTracks,
   listeningHistory,
   suggestedTracks,
+  continueListening = [],
+  onRepeatTracks = [],
+  forgottenFavorites = [],
+  chartsRegion = 'ZZ',
+  regionalCharts = [],
+  isLoadingCharts = false,
+  onSelectChartsRegion,
+  onResumeTrack,
+  onDismissContinue,
   currentTrack,
   isPlaying,
   autoplayEnabled,
@@ -133,15 +155,13 @@ export function HomeView({
   }, [catalogTracks, moodTracks, selectedMood]);
 
   const trendingPages = useMemo(() => {
+    const chartSource = regionalCharts.length > 0 ? regionalCharts : combinedPool;
     const base =
       selectedMood === 'Podcasts' && moodTracks.length > 0
         ? moodTracks
         : Array.from(
             new Map(
-              [...combinedPool.filter((t) => t.isPodcast), ...[...combinedPool].reverse()].map((t) => [
-                t.id,
-                t,
-              ])
+              [...chartSource, ...combinedPool.filter((t) => t.isPodcast)].map((t) => [t.id, t])
             ).values()
           );
     const limited = base.slice(0, 12);
@@ -150,7 +170,7 @@ export function HomeView({
       chunks.push(limited.slice(i, i + 3));
     }
     return chunks.length > 0 ? chunks : [[]];
-  }, [combinedPool, moodTracks, selectedMood]);
+  }, [combinedPool, moodTracks, regionalCharts, selectedMood]);
 
   const safeTrendingPage = Math.min(trendingPage, Math.max(0, trendingPages.length - 1));
 
@@ -510,6 +530,144 @@ export function HomeView({
         </section>
       )}
 
+      {/* Continue Listening (Long Mix & Podcast Resume Memory) */}
+      {continueListening.length > 0 && (
+        <section className="mb-7">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h2 className="text-xl font-bold text-[var(--fm-text)]">Continue listening</h2>
+              <p className="text-xs text-[var(--fm-text-muted)]">Pick up right where you paused</p>
+            </div>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
+            {continueListening.map((entry) => {
+              const pct =
+                entry.durationSec > 0
+                  ? Math.min(98, Math.max(4, Math.round((entry.positionSec / entry.durationSec) * 100)))
+                  : 15;
+              const remMin = Math.max(1, Math.round((entry.durationSec - entry.positionSec) / 60));
+              return (
+                <div
+                  key={`cont_${entry.track.id}`}
+                  onClick={() =>
+                    onResumeTrack
+                      ? onResumeTrack(entry)
+                      : onPlayTrack(entry.track, [entry.track])
+                  }
+                  className="w-[238px] shrink-0 rounded-[18px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)] p-3 cursor-pointer transition group"
+                >
+                  <div className="flex items-center gap-3">
+                    <TrackArtwork
+                      src={entry.track.thumbnail}
+                      alt={entry.track.title}
+                      className="w-12 h-12 rounded-[10px] shrink-0"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-semibold text-[var(--fm-text)] truncate">
+                        {entry.track.title}
+                      </div>
+                      <div className="flex items-center gap-1 text-[11px] text-[var(--fm-accent)] truncate">
+                        <Clock className="w-3 h-3 shrink-0" />
+                        <span>{remMin}m left</span>
+                      </div>
+                    </div>
+                    {onDismissContinue && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDismissContinue(entry.track.id);
+                        }}
+                        title="Dismiss"
+                        className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-white opacity-70 hover:opacity-100"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="mt-2.5 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                    <div className="h-full bg-[var(--fm-accent)]" style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Personal Mixes: On Repeat & Forgotten Favorites */}
+      {onRepeatTracks.length > 0 && (
+        <section className="mb-7">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h2 className="text-xl font-bold text-[var(--fm-text)]">On repeat</h2>
+              <p className="text-xs text-[var(--fm-text-muted)]">Your most replayed tracks</p>
+            </div>
+            <button
+              onClick={() => onPlayTrack(onRepeatTracks[0], onRepeatTracks)}
+              className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--fm-accent-subtle)] text-[var(--fm-accent)]"
+            >
+              Play mix
+            </button>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
+            {onRepeatTracks.map((track) => (
+              <div
+                key={`rep_${track.id}`}
+                onClick={() => onPlayTrack(track, onRepeatTracks)}
+                className="w-[144px] shrink-0 cursor-pointer group"
+              >
+                <div className="relative w-[144px] h-[144px] rounded-[18px] overflow-hidden border border-[var(--fm-glass-border)]">
+                  <TrackArtwork src={track.thumbnail} alt={track.title} className="w-full h-full" />
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenTrackOptions(track);
+                    }}
+                    className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition"
+                  >
+                    <MoreVertical className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="mt-2 text-sm font-semibold text-[var(--fm-text)] truncate">{track.title}</div>
+                <div className="text-xs text-[var(--fm-text-muted)] truncate">{track.artist}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {forgottenFavorites.length > 0 && (
+        <section className="mb-7">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h2 className="text-xl font-bold text-[var(--fm-text)]">Forgotten favorites</h2>
+              <p className="text-xs text-[var(--fm-text-muted)]">Liked &amp; older picks to revisit</p>
+            </div>
+            <button
+              onClick={() => onShuffleMix(forgottenFavorites)}
+              className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[var(--fm-text)]"
+            >
+              Shuffle
+            </button>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
+            {forgottenFavorites.map((track) => (
+              <div
+                key={`fg_${track.id}`}
+                onClick={() => onPlayTrack(track, forgottenFavorites)}
+                className="w-[144px] shrink-0 cursor-pointer group"
+              >
+                <div className="relative w-[144px] h-[144px] rounded-[18px] overflow-hidden border border-[var(--fm-glass-border)]">
+                  <TrackArtwork src={track.thumbnail} alt={track.title} className="w-full h-full" />
+                </div>
+                <div className="mt-2 text-sm font-semibold text-[var(--fm-text)] truncate">{track.title}</div>
+                <div className="text-xs text-[var(--fm-text-muted)] truncate">{track.artist}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Quick Picks */}
       {quickPicks.length > 0 && (
       <section className="mb-7">
@@ -575,22 +733,52 @@ export function HomeView({
       </section>
       )}
 
-      {/* Trending */}
-      {combinedPool.length > 0 && (
+      {/* Live Regional Charts */}
+      {(combinedPool.length > 0 || regionalCharts.length > 0) && (
       <section className="mb-7">
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
-            <h2 className="text-xl font-bold text-[var(--fm-text)]">Trending</h2>
-            <p className="text-xs text-[var(--fm-text-muted)]">Charts & recent releases</p>
+            <h2 className="text-xl font-bold text-[var(--fm-text)] flex items-center gap-2">
+              <Globe className="w-4 h-4 text-[var(--fm-accent)]" />
+              <span>Charts &amp; Trending</span>
+            </h2>
+            <p className="text-xs text-[var(--fm-text-muted)]">
+              {isLoadingCharts ? 'Loading regional top charts...' : 'Live top songs by region'}
+            </p>
           </div>
-          {trendingPages.length > 1 && (
-            <button
-              onClick={() => setTrendingPage((safeTrendingPage + 1) % trendingPages.length)}
-              className="w-8 h-8 rounded-full bg-[var(--fm-accent-subtle)] border border-[var(--fm-glass-border)] flex items-center justify-center text-[var(--fm-accent)]"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          )}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {(
+              [
+                ['ZZ', 'Global'],
+                ['IN', 'India'],
+                ['US', 'US'],
+                ['GB', 'UK'],
+              ] as const
+            ).map(([code, label]) => (
+              <button
+                key={code}
+                onClick={() => {
+                  setTrendingPage(0);
+                  onSelectChartsRegion?.(code);
+                }}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                  chartsRegion === code
+                    ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] border-[var(--fm-accent)]'
+                    : 'bg-[var(--fm-surface-card)] text-[var(--fm-text-muted)] border-[var(--fm-glass-border)] hover:text-[var(--fm-text)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+            {trendingPages.length > 1 && (
+              <button
+                onClick={() => setTrendingPage((safeTrendingPage + 1) % trendingPages.length)}
+                className="w-8 h-8 rounded-full bg-[var(--fm-accent-subtle)] border border-[var(--fm-glass-border)] flex items-center justify-center text-[var(--fm-accent)]"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">

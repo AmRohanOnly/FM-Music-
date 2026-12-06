@@ -134,6 +134,34 @@ struct TrackRowView: View {
                 }
 
                 if !track.isLocalTrack {
+                    Button {
+                        Task {
+                            var targetUrl = store.handoffPeerUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if targetUrl.isEmpty {
+                                let peers = await InnerTubeClientService.shared.discoverLanPeers()
+                                if let first = peers.first {
+                                    targetUrl = first.url
+                                    store.handoffPeerUrl = first.url
+                                }
+                            }
+                            guard !targetUrl.isEmpty else {
+                                store.lastStatusBanner = "Open Settings -> Wi-Fi Handoff to connect your PC/Mac."
+                                return
+                            }
+                            let ok = await InnerTubeClientService.shared.sendHandoffPlay(
+                                peerUrl: targetUrl,
+                                track: track,
+                                queue: AudioPlaybackManager.shared.queue.isEmpty ? [track] : AudioPlaybackManager.shared.queue,
+                                positionSeconds: 0
+                            )
+                            store.lastStatusBanner = ok ? "Sent '\(track.title)' to PC / Mac" : "Could not reach Desktop on Wi-Fi"
+                        }
+                    } label: {
+                        Label("Beam to PC / Mac (Wi-Fi)", systemImage: "tv.and.mediabox")
+                    }
+                }
+
+                if !track.isLocalTrack {
                     if isSavedOffline {
                         Button(role: .destructive) {
                             store.removeDownload(track)
@@ -204,6 +232,29 @@ struct QueueSheetView: View {
                             }
                         }
                     }
+                }
+
+                Section("Radio Tuner") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(RadioTunerMode.allCases) { mode in
+                                let active = audio.radioTuner == mode
+                                Button {
+                                    audio.setRadioTuner(mode)
+                                } label: {
+                                    Text(mode.displayName)
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(active ? theme.primaryAccent : Color.white.opacity(0.08), in: Capsule())
+                                        .foregroundStyle(active ? .black : .white)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 }
 
                 Section("Up Next (\(max(0, audio.queue.count - (audio.currentIndex + 1))))") {
@@ -624,6 +675,8 @@ struct SettingsSheetView: View {
     @State private var showBackupImporter = false
     @State private var showBackupExporter = false
     @State private var backupDocument: JSONBackupDocument?
+    @State private var showSoundCapsule = false
+    @State private var showWifiHandoff = false
     @State private var alertMessage: String?
 
     var body: some View {
@@ -646,6 +699,37 @@ struct SettingsSheetView: View {
                         }
 
                     Toggle("Smart Shuffle (Favorites Priority)", isOn: $store.smartShuffleEnabled)
+
+                    Toggle("Volume Normalization", isOn: $store.loudnessNormalizationEnabled)
+                        .onChange(of: store.loudnessNormalizationEnabled) { _ in
+                            AudioPlaybackManager.shared.applyEffectiveVolume()
+                        }
+                }
+
+                Section("Insights & Multi-Device") {
+                    Button {
+                        showSoundCapsule = true
+                    } label: {
+                        HStack {
+                            Label("Your Sound Capsule", systemImage: "chart.bar.xaxis")
+                            Spacer()
+                            Text("\(store.recentlyPlayed.count) tracks")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Button {
+                        showWifiHandoff = true
+                    } label: {
+                        HStack {
+                            Label("Wi-Fi Handoff (PC / Mac)", systemImage: "wifi.circle")
+                            Spacer()
+                            Text(store.handoffPeerUrl.isEmpty ? "Connect" : "Connected")
+                                .font(.caption)
+                                .foregroundStyle(store.handoffPeerUrl.isEmpty ? .secondary : theme.primaryAccent)
+                        }
+                    }
                 }
 
                 Section("Local Music & Files App") {
@@ -755,6 +839,12 @@ struct SettingsSheetView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showSoundCapsule) {
+            SoundCapsuleSheetView()
+        }
+        .sheet(isPresented: $showWifiHandoff) {
+            WifiHandoffSheetView()
+        }
         .fileImporter(
             isPresented: $showAudioImporter,
             allowedContentTypes: [.audio],
@@ -1075,5 +1165,347 @@ struct ArtistAlbumDetailSheet: View {
     private var isArtistMode: Bool {
         if case .artist = activeDestination { return true }
         return false
+    }
+}
+
+// MARK: - Your Sound Capsule Sheet
+
+struct SoundCapsuleSheetView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var store = LibraryStore.shared
+    @ObservedObject private var theme = DynamicThemeManager.shared
+    @ObservedObject private var audio = AudioPlaybackManager.shared
+
+    @State private var browseArtist: BrowseDestination?
+
+    var body: some View {
+        let capsule = store.computeSoundCapsule()
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                        capsuleStatCard(value: "\(capsule.totalMinutes)", label: "Minutes")
+                        capsuleStatCard(value: "\(capsule.totalPlays)", label: "Plays")
+                        capsuleStatCard(value: "\(capsule.uniqueTracksCount)", label: "Tracks")
+                    }
+
+                    if !capsule.topVibes.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Top Vibes")
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(capsule.topVibes, id: \.self) { vibe in
+                                        Text(vibe)
+                                            .font(.caption.weight(.semibold))
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(theme.primaryAccent.opacity(0.18), in: Capsule())
+                                            .foregroundStyle(theme.primaryAccent)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Top Artists")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                        if capsule.topArtists.isEmpty {
+                            Text("Play a few songs to build your artist ranking.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(Array(capsule.topArtists.enumerated()), id: \.element.id) { idx, item in
+                                Button {
+                                    browseArtist = .artist(name: item.artist)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Text("\(idx + 1)")
+                                            .font(.caption.monospacedDigit().weight(.bold))
+                                            .foregroundStyle(theme.primaryAccent)
+                                            .frame(width: 22)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.artist)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(.white)
+                                            Text("\(item.plays) plays")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(12)
+                                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Top Tracks")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                        if capsule.topTracks.isEmpty {
+                            Text("No listening history yet.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(Array(capsule.topTracks.enumerated()), id: \.element.id) { idx, item in
+                                Button {
+                                    audio.playTrack(item.track, inQueue: capsule.topTracks.map(\.track))
+                                    dismiss()
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Text("\(idx + 1)")
+                                            .font(.caption.monospacedDigit().weight(.bold))
+                                            .foregroundStyle(theme.primaryAccent)
+                                            .frame(width: 22)
+                                        TrackArtworkView(track: item.track, size: 42, cornerRadius: 8)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.track.title)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(.white)
+                                                .lineLimit(1)
+                                            Text("\(item.track.artist) • \(item.plays) plays")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                    }
+                                    .padding(10)
+                                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(theme.canvasBackground.ignoresSafeArea())
+            .navigationTitle("Your Sound Capsule")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .sheet(item: $browseArtist) { dest in
+                ArtistAlbumDetailSheet(destination: dest)
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func capsuleStatCard(value: String, label: String) -> some View {
+        VStack(spacing: 4) {
+            Text(value)
+                .font(.title3.bold().monospacedDigit())
+                .foregroundStyle(theme.primaryAccent)
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+// MARK: - Wi-Fi Handoff Sheet
+
+struct WifiHandoffSheetView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var store = LibraryStore.shared
+    @ObservedObject private var audio = AudioPlaybackManager.shared
+    @ObservedObject private var innerTube = InnerTubeClientService.shared
+    @ObservedObject private var theme = DynamicThemeManager.shared
+
+    @State private var peers: [LanPeerDevice] = []
+    @State private var isScanning = false
+    @State private var isWorking = false
+    @State private var manualHost: String = ""
+    @State private var statusMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack {
+                        TextField("Desktop IP or URL (e.g. 192.168.1.42:41337)", text: $manualHost)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled(true)
+                        Button("Connect") {
+                            Task { await connectManualHost() }
+                        }
+                        .disabled(manualHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isWorking)
+                    }
+                } header: {
+                    Text("Manual PC / Mac Address")
+                } footer: {
+                    Text("Keep FM Music open on your Windows PC or Mac on the same Wi-Fi.")
+                }
+
+                Section {
+                    HStack {
+                        Button {
+                            Task { await scanPeers() }
+                        } label: {
+                            Label(isScanning ? "Scanning Wi-Fi..." : "Scan Wi-Fi Devices", systemImage: "dot.radiowaves.left.and.right")
+                        }
+                        .disabled(isScanning)
+                        Spacer()
+                        if isScanning || isWorking {
+                            ProgressView()
+                        }
+                    }
+
+                    ForEach(peers) { peer in
+                        let isSelected = store.handoffPeerUrl == peer.url
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(peer.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                    Text(peer.url)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    if let title = peer.currentTitle, !title.isEmpty {
+                                        Text("\(peer.isPlaying ? "Playing" : "Paused"): \(title) — \(peer.currentArtist ?? "")")
+                                            .font(.caption)
+                                            .foregroundStyle(theme.primaryAccent)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer()
+                                Button(isSelected ? "Active" : "Select") {
+                                    store.handoffPeerUrl = peer.url
+                                    statusMessage = "Connected to \(peer.name)"
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(isSelected ? theme.primaryAccent : .gray)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                } header: {
+                    Text("Discovered Desktop Devices (\(peers.count))")
+                }
+
+                if !store.handoffPeerUrl.isEmpty {
+                    Section("Handoff Actions (\(store.handoffPeerUrl))") {
+                        Button {
+                            Task { await sendNowPlaying() }
+                        } label: {
+                            Label("Send Current Track & Queue to Desktop", systemImage: "arrow.up.forward.app")
+                        }
+                        .disabled(audio.currentTrack == nil || isWorking)
+
+                        Button {
+                            Task { await pullFromDesktop() }
+                        } label: {
+                            Label("Pull Active Playback from Desktop", systemImage: "arrow.down.left.circle")
+                        }
+                        .disabled(isWorking)
+
+                        Button {
+                            Task { await pushPlaylistsToDesktop() }
+                        } label: {
+                            Label("Sync My Playlists to Desktop (\(store.playlists.count))", systemImage: "music.note.list")
+                        }
+                        .disabled(store.playlists.isEmpty || isWorking)
+                    }
+                }
+
+                if let statusMessage {
+                    Section("Status") {
+                        Text(statusMessage)
+                            .font(.caption)
+                            .foregroundStyle(theme.primaryAccent)
+                    }
+                }
+            }
+            .navigationTitle("Wi-Fi Handoff")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task {
+                if manualHost.isEmpty {
+                    manualHost = store.handoffPeerUrl
+                }
+                await scanPeers()
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func scanPeers() async {
+        isScanning = true
+        let found = await innerTube.discoverLanPeers()
+        peers = found
+        if store.handoffPeerUrl.isEmpty, let first = found.first {
+            store.handoffPeerUrl = first.url
+        }
+        statusMessage = found.isEmpty ? "No desktop listeners found on Wi-Fi yet." : "Found \(found.count) FM Music desktop device(s)."
+        isScanning = false
+    }
+
+    private func connectManualHost() async {
+        isWorking = true
+        if let peer = await innerTube.probeHandoffPeer(rawUrl: manualHost, timeout: 2.0) {
+            store.handoffPeerUrl = peer.url
+            if !peers.contains(where: { $0.url == peer.url }) {
+                peers.insert(peer, at: 0)
+            }
+            statusMessage = "Connected to \(peer.name) (\(peer.url))"
+        } else {
+            statusMessage = "Could not reach FM Music at that IP/port."
+        }
+        isWorking = false
+    }
+
+    private func sendNowPlaying() async {
+        guard let current = audio.currentTrack else { return }
+        isWorking = true
+        let ok = await innerTube.sendHandoffPlay(
+            peerUrl: store.handoffPeerUrl,
+            track: current,
+            queue: audio.queue.isEmpty ? [current] : audio.queue,
+            positionSeconds: audio.currentTime
+        )
+        statusMessage = ok ? "Sent '\(current.title)' to Desktop!" : "Failed to reach Desktop."
+        isWorking = false
+    }
+
+    private func pullFromDesktop() async {
+        isWorking = true
+        if let pulled = await innerTube.pullHandoffState(peerUrl: store.handoffPeerUrl) {
+            let mergedCount = store.mergeIncomingPlaylists(pulled.playlists)
+            audio.playTrack(pulled.track, inQueue: pulled.queue, initialTimeSeconds: pulled.positionSeconds)
+            let plSuffix = mergedCount > 0 ? " + synced \(mergedCount) playlists" : ""
+            statusMessage = "Pulled '\(pulled.track.title)' from \(pulled.deviceName)\(plSuffix)."
+        } else {
+            statusMessage = "Nothing currently active on Desktop or unreachable."
+        }
+        isWorking = false
+    }
+
+    private func pushPlaylistsToDesktop() async {
+        isWorking = true
+        let ok = await innerTube.sendHandoffPlaylists(peerUrl: store.handoffPeerUrl, playlists: store.playlists)
+        statusMessage = ok ? "Sent \(store.playlists.count) playlists to Desktop!" : "Failed to sync playlists."
+        isWorking = false
     }
 }

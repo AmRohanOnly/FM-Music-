@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.fmmusic.client.MusicApplication
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
+import com.fmmusic.client.model.RadioTunerMode
 import com.fmmusic.client.model.RepeatMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -141,6 +142,11 @@ class ExoPlaybackManager(context: Context) {
                     consecutiveTrackFailures = 0
                 }
                 val duration = if (player.duration > 0) player.duration else mutableState.value.durationMs
+                if (playbackState == Player.STATE_READY) {
+                    runCatching {
+                        com.fmmusic.client.ui.MusicEqualizerController.onAudioSessionChanged(player.audioSessionId)
+                    }
+                }
                 mutableState.update {
                     it.copy(
                         isBuffering = isBuffering,
@@ -149,6 +155,10 @@ class ExoPlaybackManager(context: Context) {
                 }
 
                 if (playbackState == Player.STATE_ENDED) {
+                    val finishedTrack = mutableState.value.currentTrack
+                    if (finishedTrack != null) {
+                        MusicApplication.instance.saveResumePosition(finishedTrack, duration, duration)
+                    }
                     handleTrackEnded()
                 }
             }
@@ -242,6 +252,19 @@ class ExoPlaybackManager(context: Context) {
         isAutoAdvance: Boolean = false
     ) {
         lastAdvanceWasAutomatic = isAutoAdvance
+        val outgoingTrack = mutableState.value.currentTrack
+        val outgoingPos = player.currentPosition.coerceAtLeast(mutableProgressState.value.first)
+        val outgoingDur = player.duration.takeIf { it > 0L } ?: mutableState.value.durationMs
+        if (outgoingTrack != null && outgoingTrack.id != track.id && outgoingPos > 0L) {
+            MusicApplication.instance.saveResumePosition(outgoingTrack, outgoingPos, outgoingDur)
+        }
+        val effectiveInitialPositionMs = if (initialPositionMs > 0L) {
+            initialPositionMs
+        } else if (!isRetry) {
+            MusicApplication.instance.getResumePositionMs(track.id)
+        } else {
+            0L
+        }
         if (!isRetry) {
             failedSourcesForTrack.clear()
             retryCountForTrack = 0
@@ -282,7 +305,7 @@ class ExoPlaybackManager(context: Context) {
         val trackIdx = effectiveQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
 
         val trackDurMs = track.durationSeconds * 1000L
-        mutableProgressState.value = initialPositionMs to trackDurMs
+        mutableProgressState.value = effectiveInitialPositionMs to trackDurMs
         mutableState.update {
             it.copy(
                 currentTrack = track,
@@ -291,7 +314,7 @@ class ExoPlaybackManager(context: Context) {
                 isBuffering = true,
                 errorMessage = null,
                 durationMs = trackDurMs,
-                currentPositionMs = initialPositionMs
+                currentPositionMs = effectiveInitialPositionMs
             )
         }
 
@@ -343,8 +366,8 @@ class ExoPlaybackManager(context: Context) {
                 }
                 player.setMediaSource(localSource)
                 player.prepare()
-                if (initialPositionMs > 0L) {
-                    player.seekTo(initialPositionMs)
+                if (effectiveInitialPositionMs > 0L) {
+                    player.seekTo(effectiveInitialPositionMs)
                 }
                 player.play()
                 mutableState.update {
@@ -413,8 +436,8 @@ class ExoPlaybackManager(context: Context) {
                 }
                 player.setMediaSource(mediaSource)
                 player.prepare()
-                if (initialPositionMs > 0L) {
-                    player.seekTo(initialPositionMs)
+                if (effectiveInitialPositionMs > 0L) {
+                    player.seekTo(effectiveInitialPositionMs)
                 }
                 player.play()
 
@@ -456,7 +479,8 @@ class ExoPlaybackManager(context: Context) {
                 val vid = seedTrack.youtubeId.ifBlank { seedTrack.id }
                 val fetched = MusicApplication.instance.innerTubeService.fetchUpNextSuggestions(
                     videoId = vid,
-                    seedTrack = seedTrack
+                    seedTrack = seedTrack,
+                    tunerMode = mutableState.value.radioTuner
                 )
                 val queuedIds = currentQueue.mapTo(mutableSetOf()) { it.youtubeId.ifBlank { it.id } }
                 val currentVid = seedTrack.youtubeId.ifBlank { seedTrack.id }
@@ -514,6 +538,17 @@ class ExoPlaybackManager(context: Context) {
             mutableState.update { state ->
                 state.copy(suggestedTracks = state.suggestedTracks.filterNot { it.id == track.id })
             }
+        }
+    }
+
+    fun setRadioTuner(tuner: RadioTunerMode) {
+        if (mutableState.value.radioTuner == tuner) return
+        mutableState.update { it.copy(radioTuner = tuner) }
+        val current = mutableState.value.currentTrack ?: return
+        if (mutableState.value.isRadioActive) {
+            startRadio(current)
+        } else {
+            loadSuggestionsForTrack(current, mutableState.value.queue)
         }
     }
 
@@ -685,7 +720,10 @@ class ExoPlaybackManager(context: Context) {
         }
         suggestionsJob?.cancel()
         suggestionsJob = scope.launch {
-            val radioTracks = MusicApplication.instance.innerTubeService.fetchRadioTracks(seedTrack)
+            val radioTracks = MusicApplication.instance.innerTubeService.fetchRadioTracks(
+                seedTrack = seedTrack,
+                tunerMode = mutableState.value.radioTuner
+            )
             val anchor = mutableState.value.currentTrack ?: seedTrack
             val updatedQueue = listOf(anchor) + radioTracks.filterNot { it.id == anchor.id }
             originalQueue = updatedQueue
@@ -1091,6 +1129,8 @@ class ExoPlaybackManager(context: Context) {
         }
     }
 
+    private var lastResumePersistAtMs = 0L
+
     private fun startProgressTracker() {
         stopProgressTracker()
         progressJob = scope.launch {
@@ -1101,6 +1141,13 @@ class ExoPlaybackManager(context: Context) {
                     mutableProgressState.value = pos to dur
                     if (dur > 0L && dur != mutableState.value.durationMs) {
                         mutableState.update { it.copy(durationMs = dur) }
+                    }
+                    val now = System.currentTimeMillis()
+                    if (now - lastResumePersistAtMs >= 5_000L) {
+                        lastResumePersistAtMs = now
+                        mutableState.value.currentTrack?.let { cur ->
+                            MusicApplication.instance.saveResumePosition(cur, pos, dur)
+                        }
                     }
                     maybePrefetchNextTrack(pos, dur)
                     evaluateCrossfadeWindow(pos, dur)
@@ -1135,6 +1182,12 @@ class ExoPlaybackManager(context: Context) {
     }
 
     private fun stopProgressTracker() {
+        val track = mutableState.value.currentTrack
+        val pos = player.currentPosition.coerceAtLeast(mutableProgressState.value.first)
+        val dur = player.duration.takeIf { it > 0L } ?: mutableState.value.durationMs
+        if (track != null && pos > 0L) {
+            MusicApplication.instance.saveResumePosition(track, pos, dur)
+        }
         progressJob?.cancel()
         progressJob = null
     }

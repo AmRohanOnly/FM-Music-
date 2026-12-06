@@ -773,6 +773,30 @@ export function SettingsModal({
                     </div>
                   )}
                 </div>
+
+                {/* Loudness Normalization */}
+                <div className="flex items-center justify-between pt-2 border-t border-[var(--fm-glass-border)]">
+                  <div>
+                    <p className="text-sm font-bold">Volume Normalization</p>
+                    <p className="text-xs text-[var(--fm-text-muted)]">
+                      Keep loudness consistent across tracks using WebAudio dynamics leveling
+                    </p>
+                  </div>
+                  <button
+                    onClick={() =>
+                      onUpdateCustomization({
+                        loudnessNormalization: !customization.loudnessNormalization,
+                      })
+                    }
+                    className={`min-h-9 px-3.5 rounded-full text-xs font-bold cursor-pointer shrink-0 ${
+                      customization.loudnessNormalization
+                        ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
+                        : 'liquid-glass-button text-[var(--fm-text-muted)]'
+                    }`}
+                  >
+                    {customization.loudnessNormalization ? 'On' : 'Off'}
+                  </button>
+                </div>
               </div>
 
               {/* Lyrics Provider Customization */}

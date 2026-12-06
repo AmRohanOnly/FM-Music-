@@ -30,6 +30,16 @@ final class LibraryStore: ObservableObject {
     @Published var playbackSpeed: Double = 1.0 {
         didSet { UserDefaults.standard.set(playbackSpeed, forKey: Keys.playbackSpeed) }
     }
+    @Published var loudnessNormalizationEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(loudnessNormalizationEnabled, forKey: Keys.loudnessNorm) }
+    }
+    @Published var chartsRegion: ChartsRegionOption = .global {
+        didSet { UserDefaults.standard.set(chartsRegion.rawValue, forKey: Keys.chartsRegion) }
+    }
+    @Published var handoffPeerUrl: String = "" {
+        didSet { UserDefaults.standard.set(handoffPeerUrl, forKey: Keys.handoffPeerUrl) }
+    }
+    @Published private(set) var continueListening: [ResumeProgressEntry] = []
 
     @Published private(set) var downloadingTrackIds: Set<String> = []
     @Published private(set) var downloadProgress: [String: Double] = [:]
@@ -45,6 +55,10 @@ final class LibraryStore: ObservableObject {
         static let smartShuffle = "fm_ios_smart_shuffle_v1"
         static let equalizer = "fm_ios_eq_v1"
         static let playbackSpeed = "fm_ios_speed_v1"
+        static let loudnessNorm = "fm_ios_loudness_norm_v1"
+        static let chartsRegion = "fm_ios_charts_region_v1"
+        static let handoffPeerUrl = "fm_ios_handoff_peer_v1"
+        static let resumePositions = "fm_ios_resume_positions_v1"
     }
 
     private let decoder = JSONDecoder()
@@ -124,6 +138,20 @@ final class LibraryStore: ObservableObject {
         if let countData = ud.data(forKey: Keys.playCounts),
            let counts = try? decoder.decode([String: Int].self, from: countData) {
             playCounts = counts
+        }
+        if ud.object(forKey: Keys.loudnessNorm) != nil {
+            loudnessNormalizationEnabled = ud.bool(forKey: Keys.loudnessNorm)
+        }
+        if let regionRaw = ud.string(forKey: Keys.chartsRegion),
+           let region = ChartsRegionOption(rawValue: regionRaw) {
+            chartsRegion = region
+        }
+        if let savedPeer = ud.string(forKey: Keys.handoffPeerUrl) {
+            handoffPeerUrl = savedPeer
+        }
+        if let resumeData = ud.data(forKey: Keys.resumePositions),
+           let savedResume = try? decoder.decode([ResumeProgressEntry].self, from: resumeData) {
+            continueListening = savedResume.sorted { $0.updatedAtMs > $1.updatedAtMs }
         }
 
         loadDownloadsIndex()
@@ -672,6 +700,191 @@ final class LibraryStore: ObservableObject {
         persistPlaylists()
 
         return (addedLikes, addedPlaylists)
+    }
+
+    // MARK: - Long-Mix / Podcast Resume Memory, Sound Capsule, Personal Mixes & Handoff Merge
+
+    func saveResumePosition(for rawTrack: MusicTrack, positionSeconds: Double, durationSeconds: Double) {
+        let totalDur = max(durationSeconds, Double(rawTrack.durationSeconds))
+        guard rawTrack.isPodcast || totalDur >= 600 else { return }
+
+        if positionSeconds < 8 || (totalDur > 20 && positionSeconds >= totalDur - 15) {
+            dismissContinueListening(trackId: rawTrack.id)
+            return
+        }
+
+        var track = normalizedTrack(rawTrack)
+        track.streamUrl = ""
+        let entry = ResumeProgressEntry(
+            track: track,
+            positionSeconds: positionSeconds,
+            durationSeconds: totalDur,
+            updatedAtMs: Int64(Date().timeIntervalSince1970 * 1000)
+        )
+        var list = continueListening.filter { $0.track.id != track.id }
+        list.insert(entry, at: 0)
+        if list.count > 12 {
+            list = Array(list.prefix(12))
+        }
+        continueListening = list
+        persistResumePositions()
+    }
+
+    func resumePositionSeconds(for trackId: String) -> Double? {
+        continueListening.first(where: { $0.track.id == trackId })?.positionSeconds
+    }
+
+    func dismissContinueListening(trackId: String) {
+        let next = continueListening.filter { $0.track.id != trackId }
+        if next.count != continueListening.count {
+            continueListening = next
+            persistResumePositions()
+        }
+    }
+
+    private func persistResumePositions() {
+        if let data = try? encoder.encode(continueListening) {
+            UserDefaults.standard.set(data, forKey: Keys.resumePositions)
+        }
+    }
+
+    @discardableResult
+    func mergeIncomingPlaylists(_ incoming: [UserPlaylist]) -> Int {
+        var addedOrUpdated = 0
+        for pl in incoming {
+            let cleanName = pl.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanName.isEmpty else { continue }
+            let normalizedIncoming = pl.tracks.map { normalizedTrack($0) }
+            if let idx = playlists.firstIndex(where: { $0.id == pl.id || $0.name.caseInsensitiveCompare(cleanName) == .orderedSame }) {
+                var existingIds = Set(playlists[idx].tracks.map(\.id))
+                var changed = false
+                for t in normalizedIncoming where existingIds.insert(t.id).inserted {
+                    playlists[idx].tracks.append(t)
+                    changed = true
+                }
+                if changed { addedOrUpdated += 1 }
+            } else {
+                let copy = UserPlaylist(
+                    id: pl.id.isEmpty ? "pl_\(UUID().uuidString.prefix(10).lowercased())" : pl.id,
+                    name: cleanName,
+                    tracks: normalizedIncoming,
+                    createdAtMs: pl.createdAtMs > 0 ? pl.createdAtMs : Int64(Date().timeIntervalSince1970 * 1000)
+                )
+                playlists.append(copy)
+                addedOrUpdated += 1
+            }
+        }
+        if addedOrUpdated > 0 {
+            persistPlaylists()
+        }
+        return addedOrUpdated
+    }
+
+    func computeSoundCapsule() -> SoundCapsuleSummary {
+        var poolById: [String: MusicTrack] = [:]
+        for list in [recentlyPlayed, favoriteTracks, downloadedTracks, localTracks] + playlists.map(\.tracks) {
+            for t in list where poolById[t.id] == nil {
+                poolById[t.id] = normalizedTrack(t)
+            }
+        }
+
+        var rankedTracks: [RankedTrackPlay] = []
+        var artistCounts: [String: (plays: Int, thumb: String)] = [:]
+        var vibeCounts: [String: Int] = [:]
+        var totalPlays = 0
+        var totalSeconds = 0
+
+        for (trackId, count) in playCounts where count > 0 {
+            guard let track = poolById[trackId] else { continue }
+            totalPlays += count
+            totalSeconds += count * max(120, track.durationSeconds)
+            rankedTracks.append(RankedTrackPlay(track: track, plays: count))
+
+            let artistKey = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !artistKey.isEmpty {
+                let prev = artistCounts[artistKey]
+                let thumb = prev?.thumb.isEmpty == false ? prev!.thumb : (track.resolvedThumbnailURL?.absoluteString ?? track.thumbnailUrl)
+                artistCounts[artistKey] = (plays: (prev?.plays ?? 0) + count, thumb: thumb)
+            }
+            let vibe = track.vibe.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !vibe.isEmpty {
+                vibeCounts[vibe, default: 0] += count
+            }
+        }
+
+        if rankedTracks.isEmpty && !recentlyPlayed.isEmpty {
+            for t in recentlyPlayed.prefix(15) {
+                totalPlays += 1
+                totalSeconds += max(120, t.durationSeconds)
+                rankedTracks.append(RankedTrackPlay(track: t, plays: 1))
+                let artistKey = t.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !artistKey.isEmpty {
+                    let prev = artistCounts[artistKey]
+                    let thumb = prev?.thumb.isEmpty == false ? prev!.thumb : (t.resolvedThumbnailURL?.absoluteString ?? t.thumbnailUrl)
+                    artistCounts[artistKey] = (plays: (prev?.plays ?? 0) + 1, thumb: thumb)
+                }
+            }
+        }
+
+        let topTracks = rankedTracks
+            .sorted { $0.plays != $1.plays ? $0.plays > $1.plays : $0.track.title < $1.track.title }
+            .prefix(5)
+            .map { $0 }
+
+        let topArtists = artistCounts
+            .map { RankedArtistPlay(artist: $0.key, plays: $0.value.plays, sampleThumbnailUrl: $0.value.thumb) }
+            .sorted { $0.plays != $1.plays ? $0.plays > $1.plays : $0.artist < $1.artist }
+            .prefix(5)
+            .map { $0 }
+
+        let topVibes = vibeCounts
+            .sorted { $0.value > $1.value }
+            .prefix(4)
+            .map(\.key)
+
+        return SoundCapsuleSummary(
+            totalMinutes: Int((Double(totalSeconds) / 60.0).rounded()),
+            totalPlays: totalPlays,
+            uniqueTracksCount: max(rankedTracks.count, recentlyPlayed.count),
+            topArtists: topArtists,
+            topTracks: topTracks,
+            topVibes: topVibes
+        )
+    }
+
+    func buildPersonalMixes() -> PersonalMixesResult {
+        var pool: [MusicTrack] = []
+        var seen = Set<String>()
+        for t in (recentlyPlayed + favoriteTracks + playlists.flatMap(\.tracks) + downloadedTracks + localTracks) {
+            if seen.insert(t.id).inserted {
+                pool.append(normalizedTrack(t))
+            }
+        }
+
+        let onRepeat = pool
+            .sorted {
+                let c1 = playCount(for: $0.id)
+                let c2 = playCount(for: $1.id)
+                if c1 != c2 { return c1 > c2 }
+                return favoriteIds.contains($0.id) && !favoriteIds.contains($1.id)
+            }
+            .filter { playCount(for: $0.id) >= 1 || favoriteIds.contains($0.id) }
+            .prefix(12)
+            .map { $0 }
+
+        let onRepeatHeadIds = Set(onRepeat.prefix(4).map(\.id))
+        let forgottenPool = (favoriteTracks + Array(recentlyPlayed.reversed()) + playlists.flatMap(\.tracks))
+        var forgottenSeen = Set<String>()
+        var forgottenDeduped: [MusicTrack] = []
+        for t in forgottenPool where !onRepeatHeadIds.contains(t.id) && forgottenSeen.insert(t.id).inserted {
+            forgottenDeduped.append(normalizedTrack(t))
+        }
+        let forgottenFavorites = forgottenDeduped
+            .sorted { playCount(for: $0.id) < playCount(for: $1.id) }
+            .prefix(12)
+            .map { $0 }
+
+        return PersonalMixesResult(onRepeat: onRepeat, forgottenFavorites: forgottenFavorites)
     }
 
     func clearTransientCaches() {

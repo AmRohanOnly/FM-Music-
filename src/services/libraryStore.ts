@@ -817,6 +817,8 @@ export type Playlist = UserPlaylist;
 export type GlassPreset = 'subtle' | 'balanced' | 'ultra-frost' | 'crystal';
 export type ArtworkStyle = 'card' | 'vinyl' | 'glow';
 export type LyricsProviderPreference = 'auto' | 'lrclib' | 'lyricsovh';
+export type RadioTunerMode = 'all' | 'familiar' | 'discover' | 'deep_cuts' | 'chill' | 'upbeat';
+export type ChartsRegionCode = 'ZZ' | 'IN' | 'US' | 'GB';
 
 export interface PlayerCustomization {
   crossfadeSeconds: number; // 0 - 12s
@@ -830,6 +832,8 @@ export interface PlayerCustomization {
   autoFetchLyrics: boolean;
   smartShuffleEnabled: boolean;
   dynamicColorEnabled: boolean;
+  loudnessNormalization: boolean;
+  chartsRegion: ChartsRegionCode;
   equalizer: EqualizerConfig;
 }
 
@@ -845,6 +849,8 @@ export const DEFAULT_PLAYER_CUSTOMIZATION: PlayerCustomization = {
   autoFetchLyrics: true,
   smartShuffleEnabled: true,
   dynamicColorEnabled: true,
+  loudnessNormalization: true,
+  chartsRegion: 'ZZ',
   equalizer: { ...DEFAULT_EQUALIZER_CONFIG },
 };
 
@@ -925,6 +931,14 @@ export function normalizeCustomization(raw: any): PlayerCustomization {
       typeof raw?.dynamicColorEnabled === 'boolean'
         ? raw.dynamicColorEnabled
         : DEFAULT_PLAYER_CUSTOMIZATION.dynamicColorEnabled,
+    loudnessNormalization:
+      typeof raw?.loudnessNormalization === 'boolean'
+        ? raw.loudnessNormalization
+        : DEFAULT_PLAYER_CUSTOMIZATION.loudnessNormalization,
+    chartsRegion:
+      (['ZZ', 'IN', 'US', 'GB'] as ChartsRegionCode[]).includes(raw?.chartsRegion)
+        ? raw.chartsRegion
+        : DEFAULT_PLAYER_CUSTOMIZATION.chartsRegion,
     equalizer: normalizeEqualizerConfig(raw?.equalizer),
   };
 }
@@ -1340,4 +1354,174 @@ export function recordTrackPlayInStore(track: Track): {
     localStorage.setItem(STORAGE_KEYS.PLAY_COUNTS, JSON.stringify(counts));
   } catch {}
   return { history: nextHistory, playCounts: counts };
+}
+
+const RESUME_POSITIONS_KEY = 'fm_resume_positions_v1';
+
+export interface ResumeProgressEntry {
+  track: Track;
+  positionSec: number;
+  durationSec: number;
+  updatedAt: number;
+}
+
+export function loadResumePositions(): Record<string, ResumeProgressEntry> {
+  try {
+    const raw = localStorage.getItem(RESUME_POSITIONS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        const clean: Record<string, ResumeProgressEntry> = {};
+        for (const [k, v] of Object.entries<any>(parsed)) {
+          if (v?.track?.id && typeof v.positionSec === 'number' && v.positionSec > 10) {
+            clean[k] = v as ResumeProgressEntry;
+          }
+        }
+        return clean;
+      }
+    }
+  } catch {}
+  return {};
+}
+
+export function listContinueListening(): ResumeProgressEntry[] {
+  return Object.values(loadResumePositions()).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export function saveResumePosition(track: Track, positionSec: number, durationSec: number): boolean {
+  const effectiveDur = Math.max(durationSec || 0, track.duration || 0);
+  if (!(effectiveDur >= 600 || track.isPodcast)) return false;
+
+  const map = loadResumePositions();
+  if (effectiveDur > 0 && positionSec >= effectiveDur - 15) {
+    if (map[track.id]) {
+      delete map[track.id];
+      try {
+        localStorage.setItem(RESUME_POSITIONS_KEY, JSON.stringify(map));
+      } catch {}
+      return true;
+    }
+    return false;
+  }
+
+  if (positionSec < 12) return false;
+  map[track.id] = {
+    track,
+    positionSec: Math.floor(positionSec),
+    durationSec: Math.round(effectiveDur),
+    updatedAt: Date.now(),
+  };
+
+  // Keep max 20 most recent unfinished long tracks
+  const entries = Object.entries(map)
+    .sort(([, a], [, b]) => b.updatedAt - a.updatedAt)
+    .slice(0, 20);
+  const trimmed = Object.fromEntries(entries);
+  try {
+    localStorage.setItem(RESUME_POSITIONS_KEY, JSON.stringify(trimmed));
+  } catch {}
+  return true;
+}
+
+export function clearResumePosition(trackId: string): void {
+  const map = loadResumePositions();
+  if (map[trackId]) {
+    delete map[trackId];
+    try {
+      localStorage.setItem(RESUME_POSITIONS_KEY, JSON.stringify(map));
+    } catch {}
+  }
+}
+
+export interface SoundCapsuleSummary {
+  totalPlays: number;
+  totalListeningSeconds: number;
+  uniqueTracks: number;
+  topSongs: Array<{ track: Track; plays: number }>;
+  topArtists: Array<{ artist: string; plays: number; thumbnail: string }>;
+  topVibes: Array<{ vibe: string; plays: number }>;
+}
+
+export function computeSoundCapsule(
+  history: Track[],
+  playCounts: Record<string, number>,
+  likedTracks: Track[]
+): SoundCapsuleSummary {
+  const trackMap = new Map<string, Track>();
+  for (const t of [...history, ...likedTracks]) {
+    if (!trackMap.has(t.id)) trackMap.set(t.id, t);
+  }
+
+  const artistCounts = new Map<string, { plays: number; thumbnail: string }>();
+  const vibeCounts = new Map<string, number>();
+  let totalPlays = 0;
+  let totalListeningSeconds = 0;
+
+  const scoredTracks: Array<{ track: Track; plays: number }> = [];
+  for (const [id, track] of trackMap.entries()) {
+    const plays = playCounts[id] ?? (history.some((h) => h.id === id) ? 1 : 0);
+    if (plays <= 0) continue;
+    totalPlays += plays;
+    totalListeningSeconds += (track.duration || 210) * plays;
+    scoredTracks.push({ track, plays });
+
+    const artistKey = (track.artist || 'Unknown Artist').trim();
+    const prevArtist = artistCounts.get(artistKey);
+    artistCounts.set(artistKey, {
+      plays: (prevArtist?.plays || 0) + plays,
+      thumbnail: prevArtist?.thumbnail || track.thumbnail,
+    });
+
+    const vibeKey = track.isPodcast ? 'Podcasts' : track.vibe || 'Top hits';
+    vibeCounts.set(vibeKey, (vibeCounts.get(vibeKey) || 0) + plays);
+  }
+
+  scoredTracks.sort((a, b) => b.plays - a.plays);
+  const topArtists = Array.from(artistCounts.entries())
+    .map(([artist, meta]) => ({ artist, plays: meta.plays, thumbnail: meta.thumbnail }))
+    .sort((a, b) => b.plays - a.plays)
+    .slice(0, 5);
+  const topVibes = Array.from(vibeCounts.entries())
+    .map(([vibe, plays]) => ({ vibe, plays }))
+    .sort((a, b) => b.plays - a.plays)
+    .slice(0, 4);
+
+  return {
+    totalPlays,
+    totalListeningSeconds,
+    uniqueTracks: scoredTracks.length,
+    topSongs: scoredTracks.slice(0, 5),
+    topArtists,
+    topVibes,
+  };
+}
+
+export function buildPersonalMixes(
+  history: Track[],
+  playCounts: Record<string, number>,
+  likedTracks: Track[]
+): { onRepeat: Track[]; forgottenFavorites: Track[] } {
+  const byId = new Map<string, Track>();
+  for (const t of [...history, ...likedTracks]) {
+    if (!byId.has(t.id)) byId.set(t.id, t);
+  }
+
+  const onRepeat = Array.from(byId.values())
+    .filter((t) => (playCounts[t.id] || 0) >= 2)
+    .sort((a, b) => (playCounts[b.id] || 0) - (playCounts[a.id] || 0))
+    .slice(0, 14);
+
+  const recentTopIds = new Set(history.slice(0, 8).map((t) => t.id));
+  const forgottenFromLikes = likedTracks.filter((t) => !recentTopIds.has(t.id));
+  const forgottenFromOlderHistory = history.slice(12).filter((t) => !onRepeat.some((r) => r.id === t.id));
+  const seen = new Set<string>();
+  const forgottenFavorites = [...forgottenFromLikes, ...forgottenFromOlderHistory]
+    .filter((t) => {
+      if (seen.has(t.id)) return false;
+      seen.add(t.id);
+      return true;
+    })
+    .slice(0, 14);
+
+  return { onRepeat, forgottenFavorites };
 }

@@ -28,6 +28,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
+import com.fmmusic.client.model.ResumeProgressEntry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -105,6 +107,15 @@ fun HomeScreen(
     favoriteTracks: List<MusicTrack>,
     listeningHistory: List<MusicTrack>,
     suggestedTracks: List<MusicTrack>,
+    continueListening: List<ResumeProgressEntry> = emptyList(),
+    onRepeatTracks: List<MusicTrack> = emptyList(),
+    forgottenFavorites: List<MusicTrack> = emptyList(),
+    chartsRegion: String = "ZZ",
+    regionalCharts: List<MusicTrack> = emptyList(),
+    isLoadingCharts: Boolean = false,
+    onSelectChartsRegion: (String) -> Unit = {},
+    onResumeTrack: (ResumeProgressEntry) -> Unit = {},
+    onDismissContinue: (String) -> Unit = {},
     activeTrackId: String?,
     autoplayEnabled: Boolean,
     isTabVisible: Boolean = true,
@@ -166,11 +177,12 @@ fun HomeScreen(
         source.ifEmpty { catalogTracks }
     }
 
-    val popularEpisodesAndTrending = remember(combinedPool, moodTracks, selectedMood) {
+    val popularEpisodesAndTrending = remember(combinedPool, moodTracks, selectedMood, regionalCharts) {
+        val chartBase = if (regionalCharts.isNotEmpty()) regionalCharts else combinedPool
         val base = if (selectedMood == "Podcasts" && moodTracks.isNotEmpty()) {
             moodTracks
         } else {
-            (combinedPool.filter { it.isPodcast } + combinedPool.reversed()).distinctBy { it.id }
+            (chartBase + combinedPool.filter { it.isPodcast }).distinctBy { it.id }
         }
         base.take(12).chunked(3)
     }
@@ -586,6 +598,141 @@ fun HomeScreen(
                 }
             }
 
+            // 4b. Continue Listening (Long-Mix / Podcast Resume Memory)
+            if (continueListening.isNotEmpty()) {
+                item(key = "home_continue_listening") {
+                    HomeSectionHeader(
+                        title = "Continue listening",
+                        subtitle = "Pick up right where you paused",
+                        onAction = {
+                            continueListening.firstOrNull()?.let { onResumeTrack(it) }
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(continueListening, key = { "cont_${it.track.id}" }) { entry ->
+                            val frac = if (entry.durationMs > 0L) {
+                                (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0.04f, 0.98f)
+                            } else 0.15f
+                            val remMin = ((entry.durationMs - entry.positionMs) / 60_000L).coerceAtLeast(1L)
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = palette.surfaceCard,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle),
+                                modifier = Modifier
+                                    .width(236.dp)
+                                    .clickable { onResumeTrack(entry) }
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        TrackArtworkImage(
+                                            url = entry.track.resolvedThumbnailUrl,
+                                            contentDescription = entry.track.title,
+                                            modifier = Modifier.size(46.dp),
+                                            cornerRadius = 10.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = entry.track.title,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = palette.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${remMin}m left",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = palette.accent
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .clickable { onDismissContinue(entry.track.id) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CloseIcon(modifier = Modifier.size(12.dp), tint = palette.textMuted)
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    LinearProgressIndicator(
+                                        progress = { frac },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(CircleShape),
+                                        color = palette.accent,
+                                        trackColor = palette.surfaceElevated
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
+
+            // 4c. Auto-Generated Personal Mixes
+            if (onRepeatTracks.isNotEmpty()) {
+                item(key = "home_on_repeat") {
+                    HomeSectionHeader(
+                        title = "On repeat",
+                        subtitle = "Your most replayed tracks",
+                        onAction = { onRepeatTracks.firstOrNull()?.let { onPlayTrack(it, onRepeatTracks) } }
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(onRepeatTracks, key = { "rep_${it.id}" }) { track ->
+                            HomeMediumSquareCard(
+                                track = track,
+                                isPlayingThis = activeTrackId == track.id,
+                                onClick = { onPlayTrack(track, onRepeatTracks) },
+                                onQueueClick = null,
+                                onMoreClick = { onOpenTrackOptions(track) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
+
+            if (forgottenFavorites.isNotEmpty()) {
+                item(key = "home_forgotten_favorites") {
+                    HomeSectionHeader(
+                        title = "Forgotten favorites",
+                        subtitle = "Liked & older picks to revisit",
+                        onAction = { onShuffleMix(forgottenFavorites) }
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(forgottenFavorites, key = { "fg_${it.id}" }) { track ->
+                            HomeMediumSquareCard(
+                                track = track,
+                                isPlayingThis = activeTrackId == track.id,
+                                onClick = { onPlayTrack(track, forgottenFavorites) },
+                                onQueueClick = null,
+                                onMoreClick = { onOpenTrackOptions(track) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
+
             // 5. Quick Picks Horizontal Carousel
             if (quickPicks.isNotEmpty()) {
                 item(key = "home_quick_picks") {
@@ -618,17 +765,51 @@ fun HomeScreen(
                 }
             }
 
-            // 6. Trending & Episodes Compact Vertical Pages
+            // 6. Live Regional Charts & Trending
             if (popularEpisodesAndTrending.isNotEmpty()) {
                 item(key = "home_trending") {
                     HomeSectionHeader(
-                        title = "Trending",
-                        subtitle = "Charts & recent releases",
+                        title = "Charts & Trending",
+                        subtitle = if (isLoadingCharts) "Loading live top charts..." else "Top songs by region",
                         onAction = {
                             val next = (trendingPagerState.currentPage + 1) % popularEpisodesAndTrending.size.coerceAtLeast(1)
                             scope.launch { trendingPagerState.animateScrollToPage(next) }
                         }
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val regions = listOf(
+                            "ZZ" to "Global",
+                            "IN" to "India",
+                            "US" to "US",
+                            "GB" to "UK"
+                        )
+                        items(regions, key = { "chart_reg_${it.first}" }) { (code, label) ->
+                            val selected = chartsRegion == code
+                            Box(
+                                modifier = Modifier
+                                    .clip(PillShape)
+                                    .background(if (selected) palette.accent else palette.surfaceCard)
+                                    .border(
+                                        1.dp,
+                                        if (selected) palette.accent else palette.borderSubtle,
+                                        PillShape
+                                    )
+                                    .clickable { onSelectChartsRegion(code) }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) palette.onAccent else palette.textSecondary
+                                )
+                            }
+                        }
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
 
                     HorizontalPager(

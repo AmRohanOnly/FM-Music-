@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -849,18 +850,24 @@ object MusicEqualizerController {
     val bandGainsDb = mutableStateListOf(0f, 0f, 0f, 0f, 0f)
     var isAttachedToHardware by mutableStateOf(false)
         private set
+    var loudnessNormalizationEnabled by mutableStateOf(true)
+        private set
 
     private const val PREF_EQ_ENABLED = "eq_enabled_v1"
     private const val PREF_EQ_PRESET = "eq_preset_v1"
     private const val PREF_EQ_BANDS = "eq_bands_v1"
+    private const val PREF_LOUDNESS_NORM = "loudness_norm_v1"
 
     private val eqScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var appContext: Context? = null
     private var equalizer: Equalizer? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var attachedLoudnessSessionId: Int = -1
     private var attachedSessionId: Int = -1
     private var latestAudioSessionId: Int = -1
     private val failedSessionIds = mutableSetOf<Int>()
+    private val failedLoudnessSessionIds = mutableSetOf<Int>()
 
     private fun isFlatCurve(): Boolean =
         bandGainsDb.all { kotlin.math.abs(it) < 0.05f }
@@ -872,6 +879,7 @@ object MusicEqualizerController {
         val prefs = appContext?.getSharedPreferences("fm_music_prefs", Context.MODE_PRIVATE) ?: return
         isEnabled = prefs.getBoolean(PREF_EQ_ENABLED, true)
         selectedPresetName = prefs.getString(PREF_EQ_PRESET, "Flat") ?: "Flat"
+        loudnessNormalizationEnabled = prefs.getBoolean(PREF_LOUDNESS_NORM, true)
         val rawBands = prefs.getString(PREF_EQ_BANDS, null)
         if (!rawBands.isNullOrBlank()) {
             val parts = rawBands.split(",")
@@ -890,6 +898,7 @@ object MusicEqualizerController {
             .putBoolean(PREF_EQ_ENABLED, isEnabled)
             .putString(PREF_EQ_PRESET, selectedPresetName)
             .putString(PREF_EQ_BANDS, bandGainsDb.joinToString(",") { "%.2f".format(java.util.Locale.US, it) })
+            .putBoolean(PREF_LOUDNESS_NORM, loudnessNormalizationEnabled)
             .apply()
     }
 
@@ -898,6 +907,22 @@ object MusicEqualizerController {
         latestAudioSessionId = audioSessionId
         if (shouldAttachHardware()) {
             ensureAttached(audioSessionId)
+        }
+        eqScope.launch {
+            syncLoudnessInternal(audioSessionId)
+        }
+    }
+
+    fun setLoudnessNormalization(enabled: Boolean) {
+        loudnessNormalizationEnabled = enabled
+        persistSettings()
+        val sessionId = latestAudioSessionId
+        eqScope.launch {
+            if (!enabled) {
+                releaseLoudnessEnhancer()
+            } else if (sessionId > 0) {
+                syncLoudnessInternal(sessionId)
+            }
         }
     }
 
@@ -985,7 +1010,52 @@ object MusicEqualizerController {
         latestAudioSessionId = -1
         eqScope.launch {
             releaseHardwareEqualizer()
+            releaseLoudnessEnhancer()
         }
+    }
+
+    @Synchronized
+    private fun syncLoudnessInternal(audioSessionId: Int) {
+        if (!loudnessNormalizationEnabled) {
+            releaseLoudnessEnhancer()
+            return
+        }
+        if (audioSessionId <= 0 || failedLoudnessSessionIds.contains(audioSessionId)) return
+        if (attachedLoudnessSessionId != audioSessionId || loudnessEnhancer == null) {
+            runCatching {
+                loudnessEnhancer?.enabled = false
+                loudnessEnhancer?.release()
+            }
+            loudnessEnhancer = null
+            attachedLoudnessSessionId = -1
+            runCatching {
+                val enhancer = LoudnessEnhancer(audioSessionId).apply {
+                    setTargetGain(350)
+                    enabled = true
+                }
+                loudnessEnhancer = enhancer
+                attachedLoudnessSessionId = audioSessionId
+            }.onFailure {
+                failedLoudnessSessionIds.add(audioSessionId)
+                loudnessEnhancer = null
+                attachedLoudnessSessionId = -1
+            }
+        } else {
+            runCatching {
+                loudnessEnhancer?.setTargetGain(350)
+                loudnessEnhancer?.enabled = true
+            }
+        }
+    }
+
+    @Synchronized
+    private fun releaseLoudnessEnhancer() {
+        runCatching {
+            loudnessEnhancer?.enabled = false
+            loudnessEnhancer?.release()
+        }
+        loudnessEnhancer = null
+        attachedLoudnessSessionId = -1
     }
 
     @Synchronized

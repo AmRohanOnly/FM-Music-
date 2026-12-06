@@ -5,6 +5,8 @@ import os from 'os';
 import crypto from 'crypto';
 import dns from 'dns/promises';
 import net from 'net';
+import dgram from 'dgram';
+import http from 'http';
 import { once } from 'events';
 import { fileURLToPath } from 'url';
 import { Readable } from 'stream';
@@ -795,6 +797,115 @@ async function fetchYouTubeMusicAlbumPage(albumTitle: string, artistName: string
   };
 }
 
+const chartsCache = new BoundedLruCache<string, ParsedMusicTrack[]>(12, 20 * 60_000);
+
+const REGION_CHARTS_LABELS: Record<string, { label: string; fallbackQuery: string }> = {
+  ZZ: { label: 'Global', fallbackQuery: 'global top 50 songs hits charts' },
+  IN: { label: 'India', fallbackQuery: 'top 50 india hindi punjabi trending hits' },
+  US: { label: 'United States', fallbackQuery: 'billboard hot 100 us top hits' },
+  GB: { label: 'United Kingdom', fallbackQuery: 'uk top 40 official charts hits' },
+};
+
+async function fetchRegionalCharts(regionInput?: string): Promise<{ region: string; label: string; tracks: ParsedMusicTrack[] }> {
+  const code = String(regionInput || 'ZZ').toUpperCase();
+  const region = REGION_CHARTS_LABELS[code] ? code : 'ZZ';
+  const info = REGION_CHARTS_LABELS[region];
+  const cached = chartsCache.get(region);
+  if (cached && cached.length > 0) {
+    return { region, label: info.label, tracks: cached };
+  }
+
+  const tracks: ParsedMusicTrack[] = [];
+  const seen = new Set<string>();
+  const glCode = region === 'ZZ' ? 'US' : region;
+
+  try {
+    const visitorToken = await ensureVisitorToken();
+    const res = await fetch('https://music.youtube.com/youtubei/v1/browse?prettyPrint=false', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': USER_AGENT,
+        'X-YouTube-Client-Name': '67',
+        'X-YouTube-Client-Version': '1.20260707.12.00',
+        Origin: 'https://music.youtube.com',
+        Referer: 'https://music.youtube.com/',
+        ...(visitorToken ? { 'X-Goog-Visitor-Id': visitorToken } : {}),
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: 'WEB_REMIX',
+            clientVersion: '1.20260707.12.00',
+            hl: 'en',
+            gl: glCode,
+            ...(visitorToken ? { visitorData: visitorToken } : {}),
+          },
+        },
+        browseId: 'FEmusic_charts',
+      }),
+      signal: AbortSignal.timeout(7000),
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      const nodes: any[] = [];
+      collectInnerTubeNodes(data, 'musicResponsiveListItemRenderer', nodes);
+      for (const node of nodes) {
+        const parsed = parseInnerTubeTrackItem(node, 'Charts', `${info.label} Charts`);
+        if (parsed && !seen.has(parsed.youtubeId)) {
+          seen.add(parsed.youtubeId);
+          tracks.push(parsed);
+          if (tracks.length >= 24) break;
+        }
+      }
+      if (tracks.length < 8) {
+        const twoRowNodes: any[] = [];
+        collectInnerTubeNodes(data, 'musicTwoRowItemRenderer', twoRowNodes);
+        for (const card of twoRowNodes) {
+          const vid = String(card?.navigationEndpoint?.watchEndpoint?.videoId || '').trim();
+          const title = (card?.title?.runs || []).map((r: any) => r.text || '').join('').trim();
+          if (!vid || !title || seen.has(vid)) continue;
+          const subtitle = (card?.subtitle?.runs || []).map((r: any) => r.text || '').join('').trim();
+          const thumbs = card?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
+          const rawThumb = String(thumbs[thumbs.length - 1]?.url || '');
+          seen.add(vid);
+          tracks.push({
+            id: `ytm_${vid}`,
+            youtubeId: vid,
+            title,
+            artist: subtitle || 'Top Charts',
+            album: `${info.label} Charts`,
+            duration: '3:30',
+            durationSeconds: 210,
+            thumbnailUrl: upgradeThumbnailUrl(rawThumb, vid),
+            source: 'youtube_music',
+          });
+          if (tracks.length >= 24) break;
+        }
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+
+  if (tracks.length < 6) {
+    const fallback = await searchYouTubeMusic(info.fallbackQuery, 20);
+    for (const item of fallback) {
+      if (!seen.has(item.youtubeId)) {
+        seen.add(item.youtubeId);
+        tracks.push({ ...item, album: item.album === 'Single' ? `${info.label} Charts` : item.album });
+        if (tracks.length >= 24) break;
+      }
+    }
+  }
+
+  if (tracks.length > 0) {
+    chartsCache.set(region, tracks);
+  }
+  return { region, label: info.label, tracks };
+}
+
 async function searchYouTubeMusic(query: string, limit = 20): Promise<ParsedMusicTrack[]> {
   const results: ParsedMusicTrack[] = [];
   const seenIds = new Set<string>();
@@ -1080,11 +1191,12 @@ const suggestionsCache = new BoundedLruCache<string, ParsedMusicTrack[]>(100, 15
 async function fetchUpNextSuggestions(
   videoId: string,
   fallbackQuery?: string,
-  options: { targetCount?: number; artist?: string; title?: string; vibe?: string } = {}
+  options: { targetCount?: number; artist?: string; title?: string; vibe?: string; tuner?: string } = {}
 ): Promise<ParsedMusicTrack[]> {
   const cleanId = videoId.trim();
+  const tuner = String(options.tuner || 'all').trim().toLowerCase() || 'all';
   const targetCount = Math.min(Math.max(options.targetCount ?? 20, 6), 30);
-  const cacheKey = `${cleanId}::${targetCount}`;
+  const cacheKey = `${cleanId}::${tuner}::${targetCount}`;
   if (cleanId && targetCount <= 20) {
     const cached = suggestionsCache.get(cacheKey);
     if (cached && cached.length > 0) return cached;
@@ -1093,16 +1205,20 @@ async function fetchUpNextSuggestions(
   const tracks: ParsedMusicTrack[] = [];
   const seen = new Set<string>(cleanId ? [cleanId] : []);
   const seenSignatures = new Set<string>();
+  const seedArtistLower = String(options.artist || '').trim().toLowerCase();
   const pushUnique = (candidate: ParsedMusicTrack) => {
     const vid = String(candidate.youtubeId || '').trim();
     const sig = `${candidate.title.toLowerCase().trim()}|${candidate.artist.toLowerCase().trim()}`;
     if (!candidate.title || (vid && seen.has(vid)) || seenSignatures.has(sig)) return;
+    if (tuner === 'discover' && seedArtistLower && candidate.artist.toLowerCase().includes(seedArtistLower)) {
+      return;
+    }
     if (vid) seen.add(vid);
     seenSignatures.add(sig);
     tracks.push(candidate);
   };
 
-  if (cleanId && !cleanId.startsWith('local_') && !cleanId.startsWith('uploaded_')) {
+  if (tuner !== 'chill' && tuner !== 'upbeat' && tuner !== 'deep_cuts' && cleanId && !cleanId.startsWith('local_') && !cleanId.startsWith('uploaded_')) {
     const visitorToken = await ensureVisitorToken();
     try {
       const res = await fetch('https://music.youtube.com/youtubei/v1/next?prettyPrint=false', {
@@ -1147,9 +1263,22 @@ async function fetchUpNextSuggestions(
     }
   }
 
-  // Enrich with related artist/vibe/title radio search when /next returns sparse or seed is local
-  if (tracks.length < Math.min(12, targetCount)) {
+  // Enrich with related artist/vibe/title or tuner-steered radio search
+  if (tracks.length < Math.min(tuner === 'all' ? 12 : targetCount, targetCount)) {
+    const tunerQueries =
+      tuner === 'familiar'
+        ? [options.artist ? `${options.artist} top hits best songs` : '']
+        : tuner === 'discover'
+        ? [options.artist ? `artists similar to ${options.artist} songs` : '', options.title ? `${options.title} indie mix` : '']
+        : tuner === 'deep_cuts'
+        ? [options.artist ? `${options.artist} unplugged acoustic b-side live` : '']
+        : tuner === 'chill'
+        ? [options.artist ? `${options.artist} chill acoustic lofi mix` : 'chill acoustic lofi beats']
+        : tuner === 'upbeat'
+        ? [options.artist ? `${options.artist} upbeat dance party remix` : 'upbeat high energy pop dance hits']
+        : [];
     const queryCandidates = [
+      ...tunerQueries,
       options.artist && options.title ? `${options.artist} ${options.title} similar songs` : '',
       options.artist ? `${options.artist} mix songs` : '',
       fallbackQuery ? fallbackQuery.trim() : '',
@@ -1564,6 +1693,7 @@ export async function startServer(
     const title = String(req.query.title || '').trim();
     const vibe = String(req.query.vibe || '').trim();
     const mode = String(req.query.mode || '').trim();
+    const tuner = String(req.query.tuner || 'all').trim();
     if (!cleanId) {
       return res.json({ tracks: [] });
     }
@@ -1573,6 +1703,7 @@ export async function startServer(
         artist,
         title,
         vibe,
+        tuner,
       });
       return res.json({ videoId: cleanId, tracks });
     } catch {
@@ -1585,6 +1716,7 @@ export async function startServer(
     const title = String(req.query.title || '').trim();
     const artist = String(req.query.artist || '').trim();
     const vibe = String(req.query.vibe || '').trim();
+    const tuner = String(req.query.tuner || 'all').trim();
     const q = String(req.query.q || `${artist} ${title}`.trim()).trim();
     if (!videoId && !q) {
       return res.json({ tracks: [] });
@@ -1595,11 +1727,257 @@ export async function startServer(
         artist,
         title,
         vibe,
+        tuner,
       });
       return res.json({ tracks });
     } catch {
       return res.json({ tracks: [] });
     }
+  });
+
+  app.get(['/api/charts', '/api/browse/charts'], async (req, res) => {
+    try {
+      const region = String(req.query.region || 'ZZ').trim();
+      const chart = await fetchRegionalCharts(region);
+      return res.json(chart);
+    } catch {
+      return res.json({ region: 'ZZ', label: 'Global', tracks: [] });
+    }
+  });
+
+  // 2b. Wi-Fi Handoff & Queue Share LAN Bridge
+  const FM_HANDOFF_CONFIG_FILE = path.join(os.homedir(), '.fm-music', 'handoff.json');
+  const getLocalLanIps = (): string[] => {
+    const nets = os.networkInterfaces();
+    const ips: string[] = [];
+    for (const ifaces of Object.values(nets)) {
+      for (const iface of ifaces || []) {
+        if (iface && !iface.internal && (iface.family === 'IPv4' || (iface.family as any) === 4)) {
+          ips.push(iface.address);
+        }
+      }
+    }
+    return ips.sort((a, b) => {
+      const score = (ip: string) => (ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1 : 2);
+      return score(a) - score(b);
+    });
+  };
+
+  let handoffEnabled = true;
+  try {
+    if (fs.existsSync(FM_HANDOFF_CONFIG_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(FM_HANDOFF_CONFIG_FILE, 'utf8'));
+      if (typeof parsed?.enabled === 'boolean') {
+        handoffEnabled = parsed.enabled;
+      }
+    }
+  } catch {}
+
+  const saveHandoffConfig = (enabled: boolean) => {
+    try {
+      fs.mkdirSync(path.dirname(FM_HANDOFF_CONFIG_FILE), { recursive: true });
+      fs.writeFileSync(FM_HANDOFF_CONFIG_FILE, JSON.stringify({ enabled }, null, 2), 'utf8');
+    } catch {}
+  };
+
+  let lanServer: Server | null = null;
+  let lanPort = 41337;
+  let udpDiscoverySocket: dgram.Socket | null = null;
+  let handoffSeq = 0;
+  const handoffCommands: Array<{
+    seq: number;
+    kind: 'play' | 'playlists';
+    track?: any;
+    queue?: any[];
+    positionSec?: number;
+    playlists?: any[];
+    sourceDevice?: string;
+    receivedAt: number;
+  }> = [];
+  let publishedDesktopState: {
+    track: any | null;
+    queue: any[];
+    positionSec: number;
+    isPlaying: boolean;
+    playlists: any[];
+    deviceName: string;
+    updatedAt: number;
+  } = {
+    track: null,
+    queue: [],
+    positionSec: 0,
+    isPlaying: false,
+    playlists: [],
+    deviceName: os.hostname() || 'FM Music Desktop',
+    updatedAt: Date.now(),
+  };
+
+  const stopLanHandoffBridge = async () => {
+    if (udpDiscoverySocket) {
+      try {
+        udpDiscoverySocket.close();
+      } catch {}
+      udpDiscoverySocket = null;
+    }
+    if (lanServer) {
+      const toClose = lanServer;
+      lanServer = null;
+      await new Promise<void>((resolve) => {
+        try {
+          toClose.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      });
+    }
+  };
+
+  const startLanHandoffBridge = async () => {
+    if (lanServer) return;
+    const tryListen = (p: number) =>
+      new Promise<Server>((resolve, reject) => {
+        const srv = http.createServer(app);
+        srv.once('error', reject);
+        srv.listen(p, '0.0.0.0', () => resolve(srv));
+      });
+    try {
+      lanServer = await tryListen(41337).catch(() => tryListen(0));
+      const addr = lanServer.address();
+      if (addr && typeof addr === 'object') {
+        lanPort = addr.port;
+      }
+    } catch {
+      lanServer = null;
+    }
+
+    try {
+      const sock = dgram.createSocket('udp4');
+      sock.on('error', () => {});
+      sock.on('message', (msg, rinfo) => {
+        if (msg.toString('utf8').trim() === 'FM_MUSIC_DISCOVER') {
+          const ips = getLocalLanIps();
+          const infoPayload = Buffer.from(
+            JSON.stringify({
+              app: 'FM Music',
+              deviceName: os.hostname() || 'FM Music Desktop',
+              port: lanPort,
+              ips,
+              primaryUrl: ips[0] ? `http://${ips[0]}:${lanPort}` : '',
+            }),
+            'utf8'
+          );
+          sock.send(infoPayload, rinfo.port, rinfo.address, () => {});
+        }
+      });
+      sock.bind(41338);
+      udpDiscoverySocket = sock;
+    } catch {
+      udpDiscoverySocket = null;
+    }
+  };
+
+  app.use('/api/handoff', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    next();
+  });
+
+  app.get('/api/handoff/info', (_req, res) => {
+    const ips = getLocalLanIps();
+    const activePort = lanServer ? lanPort : port;
+    return res.json({
+      enabled: Boolean(lanServer),
+      configuredEnabled: handoffEnabled,
+      port: activePort,
+      lanIps: ips,
+      lanUrls: ips.map((ip) => `http://${ip}:${activePort}`),
+      primaryUrl: ips[0] ? `http://${ips[0]}:${activePort}` : `http://127.0.0.1:${activePort}`,
+      deviceName: os.hostname() || 'FM Music Desktop',
+    });
+  });
+
+  app.post('/api/handoff/toggle', async (req, res) => {
+    const wantEnabled = Boolean(req.body?.enabled);
+    handoffEnabled = wantEnabled;
+    saveHandoffConfig(wantEnabled);
+    if (wantEnabled) {
+      await startLanHandoffBridge();
+    } else {
+      await stopLanHandoffBridge();
+    }
+    const ips = getLocalLanIps();
+    return res.json({
+      enabled: Boolean(lanServer),
+      port: lanPort,
+      primaryUrl: ips[0] ? `http://${ips[0]}:${lanPort}` : '',
+      deviceName: os.hostname() || 'FM Music Desktop',
+    });
+  });
+
+  app.get('/api/handoff/state', (_req, res) => {
+    return res.json(publishedDesktopState);
+  });
+
+  app.post('/api/handoff/state', (req, res) => {
+    const body = req.body || {};
+    publishedDesktopState = {
+      track: body.track || null,
+      queue: Array.isArray(body.queue) ? body.queue.slice(0, 60) : [],
+      positionSec: Number(body.positionSec) || 0,
+      isPlaying: Boolean(body.isPlaying),
+      playlists: Array.isArray(body.playlists) ? body.playlists.slice(0, 40) : [],
+      deviceName: os.hostname() || 'FM Music Desktop',
+      updatedAt: Date.now(),
+    };
+    return res.json({ ok: true });
+  });
+
+  app.post('/api/handoff/play', (req, res) => {
+    const body = req.body || {};
+    if (!body.track && (!Array.isArray(body.queue) || body.queue.length === 0)) {
+      return res.status(400).json({ error: 'Track or queue required' });
+    }
+    handoffSeq += 1;
+    handoffCommands.push({
+      seq: handoffSeq,
+      kind: 'play',
+      track: body.track || body.queue[0],
+      queue: Array.isArray(body.queue) && body.queue.length > 0 ? body.queue : [body.track],
+      positionSec: Number(body.positionSec) || 0,
+      sourceDevice: String(body.sourceDevice || 'Phone').slice(0, 60),
+      receivedAt: Date.now(),
+    });
+    if (handoffCommands.length > 20) handoffCommands.shift();
+    return res.json({ ok: true, seq: handoffSeq, deviceName: os.hostname() || 'FM Music Desktop' });
+  });
+
+  app.post('/api/handoff/playlists', (req, res) => {
+    const pls = Array.isArray(req.body?.playlists) ? req.body.playlists : [];
+    if (pls.length === 0) {
+      return res.status(400).json({ error: 'Playlists array required' });
+    }
+    handoffSeq += 1;
+    handoffCommands.push({
+      seq: handoffSeq,
+      kind: 'playlists',
+      playlists: pls,
+      sourceDevice: String(req.body?.sourceDevice || 'Phone').slice(0, 60),
+      receivedAt: Date.now(),
+    });
+    if (handoffCommands.length > 20) handoffCommands.shift();
+    return res.json({ ok: true, seq: handoffSeq, count: pls.length });
+  });
+
+  app.get('/api/handoff/poll', (req, res) => {
+    const after = Number(req.query.after || 0);
+    return res.json({
+      latestSeq: handoffSeq,
+      commands: handoffCommands.filter((c) => c.seq > after),
+    });
   });
 
   // 2c. Permanent Offline Downloads Outside Cache (%USERPROFILE%/Music/FM Music)
@@ -4101,6 +4479,12 @@ export async function startServer(
 
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : requestedPort;
+  if (handoffEnabled) {
+    startLanHandoffBridge().catch(() => {});
+  }
+  server.on('close', () => {
+    stopLanHandoffBridge().catch(() => {});
+  });
   return { app, server, port };
 }
 

@@ -102,9 +102,13 @@ import com.fmmusic.client.ui.CommunitySocialSheet
 import com.fmmusic.client.ui.CreatePlaylistDialog
 import com.fmmusic.client.ui.ImportPlaylistDialog
 import com.fmmusic.client.ui.MusicNoteLogo
+import com.fmmusic.client.model.buildPersonalMixes
+import com.fmmusic.client.model.computeSoundCapsuleSummary
 import com.fmmusic.client.ui.ArtistAlbumBrowseSheet
 import com.fmmusic.client.ui.BrowseSheetTarget
 import com.fmmusic.client.ui.DefaultIdleAccent
+import com.fmmusic.client.ui.SoundCapsuleSheet
+import com.fmmusic.client.ui.WifiHandoffSheet
 import com.fmmusic.client.ui.DynamicThemeProvider
 import com.fmmusic.client.ui.EqualizerSheet
 import com.fmmusic.client.ui.HeartIcon
@@ -444,6 +448,9 @@ private fun ModernMusicAppRoot(
     val themeSpec = remember(themeId) { findThemeSpec(themeId) }
     val accentHex by app.currentAccentHex.collectAsState()
     val sessionState by app.innerTubeService.sessionState.collectAsState()
+    val chartsRegion by app.chartsRegion.collectAsState()
+    val continueListening by app.continueListening.collectAsState()
+    val savedHandoffPeerUrl by app.handoffPeerUrl.collectAsState()
 
     val updateManager = app.updateManager
     val updateState by updateManager.state.collectAsState()
@@ -455,6 +462,8 @@ private fun ModernMusicAppRoot(
 
     var homeDiscoveryTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var isLoadingHomeDiscovery by remember { mutableStateOf(true) }
+    var regionalCharts by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    var isLoadingCharts by remember { mutableStateOf(false) }
 
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
@@ -489,6 +498,8 @@ private fun ModernMusicAppRoot(
     var addToPlaylistTrack by remember { mutableStateOf<MusicTrack?>(null) }
     var optionsSheetTrack by remember { mutableStateOf<MusicTrack?>(null) }
     var browseTarget by remember { mutableStateOf<BrowseSheetTarget?>(null) }
+    var showSoundCapsuleSheet by remember { mutableStateOf(false) }
+    var showHandoffSheet by remember { mutableStateOf(false) }
 
     val tabBackStack = remember { mutableStateListOf<NavigationTab>() }
     var lastBackPressAtMs by remember { mutableLongStateOf(0L) }
@@ -551,6 +562,8 @@ private fun ModernMusicAppRoot(
             showQueueSheet -> showQueueSheet = false
             optionsSheetTrack != null -> optionsSheetTrack = null
             browseTarget != null -> browseTarget = null
+            showHandoffSheet -> showHandoffSheet = false
+            showSoundCapsuleSheet -> showSoundCapsuleSheet = false
             showProfileSheet -> showProfileSheet = false
             showCommunitySheet -> showCommunitySheet = false
             showHistorySheet -> showHistorySheet = false
@@ -581,6 +594,15 @@ private fun ModernMusicAppRoot(
             delay(450L)
             MusicEqualizerController.onAudioSessionChanged(playbackManager.exoPlayer.audioSessionId)
         }
+    }
+
+    // Live regional charts fetch when region changes
+    LaunchedEffect(chartsRegion) {
+        isLoadingCharts = true
+        regionalCharts = runCatching {
+            app.innerTubeService.fetchRegionalCharts(chartsRegion)
+        }.getOrDefault(emptyList())
+        isLoadingCharts = false
     }
 
     // Mood filter live discovery via InnerTube
@@ -862,12 +884,31 @@ private fun ModernMusicAppRoot(
             ) {
                 if (NavigationTab.HOME in visitedTabs) {
                     KeepAliveTab(visible = currentTab == NavigationTab.HOME) {
+                        val favoriteTracksVal = favoriteTracksList
+                        val personalMixes = remember(listeningHistory, playCounts, favoriteTracksVal) {
+                            buildPersonalMixes(listeningHistory, playCounts, favoriteTracksVal)
+                        }
                         HomeScreen(
                             catalogTracks = homeDiscoveryTracks,
                             isLoadingHome = isLoadingHomeDiscovery,
                             favoriteTracks = favoriteTracksList,
                             listeningHistory = listeningHistory,
                             suggestedTracks = suggestedTracks,
+                            continueListening = continueListening,
+                            onRepeatTracks = personalMixes.onRepeat,
+                            forgottenFavorites = personalMixes.forgottenFavorites,
+                            chartsRegion = chartsRegion,
+                            regionalCharts = regionalCharts,
+                            isLoadingCharts = isLoadingCharts,
+                            onSelectChartsRegion = { app.setChartsRegion(it) },
+                            onResumeTrack = { entry ->
+                                playbackManager.playTrack(
+                                    track = entry.track,
+                                    queueList = listOf(entry.track),
+                                    initialPositionMs = entry.positionMs
+                                )
+                            },
+                            onDismissContinue = { app.dismissContinueListening(it) },
                             activeTrackId = activeTrackId,
                             autoplayEnabled = autoplayEnabled,
                             isTabVisible = currentTab == NavigationTab.HOME,
@@ -1069,6 +1110,7 @@ private fun ModernMusicAppRoot(
             onEnqueueSuggestion = { playbackManager.enqueueSuggestion(it) },
             onRemoveQueueIndex = { playbackManager.removeFromQueue(it) },
             onMoveQueueItem = { from, to -> playbackManager.moveQueueItem(from, to) },
+            onSelectRadioTuner = { tuner -> playbackManager.setRadioTuner(tuner) },
             onClearUpcoming = { playbackManager.clearUpcomingQueue() },
             onToggleAutoplay = playbackManager::toggleAutoplay,
             onDismiss = { showQueueSheet = false }
@@ -1081,6 +1123,7 @@ private fun ModernMusicAppRoot(
             playCounts = playCounts,
             onPlayTrack = { t, q -> playbackManager.playTrack(t, q) },
             onOpenTrackOptions = { optionsSheetTrack = it },
+            onOpenSoundCapsule = { showSoundCapsuleSheet = true },
             onDismiss = { showHistorySheet = false }
         )
     }
@@ -1107,6 +1150,8 @@ private fun ModernMusicAppRoot(
                 navigateToTab(NavigationTab.LIBRARY)
             },
             onOpenSleepTimer = { showSleepTimerDialog = true },
+            onOpenSoundCapsule = { showSoundCapsuleSheet = true },
+            onOpenHandoff = { showHandoffSheet = true },
             sessionState = sessionState,
             historyCount = listeningHistory.size,
             totalPlays = playCounts.values.sum(),
@@ -1174,6 +1219,7 @@ private fun ModernMusicAppRoot(
             onAddToPlaylist = { addToPlaylistTrack = selectedTrack },
             onOpenArtist = { artist -> browseTarget = BrowseSheetTarget.Artist(artist) },
             onOpenAlbum = { album, artist -> browseTarget = BrowseSheetTarget.Album(album, artist) },
+            onSendToDesktop = { showHandoffSheet = true },
             onShare = { shareTrackIntent(context, selectedTrack) },
             onDismiss = { optionsSheetTrack = null }
         )
@@ -1200,6 +1246,48 @@ private fun ModernMusicAppRoot(
             },
             onNavigateTarget = { nextTarget -> browseTarget = nextTarget },
             onDismiss = { browseTarget = null }
+        )
+    }
+
+    if (showSoundCapsuleSheet) {
+        val capsuleSummary = remember(listeningHistory, playCounts, favoriteTracksList) {
+            computeSoundCapsuleSummary(listeningHistory, playCounts, favoriteTracksList)
+        }
+        SoundCapsuleSheet(
+            capsule = capsuleSummary,
+            onPlayTrack = onPlayTrack,
+            onOpenArtist = { artist -> browseTarget = BrowseSheetTarget.Artist(artist) },
+            onDismiss = { showSoundCapsuleSheet = false }
+        )
+    }
+
+    if (showHandoffSheet) {
+        val playbackState by playbackManager.state.collectAsState()
+        WifiHandoffSheet(
+            savedPeerUrl = savedHandoffPeerUrl,
+            currentTrack = playbackState.currentTrack,
+            queue = playbackState.queue,
+            positionSec = (playbackState.currentPositionMs / 1000L).toInt(),
+            playlists = playlists,
+            onDiscoverPeers = { app.innerTubeService.discoverLanPeers() },
+            onSavePeerUrl = { app.setHandoffPeerUrl(it) },
+            onSendPlay = { url, track, q, pos -> app.innerTubeService.sendHandoffPlay(url, track, q, pos) },
+            onSendPlaylists = { url, pls -> app.innerTubeService.sendHandoffPlaylists(url, pls) },
+            onPullState = { url -> app.innerTubeService.pullHandoffState(url) },
+            onApplyPulledState = { pulled ->
+                pulled.track?.let { tr ->
+                    playbackManager.playTrack(
+                        track = tr,
+                        queueList = pulled.queue.ifEmpty { listOf(tr) },
+                        initialPositionMs = pulled.positionSec * 1000L
+                    )
+                }
+                if (pulled.playlists.isNotEmpty()) {
+                    app.mergeIncomingPlaylists(pulled.playlists)
+                }
+            },
+            onStatusMessage = { msg -> bottomPillMessage = msg },
+            onDismiss = { showHandoffSheet = false }
         )
     }
 

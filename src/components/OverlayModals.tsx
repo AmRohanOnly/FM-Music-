@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   Clock,
+  Copy,
   CornerDownRight,
   Disc3,
   Download,
@@ -20,7 +21,9 @@ import {
   Radio,
   Share2,
   Shuffle,
+  Sparkles,
   User,
+  Wifi,
   X,
 } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
@@ -35,6 +38,8 @@ import {
   AccentConfig,
   BaseThemeId,
   CURATED_ACCENTS,
+  RadioTunerMode,
+  SoundCapsuleSummary,
   THEMES,
 } from '../services/libraryStore';
 import { BUILTIN_EQ_PROFILES, EqualizerConfig } from '../services/webAudioEqualizer';
@@ -95,6 +100,7 @@ export function UpNextQueueModal({
   onPlayQueueIndex,
   onRemoveQueueIndex,
   onMoveQueueItem,
+  onSelectRadioTuner,
   onClearUpcoming,
   onPlaySuggestion,
   onEnqueueSuggestion,
@@ -105,6 +111,7 @@ export function UpNextQueueModal({
   onPlayQueueIndex: (index: number) => void;
   onRemoveQueueIndex: (index: number) => void;
   onMoveQueueItem?: (fromIndex: number, toIndex: number) => void;
+  onSelectRadioTuner?: (tuner: RadioTunerMode) => void;
   onClearUpcoming: () => void;
   onPlaySuggestion: (track: Track) => void;
   onEnqueueSuggestion: (track: Track) => void;
@@ -118,6 +125,14 @@ export function UpNextQueueModal({
     [queueIds, state.suggestedTracks]
   );
   const hasUpcoming = state.queue.length - 1 > state.queueIndex;
+  const tunerModes: Array<[RadioTunerMode, string]> = [
+    ['all', 'All'],
+    ['familiar', 'Familiar'],
+    ['discover', 'Discover'],
+    ['deep_cuts', 'Deep Cuts'],
+    ['chill', 'Chill'],
+    ['upbeat', 'Upbeat'],
+  ];
 
   return (
     <ModalBackdrop
@@ -146,6 +161,26 @@ export function UpNextQueueModal({
         </div>
       }
     >
+      {onSelectRadioTuner && (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-2.5 mb-2 no-scrollbar">
+          {tunerModes.map(([id, label]) => {
+            const active = state.radioTuner === id;
+            return (
+              <button
+                key={id}
+                onClick={() => onSelectRadioTuner(id)}
+                className={`shrink-0 px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                  active
+                    ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] border-[var(--fm-accent)]'
+                    : 'bg-[var(--fm-surface-card)] text-[var(--fm-text-muted)] border-[var(--fm-glass-border)] hover:text-[var(--fm-text)]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className="space-y-2">
         {state.queue.map((track, idx) => {
           const isCurrent = idx === state.queueIndex;
@@ -277,18 +312,34 @@ export function ListeningHistoryModal({
   playCounts,
   onPlayTrack,
   onOpenTrackOptions,
+  onOpenSoundCapsule,
   onClose,
 }: {
   historyTracks: Track[];
   playCounts: Record<string, number>;
   onPlayTrack: (track: Track, explicitQueue?: Track[]) => void;
   onOpenTrackOptions: (track: Track) => void;
+  onOpenSoundCapsule?: () => void;
   onClose: () => void;
 }) {
   return (
     <ModalBackdrop
       title="Listening History"
       subtitle="Recently played sessions in chronological order"
+      rightSlot={
+        onOpenSoundCapsule ? (
+          <button
+            onClick={() => {
+              onClose();
+              onOpenSoundCapsule();
+            }}
+            className="px-3 py-1 rounded-full text-xs font-semibold bg-[var(--fm-accent-subtle)] border border-[var(--fm-accent-border)] text-[var(--fm-accent)] flex items-center gap-1.5 cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Sound Capsule</span>
+          </button>
+        ) : undefined
+      }
       onClose={onClose}
     >
       {historyTracks.length === 0 ? (
@@ -418,6 +469,7 @@ export function ProfileSettingsModal({
   localTrackCount,
   localFolderCount,
   dynamicColorEnabled,
+  loudnessNormalization = true,
   themeName,
   eqProfileName,
   appVersion,
@@ -429,6 +481,9 @@ export function ProfileSettingsModal({
   onOpenReleaseDownload,
   onOpenLocalSongs,
   onToggleDynamicColor,
+  onToggleLoudnessNormalization,
+  onOpenSoundCapsule,
+  onOpenHandoff,
   onOpenThemeStudio,
   onOpenEqualizer,
   onOpenFullBackupSettings,
@@ -443,6 +498,7 @@ export function ProfileSettingsModal({
   localTrackCount?: number;
   localFolderCount?: number;
   dynamicColorEnabled: boolean;
+  loudnessNormalization?: boolean;
   themeName: string;
   eqProfileName: string;
   appVersion: string;
@@ -455,6 +511,9 @@ export function ProfileSettingsModal({
   onRefreshVisitorSession?: () => void;
   onOpenLocalSongs?: () => void;
   onToggleDynamicColor: (enabled: boolean) => void;
+  onToggleLoudnessNormalization?: (enabled: boolean) => void;
+  onOpenSoundCapsule?: () => void;
+  onOpenHandoff?: () => void;
   onOpenThemeStudio: () => void;
   onOpenEqualizer: () => void;
   onOpenFullBackupSettings: () => void;
@@ -500,9 +559,23 @@ export function ProfileSettingsModal({
           )}
         </div>
 
-        {/* 2. Statistics */}
+        {/* 2. Statistics & Sound Capsule */}
         <div className="rounded-[20px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-4">
-          <div className="text-[15px] font-semibold text-[var(--fm-text)] mb-3">Statistics</div>
+          <div className="flex items-center justify-between mb-3">
+            <div className="text-[15px] font-semibold text-[var(--fm-text)]">Statistics</div>
+            {onOpenSoundCapsule && (
+              <button
+                onClick={() => {
+                  onClose();
+                  onOpenSoundCapsule();
+                }}
+                className="px-3 py-1 rounded-full text-xs font-semibold bg-[var(--fm-accent-subtle)] border border-[var(--fm-accent-border)] text-[var(--fm-accent)] flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Sound Capsule</span>
+              </button>
+            )}
+          </div>
           <div className="grid grid-cols-4 gap-2">
             {[
               ['Plays', totalPlays],
@@ -543,6 +616,46 @@ export function ProfileSettingsModal({
               className="w-5 h-5 accent-[var(--fm-accent)]"
             />
           </label>
+
+          {onToggleLoudnessNormalization && (
+            <label className="flex items-center justify-between gap-3 cursor-pointer py-1">
+              <div>
+                <div className="text-sm font-medium text-[var(--fm-text)]">
+                  Volume Normalization
+                </div>
+                <div className="text-xs text-[var(--fm-text-muted)]">
+                  Balance perceived loudness smoothly across tracks
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={loudnessNormalization}
+                onChange={(e) => onToggleLoudnessNormalization(e.target.checked)}
+                className="w-5 h-5 accent-[var(--fm-accent)]"
+              />
+            </label>
+          )}
+
+          {onOpenHandoff && (
+            <button
+              onClick={() => {
+                onClose();
+                onOpenHandoff();
+              }}
+              className="w-full flex items-center justify-between rounded-[14px] bg-[var(--fm-bg-elevated)] px-3.5 py-2.5 text-left hover:brightness-110 transition"
+            >
+              <div className="flex items-center gap-2.5">
+                <Wifi className="w-4 h-4 text-[var(--fm-accent)] shrink-0" />
+                <div>
+                  <div className="text-sm font-medium text-[var(--fm-text)]">Wi-Fi Handoff (LAN)</div>
+                  <div className="text-xs text-[var(--fm-text-muted)]">
+                    Beam songs &amp; sync playlists with your phone
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[var(--fm-text-muted)]" />
+            </button>
+          )}
 
           <button
             onClick={() => {
@@ -1472,6 +1585,342 @@ export function ArtistAlbumModal({
           )}
         </div>
       )}
+    </ModalBackdrop>
+  );
+}
+
+export function SoundCapsuleModal({
+  capsule,
+  onPlayTrack,
+  onOpenArtist,
+  onClose,
+}: {
+  capsule: SoundCapsuleSummary;
+  onPlayTrack: (track: Track, queue?: Track[]) => void;
+  onOpenArtist: (artistName: string) => void;
+  onClose: () => void;
+}) {
+  const totalMins = Math.max(0, Math.round(capsule.totalListeningSeconds / 60));
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  const formattedTime = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+
+  return (
+    <ModalBackdrop
+      title="Your Sound Capsule"
+      subtitle="Personal listening recap computed locally"
+      onClose={onClose}
+    >
+      <div className="space-y-5">
+        <div className="grid grid-cols-3 gap-2.5">
+          <div className="rounded-[18px] bg-[var(--fm-accent-subtle)] border border-[var(--fm-accent-border)] p-3 text-center">
+            <div className="text-xl font-extrabold text-[var(--fm-accent)]">{formattedTime}</div>
+            <div className="text-[11px] text-[var(--fm-text-muted)]">Listening time</div>
+          </div>
+          <div className="rounded-[18px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-3 text-center">
+            <div className="text-xl font-extrabold text-[var(--fm-text)]">{capsule.totalPlays}</div>
+            <div className="text-[11px] text-[var(--fm-text-muted)]">Total plays</div>
+          </div>
+          <div className="rounded-[18px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-3 text-center">
+            <div className="text-xl font-extrabold text-[var(--fm-text)]">{capsule.uniqueTracks}</div>
+            <div className="text-[11px] text-[var(--fm-text-muted)]">Tracks played</div>
+          </div>
+        </div>
+
+        {capsule.topVibes.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {capsule.topVibes.map((v) => (
+              <span
+                key={v.vibe}
+                className="px-3 py-1 rounded-full text-xs font-semibold bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[var(--fm-text)]"
+              >
+                {v.vibe} • {v.plays} plays
+              </span>
+            ))}
+          </div>
+        )}
+
+        {capsule.topArtists.length > 0 && (
+          <div className="space-y-2">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--fm-text-muted)]">
+              Top Artists
+            </h4>
+            <div className="space-y-1.5">
+              {capsule.topArtists.map((a, idx) => (
+                <button
+                  key={a.artist}
+                  onClick={() => {
+                    onClose();
+                    onOpenArtist(a.artist);
+                  }}
+                  className="w-full flex items-center gap-3 p-2.5 rounded-[14px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)] text-left transition cursor-pointer"
+                >
+                  <span className="w-5 text-xs font-bold text-[var(--fm-accent)] text-center">
+                    #{idx + 1}
+                  </span>
+                  <TrackArtwork src={a.thumbnail} alt={a.artist} className="w-10 h-10 rounded-full shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-semibold text-[var(--fm-text)] truncate">{a.artist}</div>
+                    <div className="text-xs text-[var(--fm-text-muted)]">{a.plays} plays</div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[var(--fm-text-muted)] shrink-0" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {capsule.topSongs.length > 0 && (
+          <div className="space-y-2">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--fm-text-muted)]">
+              Top Songs
+            </h4>
+            <div className="space-y-1.5">
+              {capsule.topSongs.map(({ track, plays }, idx) => (
+                <div
+                  key={track.id}
+                  onClick={() => {
+                    onPlayTrack(track, capsule.topSongs.map((s) => s.track));
+                    onClose();
+                  }}
+                  className="flex items-center gap-3 p-2.5 rounded-[14px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)] cursor-pointer transition"
+                >
+                  <span className="w-5 text-xs font-bold text-[var(--fm-accent)] text-center">
+                    #{idx + 1}
+                  </span>
+                  <TrackArtwork src={track.thumbnail} alt={track.title} className="w-10 h-10 rounded-[10px] shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-semibold text-[var(--fm-text)] truncate">{track.title}</div>
+                    <div className="text-xs text-[var(--fm-text-muted)] truncate">
+                      {track.artist} • {plays} plays
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {capsule.topSongs.length === 0 && (
+          <div className="rounded-[16px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-5 text-sm text-[var(--fm-text-muted)] text-center">
+            Play songs across FM Music to build your local Sound Capsule!
+          </div>
+        )}
+      </div>
+    </ModalBackdrop>
+  );
+}
+
+export function WifiHandoffModal({
+  currentTrack,
+  queue,
+  playlists,
+  onPullPlay,
+  onMergePlaylists,
+  onNotify,
+  onClose,
+}: {
+  currentTrack: Track | null;
+  queue: Track[];
+  playlists: any[];
+  onPullPlay: (track: Track, queue: Track[], positionSec: number) => void;
+  onMergePlaylists: (incoming: any[]) => void;
+  onNotify: (msg: string) => void;
+  onClose: () => void;
+}) {
+  const [info, setInfo] = useState<{
+    enabled: boolean;
+    port: number;
+    lanUrls: string[];
+    primaryUrl: string;
+    deviceName: string;
+  } | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [peerUrl, setPeerUrl] = useState(() => {
+    try {
+      return localStorage.getItem('fm_handoff_peer_url_v1') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [busy, setBusy] = useState(false);
+
+  const loadInfo = () => {
+    fetch('/api/handoff/info', { signal: AbortSignal.timeout(4000) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data) setInfo(data);
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadInfo();
+  }, []);
+
+  const normalizedPeer = useMemo(() => {
+    const raw = peerUrl.trim().replace(/\/+$/, '');
+    if (!raw) return '';
+    if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
+    return raw.includes(':') ? `http://${raw}` : `http://${raw}:41337`;
+  }, [peerUrl]);
+
+  const toggleReceiver = async () => {
+    const next = !(info?.enabled ?? true);
+    try {
+      const res = await fetch('/api/handoff/toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: next }),
+      });
+      if (res.ok) {
+        loadInfo();
+        onNotify(next ? 'Wi-Fi Handoff receiver enabled' : 'Wi-Fi Handoff receiver paused');
+      }
+    } catch {}
+  };
+
+  const sendToPeer = async (kind: 'play' | 'playlists') => {
+    if (!normalizedPeer) {
+      onNotify('Enter the target FM Music LAN URL first');
+      return;
+    }
+    try {
+      localStorage.setItem('fm_handoff_peer_url_v1', normalizedPeer);
+    } catch {}
+    setBusy(true);
+    try {
+      const endpoint = kind === 'play' ? `${normalizedPeer}/api/handoff/play` : `${normalizedPeer}/api/handoff/playlists`;
+      const body =
+        kind === 'play'
+          ? { track: currentTrack, queue, positionSec: 0, sourceDevice: info?.deviceName || 'FM Music Desktop' }
+          : { playlists, sourceDevice: info?.deviceName || 'FM Music Desktop' };
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(6000),
+      });
+      if (res.ok) {
+        onNotify(kind === 'play' ? 'Sent playback to device' : 'Sent playlists over Wi-Fi');
+      } else {
+        onNotify('Target device rejected handoff');
+      }
+    } catch {
+      onNotify('Could not reach device on local Wi-Fi');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pullFromPeer = async () => {
+    if (!normalizedPeer) {
+      onNotify('Enter the target FM Music LAN URL first');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch(`${normalizedPeer}/api/handoff/state`, { signal: AbortSignal.timeout(6000) });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.track) {
+          onPullPlay(data.track, Array.isArray(data.queue) && data.queue.length > 0 ? data.queue : [data.track], Number(data.positionSec) || 0);
+          onNotify(`Pulled playback from ${data.deviceName || 'peer'}`);
+        }
+        if (Array.isArray(data?.playlists) && data.playlists.length > 0) {
+          onMergePlaylists(data.playlists);
+        }
+      }
+    } catch {
+      onNotify('Could not reach peer device');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ModalBackdrop
+      title="Wi-Fi Handoff (LAN)"
+      subtitle="Share live playback & playlists on the same Wi-Fi without cloud login"
+      onClose={onClose}
+    >
+      <div className="space-y-4">
+        <div className="rounded-[18px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-bold text-[var(--fm-text)]">
+                This Device Receiver ({info?.deviceName || 'Desktop'})
+              </div>
+              <div className="text-xs text-[var(--fm-text-muted)]">
+                {info?.enabled ? 'Listening on Wi-Fi so your phone can connect' : 'Receiver paused'}
+              </div>
+            </div>
+            <button
+              onClick={toggleReceiver}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
+                info?.enabled
+                  ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
+                  : 'bg-[var(--fm-bg-elevated)] text-[var(--fm-text-muted)]'
+              }`}
+            >
+              {info?.enabled ? 'Active' : 'Off'}
+            </button>
+          </div>
+
+          {info?.enabled && info.primaryUrl && (
+            <div className="flex items-center gap-2 rounded-[14px] bg-[var(--fm-bg-elevated)] px-3 py-2.5">
+              <span className="flex-1 text-xs font-mono text-[var(--fm-accent)] select-all truncate">
+                {info.primaryUrl}
+              </span>
+              <button
+                onClick={() => {
+                  navigator.clipboard?.writeText(info.primaryUrl);
+                  setCopiedUrl(true);
+                  setTimeout(() => setCopiedUrl(false), 1800);
+                }}
+                className="px-2.5 py-1 rounded-full bg-white/10 text-xs font-semibold text-white flex items-center gap-1 cursor-pointer"
+              >
+                {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedUrl ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-[18px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-4 space-y-3">
+          <div className="text-sm font-bold text-[var(--fm-text)]">Connect to Peer FM Music Device</div>
+          <input
+            type="text"
+            value={peerUrl}
+            onChange={(e) => setPeerUrl(e.target.value)}
+            placeholder="http://192.168.1.42:41337"
+            className="w-full h-10 px-3 rounded-xl liquid-glass-input text-xs font-mono text-[var(--fm-text)]"
+          />
+          <div className="flex flex-wrap gap-2">
+            <button
+              disabled={busy || !currentTrack}
+              onClick={() => sendToPeer('play')}
+              className="px-3.5 py-2 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold disabled:opacity-40 cursor-pointer"
+            >
+              Beam Track &amp; Queue
+            </button>
+            <button
+              disabled={busy}
+              onClick={pullFromPeer}
+              className="px-3.5 py-2 rounded-xl liquid-glass-button text-xs font-semibold text-[var(--fm-text)] disabled:opacity-40 cursor-pointer"
+            >
+              Pull from Device
+            </button>
+            <button
+              disabled={busy || playlists.length === 0}
+              onClick={() => sendToPeer('playlists')}
+              className="px-3.5 py-2 rounded-xl liquid-glass-button text-xs font-semibold text-[var(--fm-text)] disabled:opacity-40 cursor-pointer"
+            >
+              Send Playlists ({playlists.length})
+            </button>
+          </div>
+        </div>
+      </div>
     </ModalBackdrop>
   );
 }

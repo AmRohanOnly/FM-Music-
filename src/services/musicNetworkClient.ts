@@ -607,7 +607,7 @@ export class MusicNetworkClient {
   async fetchUpNextSuggestions(
     videoId: string,
     fallbackQuery = '',
-    options: { mode?: 'upnext' | 'radio'; artist?: string; title?: string; vibe?: string } = {}
+    options: { mode?: 'upnext' | 'radio'; artist?: string; title?: string; vibe?: string; tuner?: string } = {}
   ): Promise<any[]> {
     const cleanId = videoId.trim();
     if (!cleanId) return [];
@@ -619,6 +619,7 @@ export class MusicNetworkClient {
         if (options.artist) params.set('artist', options.artist);
         if (options.title) params.set('title', options.title);
         if (options.vibe) params.set('vibe', options.vibe);
+        if (options.tuner && options.tuner !== 'all') params.set('tuner', options.tuner);
 
         const res = await fetch(
           `/api/suggestions/${encodeURIComponent(cleanId)}?${params.toString()}`,
@@ -646,13 +647,16 @@ export class MusicNetworkClient {
     return [];
   }
 
-  async fetchRadioTracks(seedTrack: {
-    id?: string;
-    youtubeId?: string;
-    title?: string;
-    artist?: string;
-    vibe?: string;
-  }): Promise<any[]> {
+  async fetchRadioTracks(
+    seedTrack: {
+      id?: string;
+      youtubeId?: string;
+      title?: string;
+      artist?: string;
+      vibe?: string;
+    },
+    tuner = 'all'
+  ): Promise<any[]> {
     if (typeof window === 'undefined') return [];
     try {
       const params = new URLSearchParams();
@@ -660,6 +664,7 @@ export class MusicNetworkClient {
       if (seedTrack.title) params.set('title', seedTrack.title);
       if (seedTrack.artist) params.set('artist', seedTrack.artist);
       if (seedTrack.vibe) params.set('vibe', seedTrack.vibe);
+      if (tuner && tuner !== 'all') params.set('tuner', tuner);
       params.set('q', `${seedTrack.artist || ''} ${seedTrack.title || ''}`.trim());
 
       const res = await fetch(`/api/radio?${params.toString()}`, {
@@ -834,6 +839,55 @@ export class MusicNetworkClient {
         source: 'youtube_music',
       })),
     };
+  }
+
+  async fetchRegionalCharts(region: string = 'ZZ'): Promise<{ region: string; label: string; tracks: any[] }> {
+    const cleanRegion = ['ZZ', 'IN', 'US', 'GB'].includes(region.toUpperCase())
+      ? region.toUpperCase()
+      : 'ZZ';
+    if (typeof window === 'undefined') {
+      return { region: cleanRegion, label: 'Global', tracks: [] };
+    }
+    try {
+      const res = await fetch(`/api/charts?region=${encodeURIComponent(cleanRegion)}`, {
+        signal: AbortSignal.timeout(9000),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const tracks = Array.isArray(data?.tracks)
+          ? data.tracks.map((item: any) => ({
+              id: String(item.id || `ytm_${item.youtubeId}`),
+              youtubeId: String(item.youtubeId || ''),
+              title: String(item.title || 'Unknown Title'),
+              artist: String(item.artist || 'Charts'),
+              album: String(item.album || 'Charts'),
+              vibe: 'Top hits' as const,
+              duration: Number(item.durationSeconds) || 210,
+              durationFormatted: String(item.duration || '3:30'),
+              thumbnail: String(item.thumbnailUrl || ''),
+              source: 'youtube_music',
+              isOnlineTrack: true,
+            }))
+          : [];
+        return {
+          region: String(data?.region || cleanRegion),
+          label: String(data?.label || 'Global'),
+          tracks,
+        };
+      }
+    } catch {
+      // Fallback below
+    }
+    const query =
+      cleanRegion === 'IN'
+        ? 'top 50 india hindi punjabi charts'
+        : cleanRegion === 'US'
+        ? 'us top 50 hits billboard'
+        : cleanRegion === 'GB'
+        ? 'uk top 40 official charts'
+        : 'global top 50 music hits';
+    const fallback = await this.searchOnlineTracks(query);
+    return { region: cleanRegion, label: cleanRegion, tracks: fallback };
   }
 
   close(): void {

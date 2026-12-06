@@ -18,13 +18,19 @@ import { musicNetworkClient, VisitorSessionState } from './services/musicNetwork
 import {
   AccentConfig,
   BaseThemeId,
+  ChartsRegionCode,
   FmMusicBackup,
   PlayerCustomization,
+  ResumeProgressEntry,
   THEMES,
   UserPlaylist,
   applyGlassCustomizationToDocument,
   applyThemeToDocument,
+  buildPersonalMixes,
+  clearResumePosition,
+  computeSoundCapsule,
   getStoredAccent,
+  listContinueListening,
   loadDownloadedTracks,
   loadLikedTracks,
   loadListeningHistory,
@@ -71,9 +77,11 @@ import {
   ListeningHistoryModal,
   ProfileSettingsModal,
   SleepTimerModal,
+  SoundCapsuleModal,
   ThemeStudioModal,
   TrackOptionsModal,
   UpNextQueueModal,
+  WifiHandoffModal,
 } from './components/OverlayModals';
 import { PlaylistPickerModal } from './components/PlaylistPickerModal';
 import { PlaylistRenameModal } from './components/PlaylistRenameModal';
@@ -140,10 +148,15 @@ export function App() {
   const [openLocalTrigger, setOpenLocalTrigger] = useState(0);
   const [listeningHistory, setListeningHistory] = useState<Track[]>(() => loadListeningHistory());
   const [playCounts, setPlayCounts] = useState<Record<string, number>>(() => loadPlayCounts());
+  const [continueListening, setContinueListening] = useState<ResumeProgressEntry[]>(() =>
+    listContinueListening()
+  );
 
   // Home live discovery, mood & Search state (zero hardcoded defaults)
   const [homeDiscoveryTracks, setHomeDiscoveryTracks] = useState<Track[]>([]);
   const [isLoadingHomeDiscovery, setIsLoadingHomeDiscovery] = useState(true);
+  const [regionalCharts, setRegionalCharts] = useState<Track[]>([]);
+  const [isLoadingCharts, setIsLoadingCharts] = useState(false);
   const [selectedMood, setSelectedMood] = useState<string | null>(null);
   const [moodTracks, setMoodTracks] = useState<Track[]>([]);
   const [isLoadingMood, setIsLoadingMood] = useState(false);
@@ -165,6 +178,8 @@ export function App() {
   const [showCreatePlaylist, setShowCreatePlaylist] = useState(false);
   const [showImportPlaylist, setShowImportPlaylist] = useState(false);
   const [showBackupSettings, setShowBackupSettings] = useState(false);
+  const [showSoundCapsule, setShowSoundCapsule] = useState(false);
+  const [showHandoff, setShowHandoff] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
 
   const [optionsTrack, setOptionsTrack] = useState<Track | null>(null);
@@ -251,9 +266,13 @@ export function App() {
       setListeningHistory(loadListeningHistory());
       setPlayCounts(loadPlayCounts());
     });
+    const unsubResume = inAppPlayer.onResumeUpdated(() => {
+      setContinueListening(listContinueListening());
+    });
     return () => {
       unsubPlayer();
       unsubHist();
+      unsubResume();
     };
   }, []);
 
@@ -353,6 +372,75 @@ export function App() {
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  // Live Regional Charts fetch when region selector changes
+  useEffect(() => {
+    let cancelled = false;
+    setIsLoadingCharts(true);
+    musicNetworkClient
+      .fetchRegionalCharts(customization.chartsRegion)
+      .then((res) => {
+        if (!cancelled) {
+          setRegionalCharts(res.tracks || []);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setIsLoadingCharts(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [customization.chartsRegion]);
+
+  // Publish playback state + listen for incoming Wi-Fi Handoff commands from phone
+  const lastHandoffSeqRef = useRef(0);
+  useEffect(() => {
+    const syncState = () => {
+      fetch('/api/handoff/state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          track: playerState.currentTrack,
+          queue: playerState.queue,
+          positionSec: Math.round(playerState.currentTime),
+          isPlaying: playerState.isPlaying,
+          playlists,
+        }),
+      }).catch(() => {});
+    };
+    const t = setTimeout(syncState, 500);
+    return () => clearTimeout(t);
+  }, [playerState.currentTrack, playerState.queue, playerState.isPlaying, playlists]);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      fetch(`/api/handoff/poll?after=${lastHandoffSeqRef.current}`, { signal: AbortSignal.timeout(2500) })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!data || !Array.isArray(data.commands) || data.commands.length === 0) return;
+          for (const cmd of data.commands) {
+            if (typeof cmd.seq === 'number' && cmd.seq > lastHandoffSeqRef.current) {
+              lastHandoffSeqRef.current = cmd.seq;
+            }
+            if (cmd.kind === 'play' && cmd.track) {
+              const incomingQ = Array.isArray(cmd.queue) && cmd.queue.length > 0 ? cmd.queue : [cmd.track];
+              inAppPlayer.playTrack(cmd.track, incomingQ, false, Number(cmd.positionSec) || 0);
+              showToast(`Playing handoff from ${cmd.sourceDevice || 'Phone'}`);
+            } else if (cmd.kind === 'playlists' && Array.isArray(cmd.playlists)) {
+              setPlaylists((prev) => {
+                const merged = mergePlaylists(prev, cmd.playlists);
+                savePlaylists(merged);
+                return merged;
+              });
+              showToast(`Synced playlists from ${cmd.sourceDevice || 'Phone'}`);
+            }
+          }
+        })
+        .catch(() => {});
+    }, 2600);
+    return () => clearInterval(interval);
   }, []);
 
   // Silent background check directly against latest release
@@ -701,6 +789,9 @@ export function App() {
       if (typeof patch.smartShuffleEnabled === 'boolean') {
         inAppPlayer.setSmartShufflePreferred(patch.smartShuffleEnabled);
       }
+      if (typeof patch.loudnessNormalization === 'boolean') {
+        inAppPlayer.setLoudnessNormalization(patch.loudnessNormalization);
+      }
       return next;
     });
   };
@@ -746,6 +837,15 @@ export function App() {
       .catch((e) => setUpdateError(e instanceof Error ? e.message : 'Update check failed'))
       .finally(() => setIsCheckingUpdate(false));
   };
+
+  const personalMixes = useMemo(
+    () => buildPersonalMixes(listeningHistory, playCounts, likedTracks),
+    [likedTracks, listeningHistory, playCounts]
+  );
+  const soundCapsule = useMemo(
+    () => computeSoundCapsule(listeningHistory, playCounts, likedTracks),
+    [likedTracks, listeningHistory, playCounts]
+  );
 
   const activeThemeSpec = THEMES.find((t) => t.id === themeId) || THEMES[0];
   const eqConfig = customization.equalizer;
@@ -818,6 +918,22 @@ export function App() {
             favoriteTracks={likedTracks}
             listeningHistory={listeningHistory}
             suggestedTracks={playerState.suggestedTracks}
+            continueListening={continueListening}
+            onRepeatTracks={personalMixes.onRepeat}
+            forgottenFavorites={personalMixes.forgottenFavorites}
+            chartsRegion={customization.chartsRegion}
+            regionalCharts={regionalCharts}
+            isLoadingCharts={isLoadingCharts}
+            onSelectChartsRegion={(region: ChartsRegionCode) =>
+              handleUpdateCustomization({ chartsRegion: region })
+            }
+            onResumeTrack={(entry) =>
+              inAppPlayer.playTrack(entry.track, [entry.track], false, entry.positionSec)
+            }
+            onDismissContinue={(trackId) => {
+              clearResumePosition(trackId);
+              setContinueListening(listContinueListening());
+            }}
             currentTrack={playerState.currentTrack}
             isPlaying={playerState.isPlaying}
             autoplayEnabled={playerState.autoplayEnabled}
@@ -1198,6 +1314,7 @@ export function App() {
           }}
           onRemoveQueueIndex={(idx) => inAppPlayer.removeFromQueue(idx)}
           onMoveQueueItem={(fromIdx, toIdx) => inAppPlayer.moveQueueItem(fromIdx, toIdx)}
+          onSelectRadioTuner={(tuner) => inAppPlayer.setRadioTuner(tuner)}
           onClearUpcoming={() => {
             inAppPlayer.clearUpcomingQueue();
             showToast('Cleared upcoming queue');
@@ -1215,6 +1332,7 @@ export function App() {
           playCounts={playCounts}
           onPlayTrack={(t, q) => inAppPlayer.playTrack(t, q)}
           onOpenTrackOptions={setOptionsTrack}
+          onOpenSoundCapsule={() => setShowSoundCapsule(true)}
           onClose={() => setShowHistory(false)}
         />
       )}
@@ -1241,6 +1359,7 @@ export function App() {
           localTrackCount={localTracks.length}
           localFolderCount={selectedLocalFolders.length}
           dynamicColorEnabled={customization.dynamicColorEnabled}
+          loudnessNormalization={customization.loudnessNormalization}
           themeName={activeThemeSpec.name}
           eqProfileName={activeEqName}
           appVersion={CURRENT_APP_VERSION}
@@ -1258,6 +1377,11 @@ export function App() {
           onToggleDynamicColor={(enabled) =>
             handleUpdateCustomization({ dynamicColorEnabled: enabled })
           }
+          onToggleLoudnessNormalization={(enabled) =>
+            handleUpdateCustomization({ loudnessNormalization: enabled })
+          }
+          onOpenSoundCapsule={() => setShowSoundCapsule(true)}
+          onOpenHandoff={() => setShowHandoff(true)}
           onOpenThemeStudio={() => setShowThemeStudio(true)}
           onOpenEqualizer={() => setShowEqualizer(true)}
           onOpenFullBackupSettings={() => setShowBackupSettings(true)}
@@ -1382,6 +1506,33 @@ export function App() {
           setPlaylists(renamePlaylist(id, newName));
         }}
       />
+
+      {showSoundCapsule && (
+        <SoundCapsuleModal
+          capsule={soundCapsule}
+          onPlayTrack={(t, q) => inAppPlayer.playTrack(t, q)}
+          onOpenArtist={(artistName) => setBrowseTarget({ type: 'artist', name: artistName })}
+          onClose={() => setShowSoundCapsule(false)}
+        />
+      )}
+
+      {showHandoff && (
+        <WifiHandoffModal
+          currentTrack={playerState.currentTrack}
+          queue={playerState.queue}
+          playlists={playlists}
+          onPullPlay={(t, q, pos) => inAppPlayer.playTrack(t, q, false, pos)}
+          onMergePlaylists={(incoming) => {
+            setPlaylists((prev) => {
+              const merged = mergePlaylists(prev, incoming);
+              savePlaylists(merged);
+              return merged;
+            });
+          }}
+          onNotify={showToast}
+          onClose={() => setShowHandoff(false)}
+        />
+      )}
 
       <SettingsModal
         isOpen={showBackupSettings}

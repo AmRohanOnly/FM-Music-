@@ -1,6 +1,8 @@
 package com.fmmusic.client.network
 
 import com.fmmusic.client.model.MusicTrack
+import com.fmmusic.client.model.RadioTunerMode
+import com.fmmusic.client.model.UserPlaylist
 import com.metrolist.innertubex.InnerTube
 import com.metrolist.innertubex.cipher.YouTubeCipherService
 import com.metrolist.innertubex.extraction.AudioQuality
@@ -34,7 +36,14 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.URL
 import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class VisitorSessionState(
     val isInitialized: Boolean = false,
@@ -96,6 +105,19 @@ data class AlbumDetailResult(
     val tracks: List<MusicTrack> = emptyList()
 )
 
+data class LanPeerDevice(
+    val deviceName: String,
+    val url: String
+)
+
+data class HandoffPullResult(
+    val track: MusicTrack?,
+    val queue: List<MusicTrack>,
+    val positionSec: Int,
+    val deviceName: String,
+    val playlists: List<UserPlaylist>
+)
+
 class InnerTubeClientService(private val scope: CoroutineScope) {
 
     private val json = Json {
@@ -149,6 +171,10 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
     )
     private val albumDetailCache = BoundedMemoryCache<String, AlbumDetailResult>(
         maxEntries = 40,
+        ttlMs = 20 * 60_000L
+    )
+    private val regionalChartsCache = BoundedMemoryCache<String, List<MusicTrack>>(
+        maxEntries = 8,
         ttlMs = 20 * 60_000L
     )
 
@@ -299,15 +325,29 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
      */
     suspend fun fetchUpNextSuggestions(
         videoId: String,
-        seedTrack: MusicTrack? = null
+        seedTrack: MusicTrack? = null,
+        tunerMode: RadioTunerMode = RadioTunerMode.ALL
     ): List<MusicTrack> = withContext(Dispatchers.IO) {
         val cleanId = videoId.trim()
         if (cleanId.isBlank()) {
             return@withContext buildCatalogSuggestions(seedTrack)
         }
-
-        suggestionsCache[cleanId]?.let { cached ->
+        val cacheKey = "${cleanId}::${tunerMode.id}"
+        suggestionsCache[cacheKey]?.let { cached ->
             if (cached.isNotEmpty()) return@withContext cached
+        }
+
+        if (tunerMode == RadioTunerMode.CHILL || tunerMode == RadioTunerMode.UPBEAT || tunerMode == RadioTunerMode.DEEP_CUTS) {
+            val tunerQuery = buildTunerQuery(seedTrack, tunerMode)
+            if (tunerQuery.isNotBlank()) {
+                val tuned = runCatching { searchTracks(tunerQuery) }.getOrDefault(emptyList())
+                    .filter { it.id != seedTrack?.id && (it.youtubeId.ifBlank { it.id }) != cleanId }
+                if (tuned.isNotEmpty()) {
+                    val result = tuned.take(16)
+                    suggestionsCache[cacheKey] = result
+                    return@withContext result
+                }
+            }
         }
 
         val visitorToken = ensureRealVisitorData()
@@ -395,23 +435,40 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
      * Builds an extended Radio station list of tracks closely related to [seedTrack]
      * using YouTube Music /next radio combined with artist/vibe similarity queries.
      */
-    suspend fun fetchRadioTracks(seedTrack: MusicTrack): List<MusicTrack> = withContext(Dispatchers.IO) {
+    private fun buildTunerQuery(seedTrack: MusicTrack?, tunerMode: RadioTunerMode): String {
+        val cleanArtist = seedTrack?.artist?.substringBefore(',')?.substringBefore("ft.")?.trim().orEmpty()
+        return when (tunerMode) {
+            RadioTunerMode.ALL -> ""
+            RadioTunerMode.FAMILIAR -> if (cleanArtist.isNotBlank()) "$cleanArtist best songs top hits" else ""
+            RadioTunerMode.DISCOVER -> if (cleanArtist.isNotBlank()) "artists similar to $cleanArtist songs" else "indie new discovery music"
+            RadioTunerMode.DEEP_CUTS -> if (cleanArtist.isNotBlank()) "$cleanArtist unplugged acoustic b-side live" else "unplugged acoustic gems"
+            RadioTunerMode.CHILL -> if (cleanArtist.isNotBlank()) "$cleanArtist chill lofi acoustic mix" else "chill lofi acoustic mix"
+            RadioTunerMode.UPBEAT -> if (cleanArtist.isNotBlank()) "$cleanArtist upbeat dance party remix" else "upbeat dance energy hits"
+        }
+    }
+
+    suspend fun fetchRadioTracks(
+        seedTrack: MusicTrack,
+        tunerMode: RadioTunerMode = RadioTunerMode.ALL
+    ): List<MusicTrack> = withContext(Dispatchers.IO) {
         val vid = seedTrack.youtubeId.ifBlank { seedTrack.id }.trim()
         val combined = mutableListOf<MusicTrack>()
 
         if (vid.matches(Regex("[a-zA-Z0-9_-]{11}"))) {
-            suggestionsCache.remove(vid)
-            combined.addAll(runCatching { fetchUpNextSuggestions(vid, seedTrack) }.getOrDefault(emptyList()))
+            suggestionsCache.remove("${vid}::${tunerMode.id}")
+            combined.addAll(runCatching { fetchUpNextSuggestions(vid, seedTrack, tunerMode) }.getOrDefault(emptyList()))
         }
 
-        if (combined.size < 14) {
+        if (combined.size < 14 || tunerMode != RadioTunerMode.ALL) {
             val cleanArtist = seedTrack.artist
                 .substringBefore(',')
                 .substringBefore("ft.")
                 .substringBefore("feat.")
                 .trim()
+            val tunerQ = buildTunerQuery(seedTrack, tunerMode)
             val vibe = seedTrack.vibe.takeIf { it.isNotBlank() && !it.equals("Top hits", ignoreCase = true) }
             val extraQueries = buildList {
+                if (tunerQ.isNotBlank()) add(tunerQ)
                 if (cleanArtist.isNotBlank() && !cleanArtist.equals("Local Device", ignoreCase = true)) {
                     add("$cleanArtist hits songs")
                 }
@@ -431,16 +488,19 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         }
 
         val seedTitleLower = seedTrack.title.trim().lowercase()
+        val seedArtistLower = seedTrack.artist.trim().lowercase()
         val seenIds = mutableSetOf<String>()
         if (vid.isNotBlank()) seenIds.add(vid)
         seenIds.add(seedTrack.id)
 
-        combined.filter { cand ->
+        val filtered = combined.filter { cand ->
             val key = cand.youtubeId.ifBlank { cand.id }
             key.isNotBlank() &&
                 seenIds.add(key) &&
-                !cand.title.trim().lowercase().equals(seedTitleLower)
-        }.take(25)
+                !cand.title.trim().lowercase().equals(seedTitleLower) &&
+                (tunerMode != RadioTunerMode.DISCOVER || !cand.artist.trim().lowercase().contains(seedArtistLower))
+        }
+        (filtered.ifEmpty { combined.distinctBy { it.id } }).take(25)
     }
 
     private fun buildCatalogSuggestions(
@@ -1236,6 +1296,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
     private suspend fun postWebRemix(
         endpoint: String,
         timeoutMs: Long = 10_000L,
+        gl: String = "US",
         extras: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit
     ): String? {
         val visitorToken = ensureRealVisitorData()
@@ -1245,7 +1306,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                     put("clientName", "WEB_REMIX")
                     put("clientVersion", "1.20260707.12.00")
                     put("hl", "en")
-                    put("gl", "US")
+                    put("gl", gl)
                     if (!visitorToken.isNullOrBlank()) {
                         put("visitorData", visitorToken)
                     }
@@ -1688,6 +1749,242 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         result
     }
 
+    suspend fun fetchRegionalCharts(regionCode: String): List<MusicTrack> = withContext(Dispatchers.IO) {
+        val code = when (regionCode.uppercase()) {
+            "IN", "US", "GB", "ZZ" -> regionCode.uppercase()
+            else -> "ZZ"
+        }
+        regionalChartsCache[code]?.let { if (it.isNotEmpty()) return@withContext it }
+
+        val label = when (code) {
+            "IN" -> "India"
+            "US" -> "US"
+            "GB" -> "UK"
+            else -> "Global"
+        }
+        val gl = if (code == "ZZ") "US" else code
+        val tracks = mutableListOf<MusicTrack>()
+        val seen = mutableSetOf<String>()
+
+        try {
+            val rawJson = postWebRemix("browse", timeoutMs = 8000L, gl = gl) {
+                put("browseId", "FEmusic_charts")
+            }
+            if (!rawJson.isNullOrBlank()) {
+                val root = json.parseToJsonElement(rawJson)
+                val itemRenderers = mutableListOf<JsonObject>()
+                collectJsonNodesByKey(root, "musicResponsiveListItemRenderer", itemRenderers)
+                for (item in itemRenderers) {
+                    parseBrowseTrackRenderer(
+                        renderer = item,
+                        defaultArtist = "$label Charts",
+                        defaultAlbum = "$label Charts",
+                        defaultThumbnailUrl = ""
+                    )?.let { t ->
+                        if (seen.add(t.id)) tracks.add(t)
+                    }
+                    if (tracks.size >= 24) break
+                }
+            }
+        } catch (_: Exception) {}
+
+        if (tracks.size < 6) {
+            val fallbackQ = when (code) {
+                "IN" -> "top 50 india hindi punjabi hits"
+                "US" -> "billboard hot 100 us top hits"
+                "GB" -> "uk top 40 official charts hits"
+                else -> "global top 50 songs hits"
+            }
+            val found = runCatching { searchTracks(fallbackQ) }.getOrDefault(emptyList())
+            found.forEach { t ->
+                if (seen.add(t.id) && tracks.size < 20) tracks.add(t)
+            }
+        }
+
+        if (tracks.isNotEmpty()) {
+            regionalChartsCache[code] = tracks
+        }
+        tracks
+    }
+
+    suspend fun discoverLanPeers(): List<LanPeerDevice> = withContext(Dispatchers.IO) {
+        val found = linkedMapOf<String, LanPeerDevice>()
+        runCatching {
+            val sock = DatagramSocket().apply {
+                broadcast = true
+                soTimeout = 450
+            }
+            sock.use { s ->
+                val data = "FM_MUSIC_DISCOVER".toByteArray(Charsets.UTF_8)
+                val packet = DatagramPacket(data, data.size, InetAddress.getByName("255.255.255.255"), 41338)
+                s.send(packet)
+                val deadline = System.currentTimeMillis() + 900L
+                val buf = ByteArray(4096)
+                while (System.currentTimeMillis() < deadline) {
+                    val reply = DatagramPacket(buf, buf.size)
+                    val ok = runCatching { s.receive(reply); true }.getOrDefault(false)
+                    if (!ok) break
+                    val text = String(reply.data, 0, reply.length, Charsets.UTF_8)
+                    val obj = JSONObject(text)
+                    val primary = obj.optString("primaryUrl", "").trim()
+                    val name = obj.optString("deviceName", "FM Music Desktop").ifBlank { "FM Music Desktop" }
+                    val fallbackUrl = "http://${reply.address.hostAddress}:${obj.optInt("port", 41337)}"
+                    val url = primary.ifBlank { fallbackUrl }
+                    found[url] = LanPeerDevice(deviceName = name, url = url)
+                }
+            }
+        }
+        found.values.toList()
+    }
+
+    private fun trackToHandoffJson(t: MusicTrack): JSONObject = JSONObject().apply {
+        put("id", t.id)
+        put("youtubeId", t.youtubeId.ifBlank { t.id })
+        put("title", t.title)
+        put("artist", t.artist)
+        put("album", t.album)
+        put("vibe", t.vibe)
+        put("duration", t.durationSeconds)
+        put("durationFormatted", t.durationFormatted)
+        put("thumbnail", t.resolvedThumbnailUrl)
+        put("isPodcast", t.isPodcast)
+    }
+
+    private fun parseHandoffTrackJson(obj: JSONObject): MusicTrack? {
+        val title = obj.optString("title", "").trim()
+        if (title.isBlank()) return null
+        val vid = obj.optString("youtubeId", "").trim()
+        val id = obj.optString("id", if (vid.isNotBlank()) "ytm_$vid" else UUID.randomUUID().toString())
+        val durSec = obj.optLong("duration", obj.optLong("durationSeconds", 210L))
+        return MusicTrack(
+            id = id,
+            title = title,
+            artist = obj.optString("artist", "Unknown Artist"),
+            album = obj.optString("album", "FM Music"),
+            durationSeconds = durSec.coerceAtLeast(1L),
+            vibe = obj.optString("vibe", "Top hits"),
+            youtubeId = vid.ifBlank { id.removePrefix("ytm_") },
+            thumbnailUrl = obj.optString("thumbnail", obj.optString("thumbnailUrl", "")),
+            isPodcast = obj.optBoolean("isPodcast", false)
+        )
+    }
+
+    suspend fun sendHandoffPlay(
+        peerUrl: String,
+        track: MusicTrack,
+        queue: List<MusicTrack>,
+        positionSec: Int = 0,
+        deviceName: String = android.os.Build.MODEL ?: "Android"
+    ): Boolean = withContext(Dispatchers.IO) {
+        val base = peerUrl.trim().trimEnd('/')
+        if (base.isBlank()) return@withContext false
+        runCatching {
+            val payload = JSONObject().apply {
+                put("track", trackToHandoffJson(track))
+                put("queue", JSONArray().apply { queue.take(50).forEach { put(trackToHandoffJson(it)) } })
+                put("positionSec", positionSec)
+                put("sourceDevice", deviceName)
+            }.toString()
+            val conn = (URL("$base/api/handoff/play").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 4500
+                readTimeout = 4500
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            conn.disconnect()
+            code in 200..299
+        }.getOrDefault(false)
+    }
+
+    suspend fun sendHandoffPlaylists(
+        peerUrl: String,
+        playlists: List<UserPlaylist>,
+        deviceName: String = android.os.Build.MODEL ?: "Android"
+    ): Boolean = withContext(Dispatchers.IO) {
+        val base = peerUrl.trim().trimEnd('/')
+        if (base.isBlank() || playlists.isEmpty()) return@withContext false
+        runCatching {
+            val plArr = JSONArray()
+            playlists.forEach { pl ->
+                plArr.put(JSONObject().apply {
+                    put("id", pl.id)
+                    put("name", pl.name)
+                    put("createdAt", pl.createdAt)
+                    put("updatedAt", System.currentTimeMillis())
+                    put("tracks", JSONArray().apply { pl.tracks.forEach { put(trackToHandoffJson(it)) } })
+                })
+            }
+            val payload = JSONObject().apply {
+                put("playlists", plArr)
+                put("sourceDevice", deviceName)
+            }.toString()
+            val conn = (URL("$base/api/handoff/playlists").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            conn.disconnect()
+            code in 200..299
+        }.getOrDefault(false)
+    }
+
+    suspend fun pullHandoffState(peerUrl: String): HandoffPullResult? = withContext(Dispatchers.IO) {
+        val base = peerUrl.trim().trimEnd('/')
+        if (base.isBlank()) return@withContext null
+        runCatching {
+            val conn = (URL("$base/api/handoff/state").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4500
+                readTimeout = 4500
+            }
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+            val root = JSONObject(text)
+            val mainTrack = root.optJSONObject("track")?.let { parseHandoffTrackJson(it) }
+            val qArr = root.optJSONArray("queue") ?: JSONArray()
+            val qTracks = buildList {
+                for (i in 0 until qArr.length()) {
+                    qArr.optJSONObject(i)?.let { parseHandoffTrackJson(it) }?.let { add(it) }
+                }
+            }
+            val plArr = root.optJSONArray("playlists") ?: JSONArray()
+            val playlists = buildList {
+                for (i in 0 until plArr.length()) {
+                    val pObj = plArr.optJSONObject(i) ?: continue
+                    val pName = pObj.optString("name", "").trim()
+                    if (pName.isBlank()) continue
+                    val tArr = pObj.optJSONArray("tracks") ?: JSONArray()
+                    val tList = buildList {
+                        for (j in 0 until tArr.length()) {
+                            tArr.optJSONObject(j)?.let { parseHandoffTrackJson(it) }?.let { add(it) }
+                        }
+                    }
+                    add(
+                        UserPlaylist(
+                            id = pObj.optString("id", UUID.randomUUID().toString()),
+                            name = pName,
+                            tracks = tList,
+                            createdAt = pObj.optLong("createdAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+            HandoffPullResult(
+                track = mainTrack ?: qTracks.firstOrNull(),
+                queue = if (qTracks.isNotEmpty()) qTracks else listOfNotNull(mainTrack),
+                positionSec = root.optInt("positionSec", 0),
+                deviceName = root.optString("deviceName", "FM Music Desktop"),
+                playlists = playlists
+            )
+        }.getOrNull()
+    }
+
     fun close() {
         visitorFetchJob?.cancel()
         visitorFetchJob = null
@@ -1695,6 +1992,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         suggestionsCache.clear()
         searchAutocompleteCache.clear()
         artistDetailCache.clear()
+        regionalChartsCache.clear()
         albumDetailCache.clear()
         try {
             innerTube.close()

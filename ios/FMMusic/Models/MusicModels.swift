@@ -308,3 +308,109 @@ final class BoundedMemoryCache<Key: Hashable, Value> {
         storage.removeAll()
     }
 }
+
+enum RadioTunerMode: String, Codable, CaseIterable, Identifiable {
+    case all = "all"
+    case familiar = "familiar"
+    case discover = "discover"
+    case deepCuts = "deep-cuts"
+    case chill = "chill"
+    case upbeat = "upbeat"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .all: return "All"
+        case .familiar: return "Familiar"
+        case .discover: return "Discover"
+        case .deepCuts: return "Deep Cuts"
+        case .chill: return "Chill"
+        case .upbeat: return "Upbeat"
+        }
+    }
+
+    var searchHint: String {
+        switch self {
+        case .all: return ""
+        case .familiar: return "top hits popular classics"
+        case .discover: return "hidden gems new indie discoveries"
+        case .deepCuts: return "album deep cuts b-sides acoustic"
+        case .chill: return "chill lofi soft late night acoustic"
+        case .upbeat: return "upbeat high energy dance tempo"
+        }
+    }
+}
+
+enum ChartsRegionOption: String, Codable, CaseIterable, Identifiable {
+    case global = "ZZ"
+    case india = "IN"
+    case us = "US"
+    case uk = "GB"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .global: return "Global"
+        case .india: return "India"
+        case .us: return "US"
+        case .uk: return "UK"
+        }
+    }
+}
+
+struct ResumeProgressEntry: Codable, Identifiable, Hashable {
+    var id: String { track.id }
+    let track: MusicTrack
+    var positionSeconds: Double
+    var durationSeconds: Double
+    var updatedAtMs: Int64
+}
+
+struct RankedTrackPlay: Identifiable, Hashable {
+    var id: String { track.id }
+    let track: MusicTrack
+    let plays: Int
+}
+
+struct RankedArtistPlay: Identifiable, Hashable {
+    var id: String { artist }
+    let artist: String
+    let plays: Int
+    let sampleThumbnailUrl: String
+}
+
+struct SoundCapsuleSummary: Hashable {
+    let totalMinutes: Int
+    let totalPlays: Int
+    let uniqueTracksCount: Int
+    let topArtists: [RankedArtistPlay]
+    let topTracks: [RankedTrackPlay]
+    let topVibes: [String]
+}
+
+struct PersonalMixesResult: Hashable {
+    let onRepeat: [MusicTrack]
+    let forgottenFavorites: [MusicTrack]
+}
+
+struct LanPeerDevice: Identifiable, Hashable {
+    var id: String { url }
+    let name: String
+    let platform: String
+    let url: String
+    let version: String
+    let currentTitle: String?
+    let currentArtist: String?
+    let isPlaying: Bool
+}
+
+struct HandoffPullResult: Hashable {
+    let track: MusicTrack
+    let queue: [MusicTrack]
+    let positionSeconds: Double
+    let isPlaying: Bool
+    let deviceName: String
+    let playlists: [UserPlaylist]
+}

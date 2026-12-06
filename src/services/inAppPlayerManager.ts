@@ -3,7 +3,10 @@ import { musicNetworkClient, StreamFormatInfo } from './musicNetworkClient';
 import {
   loadPlayerCustomization,
   loadLikedTracks,
+  loadResumePositions,
+  RadioTunerMode,
   recordTrackPlayInStore,
+  saveResumePosition,
 } from './libraryStore';
 import { webAudioEqualizer, EqualizerConfig } from './webAudioEqualizer';
 
@@ -156,6 +159,7 @@ export interface InAppPlayerState {
   volume: number;
   isMuted: boolean;
   isRadioActive: boolean;
+  radioTuner: RadioTunerMode;
   isShuffle: boolean;
   shuffleMode: ShuffleMode;
   skippedTrackCount: number;
@@ -215,6 +219,7 @@ class InAppPlayerManager {
     volume: 80,
     isMuted: false,
     isRadioActive: false,
+    radioTuner: 'all',
     isShuffle: false,
     shuffleMode: 'off',
     skippedTrackCount: 0,
@@ -234,8 +239,11 @@ class InAppPlayerManager {
   };
 
   private historyListeners = new Set<() => void>();
+  private resumeListeners = new Set<() => void>();
   private progressListeners = new Set<(currentTime: number, duration: number) => void>();
   private lastProgressEmitAt = 0;
+  private lastResumeSaveAt = 0;
+  private pendingInitialSeekSec = 0;
   private suggestionsRequestId = 0;
 
   constructor() {
@@ -244,6 +252,7 @@ class InAppPlayerManager {
       this.state.crossfadeSeconds = savedCustom.crossfadeSeconds;
       this.state.playbackRate = savedCustom.playbackRate;
       this.smartShufflePreferred = savedCustom.smartShuffleEnabled;
+      webAudioEqualizer.setLoudnessNormalization(savedCustom.loudnessNormalization);
       try {
         const rawVol = localStorage.getItem('fm_player_volume_v1');
         if (rawVol !== null) {
@@ -353,10 +362,22 @@ class InAppPlayerManager {
       if (this.audioFallback !== audio) return;
       if (this.currentMode === 'audio') {
         this.state.isPlaying = false;
+        this.persistCurrentTrackResume(true);
         if (this.state.currentTrack) {
           this.syncOsMediaSession(this.state.currentTrack);
         }
         this.publish();
+      }
+    });
+    audio.addEventListener('loadedmetadata', () => {
+      if (this.audioFallback !== audio) return;
+      if (this.currentMode === 'audio' && this.pendingInitialSeekSec > 2) {
+        const target = this.pendingInitialSeekSec;
+        this.pendingInitialSeekSec = 0;
+        try {
+          audio.currentTime = target;
+          this.state.currentTime = target;
+        } catch {}
       }
     });
     audio.addEventListener('error', () => {
@@ -743,6 +764,10 @@ class InAppPlayerManager {
     const now = Date.now();
     if (!force && now - this.lastProgressEmitAt < 250) return;
     this.lastProgressEmitAt = now;
+    if (this.state.isPlaying && now - this.lastResumeSaveAt >= 4500) {
+      this.lastResumeSaveAt = now;
+      this.persistCurrentTrackResume(false);
+    }
     const cur = this.state.currentTime;
     const dur = this.state.duration;
     this.progressListeners.forEach((fn) => fn(cur, dur));
@@ -779,11 +804,41 @@ class InAppPlayerManager {
     };
   }
 
-  public playTrack(track: Track, newQueue?: Track[], withFadeIn = false) {
+  public onResumeUpdated(listener: () => void): () => void {
+    this.resumeListeners.add(listener);
+    return () => {
+      this.resumeListeners.delete(listener);
+    };
+  }
+
+  private persistCurrentTrackResume(force: boolean) {
+    const track = this.state.currentTrack;
+    if (!track) return;
+    const changed = saveResumePosition(track, this.state.currentTime, this.state.duration);
+    if (changed || force) {
+      this.resumeListeners.forEach((fn) => fn());
+    }
+  }
+
+  public setLoudnessNormalization(enabled: boolean) {
+    webAudioEqualizer.setLoudnessNormalization(enabled);
+  }
+
+  public playTrack(track: Track, newQueue?: Track[], withFadeIn = false, initialTimeSec?: number) {
+    this.persistCurrentTrackResume(false);
     this.clearActiveFade();
     this.crossfadeTriggeredForTrackId = null;
     this.radioRequestId += 1;
     this.isSeeking = false;
+    const savedResumeSec =
+      typeof initialTimeSec === 'number'
+        ? initialTimeSec
+        : loadResumePositions()[track.id]?.positionSec || 0;
+    const startSec =
+      savedResumeSec > 10 && (!track.duration || savedResumeSec < track.duration - 15)
+        ? savedResumeSec
+        : 0;
+    this.pendingInitialSeekSec = startSec;
     if (this.seekDebounceTimeout) {
       clearTimeout(this.seekDebounceTimeout);
       this.seekDebounceTimeout = null;
@@ -808,7 +863,7 @@ class InAppPlayerManager {
     }
 
     this.state.currentTrack = track;
-    this.state.currentTime = 0;
+    this.state.currentTime = startSec;
     this.state.duration = track.duration;
     this.state.isBuffering = true;
     this.state.errorMessage = null;
@@ -893,12 +948,12 @@ class InAppPlayerManager {
             this.state.streamMimeType = streamInfo.mimeType;
             this.state.isSignedStream = streamInfo.isSigned;
             this.state.extractedStreamUrl = streamInfo.url || `youtube://watch?v=${track.youtubeId}`;
-            this.playViaYouTubeIframe(track, 0);
+            this.playViaYouTubeIframe(track, startSec);
           }
         })
         .catch(() => {
           if (this.activeExtractionRequestId === currentRequestId) {
-            this.playViaYouTubeIframe(track, 0);
+            this.playViaYouTubeIframe(track, startSec);
           }
         });
       return;
@@ -929,7 +984,12 @@ class InAppPlayerManager {
 
     const vid = seedTrack.youtubeId || seedTrack.id;
     musicNetworkClient
-      .fetchUpNextSuggestions(vid, `${seedTrack.title} ${seedTrack.artist}`)
+      .fetchUpNextSuggestions(vid, `${seedTrack.title} ${seedTrack.artist}`, {
+        artist: seedTrack.artist,
+        title: seedTrack.title,
+        vibe: seedTrack.vibe,
+        tuner: this.state.radioTuner,
+      })
       .then((tracks: Track[]) => {
         if (this.suggestionsRequestId !== reqId) return;
         const queuedIds = new Set(this.state.queue.map((t) => t.youtubeId || t.id));
@@ -1057,7 +1117,7 @@ class InAppPlayerManager {
     this.publish();
 
     try {
-      const related = await musicNetworkClient.fetchRadioTracks(seed);
+      const related = await musicNetworkClient.fetchRadioTracks(seed, this.state.radioTuner);
       if (this.radioRequestId !== reqId) {
         return 0;
       }
@@ -1108,6 +1168,20 @@ class InAppPlayerManager {
     }
     this.state.suggestedTracks = this.state.suggestedTracks.filter((t) => t.id !== track.id);
     this.playTrack(track, q);
+  }
+
+  public setRadioTuner(tuner: RadioTunerMode) {
+    if (this.state.radioTuner === tuner) return;
+    this.state.radioTuner = tuner;
+    this.publish();
+    const cur = this.state.currentTrack;
+    if (cur) {
+      if (this.state.isRadioActive) {
+        this.startRadio(cur).catch(() => {});
+      } else {
+        this.loadUpNextSuggestions(cur);
+      }
+    }
   }
 
   public toggleAutoplay() {

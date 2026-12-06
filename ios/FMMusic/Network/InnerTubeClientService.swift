@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 struct BrowseCardItem: Identifiable, Hashable {
     let id: String
@@ -54,6 +55,7 @@ final class InnerTubeClientService: ObservableObject {
     private let searchAutocompleteCache = BoundedMemoryCache<String, [String]>(maxEntries: 100, ttlSeconds: 10 * 60)
     private let artistDetailCache = BoundedMemoryCache<String, ArtistDetailResult>(maxEntries: 40, ttlSeconds: 20 * 60)
     private let albumDetailCache = BoundedMemoryCache<String, AlbumDetailResult>(maxEntries: 40, ttlSeconds: 20 * 60)
+    private let regionalChartsCache = BoundedMemoryCache<String, [MusicTrack]>(maxEntries: 8, ttlSeconds: 20 * 60)
     private var homeDiscoveryCache: [MusicTrack] = []
     private var visitorDataToken: String?
     private var hasVerifiedVisitorData = false
@@ -209,16 +211,53 @@ final class InnerTubeClientService: ObservableObject {
 
     // MARK: - Up Next / Radio
 
-    func fetchUpNextSuggestions(videoId: String, seedTrack: MusicTrack? = nil) async -> [MusicTrack] {
+    func fetchUpNextSuggestions(
+        videoId: String,
+        seedTrack: MusicTrack? = nil,
+        tunerMode: RadioTunerMode = .all
+    ) async -> [MusicTrack] {
         let cleanId = videoId.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleanId.isEmpty {
-            if let artist = seedTrack?.artist, !artist.isEmpty {
-                return await searchTracks("\(artist) top songs")
-            }
-            return []
-        }
-        if let cached = suggestionsCache.get(cleanId), !cached.isEmpty {
+        let cacheKey = "\(cleanId)::\(tunerMode.rawValue)"
+        if let cached = suggestionsCache.get(cacheKey), !cached.isEmpty {
             return cached
+        }
+
+        let store = LibraryStore.shared
+        var collected: [MusicTrack] = []
+        var seen = Set<String>()
+        if !cleanId.isEmpty { seen.insert(cleanId) }
+
+        if tunerMode == .familiar {
+            let localPool = store.favoriteTracks + store.recentlyPlayed
+            let seedArtist = seedTrack?.artist.lowercased() ?? ""
+            let prioritized = localPool.sorted { a, b in
+                let aMatch = !seedArtist.isEmpty && a.artist.lowercased().contains(seedArtist)
+                let bMatch = !seedArtist.isEmpty && b.artist.lowercased().contains(seedArtist)
+                if aMatch != bMatch { return aMatch }
+                return store.playCount(for: a.id) > store.playCount(for: b.id)
+            }
+            for t in prioritized where !t.youtubeId.isEmpty && seen.insert(t.youtubeId).inserted {
+                collected.append(t)
+                if collected.count >= 14 { break }
+            }
+        }
+
+        if cleanId.isEmpty {
+            let fallbackQuery: String
+            if let artist = seedTrack?.artist, !artist.isEmpty {
+                fallbackQuery = tunerMode == .all ? "\(artist) top songs" : "\(artist) \(tunerMode.searchHint)"
+            } else {
+                fallbackQuery = tunerMode == .all ? "trending music hits" : tunerMode.searchHint
+            }
+            let searched = await searchTracks(fallbackQuery, vibeLabel: seedTrack?.vibe ?? "Radio")
+            for t in searched where !t.youtubeId.isEmpty && seen.insert(t.youtubeId).inserted {
+                collected.append(t)
+                if collected.count >= 20 { break }
+            }
+            if !collected.isEmpty {
+                suggestionsCache.set(cacheKey, value: collected)
+            }
+            return collected
         }
 
         let visitor = await ensureRealVisitorData()
@@ -238,7 +277,7 @@ final class InnerTubeClientService: ObservableObject {
             "enablePersistentPlaylistPanel": true
         ]
 
-        var collected: [MusicTrack] = []
+        var nextList: [MusicTrack] = []
         if let data = await postJSON(
             urlString: "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
             body: payload,
@@ -246,22 +285,126 @@ final class InnerTubeClientService: ObservableObject {
             clientVersionHeader: "1.20260707.12.00",
             visitor: visitor
         ) {
-            collected = parseUpNextResponse(data: data, excludeVideoId: cleanId)
+            nextList = parseUpNextResponse(data: data, excludeVideoId: cleanId)
+        }
+
+        if tunerMode != .all && tunerMode != .familiar {
+            let baseSubject = !(seedTrack?.artist ?? "").isEmpty
+                ? (seedTrack?.artist ?? "")
+                : (seedTrack?.vibe ?? "music")
+            let tunedQuery = "\(baseSubject) \(tunerMode.searchHint)".trimmingCharacters(in: .whitespacesAndNewlines)
+            let tuned = await searchTracks(tunedQuery, vibeLabel: tunerMode.displayName)
+            let historyIds = Set(store.recentlyPlayed.map(\.youtubeId) + store.favoriteTracks.map(\.youtubeId))
+            let filteredTuned = tunerMode == .discover
+                ? tuned.filter { !historyIds.contains($0.youtubeId) }
+                : tuned
+            for t in (filteredTuned.isEmpty ? tuned : filteredTuned) where !t.youtubeId.isEmpty && seen.insert(t.youtubeId).inserted {
+                collected.append(t)
+                if collected.count >= 16 { break }
+            }
+        }
+
+        for t in nextList {
+            if tunerMode == .discover {
+                let historyIds = Set(store.recentlyPlayed.map(\.youtubeId))
+                if historyIds.contains(t.youtubeId) && collected.count >= 6 { continue }
+            }
+            if seen.insert(t.youtubeId).inserted {
+                collected.append(t)
+                if collected.count >= 24 { break }
+            }
         }
 
         if collected.count < 8, let seedTrack {
             let fallbackQuery = !seedTrack.artist.isEmpty ? "\(seedTrack.artist) songs mix" : "\(seedTrack.title) mix"
             let searched = await searchTracks(fallbackQuery, vibeLabel: seedTrack.vibe)
-            var seen = Set(collected.map(\.youtubeId) + [cleanId])
-            for t in searched where !seen.contains(t.youtubeId) {
-                seen.insert(t.youtubeId)
+            for t in searched where !t.youtubeId.isEmpty && seen.insert(t.youtubeId).inserted {
                 collected.append(t)
                 if collected.count >= 20 { break }
             }
         }
 
         if !collected.isEmpty {
-            suggestionsCache.set(cleanId, value: collected)
+            suggestionsCache.set(cacheKey, value: collected)
+        }
+        return collected
+    }
+
+    // MARK: - Live Regional Charts
+
+    func fetchRegionalCharts(regionCode: String) async -> [MusicTrack] {
+        let normalized = regionCode.uppercased()
+        let code = ["IN", "US", "GB", "ZZ"].contains(normalized) ? normalized : "ZZ"
+        if let cached = regionalChartsCache.get(code), !cached.isEmpty {
+            return cached
+        }
+
+        let regionLabel: String
+        switch code {
+        case "IN": regionLabel = "India"
+        case "US": regionLabel = "US"
+        case "GB": regionLabel = "UK"
+        default: regionLabel = "Global"
+        }
+        let gl = code == "ZZ" ? "US" : code
+        let visitor = await ensureRealVisitorData()
+        let payload: [String: Any] = [
+            "context": [
+                "client": [
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": "1.20260707.12.00",
+                    "hl": "en",
+                    "gl": gl,
+                    "visitorData": visitor ?? ""
+                ]
+            ],
+            "browseId": "FEmusic_charts"
+        ]
+
+        var collected: [MusicTrack] = []
+        var seen = Set<String>()
+        if let data = await postJSON(
+            urlString: "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+            body: payload,
+            clientNameHeader: "67",
+            clientVersionHeader: "1.20260707.12.00",
+            visitor: visitor
+        ),
+        let root = try? JSONSerialization.jsonObject(with: data) {
+            var renderers: [[String: Any]] = []
+            collectDicts(forKey: "musicResponsiveListItemRenderer", in: root, into: &renderers)
+            for item in renderers {
+                if let parsed = parseBrowseTrack(
+                    item,
+                    defaultArtist: "\(regionLabel) Charts",
+                    defaultAlbum: "\(regionLabel) Charts",
+                    defaultThumb: ""
+                ),
+                !parsed.youtubeId.isEmpty,
+                seen.insert(parsed.youtubeId).inserted {
+                    collected.append(parsed)
+                    if collected.count >= 24 { break }
+                }
+            }
+        }
+
+        if collected.count < 6 {
+            let fallbackQuery: String
+            switch code {
+            case "IN": fallbackQuery = "top 50 india hindi punjabi hits"
+            case "US": fallbackQuery = "billboard hot 100 us top hits"
+            case "GB": fallbackQuery = "uk top 40 official charts hits"
+            default: fallbackQuery = "global top 50 songs hits"
+            }
+            let searched = await searchTracks(fallbackQuery, vibeLabel: "\(regionLabel) Charts")
+            for t in searched where !t.youtubeId.isEmpty && seen.insert(t.youtubeId).inserted {
+                collected.append(t)
+                if collected.count >= 20 { break }
+            }
+        }
+
+        if !collected.isEmpty {
+            regionalChartsCache.set(code, value: collected)
         }
         return collected
     }
@@ -1085,5 +1228,330 @@ final class InnerTubeClientService: ObservableObject {
                 collectDicts(forKey: targetKey, in: item, into: &out)
             }
         }
+    }
+
+    // MARK: - Wi-Fi Handoff (LAN Companion Client)
+
+    func normalizeHandoffBaseUrl(_ raw: String) -> String? {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if !trimmed.lowercased().hasPrefix("http://") && !trimmed.lowercased().hasPrefix("https://") {
+            trimmed = "http://\(trimmed)"
+        }
+        if let url = URL(string: trimmed), let host = url.host, !host.isEmpty {
+            let scheme = url.scheme ?? "http"
+            let port = url.port ?? 41337
+            return "\(scheme)://\(host):\(port)"
+        }
+        return nil
+    }
+
+    func probeHandoffPeer(rawUrl: String, timeout: TimeInterval = 1.2) async -> LanPeerDevice? {
+        guard let base = normalizeHandoffBaseUrl(rawUrl),
+              let infoUrl = URL(string: "\(base)/api/handoff/info") else {
+            return nil
+        }
+
+        var req = URLRequest(url: infoUrl, timeoutInterval: timeout)
+        req.httpMethod = "GET"
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+
+        do {
+            let (data, resp) = try await urlSession.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let infoObj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return nil
+            }
+            let enabled = (infoObj["enabled"] as? Bool) ?? true
+            if !enabled { return nil }
+
+            let name = (infoObj["deviceName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let displayName = (name?.isEmpty == false ? name! : (URL(string: base)?.host ?? "FM Music Desktop"))
+            let primaryUrl = (infoObj["primaryUrl"] as? String).flatMap { normalizeHandoffBaseUrl($0) } ?? base
+            let platform = (infoObj["platform"] as? String) ?? "Desktop"
+            let version = (infoObj["version"] as? String) ?? ""
+
+            var title: String?
+            var artist: String?
+            var playing = false
+            if let stateUrl = URL(string: "\(base)/api/handoff/state") {
+                var sReq = URLRequest(url: stateUrl, timeoutInterval: timeout)
+                sReq.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+                if let (sData, sResp) = try? await urlSession.data(for: sReq),
+                   let sHttp = sResp as? HTTPURLResponse, (200...299).contains(sHttp.statusCode),
+                   let sObj = try? JSONSerialization.jsonObject(with: sData) as? [String: Any] {
+                    if let tObj = sObj["track"] as? [String: Any] {
+                        title = tObj["title"] as? String
+                        artist = tObj["artist"] as? String
+                    }
+                    playing = (sObj["isPlaying"] as? Bool) ?? false
+                }
+            }
+
+            return LanPeerDevice(
+                name: displayName,
+                platform: platform,
+                url: primaryUrl,
+                version: version,
+                currentTitle: title,
+                currentArtist: artist,
+                isPlaying: playing
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    func discoverLanPeers() async -> [LanPeerDevice] {
+        var candidates: [String] = []
+        var seen = Set<String>()
+        func addCandidate(_ raw: String) {
+            if let norm = normalizeHandoffBaseUrl(raw), seen.insert(norm).inserted {
+                candidates.append(norm)
+            }
+        }
+
+        let saved = LibraryStore.shared.handoffPeerUrl
+        if !saved.isEmpty {
+            addCandidate(saved)
+        }
+        addCandidate("http://127.0.0.1:41337")
+
+        let (prefixes, ownIps) = Self.localWiFiIPv4Subnets()
+        for prefix in prefixes {
+            for hostPart in 1...254 {
+                let ip = "\(prefix).\(hostPart)"
+                if ownIps.contains(ip) { continue }
+                addCandidate("http://\(ip):41337")
+            }
+        }
+
+        var results: [LanPeerDevice] = []
+        var seenUrls = Set<String>()
+        let chunkSize = 48
+        var start = 0
+        while start < candidates.count {
+            let end = min(candidates.count, start + chunkSize)
+            let batch = Array(candidates[start..<end])
+            start = end
+
+            let foundBatch = await withTaskGroup(of: LanPeerDevice?.self) { group in
+                for candidate in batch {
+                    group.addTask { [weak self] in
+                        await self?.probeHandoffPeer(rawUrl: candidate, timeout: 0.6)
+                    }
+                }
+                var batchPeers: [LanPeerDevice] = []
+                for await item in group {
+                    if let item { batchPeers.append(item) }
+                }
+                return batchPeers
+            }
+
+            for peer in foundBatch where seenUrls.insert(peer.url).inserted {
+                results.append(peer)
+            }
+        }
+        return results
+    }
+
+    func sendHandoffPlay(
+        peerUrl: String,
+        track: MusicTrack,
+        queue: [MusicTrack],
+        positionSeconds: Double,
+        deviceName: String = "iPhone FM Music"
+    ) async -> Bool {
+        guard let base = normalizeHandoffBaseUrl(peerUrl),
+              let url = URL(string: "\(base)/api/handoff/play") else {
+            return false
+        }
+        let body: [String: Any] = [
+            "track": Self.trackToHandoffDict(track),
+            "queue": Array(queue.prefix(50)).map { Self.trackToHandoffDict($0) },
+            "positionSec": Int(max(0, positionSeconds)),
+            "sourceDevice": deviceName
+        ]
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else { return false }
+        var req = URLRequest(url: url, timeoutInterval: 4.5)
+        req.httpMethod = "POST"
+        req.httpBody = bodyData
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        do {
+            let (_, resp) = try await urlSession.data(for: req)
+            return (resp as? HTTPURLResponse).map { (200...299).contains($0.statusCode) } ?? false
+        } catch {
+            return false
+        }
+    }
+
+    func sendHandoffPlaylists(
+        peerUrl: String,
+        playlists: [UserPlaylist],
+        deviceName: String = "iPhone FM Music"
+    ) async -> Bool {
+        guard !playlists.isEmpty,
+              let base = normalizeHandoffBaseUrl(peerUrl),
+              let url = URL(string: "\(base)/api/handoff/playlists") else {
+            return false
+        }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let encodedPlaylists: [[String: Any]] = playlists.map { pl in
+            [
+                "id": pl.id,
+                "name": pl.name,
+                "createdAt": pl.createdAtMs,
+                "updatedAt": nowMs,
+                "tracks": pl.tracks.map { Self.trackToHandoffDict($0) }
+            ]
+        }
+        let body: [String: Any] = [
+            "playlists": encodedPlaylists,
+            "sourceDevice": deviceName
+        ]
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else { return false }
+        var req = URLRequest(url: url, timeoutInterval: 5.0)
+        req.httpMethod = "POST"
+        req.httpBody = bodyData
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        do {
+            let (_, resp) = try await urlSession.data(for: req)
+            return (resp as? HTTPURLResponse).map { (200...299).contains($0.statusCode) } ?? false
+        } catch {
+            return false
+        }
+    }
+
+    func pullHandoffState(peerUrl: String) async -> HandoffPullResult? {
+        guard let base = normalizeHandoffBaseUrl(peerUrl),
+              let url = URL(string: "\(base)/api/handoff/state") else {
+            return nil
+        }
+        var req = URLRequest(url: url, timeoutInterval: 4.5)
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        do {
+            let (data, resp) = try await urlSession.data(for: req)
+            guard (resp as? HTTPURLResponse).map({ (200...299).contains($0.statusCode) }) ?? false,
+                  let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return nil
+            }
+            let mainTrack = (root["track"] as? [String: Any]).flatMap { Self.parseHandoffTrackDict($0) }
+            let rawQueue = (root["queue"] as? [[String: Any]]) ?? []
+            let queue = rawQueue.compactMap { Self.parseHandoffTrackDict($0) }
+            guard let resolvedTrack = mainTrack ?? queue.first else {
+                return nil
+            }
+
+            let rawPlaylists = (root["playlists"] as? [[String: Any]]) ?? []
+            let playlists: [UserPlaylist] = rawPlaylists.compactMap { obj in
+                guard let name = (obj["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !name.isEmpty else { return nil }
+                let id = (obj["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let plTracks = ((obj["tracks"] as? [[String: Any]]) ?? []).compactMap { Self.parseHandoffTrackDict($0) }
+                let created = (obj["createdAt"] as? NSNumber)?.int64Value ?? Int64(Date().timeIntervalSince1970 * 1000)
+                return UserPlaylist(
+                    id: (id?.isEmpty == false ? id! : "pl_\(UUID().uuidString.prefix(10).lowercased())"),
+                    name: name,
+                    tracks: plTracks,
+                    createdAtMs: created
+                )
+            }
+
+            let pos = (root["positionSec"] as? NSNumber)?.doubleValue ?? 0
+            let isPlaying = (root["isPlaying"] as? Bool) ?? true
+            let devName = (root["deviceName"] as? String) ?? "FM Music Desktop"
+            return HandoffPullResult(
+                track: resolvedTrack,
+                queue: queue.isEmpty ? [resolvedTrack] : queue,
+                positionSeconds: pos,
+                isPlaying: isPlaying,
+                deviceName: devName,
+                playlists: playlists
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    private nonisolated static func localWiFiIPv4Subnets() -> (prefixes: [String], ownIps: Set<String>) {
+        var prefixes: [String] = []
+        var seenPrefixes = Set<String>()
+        var ownIps = Set<String>()
+        var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddrPtr) == 0, let firstAddr = ifaddrPtr else {
+            return ([], [])
+        }
+        defer { freeifaddrs(ifaddrPtr) }
+
+        var ptr: UnsafeMutablePointer<ifaddrs>? = firstAddr
+        while let current = ptr {
+            defer { ptr = current.pointee.ifa_next }
+            guard let addr = current.pointee.ifa_addr,
+                  addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+            let ifName = String(cString: current.pointee.ifa_name)
+            guard !ifName.hasPrefix("lo") else { continue }
+
+            var hostBuffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let status = getnameinfo(
+                addr,
+                socklen_t(addr.pointee.sa_len),
+                &hostBuffer,
+                socklen_t(hostBuffer.count),
+                nil,
+                0,
+                NI_NUMERICHOST
+            )
+            guard status == 0 else { continue }
+            let ip = String(cString: hostBuffer)
+            guard !ip.hasPrefix("127."), !ip.hasPrefix("169.254.") else { continue }
+            ownIps.insert(ip)
+            let parts = ip.split(separator: ".")
+            if parts.count == 4 {
+                let prefix = "\(parts[0]).\(parts[1]).\(parts[2])"
+                if ifName.hasPrefix("en") {
+                    if seenPrefixes.insert(prefix).inserted {
+                        prefixes.insert(prefix, at: 0)
+                    }
+                } else if seenPrefixes.insert(prefix).inserted {
+                    prefixes.append(prefix)
+                }
+            }
+        }
+        return (prefixes, ownIps)
+    }
+
+    private nonisolated static func trackToHandoffDict(_ track: MusicTrack) -> [String: Any] {
+        let vid = track.youtubeId.isEmpty ? track.id : track.youtubeId
+        return [
+            "id": track.id,
+            "title": track.title,
+            "artist": track.artist,
+            "album": track.album,
+            "durationSeconds": track.durationSeconds,
+            "vibe": track.vibe,
+            "youtubeId": vid,
+            "thumbnailUrl": track.resolvedThumbnailURL?.absoluteString ?? track.thumbnailUrl,
+            "isPodcast": track.isPodcast
+        ]
+    }
+
+    private nonisolated static func parseHandoffTrackDict(_ dict: [String: Any]) -> MusicTrack? {
+        let title = ((dict["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+        let rawId = ((dict["id"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let ytId = ((dict["youtubeId"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedYtId = !ytId.isEmpty ? ytId : (rawId.hasPrefix("ytm_") ? String(rawId.dropFirst(4)) : rawId)
+        let finalId = !rawId.isEmpty ? rawId : (!resolvedYtId.isEmpty ? "ytm_\(resolvedYtId)" : UUID().uuidString)
+        return MusicTrack(
+            id: finalId,
+            title: title,
+            artist: ((dict["artist"] as? String) ?? "YouTube Music Artist").trimmingCharacters(in: .whitespacesAndNewlines),
+            album: ((dict["album"] as? String) ?? "FM Music").trimmingCharacters(in: .whitespacesAndNewlines),
+            durationSeconds: (dict["durationSeconds"] as? NSNumber)?.intValue ?? 210,
+            vibe: (dict["vibe"] as? String) ?? "Handoff",
+            youtubeId: resolvedYtId,
+            thumbnailUrl: (dict["thumbnailUrl"] as? String) ?? "",
+            isPodcast: (dict["isPodcast"] as? Bool) ?? false
+        )
     }
 }

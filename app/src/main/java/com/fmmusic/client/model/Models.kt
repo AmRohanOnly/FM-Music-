@@ -63,6 +63,129 @@ enum class RepeatMode {
     OFF, ALL, ONE
 }
 
+enum class RadioTunerMode(val id: String, val label: String) {
+    ALL("all", "All"),
+    FAMILIAR("familiar", "Familiar"),
+    DISCOVER("discover", "Discover"),
+    DEEP_CUTS("deep_cuts", "Deep Cuts"),
+    CHILL("chill", "Chill"),
+    UPBEAT("upbeat", "Upbeat")
+}
+
+@Immutable
+data class ResumeProgressEntry(
+    val track: MusicTrack,
+    val positionMs: Long,
+    val durationMs: Long,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Immutable
+data class RankedTrackPlay(
+    val track: MusicTrack,
+    val plays: Int
+)
+
+@Immutable
+data class RankedArtistPlay(
+    val artist: String,
+    val plays: Int,
+    val thumbnailUrl: String
+)
+
+@Immutable
+data class SoundCapsuleSummary(
+    val totalPlays: Int,
+    val totalListeningSeconds: Long,
+    val uniqueTracks: Int,
+    val topSongs: List<RankedTrackPlay>,
+    val topArtists: List<RankedArtistPlay>,
+    val topVibes: List<Pair<String, Int>>
+)
+
+@Immutable
+data class PersonalMixesResult(
+    val onRepeat: List<MusicTrack>,
+    val forgottenFavorites: List<MusicTrack>
+)
+
+fun computeSoundCapsuleSummary(
+    history: List<MusicTrack>,
+    playCounts: Map<String, Int>,
+    likedTracks: List<MusicTrack>
+): SoundCapsuleSummary {
+    val trackMap = linkedMapOf<String, MusicTrack>()
+    (history + likedTracks).forEach { t -> trackMap.putIfAbsent(t.id, t) }
+
+    var totalPlays = 0
+    var totalSeconds = 0L
+    val artistCounts = linkedMapOf<String, Pair<Int, String>>()
+    val vibeCounts = linkedMapOf<String, Int>()
+    val scored = mutableListOf<RankedTrackPlay>()
+
+    trackMap.forEach { (id, track) ->
+        val plays = playCounts[id] ?: if (history.any { it.id == id }) 1 else 0
+        if (plays > 0) {
+            totalPlays += plays
+            totalSeconds += track.durationSeconds.coerceAtLeast(30L) * plays
+            scored.add(RankedTrackPlay(track, plays))
+
+            val artistKey = track.artist.trim().ifBlank { "FM Music Artist" }
+            val prevArtist = artistCounts[artistKey]
+            artistCounts[artistKey] = ((prevArtist?.first ?: 0) + plays) to
+                (prevArtist?.second?.takeIf { it.isNotBlank() } ?: track.resolvedThumbnailUrl)
+
+            val vibeKey = if (track.isPodcast) "Podcasts" else track.vibe.ifBlank { "Top hits" }
+            vibeCounts[vibeKey] = (vibeCounts[vibeKey] ?: 0) + plays
+        }
+    }
+
+    val topSongs = scored.sortedByDescending { it.plays }.take(5)
+    val topArtists = artistCounts.entries
+        .map { RankedArtistPlay(it.key, it.value.first, it.value.second) }
+        .sortedByDescending { it.plays }
+        .take(5)
+    val topVibes = vibeCounts.entries
+        .map { it.key to it.value }
+        .sortedByDescending { it.second }
+        .take(4)
+
+    return SoundCapsuleSummary(
+        totalPlays = totalPlays,
+        totalListeningSeconds = totalSeconds,
+        uniqueTracks = scored.size,
+        topSongs = topSongs,
+        topArtists = topArtists,
+        topVibes = topVibes
+    )
+}
+
+fun buildPersonalMixes(
+    history: List<MusicTrack>,
+    playCounts: Map<String, Int>,
+    likedTracks: List<MusicTrack>
+): PersonalMixesResult {
+    val byId = linkedMapOf<String, MusicTrack>()
+    (history + likedTracks).forEach { byId.putIfAbsent(it.id, it) }
+
+    val onRepeat = byId.values
+        .filter { (playCounts[it.id] ?: 0) >= 2 }
+        .sortedByDescending { playCounts[it.id] ?: 0 }
+        .take(14)
+
+    val recentTopIds = history.take(8).mapTo(mutableSetOf()) { it.id }
+    val repeatIds = onRepeat.mapTo(mutableSetOf()) { it.id }
+    val forgotten = (likedTracks.filter { it.id !in recentTopIds } +
+        history.drop(12).filter { it.id !in repeatIds })
+        .distinctBy { it.id }
+        .take(14)
+
+    return PersonalMixesResult(
+        onRepeat = onRepeat,
+        forgottenFavorites = forgotten
+    )
+}
+
 @Immutable
 data class UserPlaylist(
     val id: String,
@@ -94,6 +217,7 @@ data class PlaybackUiState(
     val volume: Float = 1.0f,
     val isMuted: Boolean = false,
     val isRadioActive: Boolean = false,
+    val radioTuner: RadioTunerMode = RadioTunerMode.ALL,
     val crossfadeSeconds: Int = 0,
     val playbackSpeed: Float = 1.0f
 ) {

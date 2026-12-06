@@ -49,6 +49,10 @@ final class AudioPlaybackManager: ObservableObject {
 
     @Published private(set) var activeStreamInfo: PlayerStreamInfo?
     @Published private(set) var sleepTimerRemainingSeconds: Int?
+    @Published var radioTuner: RadioTunerMode = .all
+
+    private var pendingInitialSeekSeconds: Double = 0
+    private var lastResumeSaveSeconds: Double = -10
 
     @Published private(set) var lyricsResult: LyricsResult?
     @Published private(set) var isLoadingLyrics: Bool = false
@@ -196,9 +200,15 @@ final class AudioPlaybackManager: ObservableObject {
 
     // MARK: - Playback Queue Entry Points
 
-    func playTrack(_ rawTrack: MusicTrack, inQueue customQueue: [MusicTrack]? = nil) {
+    func playTrack(_ rawTrack: MusicTrack, inQueue customQueue: [MusicTrack]? = nil, initialTimeSeconds: Double? = nil) {
         let store = LibraryStore.shared
+        if let previous = currentTrack {
+            store.saveResumePosition(for: previous, positionSeconds: currentTime, durationSeconds: duration)
+        }
         let track = store.normalizedTrack(rawTrack)
+        let savedResume = initialTimeSeconds ?? store.resumePositionSeconds(for: track.id) ?? 0
+        pendingInitialSeekSeconds = savedResume > 1 ? savedResume : 0
+        lastResumeSaveSeconds = -10
 
         if let customQueue, !customQueue.isEmpty {
             let normalized = deduplicated(customQueue.map { store.normalizedTrack($0) })
@@ -225,7 +235,13 @@ final class AudioPlaybackManager: ObservableObject {
     }
 
     func playRadio(startingWith rawTrack: MusicTrack) {
-        let track = LibraryStore.shared.normalizedTrack(rawTrack)
+        let store = LibraryStore.shared
+        if let previous = currentTrack {
+            store.saveResumePosition(for: previous, positionSeconds: currentTime, durationSeconds: duration)
+        }
+        let track = store.normalizedTrack(rawTrack)
+        pendingInitialSeekSeconds = 0
+        lastResumeSaveSeconds = -10
         unshuffledQueue = [track]
         queue = [track]
         currentIndex = 0
@@ -233,10 +249,15 @@ final class AudioPlaybackManager: ObservableObject {
 
         guard !track.isLocalTrack else { return }
         let vid = track.youtubeId.isEmpty ? track.id : track.youtubeId
+        let mode = radioTuner
         radioTask?.cancel()
         let generation = playGeneration
         radioTask = Task { [weak self] in
-            let suggestions = await InnerTubeClientService.shared.fetchUpNextSuggestions(videoId: vid, seedTrack: track)
+            let suggestions = await InnerTubeClientService.shared.fetchUpNextSuggestions(
+                videoId: vid,
+                seedTrack: track,
+                tunerMode: mode
+            )
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, self.playGeneration == generation else { return }
@@ -246,6 +267,35 @@ final class AudioPlaybackManager: ObservableObject {
                     .filter { !existing.contains($0.id) }
                 self.unshuffledQueue.append(contentsOf: fresh)
                 self.queue.append(contentsOf: fresh)
+            }
+        }
+    }
+
+    func setRadioTuner(_ mode: RadioTunerMode) {
+        radioTuner = mode
+        guard let seed = currentTrack, !seed.isLocalTrack else { return }
+        let vid = seed.youtubeId.isEmpty ? seed.id : seed.youtubeId
+        let generation = playGeneration
+        radioTask?.cancel()
+        radioTask = Task { [weak self] in
+            let suggestions = await InnerTubeClientService.shared.fetchUpNextSuggestions(
+                videoId: vid,
+                seedTrack: seed,
+                tunerMode: mode
+            )
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, self.playGeneration == generation,
+                      let current = self.currentTrack, current.id == seed.id else { return }
+                let keepCount = max(1, min(self.queue.count, self.currentIndex + 1))
+                let playedPrefix = Array(self.queue.prefix(keepCount))
+                let playedIds = Set(playedPrefix.map(\.id))
+                let fresh = suggestions
+                    .map { LibraryStore.shared.normalizedTrack($0) }
+                    .filter { !playedIds.contains($0.id) }
+                guard !fresh.isEmpty else { return }
+                self.queue = playedPrefix + fresh
+                self.unshuffledQueue = self.queue
             }
         }
     }
@@ -328,6 +378,9 @@ final class AudioPlaybackManager: ObservableObject {
     func pause() {
         player?.pause()
         isPlaying = false
+        if let track = currentTrack {
+            LibraryStore.shared.saveResumePosition(for: track, positionSeconds: currentTime, durationSeconds: duration)
+        }
         updateNowPlayingInfo(elapsed: currentTime)
     }
 
@@ -378,6 +431,11 @@ final class AudioPlaybackManager: ObservableObject {
             return
         }
 
+        if let outgoing = currentTrack, !automatic {
+            LibraryStore.shared.saveResumePosition(for: outgoing, positionSeconds: currentTime, durationSeconds: duration)
+        }
+        pendingInitialSeekSeconds = 0
+
         let nextIdx = currentIndex + 1
         if queue.indices.contains(nextIdx) {
             currentIndex = nextIdx
@@ -395,9 +453,14 @@ final class AudioPlaybackManager: ObservableObject {
                 return
             }
             let vid = seed.youtubeId.isEmpty ? seed.id : seed.youtubeId
+            let mode = radioTuner
             let gen = playGeneration
             Task { [weak self] in
-                let suggestions = await InnerTubeClientService.shared.fetchUpNextSuggestions(videoId: vid, seedTrack: seed)
+                let suggestions = await InnerTubeClientService.shared.fetchUpNextSuggestions(
+                    videoId: vid,
+                    seedTrack: seed,
+                    tunerMode: mode
+                )
                 await MainActor.run {
                     guard let self, self.playGeneration == gen else { return }
                     let existing = Set(self.queue.map(\.id))
@@ -497,6 +560,12 @@ final class AudioPlaybackManager: ObservableObject {
         errorMessage = nil
         currentTime = 0
         duration = TimeInterval(max(0, track.durationSeconds))
+        if !forceRefreshStream && pendingInitialSeekSeconds <= 0 {
+            if let saved = LibraryStore.shared.resumePositionSeconds(for: track.id), saved > 2 {
+                pendingInitialSeekSeconds = saved
+            }
+        }
+        lastResumeSaveSeconds = -10
         if !forceRefreshStream {
             retriedCurrentStream = false
         }
@@ -562,6 +631,18 @@ final class AudioPlaybackManager: ObservableObject {
         }
     }
 
+    func applyEffectiveVolume() {
+        guard let player else { return }
+        player.isMuted = isMuted
+        let normScale: Float
+        if LibraryStore.shared.loudnessNormalizationEnabled {
+            normScale = (currentTrack?.isPodcast == true) ? 1.0 : 0.84
+        } else {
+            normScale = 1.0
+        }
+        player.volume = isMuted ? 0 : min(1.0, max(0.0, volume * normScale))
+    }
+
     private func beginAVPlayer(url: URL, headers: [String: String], generation: UInt64) {
         teardownCurrentPlayerObservers()
         configureAudioSession()
@@ -581,8 +662,7 @@ final class AudioPlaybackManager: ObservableObject {
             player = avPlayer
         }
 
-        avPlayer.isMuted = isMuted
-        avPlayer.volume = isMuted ? 0 : volume
+        applyEffectiveVolume()
 
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
             Task { @MainActor in
@@ -593,6 +673,14 @@ final class AudioPlaybackManager: ObservableObject {
                     let itemSeconds = CMTimeGetSeconds(observedItem.duration)
                     if itemSeconds.isFinite && itemSeconds > 0 {
                         self.duration = itemSeconds
+                    }
+                    if self.pendingInitialSeekSeconds > 1 {
+                        let target = self.pendingInitialSeekSeconds
+                        self.pendingInitialSeekSeconds = 0
+                        let validCeiling = itemSeconds.isFinite && itemSeconds > 15 ? (itemSeconds - 10) : Double.greatestFiniteMagnitude
+                        if target < validCeiling {
+                            self.seek(to: target)
+                        }
                     }
                     self.updateNowPlayingInfo(elapsed: self.currentTime)
                 case .failed:
@@ -617,6 +705,9 @@ final class AudioPlaybackManager: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.playGeneration == generation else { return }
+                if let ended = self.currentTrack {
+                    LibraryStore.shared.dismissContinueListening(trackId: ended.id)
+                }
                 self.playNext(automatic: true)
             }
         }
@@ -644,6 +735,14 @@ final class AudioPlaybackManager: ObservableObject {
                     if durSecs.isFinite && durSecs > 1 {
                         self.duration = durSecs
                     }
+                }
+                if abs(secs - self.lastResumeSaveSeconds) >= 5, let track = self.currentTrack {
+                    self.lastResumeSaveSeconds = secs
+                    LibraryStore.shared.saveResumePosition(
+                        for: track,
+                        positionSeconds: secs,
+                        durationSeconds: self.duration
+                    )
                 }
             }
         }

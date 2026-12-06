@@ -123,10 +123,8 @@ final class PlaylistImportRepository {
         var tracks: [MusicTrack] = []
         var seen = Set<String>()
         for item in items {
-            let vid = ((item["playlistItemData"] as? [String: Any])?["videoId"] as? String)
-                ?? (((((item["overlay"] as? [String: Any])?["musicItemThumbnailOverlayRenderer"] as? [String: Any])?["content"] as? [String: Any])?["musicPlayButtonRenderer"] as? [String: Any])?["playNavigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any] != nil
-                    ? ((((((item["overlay"] as? [String: Any])?["musicItemThumbnailOverlayRenderer"] as? [String: Any])?["content"] as? [String: Any])?["musicPlayButtonRenderer"] as? [String: Any])?["playNavigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any])?["videoId"] as? String
-                    : nil
+            let overlayWatchId = ((((((item["overlay"] as? [String: Any])?["musicItemThumbnailOverlayRenderer"] as? [String: Any])?["content"] as? [String: Any])?["musicPlayButtonRenderer"] as? [String: Any])?["playNavigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any])?["videoId"] as? String
+            let vid: String? = ((item["playlistItemData"] as? [String: Any])?["videoId"] as? String) ?? overlayWatchId
             guard let cleanVid = vid?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !cleanVid.isEmpty, !seen.contains(cleanVid) else { continue }
             let flex = (item["flexColumns"] as? [[String: Any]]) ?? []

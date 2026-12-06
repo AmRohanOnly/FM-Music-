@@ -78,7 +78,7 @@ final class ArtworkCacheManager {
         }
         let image = await task.value
         taskLock.withLock {
-            inFlightTasks.removeValue(forKey: cacheKey)
+            _ = inFlightTasks.removeValue(forKey: cacheKey)
         }
         return image
     }

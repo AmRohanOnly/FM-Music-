@@ -149,7 +149,92 @@ export function NowPlayingModal({
   const [lyricsData, setLyricsData] = useState<LyricsResult | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubSec, setScrubSec] = useState(0);
+  const [dragY, setDragY] = useState(0);
+  const [isDraggingSheet, setIsDraggingSheet] = useState(false);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
+
+  const swipeRef = useRef<{
+    active: boolean;
+    dragging: boolean;
+    startX: number;
+    startY: number;
+    startTime: number;
+    lastY: number;
+  }>({ active: false, dragging: false, startX: 0, startY: 0, startTime: 0, lastY: 0 });
+
+  const beginSheetDrag = (clientX: number, clientY: number, target: HTMLElement | null, allowInteractiveParent: boolean) => {
+    if (!target) return;
+    if (target.closest('input, select, textarea')) return;
+    if (!allowInteractiveParent && target.closest('button, a')) return;
+    const scrollParent = target.closest('[data-lyrics-scroll="true"]') as HTMLElement | null;
+    if (scrollParent && scrollParent.scrollTop > 2) return;
+    swipeRef.current = {
+      active: true,
+      dragging: false,
+      startX: clientX,
+      startY: clientY,
+      startTime: performance.now(),
+      lastY: 0,
+    };
+  };
+
+  const updateSheetDrag = (clientX: number, clientY: number) => {
+    const st = swipeRef.current;
+    if (!st.active) return false;
+    const dx = clientX - st.startX;
+    const dy = clientY - st.startY;
+    if (!st.dragging) {
+      if (dy > 10 && Math.abs(dy) > Math.abs(dx) * 1.25) {
+        st.dragging = true;
+        setIsDraggingSheet(true);
+      } else if (Math.abs(dx) > 14 || dy < -10) {
+        st.active = false;
+        return false;
+      } else {
+        return false;
+      }
+    }
+    const clamped = Math.max(0, dy);
+    st.lastY = clamped;
+    setDragY(clamped);
+    return true;
+  };
+
+  const endSheetDrag = () => {
+    const st = swipeRef.current;
+    if (!st.active) return;
+    const wasDragging = st.dragging;
+    const delta = st.lastY;
+    const elapsed = Math.max(1, performance.now() - st.startTime);
+    const velocity = delta / elapsed; // px/ms
+    swipeRef.current = { active: false, dragging: false, startX: 0, startY: 0, startTime: 0, lastY: 0 };
+    setIsDraggingSheet(false);
+    if (wasDragging && (delta > 110 || (velocity > 0.55 && delta > 42))) {
+      setDragY(0);
+      onDismiss();
+    } else {
+      setDragY(0);
+    }
+  };
+
+  const startPointerDrag = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerType === 'touch' || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, a')) return;
+    beginSheetDrag(e.clientX, e.clientY, target, false);
+    const onMove = (ev: PointerEvent) => {
+      updateSheetDrag(ev.clientX, ev.clientY);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      endSheetDrag();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -382,7 +467,7 @@ export function NowPlayingModal({
       </div>
 
       {/* Scrollable Synced Lines */}
-      <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1">
+      <div data-lyrics-scroll="true" className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1">
         {syncedLines.length === 0 && (
           <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center px-4">
             <div className="text-sm font-semibold text-white">
@@ -468,10 +553,30 @@ export function NowPlayingModal({
     Boolean((window as any)?.fmDesktop?.isElectron) &&
     !(window as any)?.fmDesktop?.hasNativeTitleBar;
 
+  const sheetScale = dragY > 0 ? Math.max(0.92, 1 - dragY / 2800) : 1;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#050507] isolate"
-      style={{ backgroundColor: '#050507' }}
+      onTouchStart={(e) => {
+        if (e.touches.length === 1) {
+          beginSheetDrag(e.touches[0].clientX, e.touches[0].clientY, e.target as HTMLElement | null, false);
+        }
+      }}
+      onTouchMove={(e) => {
+        if (e.touches.length === 1) {
+          updateSheetDrag(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      }}
+      onTouchEnd={() => endSheetDrag()}
+      onTouchCancel={() => endSheetDrag()}
+      onPointerDown={startPointerDrag}
+      className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#050507] isolate touch-pan-y"
+      style={{
+        backgroundColor: '#050507',
+        transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0) scale(${sheetScale})` : undefined,
+        borderRadius: dragY > 4 ? '24px' : undefined,
+        transition: isDraggingSheet ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 220ms ease',
+      }}
     >
       {/* Solid Ambient Gradient Backdrop Layer (never lets Search/Home bleed behind Back to Home) */}
       <div
@@ -493,9 +598,17 @@ export function NowPlayingModal({
 
       <div
         className={`relative z-20 ${
-          isFramelessElectron ? 'pt-11' : 'pt-4 md:pt-5'
+          isFramelessElectron ? 'pt-11' : 'pt-3 md:pt-4'
         } px-4 md:px-8 max-w-6xl w-full mx-auto flex flex-col h-full pb-3 md:pb-5`}
       >
+        {/* Subtle Swipe-Down Drag Handle */}
+        <div
+          data-drag-handle="true"
+          title="Swipe or drag down to minimize"
+          style={{ WebkitAppRegion: 'no-drag' } as any}
+          className="w-10 h-1 rounded-full bg-white/25 mx-auto mb-2 shrink-0 cursor-grab active:cursor-grabbing"
+        />
+
         {/* 1. Pinned Top Bar (Never pushed offscreen) */}
         <div className="shrink-0 flex items-center justify-between gap-3 pb-3">
           <button

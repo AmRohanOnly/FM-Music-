@@ -15,6 +15,7 @@ struct NowPlayingView: View {
     @State private var showPlaylistPicker = false
     @State private var isScrubbing = false
     @State private var scrubTime: TimeInterval = 0
+    @State private var dismissDragY: CGFloat = 0
 
     private var track: MusicTrack? { audio.currentTrack }
     private var displayedTime: TimeInterval { isScrubbing ? scrubTime : audio.currentTime }
@@ -22,31 +23,67 @@ struct NowPlayingView: View {
         max(1, audio.duration > 0 ? audio.duration : Double(track?.durationSeconds ?? 180))
     }
 
+    private var swipeDownGesture: some Gesture {
+        DragGesture(minimumDistance: 16, coordinateSpace: .global)
+            .onChanged { value in
+                guard !isScrubbing else { return }
+                let dy = value.translation.height
+                let dx = value.translation.width
+                if dy > 0 && abs(dy) > abs(dx) * 1.15 {
+                    dismissDragY = dy
+                }
+            }
+            .onEnded { value in
+                let dy = value.translation.height
+                let predicted = value.predictedEndTranslation.height
+                if dy > 120 || predicted > 190 {
+                    dismiss()
+                } else {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                        dismissDragY = 0
+                    }
+                }
+            }
+    }
+
     var body: some View {
         ZStack {
             backdropLayer
                 .ignoresSafeArea()
+                .gesture(swipeDownGesture)
 
-            VStack(spacing: 14) {
+            VStack(spacing: 12) {
+                Capsule()
+                    .fill(Color.white.opacity(0.28))
+                    .frame(width: 38, height: 4)
+                    .padding(.top, 2)
+
                 topBar
+                    .gesture(swipeDownGesture)
 
                 if showLyricsPanel {
                     lyricsPanel
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 } else {
                     artworkStagePanel
+                        .contentShape(Rectangle())
+                        .gesture(swipeDownGesture)
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 }
 
                 trackInfoRow
+                    .gesture(swipeDownGesture)
                 scrubberSection
                 transportControls
                 utilityStrip
             }
             .padding(.horizontal, 22)
-            .padding(.top, 12)
+            .padding(.top, 8)
             .padding(.bottom, 18)
         }
+        .offset(y: max(0, dismissDragY))
+        .scaleEffect(max(0.92, 1.0 - (max(0, dismissDragY) / 2600.0)))
+        .clipShape(RoundedRectangle(cornerRadius: dismissDragY > 6 ? 28 : 0, style: .continuous))
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showQueueSheet) {
             QueueSheetView()

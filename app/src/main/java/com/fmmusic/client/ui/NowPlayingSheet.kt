@@ -202,9 +202,19 @@ fun NowPlayingExpandedSheet(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                    .padding(horizontal = 24.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // Top swipe-down pill cue
+                Box(
+                    modifier = Modifier
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.28f))
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
                 // 1. Top Row: Chevron Dismiss | Audio/Video Pill Toggle | Overflow Menu
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1066,10 +1076,23 @@ private fun FullScreenSyncedLyricsOverlay(
             }
 
             // 2. Bottom Sleek Track Strip + Expandable Controls (Screenshots 3 & 4)
+            var lyricsDockDragY by remember { mutableFloatStateOf(0f) }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xE0070709))
+                    .draggable(
+                        orientation = Orientation.Vertical,
+                        state = rememberDraggableState { delta ->
+                            lyricsDockDragY = (lyricsDockDragY + delta).coerceAtLeast(0f)
+                        },
+                        onDragStopped = { velocity ->
+                            if (lyricsDockDragY > 90f || velocity > 900f) {
+                                onDismiss()
+                            }
+                            lyricsDockDragY = 0f
+                        }
+                    )
                     .padding(horizontal = 22.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {

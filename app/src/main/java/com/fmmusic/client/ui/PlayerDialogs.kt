@@ -46,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.fmmusic.client.MusicApplication
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
 import com.fmmusic.client.model.UserPlaylist
@@ -336,10 +338,51 @@ fun ProfileSettingsSheet(
     onToggleDynamicIsland: (Boolean) -> Unit = {},
     onOpenImportPlaylist: () -> Unit = {},
     onOpenLocalSongs: () -> Unit = {},
+    onOpenSleepTimer: () -> Unit = {},
     onOpenUpdatesDialog: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val context = LocalContext.current
+    val app = MusicApplication.instance
+    val crossfadeSeconds by app.crossfadeSeconds.collectAsState()
+    val playbackSpeed by app.playbackSpeed.collectAsState()
+    var backupStatusText by remember { mutableStateOf<String?>(null) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                val json = app.exportBackupJson()
+                context.contentResolver.openOutputStream(uri)?.use { os ->
+                    os.write(json.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                backupStatusText = "Backup exported successfully."
+            }.onFailure { err ->
+                backupStatusText = "Export failed: ${err.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
+                    it.readText()
+                }.orEmpty()
+                app.importBackupJson(text, replaceExisting = false)
+            }.onSuccess { (likes, playlists) ->
+                backupStatusText = "Restored $likes liked songs & $playlists playlists."
+            }.onFailure { err ->
+                backupStatusText = "Invalid backup JSON: ${err.message ?: "parse error"}"
+            }
+        }
+    }
+
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -519,7 +562,128 @@ fun ProfileSettingsSheet(
                 }
             }
 
-            // 4. Settings & App Updates Card
+            // 4. Playback (Crossfade, Speed, Sleep Timer) Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = palette.surfaceCard,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Crossfade",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = if (crossfadeSeconds == 0) "Off" else "${crossfadeSeconds}s",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.accent
+                            )
+                        }
+                        Slider(
+                            value = crossfadeSeconds.toFloat(),
+                            onValueChange = { app.setCrossfadeSeconds(it.toInt()) },
+                            valueRange = 0f..12f,
+                            steps = 11,
+                            colors = SliderDefaults.colors(
+                                thumbColor = palette.accent,
+                                activeTrackColor = palette.accent,
+                                inactiveTrackColor = palette.surfaceElevated
+                            )
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(0, 3, 6, 9, 12).forEach { sec ->
+                                val selected = crossfadeSeconds == sec
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) palette.accent else palette.surfaceElevated)
+                                        .clickable { app.setCrossfadeSeconds(sec) }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (sec == 0) "Off" else "${sec}s",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) palette.onAccent else palette.textSecondary
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Playback Speed",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = "${playbackSpeed}x",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.accent
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(0.75f, 1.0f, 1.25f, 1.5f).forEach { rate ->
+                                val selected = kotlin.math.abs(playbackSpeed - rate) < 0.02f
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) palette.accent else palette.surfaceElevated)
+                                        .clickable { app.setPlaybackSpeed(rate) }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${rate}x",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) palette.onAccent else palette.textSecondary
+                                    )
+                                }
+                            }
+                        }
+
+                        ProfileActionRow(
+                            title = "Sleep Timer",
+                            subtitle = "Automatically pause playback after a set duration",
+                            onClick = {
+                                onDismiss()
+                                onOpenSleepTimer()
+                            }
+                        )
+                    }
+                }
+            }
+
+            // 5. Backup & Restore + Settings & App Updates Card
             item {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -532,11 +696,41 @@ fun ProfileSettingsSheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Settings & Updates",
+                            text = "Backup & Settings",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.textPrimary
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = { exportBackupLauncher.launch("fm-music-backup.json") },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.accent,
+                                    contentColor = palette.onAccent
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Export Backup", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                                border = BorderStroke(1.dp, palette.borderSubtle),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Restore JSON", fontSize = 12.sp, color = palette.textPrimary)
+                            }
+                        }
+                        backupStatusText?.let { msg ->
+                            Text(
+                                text = msg,
+                                fontSize = 12.sp,
+                                color = palette.accent,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                         ProfileActionRow(
                             title = "Local Songs & Folders",
                             subtitle = "Scan device audio or choose specific folders",

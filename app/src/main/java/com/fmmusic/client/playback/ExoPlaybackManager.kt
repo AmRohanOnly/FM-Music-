@@ -83,7 +83,9 @@ class ExoPlaybackManager(context: Context) {
     private val mutableState = MutableStateFlow(
         PlaybackUiState(
             volume = volumePrefs.getFloat("pref_player_volume_v1", 1.0f).coerceIn(0f, 1f),
-            isMuted = volumePrefs.getBoolean("pref_player_muted_v1", false)
+            isMuted = volumePrefs.getBoolean("pref_player_muted_v1", false),
+            crossfadeSeconds = volumePrefs.getInt("pref_crossfade_seconds_v1", 0).coerceIn(0, 12),
+            playbackSpeed = volumePrefs.getFloat("pref_playback_speed_v1", 1.0f).coerceIn(0.5f, 2.0f)
         )
     )
     val state = mutableState.asStateFlow()
@@ -98,6 +100,8 @@ class ExoPlaybackManager(context: Context) {
     private var suggestionsJob: Job? = null
     private var recordPlayJob: Job? = null
     private var prefetchJob: Job? = null
+    private var fadeInJob: Job? = null
+    private var crossfadeAdvancedForTrackId: String? = null
     private var prefetchedTrackId: String? = null
     private val failedSourcesForTrack = mutableSetOf<String>()
     private var retryCountForTrack = 0
@@ -116,7 +120,8 @@ class ExoPlaybackManager(context: Context) {
     }
 
     init {
-        player.volume = if (mutableState.value.isMuted) 0f else mutableState.value.volume
+        player.volume = currentBaseVolume()
+        player.setPlaybackSpeed(mutableState.value.playbackSpeed)
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
@@ -246,7 +251,14 @@ class ExoPlaybackManager(context: Context) {
         }
         loadTrackJob?.cancel()
         prefetchJob?.cancel()
+        fadeInJob?.cancel()
+        crossfadeAdvancedForTrackId = null
         prefetchedTrackId = null
+        if (!isAutoAdvance || mutableState.value.crossfadeSeconds <= 0) {
+            player.volume = currentBaseVolume()
+        } else {
+            startCrossfadeIn()
+        }
 
         val incomingQueue = queueList ?: if (mutableState.value.queue.any { it.id == track.id }) {
             mutableState.value.queue
@@ -564,7 +576,51 @@ class ExoPlaybackManager(context: Context) {
         }
     }
 
+    private fun currentBaseVolume(): Float {
+        val stateVal = mutableState.value
+        return if (stateVal.isMuted) 0f else stateVal.volume.coerceIn(0f, 1f)
+    }
+
+    private fun startCrossfadeIn() {
+        fadeInJob?.cancel()
+        val cfSec = mutableState.value.crossfadeSeconds
+        if (cfSec <= 0) {
+            player.volume = currentBaseVolume()
+            return
+        }
+        val fadeMs = (cfSec * 1000L).coerceAtMost(2400L)
+        fadeInJob = scope.launch {
+            val steps = 16
+            val stepDelay = (fadeMs / steps).coerceAtLeast(40L)
+            for (step in 1..steps) {
+                val base = currentBaseVolume()
+                val factor = 0.15f + (0.85f * (step.toFloat() / steps.toFloat()))
+                player.volume = base * factor
+                delay(stepDelay)
+            }
+            player.volume = currentBaseVolume()
+        }
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 12)
+        volumePrefs.edit().putInt("pref_crossfade_seconds_v1", clamped).apply()
+        mutableState.update { it.copy(crossfadeSeconds = clamped) }
+        if (clamped == 0) {
+            fadeInJob?.cancel()
+            player.volume = currentBaseVolume()
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        player.setPlaybackSpeed(clamped)
+        volumePrefs.edit().putFloat("pref_playback_speed_v1", clamped).apply()
+        mutableState.update { it.copy(playbackSpeed = clamped) }
+    }
+
     fun setVolume(volume: Float) {
+        fadeInJob?.cancel()
         val clamped = volume.coerceIn(0f, 1f)
         player.volume = clamped
         volumePrefs.edit()
@@ -1029,9 +1085,34 @@ class ExoPlaybackManager(context: Context) {
                         mutableState.update { it.copy(durationMs = dur) }
                     }
                     maybePrefetchNextTrack(pos, dur)
+                    evaluateCrossfadeWindow(pos, dur)
                 }
                 delay(250L)
             }
+        }
+    }
+
+    private fun evaluateCrossfadeWindow(posMs: Long, durMs: Long) {
+        val stateVal = mutableState.value
+        val cfSec = stateVal.crossfadeSeconds
+        if (cfSec <= 0 || stateVal.repeatMode == RepeatMode.ONE) return
+        val cfMs = cfSec * 1000L
+        if (durMs <= cfMs + 5_000L || posMs < 3_000L) return
+
+        val remaining = durMs - posMs
+        val curId = stateVal.currentTrack?.id ?: return
+        val base = currentBaseVolume()
+
+        if (remaining in 1L..cfMs) {
+            fadeInJob?.cancel()
+            val factor = (remaining.toFloat() / cfMs.toFloat()).coerceIn(0.08f, 1.0f)
+            player.volume = base * factor
+            if (remaining <= 450L && crossfadeAdvancedForTrackId != curId) {
+                crossfadeAdvancedForTrackId = curId
+                next(fromAutoAdvance = true)
+            }
+        } else if (fadeInJob?.isActive != true && kotlin.math.abs(player.volume - base) > 0.02f) {
+            player.volume = base
         }
     }
 
@@ -1045,6 +1126,7 @@ class ExoPlaybackManager(context: Context) {
         suggestionsJob?.cancel()
         recordPlayJob?.cancel()
         prefetchJob?.cancel()
+        fadeInJob?.cancel()
         stopProgressTracker()
         sleepTimerJob?.cancel()
         releaseResolveWakeLock()

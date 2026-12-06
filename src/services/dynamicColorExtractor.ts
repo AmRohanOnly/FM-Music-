@@ -23,6 +23,7 @@ export interface DynamicPalette {
 }
 
 export function clampByte(val: number): number {
+  if (!Number.isFinite(val)) return 0;
   return Math.max(0, Math.min(255, Math.round(val)));
 }
 

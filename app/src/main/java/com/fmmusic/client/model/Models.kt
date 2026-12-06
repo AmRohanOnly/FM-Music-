@@ -93,7 +93,9 @@ data class PlaybackUiState(
     val autoplayEnabled: Boolean = true,
     val volume: Float = 1.0f,
     val isMuted: Boolean = false,
-    val isRadioActive: Boolean = false
+    val isRadioActive: Boolean = false,
+    val crossfadeSeconds: Int = 0,
+    val playbackSpeed: Float = 1.0f
 ) {
     val hasMedia: Boolean get() = currentTrack != null
     val progressFraction: Float

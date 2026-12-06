@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct NowPlayingView: View {
     @Environment(\.dismiss) private var dismiss
@@ -234,32 +235,49 @@ struct NowPlayingView: View {
 
     private var lyricsPanel: some View {
         VStack(spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(LyricsLanguageMode.allCases) { mode in
-                        let selected = audio.lyricsLanguageMode == mode
+            HStack {
+                Text(audio.lyricsResult?.provider ?? (audio.isLoadingLyrics ? "Loading lyrics..." : "Lyrics"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.62))
+
+                Spacer()
+
+                Menu {
+                    Section("Language") {
+                        ForEach(LyricsLanguageMode.allCases) { mode in
+                            Button {
+                                audio.lyricsLanguageMode = mode
+                            } label: {
+                                if audio.lyricsLanguageMode == mode {
+                                    Label(mode.label, systemImage: "checkmark")
+                                } else {
+                                    Text(mode.label)
+                                }
+                            }
+                        }
+                    }
+
+                    if let res = audio.lyricsResult, res.found {
                         Button {
-                            audio.lyricsLanguageMode = mode
+                            let text = res.isTimeSynced && !res.syncedLines.isEmpty
+                                ? res.syncedLines.map(\.text).joined(separator: "\n")
+                                : res.plainLines.joined(separator: "\n")
+                            UIPasteboard.general.string = text
+                            store.lastStatusBanner = "Copied lyrics to clipboard"
                         } label: {
-                            Text(mode.label)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(selected ? .black : .white.opacity(0.85))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(selected ? theme.primaryAccent : Color.white.opacity(0.10), in: Capsule())
+                            Label("Copy Lyrics", systemImage: "doc.on.doc")
                         }
                     }
 
                     Button {
                         audio.loadLyrics(for: track, forceRefresh: true)
                     } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.85))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color.white.opacity(0.10), in: Capsule())
+                        Label("Refetch Lyrics", systemImage: "arrow.clockwise")
                     }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(audio.lyricsLanguageMode != .original ? theme.primaryAccent : .white.opacity(0.75))
                 }
             }
 

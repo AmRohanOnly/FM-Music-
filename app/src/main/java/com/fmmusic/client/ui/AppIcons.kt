@@ -1185,3 +1185,127 @@ fun CloseIcon(
         drawLine(color = tint, start = Offset(w * 0.75f, h * 0.25f), end = Offset(w * 0.25f, h * 0.75f), strokeWidth = strokeW, cap = StrokeCap.Round)
     }
 }
+
+@Composable
+fun MoreHorizIcon(
+    modifier: Modifier = Modifier.size(20.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val r = size.minDimension * 0.095f
+        val cy = size.height * 0.50f
+        drawCircle(color = tint, radius = r, center = Offset(size.width * 0.22f, cy))
+        drawCircle(color = tint, radius = r, center = Offset(size.width * 0.50f, cy))
+        drawCircle(color = tint, radius = r, center = Offset(size.width * 0.78f, cy))
+    }
+}
+
+@Composable
+fun ExpandCornersIcon(
+    modifier: Modifier = Modifier.size(18.dp),
+    tint: Color = Color.White,
+    collapsed: Boolean = false
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.11f
+        if (!collapsed) {
+            // 4 corner brackets pointing outward
+            drawPath(
+                Path().apply {
+                    moveTo(w * 0.18f, h * 0.38f); lineTo(w * 0.18f, h * 0.18f); lineTo(w * 0.38f, h * 0.18f)
+                    moveTo(w * 0.62f, h * 0.18f); lineTo(w * 0.82f, h * 0.18f); lineTo(w * 0.82f, h * 0.38f)
+                    moveTo(w * 0.18f, h * 0.62f); lineTo(w * 0.18f, h * 0.82f); lineTo(w * 0.38f, h * 0.82f)
+                    moveTo(w * 0.62f, h * 0.82f); lineTo(w * 0.82f, h * 0.82f); lineTo(w * 0.82f, h * 0.62f)
+                },
+                color = tint,
+                style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        } else {
+            // 4 corner brackets pointing inward
+            drawPath(
+                Path().apply {
+                    moveTo(w * 0.38f, h * 0.18f); lineTo(w * 0.38f, h * 0.38f); lineTo(w * 0.18f, h * 0.38f)
+                    moveTo(w * 0.62f, h * 0.18f); lineTo(w * 0.62f, h * 0.38f); lineTo(w * 0.82f, h * 0.38f)
+                    moveTo(w * 0.38f, h * 0.82f); lineTo(w * 0.38f, h * 0.62f); lineTo(w * 0.18f, h * 0.62f)
+                    moveTo(w * 0.62f, h * 0.82f); lineTo(w * 0.62f, h * 0.62f); lineTo(w * 0.82f, h * 0.62f)
+                },
+                color = tint,
+                style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+    }
+}
+
+@Composable
+fun CopyIcon(
+    modifier: Modifier = Modifier.size(18.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.095f
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.34f, h * 0.28f),
+            size = androidx.compose.ui.geometry.Size(w * 0.48f, h * 0.56f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.08f, w * 0.08f),
+            style = Stroke(width = strokeW)
+        )
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.26f, h * 0.70f)
+                lineTo(w * 0.20f, h * 0.70f)
+                lineTo(w * 0.20f, h * 0.18f)
+                lineTo(w * 0.66f, h * 0.18f)
+                lineTo(w * 0.66f, h * 0.24f)
+            },
+            color = tint,
+            style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+@Composable
+fun TranslateIcon(
+    modifier: Modifier = Modifier.size(18.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.09f
+        // Compact 'A' & glyph stroke
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.16f, h * 0.80f); lineTo(w * 0.34f, h * 0.22f); lineTo(w * 0.52f, h * 0.80f)
+                moveTo(w * 0.22f, h * 0.62f); lineTo(w * 0.46f, h * 0.62f)
+                moveTo(w * 0.60f, h * 0.32f); lineTo(w * 0.88f, h * 0.32f)
+                moveTo(w * 0.74f, h * 0.22f); lineTo(w * 0.74f, h * 0.56f)
+                moveTo(w * 0.62f, h * 0.56f); lineTo(w * 0.86f, h * 0.80f)
+            },
+            color = tint,
+            style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+@Composable
+fun FastForwardDotsIcon(
+    modifier: Modifier = Modifier.size(18.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.16f, h * 0.26f); lineTo(w * 0.48f, h * 0.50f); lineTo(w * 0.16f, h * 0.74f); close()
+                moveTo(w * 0.52f, h * 0.26f); lineTo(w * 0.84f, h * 0.50f); lineTo(w * 0.52f, h * 0.74f); close()
+            },
+            color = tint
+        )
+    }
+}

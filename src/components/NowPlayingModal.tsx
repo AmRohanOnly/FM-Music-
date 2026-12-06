@@ -7,6 +7,7 @@ import {
   ListMusic,
   Loader2,
   MessageSquareQuote,
+  MoreHorizontal,
   MoreVertical,
   Pause,
   Play,
@@ -22,6 +23,7 @@ import {
   Volume1,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
 import { formatAudioQualityLabel, inAppPlayer, InAppPlayerState } from '../services/inAppPlayerManager';
@@ -139,6 +141,8 @@ export function NowPlayingModal({
   const track = state.currentTrack;
   const [mediaMode, setMediaMode] = useState<'audio' | 'video'>('audio');
   const [showSyncedLyrics, setShowSyncedLyrics] = useState(false);
+  const [showLyricsOptions, setShowLyricsOptions] = useState(false);
+  const [lyricsRefreshTick, setLyricsRefreshTick] = useState(0);
   const [lyricsTheme, setLyricsTheme] = useState<LyricsThemeId>(() => loadLyricsTheme());
   const [lyricsLang, setLyricsLang] = useState<LyricsLanguageMode>(() => loadLyricsLang());
   const [lyricsLoading, setLyricsLoading] = useState(false);
@@ -188,7 +192,7 @@ export function NowPlayingModal({
   const displayTime = isScrubbing ? scrubSec : Math.min(liveProgress.currentTime, effectiveDuration);
 
   useEffect(() => {
-    if (!track) return;
+    if (!track || !showSyncedLyrics) return;
     let cancelled = false;
     setLyricsLoading(true);
     fetchTrackLyrics({
@@ -208,7 +212,7 @@ export function NowPlayingModal({
     return () => {
       cancelled = true;
     };
-  }, [track?.id, lyricsLang]);
+  }, [track?.id, lyricsLang, showSyncedLyrics, lyricsRefreshTick]);
 
   const isTrueSynced = Boolean(lyricsData?.found && lyricsData.syncedLines.length > 0);
 
@@ -280,63 +284,101 @@ export function NowPlayingModal({
           : undefined
       }
     >
-      {/* Header + Provider + Language & Lyrics Theme Pickers */}
+      {/* Clean Header + Compact ... Options Toggle (Translation & Style tucked cleanly away) */}
       <div className="flex flex-col gap-2 shrink-0">
-        <div className="flex items-center justify-between text-[11px] font-semibold">
-          <span className="text-[var(--fm-accent)]">
-            {isTrueSynced ? 'Time-synced • Click line to jump' : 'Auto-timed • Click line to jump'}
-          </span>
-          <div className="flex items-center gap-2 text-white/65">
-            {lyricsLoading && <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--fm-accent)]" />}
-            <span>{lyricsData?.provider || (lyricsLoading ? 'Searching providers...' : '')}</span>
+        <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+          <div className="min-w-0 flex items-center gap-2">
+            <span className="text-[var(--fm-accent)] truncate">
+              {isTrueSynced ? 'Synced Lyrics' : 'Lyrics'}
+            </span>
+            {lyricsLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--fm-accent)] shrink-0" />
+            ) : lyricsData?.provider ? (
+              <span className="text-white/50 truncate">• {lyricsData.provider}</span>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowLyricsOptions((v) => !v)}
+              title="Lyrics options & translation"
+              className={`w-7 h-7 rounded-full flex items-center justify-center border transition cursor-pointer ${
+                showLyricsOptions || lyricsLang !== 'original'
+                  ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] border-transparent'
+                  : 'bg-white/10 text-white/75 border-white/15 hover:bg-white/20 hover:text-white'
+              }`}
+            >
+              <MoreHorizontal className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowSyncedLyrics(false);
+                setShowLyricsOptions(false);
+              }}
+              title="Hide lyrics"
+              className="w-7 h-7 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-white/75 hover:bg-white/20 hover:text-white transition cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
-        {/* Language Pills: Original / Hinglish / Hindi / English */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/55 pr-1 shrink-0">
-            <Languages className="w-3 h-3 text-[var(--fm-accent)]" />
-            Lang
-          </span>
-          {LYRICS_LANGUAGES.map((lItem) => {
-            const active = lyricsLang === lItem.id;
-            return (
+        {showLyricsOptions && (
+          <div className="rounded-2xl bg-black/55 border border-white/15 p-3 space-y-2.5 animate-fade-in">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white/80">
+                <Languages className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
+                Language
+              </span>
               <button
-                key={lItem.id}
                 type="button"
-                onClick={() => handleSelectLyricsLang(lItem.id)}
-                className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
-                  active
-                    ? 'bg-white text-black border-white shadow-sm'
-                    : 'bg-white/8 text-white/75 border-white/15 hover:bg-white/15 hover:text-white'
-                }`}
+                onClick={() => setLyricsRefreshTick((n) => n + 1)}
+                className="px-2.5 py-1 rounded-full bg-white/10 text-[11px] font-semibold text-white/80 hover:bg-white/20 cursor-pointer"
               >
-                {lItem.label}
+                Refetch
               </button>
-            );
-          })}
-        </div>
-
-        {/* Lyrics Theme Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-          {LYRICS_THEMES.map((themeItem) => {
-            const activeTheme = lyricsTheme === themeItem.id;
-            return (
-              <button
-                key={themeItem.id}
-                type="button"
-                onClick={() => handleSelectLyricsTheme(themeItem.id)}
-                className={`shrink-0 px-3 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
-                  activeTheme
-                    ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] border-transparent shadow-sm'
-                    : 'bg-white/8 text-white/75 border-white/12 hover:bg-white/15 hover:text-white'
-                }`}
-              >
-                {themeItem.label}
-              </button>
-            );
-          })}
-        </div>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {LYRICS_LANGUAGES.map((lItem) => {
+                const active = lyricsLang === lItem.id;
+                return (
+                  <button
+                    key={lItem.id}
+                    type="button"
+                    onClick={() => handleSelectLyricsLang(lItem.id)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                      active
+                        ? 'bg-white text-black border-white shadow-sm'
+                        : 'bg-white/8 text-white/75 border-white/15 hover:bg-white/15 hover:text-white'
+                    }`}
+                  >
+                    {lItem.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-white/10">
+              {LYRICS_THEMES.map((themeItem) => {
+                const activeTheme = lyricsTheme === themeItem.id;
+                return (
+                  <button
+                    key={themeItem.id}
+                    type="button"
+                    onClick={() => handleSelectLyricsTheme(themeItem.id)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                      activeTheme
+                        ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] border-transparent shadow-sm'
+                        : 'bg-white/8 text-white/75 border-white/12 hover:bg-white/15 hover:text-white'
+                    }`}
+                  >
+                    {themeItem.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Scrollable Synced Lines */}
@@ -421,28 +463,46 @@ export function NowPlayingModal({
     </div>
   );
 
+  const isFramelessElectron =
+    typeof window !== 'undefined' &&
+    Boolean((window as any)?.fmDesktop?.isElectron) &&
+    !(window as any)?.fmDesktop?.hasNativeTitleBar;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col overflow-hidden"
-      style={{
-        background:
-          'linear-gradient(160deg, rgba(var(--fm-accent-rgb), 0.16) 0%, var(--fm-ambient-top, #0B0B0D) 30%, var(--fm-ambient-mid, #040405) 68%, #000000 100%)',
-      }}
+      className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#050507] isolate"
+      style={{ backgroundColor: '#050507' }}
     >
+      {/* Solid Ambient Gradient Backdrop Layer (never lets Search/Home bleed behind Back to Home) */}
       <div
-        className={`${
-          typeof window !== 'undefined' &&
-          Boolean((window as any)?.fmDesktop?.isElectron) &&
-          !(window as any)?.fmDesktop?.hasNativeTitleBar
-            ? 'pt-9'
-            : 'pt-3 md:pt-4'
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0"
+        style={{
+          background:
+            'linear-gradient(160deg, rgba(var(--fm-accent-rgb, 245, 245, 247), 0.16) 0%, var(--fm-ambient-top, #0B0B0D) 30%, var(--fm-ambient-mid, #040405) 68%, #000000 100%)',
+        }}
+      />
+
+      {isFramelessElectron && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 top-0 h-9 z-10"
+          style={{ WebkitAppRegion: 'drag' } as any}
+        />
+      )}
+
+      <div
+        className={`relative z-20 ${
+          isFramelessElectron ? 'pt-11' : 'pt-4 md:pt-5'
         } px-4 md:px-8 max-w-6xl w-full mx-auto flex flex-col h-full pb-3 md:pb-5`}
       >
         {/* 1. Pinned Top Bar (Never pushed offscreen) */}
         <div className="shrink-0 flex items-center justify-between gap-3 pb-3">
           <button
+            type="button"
             onClick={onDismiss}
             title="Back to Home (Esc)"
+            style={{ WebkitAppRegion: 'no-drag' } as any}
             className="flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-white/12 border border-white/15 text-xs font-bold text-white hover:bg-white/20 transition cursor-pointer"
           >
             <ChevronDown className="w-4 h-4" />
@@ -450,7 +510,10 @@ export function NowPlayingModal({
           </button>
 
           {/* Audio / Video Mode Switcher Pill */}
-          <div className="flex items-center rounded-full bg-white/10 border border-white/10 p-1">
+          <div
+            className="flex items-center rounded-full bg-white/10 border border-white/10 p-1"
+            style={{ WebkitAppRegion: 'no-drag' } as any}
+          >
             <button
               onClick={() => setMediaMode('audio')}
               className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition cursor-pointer ${
@@ -480,14 +543,21 @@ export function NowPlayingModal({
 
           <button
             onClick={() => onOpenOverflowMenu(track)}
+            style={{ WebkitAppRegion: 'no-drag' } as any}
             className="w-9 h-9 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 transition cursor-pointer"
           >
             <MoreVertical className="w-4 h-4" />
           </button>
         </div>
 
-        {/* 2. Responsive Stage: 2-Column on Windows Desktop, Scroll-Safe Single Column on Small Screens */}
-        <div className="flex-1 min-h-0 overflow-y-auto md:overflow-hidden grid grid-cols-1 md:grid-cols-[minmax(310px,430px)_1fr] gap-5 md:gap-8 items-center">
+        {/* 2. Responsive Stage: Centered Single Column by Default, Expands to 2-Column Only When User Clicks Lyrics */}
+        <div
+          className={`flex-1 min-h-0 overflow-y-auto md:overflow-hidden grid gap-5 md:gap-8 items-center ${
+            showSyncedLyrics
+              ? 'grid-cols-1 md:grid-cols-[minmax(310px,430px)_1fr]'
+              : 'grid-cols-1 max-w-xl w-full mx-auto'
+          }`}
+        >
           {/* Left Column: Bounded Artwork + Controls */}
           <div className="flex flex-col items-center justify-center w-full max-w-md max-h-full overflow-y-auto no-scrollbar mx-auto py-1">
             <div className="w-full flex items-center justify-center my-1">
@@ -754,10 +824,12 @@ export function NowPlayingModal({
             </button>
           </div>
 
-          {/* Right Column (Always Shown Live Lyrics Stage on Desktop) */}
-          <div className="hidden md:flex flex-col h-full min-h-0 justify-center">
-            {renderLyricsCard(true)}
-          </div>
+          {/* Right Column: Shown on Desktop ONLY When User Clicks the Lyrics Button */}
+          {showSyncedLyrics && (
+            <div className="hidden md:flex flex-col h-full min-h-0 justify-center">
+              {renderLyricsCard(true)}
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -129,6 +129,15 @@ class MusicApplication : Application() {
     private val mutableDynamicIslandEnabled = MutableStateFlow(false)
     val dynamicIslandEnabled = mutableDynamicIslandEnabled.asStateFlow()
 
+    private val mutableCrossfadeSeconds = MutableStateFlow(0)
+    val crossfadeSeconds = mutableCrossfadeSeconds.asStateFlow()
+
+    private val mutablePlaybackSpeed = MutableStateFlow(1.0f)
+    val playbackSpeed = mutablePlaybackSpeed.asStateFlow()
+
+    private val mutableLyricsOffsetMs = MutableStateFlow(0L)
+    val lyricsOffsetMs = mutableLyricsOffsetMs.asStateFlow()
+
     @Volatile
     private var lastLocalScanMs: Long = 0L
     @Volatile
@@ -170,6 +179,9 @@ class MusicApplication : Application() {
             mutableLyricsThemeId.value = prefs.getString(PREF_LYRICS_THEME, "LIQUID_GLASS") ?: "LIQUID_GLASS"
             mutableLyricsLanguageId.value = prefs.getString(PREF_LYRICS_LANG, "ORIGINAL") ?: "ORIGINAL"
             mutableDynamicIslandEnabled.value = prefs.getBoolean(PREF_DYNAMIC_ISLAND, false)
+            mutableCrossfadeSeconds.value = prefs.getInt(PREF_CROSSFADE_SECONDS, 0).coerceIn(0, 12)
+            mutablePlaybackSpeed.value = prefs.getFloat(PREF_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f)
+            mutableLyricsOffsetMs.value = prefs.getLong(PREF_LYRICS_OFFSET_MS, 0L).coerceIn(-5000L, 5000L)
 
             // Load listening history
             val historyJson = prefs.getString(PREF_HISTORY, null)
@@ -422,19 +434,25 @@ class MusicApplication : Application() {
     }
 
     private fun parseTrackFromJson(obj: JSONObject, defaultIsFavorite: Boolean = false): MusicTrack {
+        val dur = if (obj.has("durationSeconds")) {
+            obj.optLong("durationSeconds", 210L)
+        } else {
+            obj.optLong("duration", 210L)
+        }
+        val thumb = obj.optString("thumbnailUrl", "").ifBlank { obj.optString("thumbnail", "") }
         return MusicTrack(
             id = obj.optString("id", ""),
             title = obj.optString("title", "Unknown Title"),
             artist = obj.optString("artist", "Unknown Artist"),
             album = obj.optString("album", "FM Music"),
-            durationSeconds = obj.optLong("durationSeconds", 210L),
+            durationSeconds = dur,
             vibe = obj.optString("vibe", "Top hits"),
             youtubeId = obj.optString("youtubeId", obj.optString("id", "")),
             streamUrl = obj.optString("streamUrl", ""),
             lyrics = emptyList(),
             isFavorite = if (obj.has("isFavorite")) obj.optBoolean("isFavorite", defaultIsFavorite) else defaultIsFavorite,
             isDownloaded = obj.optBoolean("isDownloaded", false),
-            thumbnailUrl = obj.optString("thumbnailUrl", "")
+            thumbnailUrl = thumb
         )
     }
 
@@ -524,6 +542,131 @@ class MusicApplication : Application() {
     fun setDynamicIslandEnabled(enabled: Boolean) {
         mutableDynamicIslandEnabled.value = enabled
         prefs.edit().putBoolean(PREF_DYNAMIC_ISLAND, enabled).apply()
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 12)
+        mutableCrossfadeSeconds.value = clamped
+        prefs.edit().putInt(PREF_CROSSFADE_SECONDS, clamped).apply()
+        if (::playbackManager.isInitialized) {
+            playbackManager.setCrossfadeSeconds(clamped)
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        mutablePlaybackSpeed.value = clamped
+        prefs.edit().putFloat(PREF_PLAYBACK_SPEED, clamped).apply()
+        if (::playbackManager.isInitialized) {
+            playbackManager.setPlaybackSpeed(clamped)
+        }
+    }
+
+    fun setLyricsOffsetMs(offsetMs: Long) {
+        val clamped = offsetMs.coerceIn(-5000L, 5000L)
+        mutableLyricsOffsetMs.value = clamped
+        prefs.edit().putLong(PREF_LYRICS_OFFSET_MS, clamped).apply()
+    }
+
+    fun exportBackupJson(): String {
+        val likedArr = JSONArray()
+        mutableFavoriteTracks.value.values.forEach { likedArr.put(trackToJson(it)) }
+
+        val playlistsArr = JSONArray()
+        mutablePlaylists.value.forEach { pl ->
+            playlistsArr.put(JSONObject().apply {
+                put("id", pl.id)
+                put("name", pl.name)
+                put("createdAt", pl.createdAt)
+                val tArr = JSONArray()
+                pl.tracks.forEach { tArr.put(trackToJson(it)) }
+                put("tracks", tArr)
+            })
+        }
+
+        val settingsObj = JSONObject().apply {
+            put("theme", mutableThemeId.value)
+            put("accentHex", mutableAccentHex.value)
+            put("dynamicColorEnabled", mutableDynamicColorEnabled.value)
+            put("crossfadeSeconds", mutableCrossfadeSeconds.value)
+            put("playbackSpeed", mutablePlaybackSpeed.value.toDouble())
+        }
+
+        val exportedAt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date())
+
+        return JSONObject().apply {
+            put("version", 1)
+            put("app", "FM Music")
+            put("exportedAt", exportedAt)
+            put("likedTracks", likedArr)
+            put("playlists", playlistsArr)
+            put("settings", settingsObj)
+        }.toString(2)
+    }
+
+    fun importBackupJson(rawJson: String, replaceExisting: Boolean = false): Pair<Int, Int> {
+        val root = JSONObject(rawJson)
+        val likedArr = root.optJSONArray("likedTracks") ?: JSONArray()
+        val plArr = root.optJSONArray("playlists") ?: JSONArray()
+
+        val newFavMap = if (replaceExisting) mutableMapOf() else mutableFavoriteTracks.value.toMutableMap()
+        val newFavIds = if (replaceExisting) mutableSetOf() else mutableFavorites.value.toMutableSet()
+        var importedLikes = 0
+        for (i in 0 until likedArr.length()) {
+            val obj = likedArr.optJSONObject(i) ?: continue
+            val t = parseTrackFromJson(obj, defaultIsFavorite = true).copy(isFavorite = true)
+            if (t.id.isNotBlank() && !newFavIds.contains(t.id)) {
+                newFavIds.add(t.id)
+                newFavMap[t.id] = t
+                importedLikes++
+            } else if (t.id.isNotBlank() && replaceExisting) {
+                newFavIds.add(t.id)
+                newFavMap[t.id] = t
+                importedLikes++
+            }
+        }
+        mutableFavoriteTracks.value = newFavMap
+        mutableFavorites.value = newFavIds
+        saveFavorites()
+
+        val currentPlaylists = if (replaceExisting) mutableListOf() else mutablePlaylists.value.toMutableList()
+        val existingIds = currentPlaylists.mapTo(mutableSetOf()) { it.id }
+        var importedPlaylists = 0
+        for (i in 0 until plArr.length()) {
+            val pObj = plArr.optJSONObject(i) ?: continue
+            val pId = pObj.optString("id", UUID.randomUUID().toString()).ifBlank { UUID.randomUUID().toString() }
+            if (existingIds.contains(pId)) continue
+            val pName = pObj.optString("name", "Imported Playlist").ifBlank { "Imported Playlist" }
+            val createdAt = pObj.optLong("createdAt", System.currentTimeMillis())
+            val tArr = pObj.optJSONArray("tracks") ?: JSONArray()
+            val tracks = mutableListOf<MusicTrack>()
+            for (j in 0 until tArr.length()) {
+                val tObj = tArr.optJSONObject(j) ?: continue
+                val t = parseTrackFromJson(tObj, defaultIsFavorite = false)
+                if (t.id.isNotBlank()) tracks.add(t)
+            }
+            currentPlaylists.add(UserPlaylist(id = pId, name = pName, tracks = tracks, createdAt = createdAt))
+            existingIds.add(pId)
+            importedPlaylists++
+        }
+        mutablePlaylists.value = currentPlaylists
+        savePlaylists()
+
+        root.optJSONObject("settings")?.let { s ->
+            if (s.has("crossfadeSeconds")) {
+                setCrossfadeSeconds(s.optInt("crossfadeSeconds", mutableCrossfadeSeconds.value))
+            }
+            if (s.has("playbackSpeed")) {
+                setPlaybackSpeed(s.optDouble("playbackSpeed", mutablePlaybackSpeed.value.toDouble()).toFloat())
+            }
+            if (s.has("dynamicColorEnabled")) {
+                setDynamicColorEnabled(s.optBoolean("dynamicColorEnabled", true))
+            }
+        }
+
+        return importedLikes to importedPlaylists
     }
 
     fun hasOverlayPermission(): Boolean {
@@ -978,6 +1121,9 @@ class MusicApplication : Application() {
         private const val PREF_LYRICS_THEME = "pref_lyrics_theme_v1"
         private const val PREF_LYRICS_LANG = "pref_lyrics_lang_v1"
         private const val PREF_DYNAMIC_ISLAND = "pref_dynamic_island_v1"
+        private const val PREF_CROSSFADE_SECONDS = "pref_crossfade_seconds_v1"
+        private const val PREF_PLAYBACK_SPEED = "pref_playback_speed_v1"
+        private const val PREF_LYRICS_OFFSET_MS = "pref_lyrics_offset_ms_v1"
         private const val PREF_NOTIF_PROMPT_COUNT = "pref_notif_prompt_count_v1"
         private const val PREF_HISTORY = "pref_history_v1"
         private const val PREF_PLAY_COUNTS = "pref_play_counts_v1"

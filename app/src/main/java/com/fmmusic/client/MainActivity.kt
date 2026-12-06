@@ -1004,6 +1004,7 @@ private fun ModernMusicAppRoot(
             onToggleMute = playbackManager::toggleMute,
             onOpenEqualizer = onOpenEqualizerCb,
             onOpenQueue = onOpenQueue,
+            onOpenSleepTimer = { showSleepTimerDialog = true },
             onToggleFavorite = onToggleCurFavoriteCb,
             onShareTrack = onShareTrackCb,
             onOpenOverflowMenu = onOpenTrackOptions,
@@ -1056,6 +1057,7 @@ private fun ModernMusicAppRoot(
                 openLocalTrigger++
                 navigateToTab(NavigationTab.LIBRARY)
             },
+            onOpenSleepTimer = { showSleepTimerDialog = true },
             sessionState = sessionState,
             historyCount = listeningHistory.size,
             totalPlays = playCounts.values.sum(),

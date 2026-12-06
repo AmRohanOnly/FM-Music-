@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
@@ -55,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -818,6 +820,7 @@ fun UpNextQueueSheet(
     onPlaySuggestion: (MusicTrack) -> Unit,
     onEnqueueSuggestion: (MusicTrack) -> Unit,
     onRemoveQueueIndex: (Int) -> Unit = {},
+    onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
     onClearUpcoming: () -> Unit = {},
     onToggleAutoplay: () -> Unit,
     onDismiss: () -> Unit
@@ -942,14 +945,49 @@ fun UpNextQueueSheet(
                         )
                     }
                     if (!isCurrent) {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .clickable { onRemoveQueueIndex(idx) },
-                            contentAlignment = Alignment.Center
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CloseIcon(modifier = Modifier.size(14.dp), tint = palette.textMuted)
+                            if (idx > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onMoveQueueItem(idx, idx - 1) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    ChevronDownIcon(
+                                        modifier = Modifier
+                                            .size(13.dp)
+                                            .rotate(180f),
+                                        tint = palette.textMuted
+                                    )
+                                }
+                            }
+                            if (idx < state.queue.lastIndex) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onMoveQueueItem(idx, idx + 1) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    ChevronDownIcon(
+                                        modifier = Modifier.size(13.dp),
+                                        tint = palette.textMuted
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onRemoveQueueIndex(idx) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CloseIcon(modifier = Modifier.size(13.dp), tint = palette.textMuted)
+                            }
                         }
                     }
                 }
@@ -1142,6 +1180,8 @@ fun TrackOptionsSheet(
     onToggleFavorite: () -> Unit,
     onToggleDownload: () -> Unit,
     onAddToPlaylist: () -> Unit,
+    onOpenArtist: ((String) -> Unit)? = null,
+    onOpenAlbum: ((String, String) -> Unit)? = null,
     onShare: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1237,10 +1277,365 @@ fun TrackOptionsSheet(
             OptionSheetRow("Add to playlist", { onAddToPlaylist(); onDismiss() }) {
                 PlusIcon(modifier = Modifier.size(18.dp), tint = palette.textPrimary)
             }
+            if (onOpenArtist != null && track.artist.isNotBlank()) {
+                OptionSheetRow("Go to Artist (${track.artist})", { onDismiss(); onOpenArtist(track.artist) }) {
+                    PersonProfileIcon(modifier = Modifier.size(18.dp), tint = palette.accent)
+                }
+            }
+            val ignoredAlbums = setOf("Single", "FM Music", "YouTube Music", "Search", "Up Next Radio", "Saved Track", "Podcast", "Album")
+            if (onOpenAlbum != null && track.album.isNotBlank() && track.album !in ignoredAlbums) {
+                OptionSheetRow("View Album (${track.album})", { onDismiss(); onOpenAlbum(track.album, track.artist) }) {
+                    PinDiscIcon(modifier = Modifier.size(18.dp), tint = palette.textPrimary)
+                }
+            }
             OptionSheetRow("Share track", { onShare(); onDismiss() }) {
                 ShareIcon(modifier = Modifier.size(18.dp), tint = palette.textPrimary)
             }
             Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+sealed interface BrowseSheetTarget {
+    data class Artist(val name: String, val browseId: String = "") : BrowseSheetTarget
+    data class Album(val title: String, val artist: String, val browseId: String = "") : BrowseSheetTarget
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ArtistAlbumBrowseSheet(
+    target: BrowseSheetTarget,
+    activeTrackId: String?,
+    downloadedIds: Set<String> = emptySet(),
+    downloadingIds: Set<String> = emptySet(),
+    onFetchArtist: suspend (String, String) -> com.fmmusic.client.network.ArtistDetailResult,
+    onFetchAlbum: suspend (String, String, String) -> com.fmmusic.client.network.AlbumDetailResult,
+    onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
+    onOpenTrackOptions: (MusicTrack) -> Unit,
+    onDownloadAllTracks: ((List<MusicTrack>) -> Unit)? = null,
+    onNavigateTarget: (BrowseSheetTarget) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    var isLoading by remember(target) { mutableStateOf(true) }
+    var artistDetail by remember(target) { mutableStateOf<com.fmmusic.client.network.ArtistDetailResult?>(null) }
+    var albumDetail by remember(target) { mutableStateOf<com.fmmusic.client.network.AlbumDetailResult?>(null) }
+
+    LaunchedEffect(target) {
+        isLoading = true
+        when (target) {
+            is BrowseSheetTarget.Artist -> {
+                artistDetail = runCatching { onFetchArtist(target.name, target.browseId) }.getOrNull()
+                albumDetail = null
+            }
+            is BrowseSheetTarget.Album -> {
+                albumDetail = runCatching { onFetchAlbum(target.title, target.artist, target.browseId) }.getOrNull()
+                artistDetail = null
+            }
+        }
+        isLoading = false
+    }
+
+    val tracks = when (target) {
+        is BrowseSheetTarget.Artist -> artistDetail?.topSongs.orEmpty()
+        is BrowseSheetTarget.Album -> albumDetail?.tracks.orEmpty()
+    }
+    val headerTitle = when (target) {
+        is BrowseSheetTarget.Artist -> artistDetail?.name ?: target.name
+        is BrowseSheetTarget.Album -> albumDetail?.title ?: target.title
+    }
+    val headerSubtitle = when (target) {
+        is BrowseSheetTarget.Artist -> artistDetail?.subscriberCount?.takeIf { it.isNotBlank() } ?: "Artist"
+        is BrowseSheetTarget.Album -> albumDetail?.subtitle?.takeIf { it.isNotBlank() } ?: target.artist
+    }
+    val headerThumb = when (target) {
+        is BrowseSheetTarget.Artist -> artistDetail?.thumbnailUrl.orEmpty()
+        is BrowseSheetTarget.Album -> albumDetail?.thumbnailUrl.orEmpty()
+    }
+    val description = when (target) {
+        is BrowseSheetTarget.Artist -> artistDetail?.description.orEmpty()
+        is BrowseSheetTarget.Album -> albumDetail?.description.orEmpty()
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = if (palette.isLiquidGlass) Color(0xEB111622) else palette.surfaceElevated
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TrackArtworkImage(
+                        url = headerThumb,
+                        contentDescription = headerTitle,
+                        modifier = Modifier.size(72.dp),
+                        cornerRadius = if (target is BrowseSheetTarget.Artist) 36.dp else 16.dp
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (target is BrowseSheetTarget.Artist) "ARTIST" else "ALBUM",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.accent,
+                            letterSpacing = 1.2.sp
+                        )
+                        Text(
+                            text = headerTitle,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = headerSubtitle,
+                            fontSize = 13.sp,
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (description.isNotBlank()) {
+                item {
+                    Text(
+                        text = description,
+                        fontSize = 12.sp,
+                        color = palette.textSecondary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (tracks.isNotEmpty()) {
+                item {
+                    val remaining = tracks.count { !downloadedIds.contains(it.id) }
+                    val isBulkDl = tracks.any { downloadingIds.contains(it.id) }
+                    val allOffline = remaining == 0
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palette.accent)
+                                    .clickable { onPlayTrack(tracks.first(), tracks) }
+                                    .padding(horizontal = 16.dp, vertical = 9.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    PlayIcon(modifier = Modifier.size(15.dp), tint = palette.onAccent)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Play all", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.onAccent)
+                                }
+                            }
+                        }
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palette.surfaceCard)
+                                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
+                                    .clickable {
+                                        val shuffled = tracks.shuffled()
+                                        shuffled.firstOrNull()?.let { onPlayTrack(it, shuffled) }
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 9.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    ShuffleIcon(modifier = Modifier.size(15.dp), tint = palette.textPrimary)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Shuffle", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                }
+                            }
+                        }
+                        if (onDownloadAllTracks != null) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (allOffline) palette.accentContainer else palette.surfaceCard)
+                                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
+                                        .clickable(enabled = !allOffline && !isBulkDl) { onDownloadAllTracks(tracks) }
+                                        .padding(horizontal = 15.dp, vertical = 9.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (allOffline) {
+                                            CheckIcon(modifier = Modifier.size(14.dp), tint = palette.accent)
+                                        } else {
+                                            DownloadIcon(modifier = Modifier.size(14.dp), tint = palette.textPrimary)
+                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = when {
+                                                allOffline -> "Offline"
+                                                isBulkDl -> "Downloading..."
+                                                else -> "Download ($remaining)"
+                                            },
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (allOffline) palette.accent else palette.textPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isLoading) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp), color = palette.accent)
+                    }
+                }
+            } else {
+                item {
+                    Text(
+                        text = if (target is BrowseSheetTarget.Artist) "Top Songs" else "Tracks (${tracks.size})",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary
+                    )
+                }
+                itemsIndexed(tracks, key = { idx, t -> "browse_${idx}_${t.id}" }) { idx, track ->
+                    val isActive = track.id == activeTrackId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isActive) palette.accentContainer else palette.surfaceCard)
+                            .border(
+                                1.dp,
+                                if (isActive) palette.accent.copy(alpha = 0.5f) else palette.borderSubtle,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable { onPlayTrack(track, tracks) }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${idx + 1}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textMuted,
+                            modifier = Modifier.width(24.dp)
+                        )
+                        TrackArtworkImage(
+                            url = track.resolvedThumbnailUrl,
+                            contentDescription = track.title,
+                            modifier = Modifier.size(44.dp),
+                            cornerRadius = 10.dp
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isActive) palette.accent else palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${track.artist} • ${track.durationFormatted}",
+                                fontSize = 12.sp,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable { onOpenTrackOptions(track) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MoreVertIcon(modifier = Modifier.size(16.dp), tint = palette.textSecondary)
+                        }
+                    }
+                }
+
+                val releaseCards = (artistDetail?.albums.orEmpty() + artistDetail?.singles.orEmpty())
+                if (target is BrowseSheetTarget.Artist && releaseCards.isNotEmpty()) {
+                    item {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Albums & Singles",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary
+                        )
+                    }
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(releaseCards, key = { "rel_${it.browseId}" }) { card ->
+                                Column(
+                                    modifier = Modifier
+                                        .width(132.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(palette.surfaceCard)
+                                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            onNavigateTarget(
+                                                BrowseSheetTarget.Album(
+                                                    title = card.title,
+                                                    artist = headerTitle,
+                                                    browseId = card.browseId
+                                                )
+                                            )
+                                        }
+                                        .padding(10.dp)
+                                ) {
+                                    TrackArtworkImage(
+                                        url = card.thumbnailUrl,
+                                        contentDescription = card.title,
+                                        modifier = Modifier.size(112.dp),
+                                        cornerRadius = 10.dp
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = card.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (card.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = card.subtitle,
+                                            fontSize = 11.sp,
+                                            color = palette.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item { Spacer(modifier = Modifier.height(18.dp)) }
         }
     }
 }

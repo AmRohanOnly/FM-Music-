@@ -102,6 +102,8 @@ import com.fmmusic.client.ui.CommunitySocialSheet
 import com.fmmusic.client.ui.CreatePlaylistDialog
 import com.fmmusic.client.ui.ImportPlaylistDialog
 import com.fmmusic.client.ui.MusicNoteLogo
+import com.fmmusic.client.ui.ArtistAlbumBrowseSheet
+import com.fmmusic.client.ui.BrowseSheetTarget
 import com.fmmusic.client.ui.DefaultIdleAccent
 import com.fmmusic.client.ui.DynamicThemeProvider
 import com.fmmusic.client.ui.EqualizerSheet
@@ -456,6 +458,8 @@ private fun ModernMusicAppRoot(
 
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    var searchSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    var suppressSuggestionsForQuery by remember { mutableStateOf<String?>(null) }
     var isSearching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
 
@@ -484,6 +488,7 @@ private fun ModernMusicAppRoot(
     var playlistToRename by remember { mutableStateOf<UserPlaylist?>(null) }
     var addToPlaylistTrack by remember { mutableStateOf<MusicTrack?>(null) }
     var optionsSheetTrack by remember { mutableStateOf<MusicTrack?>(null) }
+    var browseTarget by remember { mutableStateOf<BrowseSheetTarget?>(null) }
 
     val tabBackStack = remember { mutableStateListOf<NavigationTab>() }
     var lastBackPressAtMs by remember { mutableLongStateOf(0L) }
@@ -545,6 +550,7 @@ private fun ModernMusicAppRoot(
             showEqualizerSheet -> showEqualizerSheet = false
             showQueueSheet -> showQueueSheet = false
             optionsSheetTrack != null -> optionsSheetTrack = null
+            browseTarget != null -> browseTarget = null
             showProfileSheet -> showProfileSheet = false
             showCommunitySheet -> showCommunitySheet = false
             showHistorySheet -> showHistorySheet = false
@@ -604,6 +610,19 @@ private fun ModernMusicAppRoot(
                 }
             } catch (_: Exception) {}
             isLoadingMood = false
+        }
+    }
+
+    // Search autocomplete suggestions via InnerTube
+    LaunchedEffect(searchQuery, suppressSuggestionsForQuery) {
+        val trimmed = searchQuery.trim()
+        if (trimmed.length < 2 || trimmed == suppressSuggestionsForQuery) {
+            searchSuggestions = emptyList()
+        } else {
+            delay(170)
+            searchSuggestions = runCatching {
+                app.innerTubeService.fetchSearchSuggestions(trimmed)
+            }.getOrDefault(emptyList())
         }
     }
 
@@ -885,10 +904,27 @@ private fun ModernMusicAppRoot(
                             results = searchResults,
                             favorites = favorites,
                             activeTrackId = if (currentTab == NavigationTab.SEARCH) activeTrackId else null,
+                            suggestions = if (searchQuery.trim() == suppressSuggestionsForQuery) emptyList() else searchSuggestions,
                             bottomContentPadding = floatingBottomPad,
-                            onQueryChange = onQueryChangeCb,
-                            onSubmitSearch = onQueryChangeCb,
-                            onClearQuery = onClearQueryCb,
+                            onQueryChange = {
+                                suppressSuggestionsForQuery = null
+                                onQueryChangeCb(it)
+                            },
+                            onSubmitSearch = {
+                                suppressSuggestionsForQuery = it.trim()
+                                searchSuggestions = emptyList()
+                                onQueryChangeCb(it)
+                            },
+                            onSelectSuggestion = {
+                                suppressSuggestionsForQuery = it.trim()
+                                searchSuggestions = emptyList()
+                                onQueryChangeCb(it)
+                            },
+                            onClearQuery = {
+                                suppressSuggestionsForQuery = null
+                                searchSuggestions = emptyList()
+                                onClearQueryCb()
+                            },
                             onPlayTrack = onPlayTrack,
                             onToggleFavorite = onToggleFavorite,
                             onOpenTrackOptions = onOpenTrackOptions
@@ -913,6 +949,8 @@ private fun ModernMusicAppRoot(
                             cachedSizeBytes = cachedSizeBytes,
                             userPlaylists = playlists,
                             activeTrackId = if (currentTab == NavigationTab.LIBRARY) activeTrackId else null,
+                            downloadedIds = downloads,
+                            downloadingIds = downloading,
                             openLocalTrigger = openLocalTrigger,
                             isTabVisible = currentTab == NavigationTab.LIBRARY,
                             listState = libraryListState,
@@ -930,7 +968,16 @@ private fun ModernMusicAppRoot(
                             onExportPlaylistClick = onExportPlaylistCb,
                             onRenamePlaylistClick = onRenamePlaylistCb,
                             onDeletePlaylistClick = onDeletePlaylistClick,
-                            onOpenSettingsClick = onOpenProfileCb
+                            onOpenSettingsClick = onOpenProfileCb,
+                            onDownloadAllTracks = { tracks ->
+                                val pending = tracks.distinctBy { it.id }.count { !downloads.contains(it.id) }
+                                app.downloadAllTracks(tracks)
+                                bottomPillMessage = if (pending > 0) {
+                                    "Downloading $pending track(s) offline..."
+                                } else {
+                                    "All tracks are already offline"
+                                }
+                            }
                         )
                     }
                 }
@@ -1008,6 +1055,7 @@ private fun ModernMusicAppRoot(
             onToggleFavorite = onToggleCurFavoriteCb,
             onShareTrack = onShareTrackCb,
             onOpenOverflowMenu = onOpenTrackOptions,
+            onOpenArtist = { artist -> browseTarget = BrowseSheetTarget.Artist(artist) },
             onRetryTrack = playbackManager::retryCurrentTrack
         )
     }
@@ -1020,6 +1068,7 @@ private fun ModernMusicAppRoot(
             onPlaySuggestion = { playbackManager.playSuggestedTrack(it) },
             onEnqueueSuggestion = { playbackManager.enqueueSuggestion(it) },
             onRemoveQueueIndex = { playbackManager.removeFromQueue(it) },
+            onMoveQueueItem = { from, to -> playbackManager.moveQueueItem(from, to) },
             onClearUpcoming = { playbackManager.clearUpcomingQueue() },
             onToggleAutoplay = playbackManager::toggleAutoplay,
             onDismiss = { showQueueSheet = false }
@@ -1123,8 +1172,34 @@ private fun ModernMusicAppRoot(
                 }
             },
             onAddToPlaylist = { addToPlaylistTrack = selectedTrack },
+            onOpenArtist = { artist -> browseTarget = BrowseSheetTarget.Artist(artist) },
+            onOpenAlbum = { album, artist -> browseTarget = BrowseSheetTarget.Album(album, artist) },
             onShare = { shareTrackIntent(context, selectedTrack) },
             onDismiss = { optionsSheetTrack = null }
+        )
+    }
+
+    browseTarget?.let { target ->
+        ArtistAlbumBrowseSheet(
+            target = target,
+            activeTrackId = activeTrackId,
+            downloadedIds = downloads,
+            downloadingIds = downloading,
+            onFetchArtist = { name, browseId -> app.innerTubeService.browseArtist(name, browseId) },
+            onFetchAlbum = { title, artist, browseId -> app.innerTubeService.browseAlbum(title, artist, browseId) },
+            onPlayTrack = onPlayTrack,
+            onOpenTrackOptions = { optionsSheetTrack = it },
+            onDownloadAllTracks = { tracks ->
+                val pending = tracks.distinctBy { it.id }.count { !downloads.contains(it.id) }
+                app.downloadAllTracks(tracks)
+                bottomPillMessage = if (pending > 0) {
+                    "Downloading $pending track(s) offline..."
+                } else {
+                    "All tracks are already offline"
+                }
+            },
+            onNavigateTarget = { nextTarget -> browseTarget = nextTarget },
+            onDismiss = { browseTarget = null }
         )
     }
 

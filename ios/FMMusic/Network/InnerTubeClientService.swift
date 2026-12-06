@@ -1,5 +1,48 @@
 import Foundation
 
+struct BrowseCardItem: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let browseId: String
+    let thumbnailUrl: String
+}
+
+struct ArtistDetailResult {
+    let name: String
+    let browseId: String
+    let description: String
+    let subscriberCount: String
+    let thumbnailUrl: String
+    let topSongs: [MusicTrack]
+    let albums: [BrowseCardItem]
+    let singles: [BrowseCardItem]
+}
+
+struct AlbumDetailResult {
+    let title: String
+    let artist: String
+    let browseId: String
+    let subtitle: String
+    let description: String
+    let thumbnailUrl: String
+    let tracks: [MusicTrack]
+}
+
+enum BrowseDestination: Identifiable, Hashable {
+    case artist(name: String, browseId: String = "")
+    case album(title: String, artist: String, browseId: String = "")
+
+    var id: String {
+        switch self {
+        case .artist(let name, let browseId):
+            return "artist_\(browseId)_\(name)"
+        case .album(let title, let artist, let browseId):
+            return "album_\(browseId)_\(title)_\(artist)"
+        }
+    }
+}
+
 @MainActor
 final class InnerTubeClientService: ObservableObject {
     static let shared = InnerTubeClientService()
@@ -8,6 +51,9 @@ final class InnerTubeClientService: ObservableObject {
 
     private let streamCache = BoundedMemoryCache<String, PlayerStreamInfo>(maxEntries: 120)
     private let suggestionsCache = BoundedMemoryCache<String, [MusicTrack]>(maxEntries: 80, ttlSeconds: 20 * 60)
+    private let searchAutocompleteCache = BoundedMemoryCache<String, [String]>(maxEntries: 100, ttlSeconds: 10 * 60)
+    private let artistDetailCache = BoundedMemoryCache<String, ArtistDetailResult>(maxEntries: 40, ttlSeconds: 20 * 60)
+    private let albumDetailCache = BoundedMemoryCache<String, AlbumDetailResult>(maxEntries: 40, ttlSeconds: 20 * 60)
     private var homeDiscoveryCache: [MusicTrack] = []
     private var visitorDataToken: String?
     private var hasVerifiedVisitorData = false
@@ -635,6 +681,395 @@ final class InnerTubeClientService: ObservableObject {
         if parts.count == 2 { return parts[0] * 60 + parts[1] }
         if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
         return 210
+    }
+
+    // MARK: - Search Autocomplete, Artist & Album Browse
+
+    func fetchSearchSuggestions(_ rawQuery: String) async -> [String] {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else { return [] }
+        let cacheKey = trimmed.lowercased()
+        if let cached = searchAutocompleteCache.get(cacheKey) {
+            return cached
+        }
+
+        let visitor = await ensureRealVisitorData()
+        let payload: [String: Any] = [
+            "context": [
+                "client": [
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": "1.20260707.12.00",
+                    "hl": "en",
+                    "gl": "US",
+                    "visitorData": visitor ?? ""
+                ]
+            ],
+            "input": trimmed
+        ]
+
+        guard let data = await postJSON(
+            urlString: "https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false",
+            body: payload,
+            clientNameHeader: "67",
+            clientVersionHeader: "1.20260707.12.00",
+            visitor: visitor
+        ),
+        let root = try? JSONSerialization.jsonObject(with: data) else {
+            return []
+        }
+
+        var results: [String] = []
+        var seen = Set<String>()
+        func addUnique(_ raw: String) {
+            let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty, seen.insert(clean.lowercased()).inserted, results.count < 8 else { return }
+            results.append(clean)
+        }
+
+        var sugRenderers: [[String: Any]] = []
+        collectDicts(forKey: "searchSuggestionRenderer", in: root, into: &sugRenderers)
+        for node in sugRenderers {
+            addUnique(joinRunsText(node["suggestion"] as? [String: Any]))
+        }
+
+        var listRenderers: [[String: Any]] = []
+        collectDicts(forKey: "musicResponsiveListItemRenderer", in: root, into: &listRenderers)
+        for node in listRenderers {
+            if let cols = node["flexColumns"] as? [[String: Any]],
+               let firstText = (cols.first?["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"] as? [String: Any] {
+                addUnique(joinRunsText(firstText))
+            }
+        }
+
+        if !results.isEmpty {
+            searchAutocompleteCache.set(cacheKey, value: results)
+        }
+        return results
+    }
+
+    private func resolveBrowseId(query: String, kind: String) async -> String {
+        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return "" }
+        let visitor = await ensureRealVisitorData()
+        let targetPageType = kind == "artist" ? "MUSIC_PAGE_TYPE_ARTIST" : "MUSIC_PAGE_TYPE_ALBUM"
+        let filterParams = kind == "artist" ? "EgWKAQIgAWoKEAMQBBAJEAoQBQ==" : "EgWKAQIYAWoKEAMQBBAJEAoQBQ=="
+
+        func searchOnce(params: String?) async -> String {
+            var payload: [String: Any] = [
+                "context": [
+                    "client": [
+                        "clientName": "WEB_REMIX",
+                        "clientVersion": "1.20260707.12.00",
+                        "hl": "en",
+                        "gl": "US",
+                        "visitorData": visitor ?? ""
+                    ]
+                ],
+                "query": clean
+            ]
+            if let params { payload["params"] = params }
+            guard let data = await postJSON(
+                urlString: "https://music.youtube.com/youtubei/v1/search?prettyPrint=false",
+                body: payload,
+                clientNameHeader: "67",
+                clientVersionHeader: "1.20260707.12.00",
+                visitor: visitor
+            ),
+            let root = try? JSONSerialization.jsonObject(with: data) else {
+                return ""
+            }
+            var endpoints: [[String: Any]] = []
+            collectDicts(forKey: "browseEndpoint", in: root, into: &endpoints)
+            for ep in endpoints {
+                let bid = (ep["browseId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let pageType = ((ep["browseEndpointContextSupportedConfigs"] as? [String: Any])?["browseEndpointContextMusicConfig"] as? [String: Any])?["pageType"] as? String ?? ""
+                if !bid.isEmpty && pageType == targetPageType {
+                    return bid
+                }
+            }
+            for ep in endpoints {
+                let bid = (ep["browseId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if kind == "artist" && bid.hasPrefix("UC") { return bid }
+                if kind == "album" && (bid.hasPrefix("MPREb_") || bid.hasPrefix("OLAK5uy_")) { return bid }
+            }
+            return ""
+        }
+
+        let filtered = await searchOnce(params: filterParams)
+        if !filtered.isEmpty { return filtered }
+        return await searchOnce(params: nil)
+    }
+
+    func browseArtist(name: String, browseId: String = "") async -> ArtistDetailResult {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Artist" : name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cacheKey = "\(cleanName.lowercased())::\(browseId)"
+        if let cached = artistDetailCache.get(cacheKey) {
+            return cached
+        }
+
+        var resolvedId = browseId.trimmingCharacters(in: .whitespacesAndNewlines)
+        if resolvedId.isEmpty {
+            resolvedId = await resolveBrowseId(query: cleanName, kind: "artist")
+        }
+
+        var artistName = cleanName
+        var description = ""
+        var subscriberCount = ""
+        var thumbnailUrl = ""
+        var topSongs: [MusicTrack] = []
+        var albums: [BrowseCardItem] = []
+        var singles: [BrowseCardItem] = []
+
+        if !resolvedId.isEmpty {
+            let visitor = await ensureRealVisitorData()
+            let payload: [String: Any] = [
+                "context": [
+                    "client": [
+                        "clientName": "WEB_REMIX",
+                        "clientVersion": "1.20260707.12.00",
+                        "hl": "en",
+                        "gl": "US",
+                        "visitorData": visitor ?? ""
+                    ]
+                ],
+                "browseId": resolvedId
+            ]
+            if let data = await postJSON(
+                urlString: "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                body: payload,
+                clientNameHeader: "67",
+                clientVersionHeader: "1.20260707.12.00",
+                visitor: visitor
+            ),
+            let root = try? JSONSerialization.jsonObject(with: data) {
+                var immersive: [[String: Any]] = []
+                var visual: [[String: Any]] = []
+                collectDicts(forKey: "musicImmersiveHeaderRenderer", in: root, into: &immersive)
+                collectDicts(forKey: "musicVisualHeaderRenderer", in: root, into: &visual)
+                if let header = immersive.first ?? visual.first {
+                    let hTitle = joinRunsText(header["title"] as? [String: Any])
+                    if !hTitle.isEmpty { artistName = hTitle }
+                    description = joinRunsText(header["description"] as? [String: Any])
+                    let subBtn = (header["subscriptionButton"] as? [String: Any])?["subscribeButtonRenderer"] as? [String: Any]
+                    subscriberCount = joinRunsText(subBtn?["subscriberCountText"] as? [String: Any])
+                    thumbnailUrl = extractLargestThumbURL(header["thumbnail"] as? [String: Any])
+                }
+
+                var shelves: [[String: Any]] = []
+                collectDicts(forKey: "musicShelfRenderer", in: root, into: &shelves)
+                for shelf in shelves {
+                    var itemNodes: [[String: Any]] = []
+                    collectDicts(forKey: "musicResponsiveListItemRenderer", in: shelf, into: &itemNodes)
+                    for item in itemNodes {
+                        if let parsed = parseBrowseTrack(item, defaultArtist: artistName, defaultAlbum: "Top Songs", defaultThumb: thumbnailUrl),
+                           !topSongs.contains(where: { $0.id == parsed.id }) {
+                            topSongs.append(parsed)
+                        }
+                        if topSongs.count >= 15 { break }
+                    }
+                    if topSongs.count >= 15 { break }
+                }
+
+                var carousels: [[String: Any]] = []
+                collectDicts(forKey: "musicCarouselShelfRenderer", in: root, into: &carousels)
+                for carousel in carousels {
+                    let headerTitle = joinRunsText(((carousel["header"] as? [String: Any])?["musicCarouselShelfBasicHeaderRenderer"] as? [String: Any])?["title"] as? [String: Any]).lowercased()
+                    var cards: [[String: Any]] = []
+                    collectDicts(forKey: "musicTwoRowItemRenderer", in: carousel, into: &cards)
+                    for card in cards {
+                        let cardBrowseId = (((card["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any])?["browseId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        let cardTitle = joinRunsText(card["title"] as? [String: Any])
+                        guard !cardBrowseId.isEmpty, !cardTitle.isEmpty else { continue }
+                        let cardSub = joinRunsText(card["subtitle"] as? [String: Any])
+                        let cardThumb = extractLargestThumbURL(card["thumbnailRenderer"] as? [String: Any])
+                        let item = BrowseCardItem(id: cardBrowseId, title: cardTitle, subtitle: cardSub, browseId: cardBrowseId, thumbnailUrl: cardThumb)
+                        if headerTitle.contains("single") || headerTitle.contains("ep") {
+                            if !singles.contains(where: { $0.browseId == cardBrowseId }) && singles.count < 10 {
+                                singles.append(item)
+                            }
+                        } else if headerTitle.contains("album") || cardBrowseId.hasPrefix("MPREb_") || cardBrowseId.hasPrefix("OLAK5uy_") {
+                            if !albums.contains(where: { $0.browseId == cardBrowseId }) && albums.count < 10 {
+                                albums.append(item)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if topSongs.isEmpty {
+            let searched = await searchTracks(artistName, vibeLabel: "Top Songs")
+            topSongs = Array(searched.prefix(12))
+            if thumbnailUrl.isEmpty {
+                thumbnailUrl = topSongs.first?.thumbnailUrl ?? ""
+            }
+        }
+
+        let result = ArtistDetailResult(
+            name: artistName,
+            browseId: resolvedId,
+            description: description,
+            subscriberCount: subscriberCount,
+            thumbnailUrl: thumbnailUrl,
+            topSongs: topSongs,
+            albums: albums,
+            singles: singles
+        )
+        artistDetailCache.set(cacheKey, value: result)
+        return result
+    }
+
+    func browseAlbum(title: String, artist: String, browseId: String = "") async -> AlbumDetailResult {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Album" : title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Artist" : artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cacheKey = "\(cleanTitle.lowercased())::\(cleanArtist.lowercased())::\(browseId)"
+        if let cached = albumDetailCache.get(cacheKey) {
+            return cached
+        }
+
+        var resolvedId = browseId.trimmingCharacters(in: .whitespacesAndNewlines)
+        if resolvedId.isEmpty {
+            resolvedId = await resolveBrowseId(query: "\(cleanTitle) \(cleanArtist)", kind: "album")
+        }
+
+        var albumTitle = cleanTitle
+        var albumArtist = cleanArtist
+        var subtitle = cleanArtist
+        var description = ""
+        var thumbnailUrl = ""
+        var tracks: [MusicTrack] = []
+
+        if !resolvedId.isEmpty {
+            let visitor = await ensureRealVisitorData()
+            let payload: [String: Any] = [
+                "context": [
+                    "client": [
+                        "clientName": "WEB_REMIX",
+                        "clientVersion": "1.20260707.12.00",
+                        "hl": "en",
+                        "gl": "US",
+                        "visitorData": visitor ?? ""
+                    ]
+                ],
+                "browseId": resolvedId
+            ]
+            if let data = await postJSON(
+                urlString: "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                body: payload,
+                clientNameHeader: "67",
+                clientVersionHeader: "1.20260707.12.00",
+                visitor: visitor
+            ),
+            let root = try? JSONSerialization.jsonObject(with: data) {
+                var respHeaders: [[String: Any]] = []
+                var detailHeaders: [[String: Any]] = []
+                collectDicts(forKey: "musicResponsiveHeaderRenderer", in: root, into: &respHeaders)
+                collectDicts(forKey: "musicDetailHeaderRenderer", in: root, into: &detailHeaders)
+                if let header = respHeaders.first ?? detailHeaders.first {
+                    let hTitle = joinRunsText(header["title"] as? [String: Any])
+                    if !hTitle.isEmpty { albumTitle = hTitle }
+                    let hSub = joinRunsText(header["subtitle"] as? [String: Any])
+                    let hStrap = joinRunsText(header["straplineTextOne"] as? [String: Any])
+                    if !hStrap.isEmpty { albumArtist = hStrap }
+                    if !hSub.isEmpty {
+                        subtitle = hStrap.isEmpty ? hSub : "\(hStrap) • \(hSub)"
+                    }
+                    let shelfDesc = ((header["description"] as? [String: Any])?["musicDescriptionShelfRenderer"] as? [String: Any])?["description"] as? [String: Any]
+                    description = joinRunsText(shelfDesc)
+                    if description.isEmpty {
+                        description = joinRunsText(header["description"] as? [String: Any])
+                    }
+                    thumbnailUrl = extractLargestThumbURL(header["thumbnail"] as? [String: Any])
+                }
+
+                var itemNodes: [[String: Any]] = []
+                collectDicts(forKey: "musicResponsiveListItemRenderer", in: root, into: &itemNodes)
+                for item in itemNodes {
+                    if let parsed = parseBrowseTrack(item, defaultArtist: albumArtist, defaultAlbum: albumTitle, defaultThumb: thumbnailUrl),
+                       !tracks.contains(where: { $0.id == parsed.id }) {
+                        tracks.append(parsed)
+                    }
+                }
+            }
+        }
+
+        if tracks.isEmpty {
+            let searched = await searchTracks("\(cleanTitle) \(cleanArtist)", vibeLabel: "Album")
+            tracks = searched.prefix(14).map { t in
+                t.album == "Single" ? MusicTrack(id: t.id, title: t.title, artist: t.artist, album: albumTitle, durationSeconds: t.durationSeconds, vibe: t.vibe, youtubeId: t.youtubeId, thumbnailUrl: t.thumbnailUrl) : t
+            }
+            if thumbnailUrl.isEmpty {
+                thumbnailUrl = tracks.first?.thumbnailUrl ?? ""
+            }
+        }
+
+        let result = AlbumDetailResult(
+            title: albumTitle,
+            artist: albumArtist,
+            browseId: resolvedId,
+            subtitle: subtitle,
+            description: description,
+            thumbnailUrl: thumbnailUrl,
+            tracks: tracks
+        )
+        albumDetailCache.set(cacheKey, value: result)
+        return result
+    }
+
+    private func joinRunsText(_ dict: [String: Any]?) -> String {
+        guard let dict else { return "" }
+        if let runs = dict["runs"] as? [[String: Any]] {
+            let joined = runs.compactMap { $0["text"] as? String }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+            if !joined.isEmpty { return joined }
+        }
+        return (dict["simpleText"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    private func extractLargestThumbURL(_ container: [String: Any]?) -> String {
+        guard let container else { return "" }
+        let thumbs = (((container["musicThumbnailRenderer"] as? [String: Any])?["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]])
+            ?? (container["thumbnails"] as? [[String: Any]])
+            ?? []
+        let raw = (thumbs.last?["url"] as? String) ?? ""
+        guard !raw.isEmpty else { return "" }
+        let https = raw.hasPrefix("//") ? "https:\(raw)" : raw.replacingOccurrences(of: "http://", with: "https://")
+        return https.replacingOccurrences(of: #"=w\d+-h\d+[^"&\s]*"#, with: "=w544-h544-l90-rj", options: .regularExpression)
+    }
+
+    private func parseBrowseTrack(_ item: [String: Any], defaultArtist: String, defaultAlbum: String, defaultThumb: String) -> MusicTrack? {
+        let playlistVid = (item["playlistItemData"] as? [String: Any])?["videoId"] as? String
+        let overlayVid = ((((item["overlay"] as? [String: Any])?["musicItemThumbnailOverlayRenderer"] as? [String: Any])?["content"] as? [String: Any])?["musicPlayButtonRenderer"] as? [String: Any])?["playNavigationEndpoint"] as? [String: Any]
+        let watchVid = (overlayVid?["watchEndpoint"] as? [String: Any])?["videoId"] as? String
+        let navVid = ((item["navigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any])?["videoId"] as? String
+        guard let vid = (playlistVid ?? watchVid ?? navVid)?.trimmingCharacters(in: .whitespacesAndNewlines), !vid.isEmpty else {
+            return nil
+        }
+
+        let flexCols = (item["flexColumns"] as? [[String: Any]]) ?? []
+        let title = joinRunsText((flexCols.first?["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"] as? [String: Any])
+        guard !title.isEmpty else { return nil }
+
+        let subText = flexCols.count > 1
+            ? joinRunsText((flexCols[1]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"] as? [String: Any])
+            : ""
+        let fixedCols = (item["fixedColumns"] as? [[String: Any]]) ?? []
+        let fixedDur = fixedCols.first.flatMap { joinRunsText(($0["musicResponsiveListItemFixedColumnRenderer"] as? [String: Any])?["text"] as? [String: Any]) } ?? ""
+        let combinedMeta = fixedDur.isEmpty ? subText : (subText.isEmpty ? fixedDur : "\(subText) • \(fixedDur)")
+        let (parsedArtist, parsedAlbum, parsedDur) = parseSubtitleSegments(combinedMeta)
+
+        let rawThumb = extractLargestThumbURL(item["thumbnail"] as? [String: Any])
+        let thumb = rawThumb.isEmpty ? defaultThumb : rawThumb
+
+        return MusicTrack(
+            id: "ytm_\(vid)",
+            title: title,
+            artist: parsedArtist == "YouTube Music Artist" ? defaultArtist : parsedArtist,
+            album: parsedAlbum == "Single" ? defaultAlbum : parsedAlbum,
+            durationSeconds: parsedDur,
+            vibe: "Browse",
+            youtubeId: vid,
+            thumbnailUrl: thumb
+        )
     }
 
     private func collectDicts(forKey targetKey: String, in node: Any, into out: inout [[String: Any]]) {

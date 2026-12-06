@@ -347,6 +347,23 @@ final class LibraryStore: ObservableObject {
         return nil
     }
 
+    func downloadAllTracks(_ tracks: [MusicTrack]) async {
+        var seen = Set<String>()
+        let pending = tracks.filter { track in
+            !track.isLocalTrack &&
+            seen.insert(track.id).inserted &&
+            offlineAudioURL(for: track) == nil &&
+            !downloadingTrackIds.contains(track.id)
+        }
+        guard !pending.isEmpty else {
+            lastStatusBanner = "All tracks are already saved offline."
+            return
+        }
+        for track in pending {
+            await downloadTrack(track)
+        }
+    }
+
     func downloadTrack(_ track: MusicTrack) async {
         guard !track.isLocalTrack, !downloadingTrackIds.contains(track.id) else { return }
         if offlineAudioURL(for: track) != nil {

@@ -126,6 +126,8 @@ fun LibraryScreen(
     cachedSizeBytes: Long,
     userPlaylists: List<UserPlaylist>,
     activeTrackId: String?,
+    downloadedIds: Set<String> = emptySet(),
+    downloadingIds: Set<String> = emptySet(),
     openLocalTrigger: Int = 0,
     isTabVisible: Boolean = true,
     listState: LazyListState = rememberLazyListState(),
@@ -143,7 +145,8 @@ fun LibraryScreen(
     onClearFolderFilters: () -> Unit = {},
     onAddCustomFolderClick: () -> Unit = {},
     onRemoveCustomFolder: (String) -> Unit = {},
-    onRescanLocalClick: () -> Unit = {}
+    onRescanLocalClick: () -> Unit = {},
+    onDownloadAllTracks: ((List<MusicTrack>) -> Unit)? = null
 ) {
     val palette = LocalAppPalette.current
 
@@ -278,6 +281,8 @@ fun LibraryScreen(
                     accentGradient = kind.colors,
                     tracks = tracksForKind,
                     activeTrackId = activeTrackId,
+                    downloadedIds = downloadedIds,
+                    downloadingIds = downloadingIds,
                     bottomContentPadding = bottomContentPadding,
                     onBack = { activeSmartKind = null },
                     onPlayTrack = { t -> onPlayTrack(t, tracksForKind) },
@@ -288,6 +293,9 @@ fun LibraryScreen(
                         }
                     },
                     onOpenTrackOptions = onOpenTrackOptions,
+                    onDownloadAllTracks = if (kind != SmartCollectionKind.LOCAL && kind != SmartCollectionKind.DOWNLOADED) {
+                        onDownloadAllTracks
+                    } else null,
                     extraContentAboveTracks = if (kind == SmartCollectionKind.LOCAL) {
                         {
                             LocalSongsFolderPanel(
@@ -315,6 +323,8 @@ fun LibraryScreen(
                     accentGradient = listOf(palette.accent.copy(alpha = 0.5f), palette.surfaceElevated, palette.background),
                     tracks = playlist.tracks,
                     activeTrackId = activeTrackId,
+                    downloadedIds = downloadedIds,
+                    downloadingIds = downloadingIds,
                     bottomContentPadding = bottomContentPadding,
                     onBack = { activeUserPlaylistId = null },
                     onPlayTrack = { t -> onPlayTrack(t, playlist.tracks) },
@@ -325,6 +335,7 @@ fun LibraryScreen(
                         }
                     },
                     onOpenTrackOptions = onOpenTrackOptions,
+                    onDownloadAllTracks = onDownloadAllTracks,
                     extraHeaderActionLabel = "Rename",
                     onExtraHeaderAction = { onRenamePlaylistClick(playlist) }
                 )
@@ -1074,11 +1085,14 @@ private fun LibraryDetailView(
     accentGradient: List<Color>,
     tracks: List<MusicTrack>,
     activeTrackId: String?,
+    downloadedIds: Set<String> = emptySet(),
+    downloadingIds: Set<String> = emptySet(),
     bottomContentPadding: Dp,
     onBack: () -> Unit,
     onPlayTrack: (MusicTrack) -> Unit,
     onShuffleAll: () -> Unit,
     onOpenTrackOptions: (MusicTrack) -> Unit,
+    onDownloadAllTracks: ((List<MusicTrack>) -> Unit)? = null,
     extraHeaderActionLabel: String? = null,
     onExtraHeaderAction: (() -> Unit)? = null,
     extraContentAboveTracks: (@Composable () -> Unit)? = null
@@ -1149,44 +1163,88 @@ private fun LibraryDetailView(
                     )
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(palette.accent)
-                                .clickable {
-                                    tracks.firstOrNull()?.let(onPlayTrack)
+                    val remainingToDownload = tracks.count { !downloadedIds.contains(it.id) }
+                    val isBulkDownloading = tracks.any { downloadingIds.contains(it.id) }
+                    val allOffline = tracks.isNotEmpty() && remainingToDownload == 0
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palette.accent)
+                                    .clickable {
+                                        tracks.firstOrNull()?.let(onPlayTrack)
+                                    }
+                                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    PlayIcon(modifier = Modifier.size(16.dp), tint = palette.onAccent)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Play all",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.onAccent
+                                    )
                                 }
-                                .padding(horizontal = 18.dp, vertical = 10.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                PlayIcon(modifier = Modifier.size(16.dp), tint = palette.onAccent)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Play all",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = palette.onAccent
-                                )
                             }
                         }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(palette.surfaceCard)
-                                .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
-                                .clickable(onClick = onShuffleAll)
-                                .padding(horizontal = 18.dp, vertical = 10.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                ShuffleIcon(modifier = Modifier.size(16.dp), tint = palette.textPrimary)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Shuffle",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.textPrimary
-                                )
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palette.surfaceCard)
+                                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
+                                    .clickable(onClick = onShuffleAll)
+                                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    ShuffleIcon(modifier = Modifier.size(16.dp), tint = palette.textPrimary)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Shuffle",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textPrimary
+                                    )
+                                }
+                            }
+                        }
+                        if (onDownloadAllTracks != null && tracks.isNotEmpty()) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (allOffline) palette.accentContainer else palette.surfaceCard)
+                                        .border(
+                                            1.dp,
+                                            if (allOffline) palette.accent.copy(alpha = 0.5f) else palette.borderSubtle,
+                                            RoundedCornerShape(50)
+                                        )
+                                        .clickable(enabled = !allOffline && !isBulkDownloading) {
+                                            onDownloadAllTracks(tracks)
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (allOffline) {
+                                            CheckIcon(modifier = Modifier.size(15.dp), tint = palette.accent)
+                                        } else {
+                                            DownloadIcon(modifier = Modifier.size(15.dp), tint = palette.textPrimary)
+                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = when {
+                                                allOffline -> "All offline"
+                                                isBulkDownloading -> "Downloading..."
+                                                else -> "Download all ($remainingToDownload)"
+                                            },
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (allOffline) palette.accent else palette.textPrimary
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

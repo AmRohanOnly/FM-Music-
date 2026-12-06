@@ -115,6 +115,7 @@ interface NowPlayingModalProps {
   onShareTrack: (track: Track) => void;
   onOpenOverflowMenu: (track: Track) => void;
   onRetryTrack: () => void;
+  onOpenArtist?: (artistName: string) => void;
 }
 
 export function NowPlayingModal({
@@ -137,6 +138,7 @@ export function NowPlayingModal({
   onShareTrack,
   onOpenOverflowMenu,
   onRetryTrack,
+  onOpenArtist,
 }: NowPlayingModalProps) {
   const track = state.currentTrack;
   const [mediaMode, setMediaMode] = useState<'audio' | 'video'>('audio');
@@ -737,7 +739,13 @@ export function NowPlayingModal({
             <div className="w-full flex items-center justify-between gap-3 my-2.5">
               <div className="min-w-0 flex-1">
                 <div className="text-xl font-bold text-white truncate">{track.title}</div>
-                <div className="text-sm text-[var(--fm-text-muted)] truncate">{track.artist}</div>
+                <button
+                  type="button"
+                  onClick={() => onOpenArtist?.(track.artist)}
+                  className="text-sm text-[var(--fm-text-muted)] hover:text-white hover:underline truncate block max-w-full text-left cursor-pointer"
+                >
+                  {track.artist}
+                </button>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button

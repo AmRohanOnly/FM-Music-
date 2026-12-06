@@ -8,10 +8,13 @@ struct SearchView: View {
     @State private var query = ""
     @State private var filter: SearchFilter = .all
     @State private var results: [MusicTrack] = []
+    @State private var suggestions: [String] = []
+    @State private var suppressSuggestionsForQuery: String? = nil
     @State private var isSearching = false
     @State private var recentQueries: [String] = []
     @State private var showImportSheet = false
     @State private var activeSearchTask: Task<Void, Never>?
+    @State private var suggestionTask: Task<Void, Never>?
 
     private enum SearchFilter: String, CaseIterable, Identifiable {
         case all = "All"
@@ -32,6 +35,12 @@ struct SearchView: View {
                     .foregroundStyle(.white)
 
                 searchBar
+
+                if filter != .offline &&
+                    query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 &&
+                    !suggestions.isEmpty {
+                    suggestionsCard
+                }
 
                 filterPills
 
@@ -91,14 +100,25 @@ struct SearchView: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .onSubmit {
+                    suppressSuggestionsForQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                    suggestions = []
                     triggerSearch(immediate: true)
                 }
-                .onChange(of: query) { _ in
+                .onChange(of: query) { newValue in
+                    let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed != suppressSuggestionsForQuery {
+                        suppressSuggestionsForQuery = nil
+                        triggerSuggestions(for: trimmed)
+                    } else {
+                        suggestions = []
+                    }
                     triggerSearch(immediate: false)
                 }
 
             if !query.isEmpty {
                 Button {
+                    suppressSuggestionsForQuery = nil
+                    suggestions = []
                     query = ""
                     results = []
                 } label: {
@@ -110,6 +130,66 @@ struct SearchView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var suggestionsCard: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(suggestions.prefix(6).enumerated()), id: \.element) { idx, item in
+                Button {
+                    suppressSuggestionsForQuery = item
+                    suggestions = []
+                    query = item
+                    triggerSearch(immediate: true)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.white.opacity(0.55))
+                        Text(item)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Spacer()
+                        Image(systemName: "arrow.up.left")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.4))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if idx < min(suggestions.count, 6) - 1 {
+                    Divider().background(Color.white.opacity(0.08))
+                }
+            }
+        }
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8)
+        )
+    }
+
+    private func triggerSuggestions(for trimmed: String) {
+        suggestionTask?.cancel()
+        guard filter != .offline, trimmed.count >= 2 else {
+            suggestions = []
+            return
+        }
+        suggestionTask = Task {
+            try? await Task.sleep(nanoseconds: 170_000_000)
+            guard !Task.isCancelled else { return }
+            let fetched = await innerTube.fetchSearchSuggestions(trimmed)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                if self.query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed &&
+                    self.suppressSuggestionsForQuery != trimmed {
+                    self.suggestions = fetched
+                }
+            }
+        }
     }
 
     private var filterPills: some View {

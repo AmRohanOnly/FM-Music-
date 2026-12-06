@@ -108,6 +108,9 @@ interface LibraryViewProps {
   onAddLocalFolderNative: () => void;
   onAddLocalFolderManual: (folderPath: string) => void;
   onRemoveLocalFolder: (folderPath: string) => void;
+  downloadedIds?: Set<string>;
+  isDownloadingPlaylist?: boolean;
+  onDownloadAllTracks?: (tracks: Track[]) => void;
 }
 
 export function LibraryView({
@@ -138,6 +141,9 @@ export function LibraryView({
   onAddLocalFolderNative,
   onAddLocalFolderManual,
   onRemoveLocalFolder,
+  downloadedIds,
+  isDownloadingPlaylist = false,
+  onDownloadAllTracks,
 }: LibraryViewProps) {
   const [selectedFilter, setSelectedFilter] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>('Date added');
@@ -259,12 +265,12 @@ export function LibraryView({
             </p>
           )}
 
-          <div className="flex items-center gap-3 mt-4">
+          <div className="flex items-center gap-2.5 flex-wrap mt-4">
             <button
               onClick={() => {
                 if (tracks.length > 0) onPlayTrack(tracks[0], tracks);
               }}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-sm font-bold shadow hover:brightness-105 transition"
+              className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-sm font-bold shadow hover:brightness-105 transition cursor-pointer"
             >
               <Play className="w-4 h-4 fill-current" />
               Play all
@@ -276,11 +282,34 @@ export function LibraryView({
                   onPlayTrack(shuffled[0], shuffled);
                 }
               }}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[var(--fm-text)] text-sm font-semibold hover:bg-[var(--fm-surface-hover)] transition"
+              className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[var(--fm-text)] text-sm font-semibold hover:bg-[var(--fm-surface-hover)] transition cursor-pointer"
             >
               <Shuffle className="w-4 h-4" />
               Shuffle
             </button>
+            {onDownloadAllTracks && activeSmartSpec?.id !== 'downloaded' && activeSmartSpec?.id !== 'local' && tracks.length > 0 && (() => {
+              const onlineTracks = tracks.filter(
+                (t) => !t.id.startsWith('local_') && !t.fallbackAudio?.startsWith('/api/local-audio')
+              );
+              const remainingCount = onlineTracks.filter((t) => !downloadedIds?.has(t.id)).length;
+              if (onlineTracks.length === 0) return null;
+              return (
+                <button
+                  disabled={isDownloadingPlaylist || remainingCount === 0}
+                  onClick={() => onDownloadAllTracks(onlineTracks)}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[var(--fm-text)] text-sm font-semibold hover:bg-[var(--fm-surface-hover)] disabled:opacity-60 transition cursor-pointer"
+                >
+                  <Download className="w-4 h-4 text-[var(--fm-accent)]" />
+                  <span>
+                    {isDownloadingPlaylist
+                      ? 'Downloading...'
+                      : remainingCount === 0
+                      ? 'Downloaded'
+                      : `Download all (${remainingCount})`}
+                  </span>
+                </button>
+              );
+            })()}
           </div>
         </div>
 

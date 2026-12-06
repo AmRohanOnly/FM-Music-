@@ -64,10 +64,12 @@ fun SearchScreen(
     results: List<MusicTrack>,
     favorites: Set<String>,
     activeTrackId: String?,
+    suggestions: List<String> = emptyList(),
     listState: LazyListState = rememberLazyListState(),
     bottomContentPadding: Dp,
     onQueryChange: (String) -> Unit,
     onSubmitSearch: (String) -> Unit,
+    onSelectSuggestion: (String) -> Unit = { onSubmitSearch(it) },
     onClearQuery: () -> Unit,
     onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
     onToggleFavorite: (MusicTrack) -> Unit,
@@ -158,6 +160,55 @@ fun SearchScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text("×", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        if (query.trim().length >= 2 && suggestions.isNotEmpty()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 12.dp),
+                shape = RoundedCornerShape(18.dp),
+                color = palette.surfaceCard,
+                border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle)
+            ) {
+                val visibleSuggestions = suggestions.take(6)
+                Column {
+                    visibleSuggestions.forEachIndexed { idx, suggestion ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    keyboardController?.hide()
+                                    onQueryChange(suggestion)
+                                    onSelectSuggestion(suggestion)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SearchIcon(modifier = Modifier.size(15.dp), tint = palette.textMuted)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = suggestion,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (idx < visibleSuggestions.lastIndex) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(0.5.dp)
+                                    .background(palette.borderSubtle)
+                            )
+                        }
                     }
                 }
             }

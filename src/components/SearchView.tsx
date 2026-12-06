@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import { Heart, Loader2, MoreVertical, Search, X } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
+import { musicNetworkClient } from '../services/musicNetworkClient';
 import { TrackArtwork } from './TrackArtwork';
 
 const TRENDING_SEARCH_CHIPS = [
@@ -42,6 +44,30 @@ export function SearchView({
   onToggleFavorite,
   onOpenTrackOptions,
 }: SearchViewProps) {
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed || trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      setSuggestions([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      musicNetworkClient
+        .fetchSearchSuggestions(trimmed)
+        .then((items) => {
+          if (!cancelled) setSuggestions(items);
+        })
+        .catch(() => {});
+    }, 170);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query]);
+
   return (
     <div className="h-full overflow-y-auto px-5 md:px-8 pt-3 pb-44">
       <h1 className="text-[28px] font-extrabold tracking-tight text-[var(--fm-text)] mb-3">
@@ -64,7 +90,11 @@ export function SearchView({
         <input
           type="text"
           value={query}
-          onChange={(e) => onQueryChange(e.target.value)}
+          onFocus={() => setShowSuggestions(true)}
+          onChange={(e) => {
+            setShowSuggestions(true);
+            onQueryChange(e.target.value);
+          }}
           placeholder="Songs, artists, podcasts or moods"
           className="flex-1 bg-transparent text-sm text-[var(--fm-text)] placeholder:text-[var(--fm-text-muted)] focus:outline-none"
         />
@@ -74,7 +104,11 @@ export function SearchView({
           query && (
             <button
               type="button"
-              onClick={onClearQuery}
+              onClick={() => {
+                setSuggestions([]);
+                setShowSuggestions(false);
+                onClearQuery();
+              }}
               className="w-6 h-6 rounded-full bg-[var(--fm-bg-elevated)] text-[var(--fm-text)] flex items-center justify-center hover:brightness-125"
             >
               <X className="w-3.5 h-3.5" />
@@ -82,6 +116,27 @@ export function SearchView({
           )
         )}
       </form>
+
+      {/* Live Search Autocomplete Suggestions */}
+      {showSuggestions && query.trim().length > 0 && suggestions.length > 0 && (
+        <div className="mb-4 rounded-[18px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] divide-y divide-white/[0.06] overflow-hidden">
+          {suggestions.slice(0, 6).map((sug) => (
+            <button
+              key={sug}
+              type="button"
+              onClick={() => {
+                setShowSuggestions(false);
+                onQueryChange(sug);
+                onSubmitSearch(sug);
+              }}
+              className="w-full px-4 py-2.5 flex items-center gap-3 text-left text-xs font-medium text-[var(--fm-text)] hover:bg-[var(--fm-surface-hover)] transition cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5 text-[var(--fm-accent)] shrink-0" />
+              <span className="truncate">{sug}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Quick Discovery Chips */}
       <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-4 no-scrollbar">

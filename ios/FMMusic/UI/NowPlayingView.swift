@@ -13,6 +13,7 @@ struct NowPlayingView: View {
     @State private var showEqualizerSheet = false
     @State private var showSleepTimerSheet = false
     @State private var showPlaylistPicker = false
+    @State private var browseDestination: BrowseDestination? = nil
     @State private var isScrubbing = false
     @State private var scrubTime: TimeInterval = 0
     @State private var dismissDragY: CGFloat = 0
@@ -98,6 +99,9 @@ struct NowPlayingView: View {
             if let track {
                 PlaylistPickerSheet(track: track)
             }
+        }
+        .sheet(item: $browseDestination) { dest in
+            ArtistAlbumDetailSheet(destination: dest)
         }
     }
 
@@ -423,10 +427,27 @@ struct NowPlayingView: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
 
-                Text(track?.artist ?? "Select a song to start listening")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.70))
-                    .lineLimit(1)
+                if let track, !track.artist.isEmpty {
+                    Button {
+                        browseDestination = .artist(name: track.artist)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(track.artist)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.78))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.45))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(track?.artist ?? "Select a song to start listening")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.70))
+                        .lineLimit(1)
+                }
 
                 if let info = audio.activeStreamInfo {
                     Text(info.formatDescription)

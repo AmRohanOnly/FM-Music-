@@ -288,6 +288,21 @@ final class AudioPlaybackManager: ObservableObject {
         }
     }
 
+    func moveUpcomingQueueItems(fromOffsets source: IndexSet, toOffset destination: Int) {
+        let nextStart = min(queue.count, max(0, currentIndex + 1))
+        guard nextStart < queue.count else { return }
+        let shiftedSource = IndexSet(source.map { $0 + nextStart })
+        let shiftedDestination = min(queue.count, max(nextStart, destination + nextStart))
+        let activeId = currentTrack?.id
+        queue.move(fromOffsets: shiftedSource, toOffset: shiftedDestination)
+        if let activeId, let updatedIdx = queue.firstIndex(where: { $0.id == activeId }) {
+            currentIndex = updatedIdx
+        }
+        if shuffleMode == .off {
+            unshuffledQueue = queue
+        }
+    }
+
     func clearUpcomingQueue() {
         guard let current = currentTrack else {
             queue.removeAll()

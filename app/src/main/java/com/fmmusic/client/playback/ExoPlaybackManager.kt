@@ -568,6 +568,24 @@ class ExoPlaybackManager(context: Context) {
         }
     }
 
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val currentQueue = mutableState.value.queue.toMutableList()
+        if (fromIndex !in currentQueue.indices || toIndex !in currentQueue.indices || fromIndex == toIndex) return
+        val activeIdx = mutableState.value.queueIndex
+        val activeTrackId = currentQueue.getOrNull(activeIdx)?.id
+        val movedItem = currentQueue.removeAt(fromIndex)
+        currentQueue.add(toIndex, movedItem)
+        val nextActiveIdx = activeTrackId?.let { id ->
+            currentQueue.indexOfFirst { it.id == id }.takeIf { it >= 0 }
+        } ?: activeIdx
+        if (!mutableState.value.isShuffled) {
+            originalQueue = currentQueue.toList()
+        }
+        mutableState.update {
+            it.copy(queue = currentQueue, queueIndex = nextActiveIdx)
+        }
+    }
+
     fun clearUpcomingQueue() {
         val currentTrack = mutableState.value.currentTrack ?: return
         originalQueue = listOf(currentTrack)

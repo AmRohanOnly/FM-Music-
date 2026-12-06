@@ -1001,6 +1001,32 @@ class InAppPlayerManager {
     this.publish();
   }
 
+  public moveQueueItem(fromIndex: number, toIndex: number) {
+    const q = this.state.queue;
+    if (
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= q.length ||
+      toIndex >= q.length ||
+      fromIndex === toIndex ||
+      fromIndex === this.state.queueIndex
+    ) {
+      return;
+    }
+    const currentId = this.state.currentTrack?.id;
+    const nextQueue = [...q];
+    const [moved] = nextQueue.splice(fromIndex, 1);
+    nextQueue.splice(toIndex, 0, moved);
+    this.state.queue = nextQueue;
+    if (currentId) {
+      const updatedIdx = nextQueue.findIndex((t) => t.id === currentId);
+      if (updatedIdx >= 0) {
+        this.state.queueIndex = updatedIdx;
+      }
+    }
+    this.publish();
+  }
+
   public clearUpcomingQueue() {
     if (this.state.queue.length === 0 || this.state.queueIndex < 0) {
       this.state.suggestedTracks = [];

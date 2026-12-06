@@ -120,6 +120,7 @@ fun NowPlayingExpandedSheet(
     onToggleFavorite: () -> Unit,
     onShareTrack: (MusicTrack) -> Unit,
     onOpenOverflowMenu: (MusicTrack) -> Unit,
+    onOpenArtist: ((String) -> Unit)? = null,
     onRetryTrack: () -> Unit
 ) {
     val palette = LocalDynamicPalette.current
@@ -384,7 +385,15 @@ fun NowPlayingExpandedSheet(
                             fontSize = 15.sp,
                             color = palette.textSecondary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (onOpenArtist != null && track.artist.isNotBlank()) {
+                                Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { onOpenArtist(track.artist) }
+                                    .padding(vertical = 2.dp)
+                            } else {
+                                Modifier
+                            }
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))

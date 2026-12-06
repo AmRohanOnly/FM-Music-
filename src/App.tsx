@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Heart,
   Home,
@@ -63,6 +63,7 @@ import { DiscoveredLocalFolder, LibraryView } from './components/LibraryView';
 import { SearchView } from './components/SearchView';
 import { NowPlayingModal } from './components/NowPlayingModal';
 import {
+  ArtistAlbumModal,
   CommunityModal,
   CreatePlaylistModal,
   EqualizerModal,
@@ -169,6 +170,21 @@ export function App() {
   const [optionsTrack, setOptionsTrack] = useState<Track | null>(null);
   const [playlistPickerTrack, setPlaylistPickerTrack] = useState<Track | null>(null);
   const [renameTarget, setRenameTarget] = useState<UserPlaylist | null>(null);
+  const [browseTarget, setBrowseTarget] = useState<
+    | { type: 'artist'; name: string; browseId?: string }
+    | { type: 'album'; title: string; artist: string; browseId?: string }
+    | null
+  >(null);
+  const [isDownloadingPlaylist, setIsDownloadingPlaylist] = useState(false);
+  const [miniDragX, setMiniDragX] = useState(0);
+  const miniSwipeRef = useRef<{ active: boolean; dragging: boolean; startX: number; startY: number; lastX: number }>({
+    active: false,
+    dragging: false,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+  });
+  const didSwipeMiniRef = useRef(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // Updates
@@ -513,6 +529,52 @@ export function App() {
     }
   };
 
+  const handleDownloadAllTracks = async (tracks: Track[]) => {
+    if (isDownloadingPlaylist) return;
+    const missing = tracks.filter(
+      (t) =>
+        !downloadedIds.has(t.id) &&
+        !t.id.startsWith('local_') &&
+        !t.fallbackAudio?.startsWith('/api/local-audio')
+    );
+    if (missing.length === 0) {
+      showToast('All songs are already downloaded');
+      return;
+    }
+    setIsDownloadingPlaylist(true);
+    let savedCount = 0;
+    try {
+      for (const track of missing) {
+        try {
+          const res = await fetch('/api/downloads/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ track }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const savedTrack: Track = data?.track || track;
+            setDownloadedTracks((prev) => {
+              const next = [savedTrack, ...prev.filter((x) => x.id !== savedTrack.id)];
+              saveDownloadedTracks(next);
+              return next;
+            });
+            savedCount++;
+          }
+        } catch {
+          // continue remaining tracks
+        }
+      }
+      showToast(
+        savedCount > 0
+          ? `Downloaded ${savedCount} of ${missing.length} songs`
+          : 'Unable to download playlist tracks'
+      );
+    } finally {
+      setIsDownloadingPlaylist(false);
+    }
+  };
+
   const updateLocalFoldersOnServer = async (body: Record<string, any>) => {
     setIsScanningLocal(true);
     setLocalScanError(null);
@@ -844,6 +906,9 @@ export function App() {
             onAddLocalFolderNative={handleAddLocalFolderNative}
             onAddLocalFolderManual={(folderPath) => updateLocalFoldersOnServer({ addFolder: folderPath })}
             onRemoveLocalFolder={(folderPath) => updateLocalFoldersOnServer({ removeFolder: folderPath })}
+            downloadedIds={downloadedIds}
+            isDownloadingPlaylist={isDownloadingPlaylist}
+            onDownloadAllTracks={handleDownloadAllTracks}
           />
         )}
       </main>
@@ -865,17 +930,74 @@ export function App() {
             }
           >
             <div
-              onClick={() => setShowNowPlaying(true)}
+              onTouchStart={(e) => {
+                if (e.touches.length !== 1) return;
+                const t = e.target as HTMLElement | null;
+                if (t?.closest('input, button')) return;
+                miniSwipeRef.current = {
+                  active: true,
+                  dragging: false,
+                  startX: e.touches[0].clientX,
+                  startY: e.touches[0].clientY,
+                  lastX: 0,
+                };
+                didSwipeMiniRef.current = false;
+              }}
+              onTouchMove={(e) => {
+                const st = miniSwipeRef.current;
+                if (!st.active || e.touches.length !== 1) return;
+                const dx = e.touches[0].clientX - st.startX;
+                const dy = e.touches[0].clientY - st.startY;
+                if (!st.dragging) {
+                  if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+                    st.dragging = true;
+                    didSwipeMiniRef.current = true;
+                  } else if (Math.abs(dy) > 12) {
+                    st.active = false;
+                    return;
+                  } else {
+                    return;
+                  }
+                }
+                const clamped = Math.max(-110, Math.min(110, dx));
+                st.lastX = clamped;
+                setMiniDragX(clamped);
+              }}
+              onTouchEnd={() => {
+                const st = miniSwipeRef.current;
+                if (!st.active) return;
+                const dx = st.lastX;
+                const wasDragging = st.dragging;
+                miniSwipeRef.current = { active: false, dragging: false, startX: 0, startY: 0, lastX: 0 };
+                setMiniDragX(0);
+                if (wasDragging && dx <= -52) {
+                  inAppPlayer.next();
+                } else if (wasDragging && dx >= 52) {
+                  inAppPlayer.prev();
+                }
+                if (wasDragging) {
+                  setTimeout(() => {
+                    didSwipeMiniRef.current = false;
+                  }, 120);
+                }
+              }}
+              onClick={() => {
+                if (!didSwipeMiniRef.current) {
+                  setShowNowPlaying(true);
+                }
+              }}
               className={`rounded-[24px] shadow-2xl overflow-hidden cursor-pointer transition ${
                 themeId === 'apple-liquid-glass'
                   ? 'fm-liquid-capsule'
                   : 'glass-surface border border-[var(--fm-glass-border)]'
               }`}
-              style={
-                themeId === 'apple-liquid-glass'
+              style={{
+                ...(themeId === 'apple-liquid-glass'
                   ? undefined
-                  : { backgroundColor: 'var(--fm-player-bg)' }
-              }
+                  : { backgroundColor: 'var(--fm-player-bg)' }),
+                transform: miniDragX !== 0 ? `translate3d(${miniDragX}px, 0, 0)` : undefined,
+                transition: miniDragX !== 0 ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
             >
               <div className="flex items-center gap-3 px-3 py-2">
                 <TrackArtwork
@@ -1063,6 +1185,7 @@ export function App() {
           onShareTrack={handleShareTrack}
           onOpenOverflowMenu={setOptionsTrack}
           onRetryTrack={() => inAppPlayer.retryCurrentTrack()}
+          onOpenArtist={(artistName) => setBrowseTarget({ type: 'artist', name: artistName })}
         />
       )}
 
@@ -1074,6 +1197,7 @@ export function App() {
             if (target) inAppPlayer.playTrack(target, playerState.queue);
           }}
           onRemoveQueueIndex={(idx) => inAppPlayer.removeFromQueue(idx)}
+          onMoveQueueItem={(fromIdx, toIdx) => inAppPlayer.moveQueueItem(fromIdx, toIdx)}
           onClearUpcoming={() => {
             inAppPlayer.clearUpcomingQueue();
             showToast('Cleared upcoming queue');
@@ -1170,8 +1294,22 @@ export function App() {
           onToggleFavorite={() => handleToggleFavorite(optionsTrack)}
           onToggleDownload={() => handleToggleDownload(optionsTrack)}
           onAddToPlaylist={() => setPlaylistPickerTrack(optionsTrack)}
+          onOpenArtist={(artistName) => setBrowseTarget({ type: 'artist', name: artistName })}
+          onOpenAlbum={(albumTitle, artistName) =>
+            setBrowseTarget({ type: 'album', title: albumTitle, artist: artistName })
+          }
           onShare={() => handleShareTrack(optionsTrack)}
           onClose={() => setOptionsTrack(null)}
+        />
+      )}
+
+      {browseTarget && (
+        <ArtistAlbumModal
+          target={browseTarget}
+          activeTrackId={playerState.currentTrack?.id}
+          onPlayTrack={(t, q) => inAppPlayer.playTrack(t, q)}
+          onOpenTrackOptions={setOptionsTrack}
+          onClose={() => setBrowseTarget(null)}
         />
       )}
 

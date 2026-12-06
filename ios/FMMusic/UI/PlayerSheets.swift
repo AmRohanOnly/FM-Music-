@@ -13,6 +13,7 @@ struct TrackRowView: View {
     @ObservedObject private var theme = DynamicThemeManager.shared
 
     @State private var showPlaylistPicker = false
+    @State private var browseDestination: BrowseDestination? = nil
 
     private var isCurrent: Bool { audio.currentTrack?.id == track.id }
     private var isLiked: Bool { store.isFavorite(track.id) }
@@ -115,6 +116,23 @@ struct TrackRowView: View {
                     Label("Add to Playlist", systemImage: "text.badge.plus")
                 }
 
+                if !track.artist.isEmpty {
+                    Button {
+                        browseDestination = .artist(name: track.artist)
+                    } label: {
+                        Label("Go to Artist", systemImage: "person.circle")
+                    }
+                }
+
+                if !track.album.isEmpty &&
+                    !["Single", "FM Music", "YouTube Music", "Up Next Radio", "Podcast", "Album"].contains(track.album) {
+                    Button {
+                        browseDestination = .album(title: track.album, artist: track.artist)
+                    } label: {
+                        Label("View Album", systemImage: "opticaldisc")
+                    }
+                }
+
                 if !track.isLocalTrack {
                     if isSavedOffline {
                         Button(role: .destructive) {
@@ -154,6 +172,9 @@ struct TrackRowView: View {
         .sheet(isPresented: $showPlaylistPicker) {
             PlaylistPickerSheet(track: track)
         }
+        .sheet(item: $browseDestination) { dest in
+            ArtistAlbumDetailSheet(destination: dest)
+        }
     }
 }
 
@@ -192,8 +213,8 @@ struct QueueSheetView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     } else {
-                        ForEach(nextStart..<audio.queue.count, id: \.self) { idx in
-                            let item = audio.queue[idx]
+                        ForEach(Array(audio.queue.dropFirst(nextStart).enumerated()), id: \.element.id) { relIdx, item in
+                            let idx = nextStart + relIdx
                             Button {
                                 audio.playTrack(item, inQueue: audio.queue)
                             } label: {
@@ -223,6 +244,9 @@ struct QueueSheetView: View {
                                 }
                             }
                         }
+                        .onMove { source, destination in
+                            audio.moveUpcomingQueueItems(fromOffsets: source, toOffset: destination)
+                        }
                     }
                 }
             }
@@ -236,7 +260,10 @@ struct QueueSheetView: View {
                         }
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if audio.queue.count - (audio.currentIndex + 1) > 1 {
+                        EditButton()
+                    }
                     Button("Done") { dismiss() }
                 }
             }
@@ -357,7 +384,10 @@ struct EqualizerSheetView: View {
             .navigationTitle("Equalizer & Speed")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if audio.queue.count - (audio.currentIndex + 1) > 1 {
+                        EditButton()
+                    }
                     Button("Done") { dismiss() }
                 }
             }
@@ -722,7 +752,10 @@ struct SettingsSheetView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if audio.queue.count - (audio.currentIndex + 1) > 1 {
+                        EditButton()
+                    }
                     Button("Done") { dismiss() }
                 }
             }
@@ -788,5 +821,265 @@ struct JSONBackupDocument: FileDocument {
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: data)
+    }
+}
+
+// MARK: - Artist & Album Detail Sheet
+
+struct ArtistAlbumDetailSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var innerTube = InnerTubeClientService.shared
+    @ObservedObject private var audio = AudioPlaybackManager.shared
+    @ObservedObject private var store = LibraryStore.shared
+    @ObservedObject private var theme = DynamicThemeManager.shared
+
+    let destination: BrowseDestination
+
+    @State private var activeDestination: BrowseDestination
+    @State private var isLoading = true
+    @State private var artistDetail: ArtistDetailResult?
+    @State private var albumDetail: AlbumDetailResult?
+
+    init(destination: BrowseDestination) {
+        self.destination = destination
+        _activeDestination = State(initialValue: destination)
+    }
+
+    private var tracks: [MusicTrack] {
+        switch activeDestination {
+        case .artist: return artistDetail?.topSongs ?? []
+        case .album: return albumDetail?.tracks ?? []
+        }
+    }
+
+    private var headerTitle: String {
+        switch activeDestination {
+        case .artist(let name, _): return artistDetail?.name ?? name
+        case .album(let title, _, _): return albumDetail?.title ?? title
+        }
+    }
+
+    private var headerSubtitle: String {
+        switch activeDestination {
+        case .artist:
+            if let sub = artistDetail?.subscriberCount, !sub.isEmpty { return sub }
+            return "Artist"
+        case .album(_, let artist, _):
+            return albumDetail?.subtitle.isEmpty == false ? (albumDetail?.subtitle ?? artist) : artist
+        }
+    }
+
+    private var heroURL: URL? {
+        let raw: String
+        switch activeDestination {
+        case .artist: raw = artistDetail?.thumbnailUrl ?? ""
+        case .album: raw = albumDetail?.thumbnailUrl ?? ""
+        }
+        return URL(string: raw)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(spacing: 14) {
+                        Group {
+                            if let heroURL {
+                                AsyncImage(url: heroURL) { phase in
+                                    if let img = phase.image {
+                                        img.resizable().scaledToFill()
+                                    } else {
+                                        Color.white.opacity(0.08)
+                                    }
+                                }
+                            } else {
+                                TrackArtworkView(track: tracks.first, size: 84, cornerRadius: 16)
+                            }
+                        }
+                        .frame(width: 84, height: 84)
+                        .clipShape(RoundedRectangle(cornerRadius: isArtistMode ? 42 : 16, style: .continuous))
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(isArtistMode ? "ARTIST" : "ALBUM")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(theme.primaryAccent)
+                                .tracking(1.1)
+                            Text(headerTitle)
+                                .font(.title3.bold())
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                            Text(headerSubtitle)
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.65))
+                                .lineLimit(1)
+                        }
+                    }
+
+                    if !tracks.isEmpty {
+                        let remainingCount = tracks.filter { !$0.isLocalTrack && !store.isDownloaded($0.id) }.count
+                        let isBulkDl = tracks.contains { store.downloadingTrackIds.contains($0.id) }
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                Button {
+                                    if let first = tracks.first {
+                                        audio.playTrack(first, inQueue: tracks)
+                                    }
+                                } label: {
+                                    Label("Play All", systemImage: "play.fill")
+                                        .font(.subheadline.weight(.bold))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 9)
+                                        .background(theme.primaryAccent, in: Capsule())
+                                }
+
+                                Button {
+                                    let mixed = tracks.shuffled()
+                                    if let first = mixed.first {
+                                        audio.playTrack(first, inQueue: mixed)
+                                    }
+                                } label: {
+                                    Label("Shuffle", systemImage: "shuffle")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 9)
+                                        .background(Color.white.opacity(0.10), in: Capsule())
+                                }
+
+                                Button {
+                                    Task { await store.downloadAllTracks(tracks) }
+                                } label: {
+                                    Label(
+                                        remainingCount == 0 ? "Offline" : (isBulkDl ? "Downloading..." : "Download All (\(remainingCount))"),
+                                        systemImage: remainingCount == 0 ? "checkmark.circle.fill" : "arrow.down.circle"
+                                    )
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(remainingCount == 0 ? theme.primaryAccent : .white)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 9)
+                                    .background(Color.white.opacity(0.10), in: Capsule())
+                                }
+                                .disabled(remainingCount == 0 || isBulkDl)
+                            }
+                        }
+                    }
+
+                    if isLoading {
+                        HStack(spacing: 10) {
+                            ProgressView().tint(theme.primaryAccent)
+                            Text("Loading from catalog...")
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.65))
+                        }
+                        .padding(.vertical, 24)
+                    } else {
+                        if let desc = (isArtistMode ? artistDetail?.description : albumDetail?.description), !desc.isEmpty {
+                            Text(desc)
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.65))
+                                .lineLimit(3)
+                        }
+
+                        if !tracks.isEmpty {
+                            Text(isArtistMode ? "Top Songs" : "Tracklist (\(tracks.count))")
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                            LazyVStack(spacing: 2) {
+                                ForEach(tracks) { track in
+                                    TrackRowView(track: store.normalizedTrack(track), queueContext: tracks)
+                                }
+                            }
+                        } else {
+                            Text("No tracks found right now.")
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.6))
+                        }
+
+                        let releaseCards = (artistDetail?.albums ?? []) + (artistDetail?.singles ?? [])
+                        if isArtistMode && !releaseCards.isEmpty {
+                            Text("Albums & Singles")
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                                .padding(.top, 6)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 12) {
+                                    ForEach(releaseCards) { card in
+                                        Button {
+                                            activeDestination = .album(
+                                                title: card.title,
+                                                artist: headerTitle,
+                                                browseId: card.browseId
+                                            )
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                AsyncImage(url: URL(string: card.thumbnailUrl)) { phase in
+                                                    if let img = phase.image {
+                                                        img.resizable().scaledToFill()
+                                                    } else {
+                                                        Color.white.opacity(0.08)
+                                                    }
+                                                }
+                                                .frame(width: 128, height: 128)
+                                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                                                Text(card.title)
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(.white)
+                                                    .lineLimit(1)
+                                                if !card.subtitle.isEmpty {
+                                                    Text(card.subtitle)
+                                                        .font(.caption)
+                                                        .foregroundStyle(.white.opacity(0.6))
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                            .frame(width: 128)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+            }
+            .background(theme.canvasBackground.ignoresSafeArea())
+            .navigationTitle(isArtistMode ? "Artist" : "Album")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if activeDestination != destination {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Back") {
+                            activeDestination = destination
+                        }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task(id: activeDestination.id) {
+                isLoading = true
+                switch activeDestination {
+                case .artist(let name, let browseId):
+                    artistDetail = await innerTube.browseArtist(name: name, browseId: browseId)
+                    albumDetail = nil
+                case .album(let title, let artist, let browseId):
+                    albumDetail = await innerTube.browseAlbum(title: title, artist: artist, browseId: browseId)
+                    artistDetail = nil
+                }
+                isLoading = false
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var isArtistMode: Bool {
+        if case .artist = activeDestination { return true }
+        return false
     }
 }

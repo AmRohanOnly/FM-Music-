@@ -5,6 +5,7 @@ struct MiniPlayerView: View {
     @ObservedObject private var theme = DynamicThemeManager.shared
 
     let onTapOpen: () -> Void
+    @State private var horizontalDragX: CGFloat = 0
 
     var body: some View {
         if let track = audio.currentTrack {
@@ -77,6 +78,32 @@ struct MiniPlayerView: View {
                     .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
             )
             .shadow(color: Color.black.opacity(0.45), radius: 16, x: 0, y: 8)
+            .offset(x: horizontalDragX)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 22)
+                    .onChanged { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if abs(dx) > abs(dy) * 1.25 {
+                            horizontalDragX = max(-72, min(72, dx * 0.45))
+                        }
+                    }
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        let projected = value.predictedEndTranslation.width
+                        if abs(dx) > abs(dy) * 1.2 && (abs(dx) > 54 || abs(projected) > 120) {
+                            if dx < 0 {
+                                audio.playNext()
+                            } else {
+                                audio.playPrevious()
+                            }
+                        }
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            horizontalDragX = 0
+                        }
+                    }
+            )
             .padding(.horizontal, 10)
         }
     }

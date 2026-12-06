@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -911,14 +912,34 @@ class MusicApplication : Application() {
         return cleaned.ifBlank { fallback }
     }
 
+    fun downloadAllTracks(tracks: List<MusicTrack>) {
+        val pending = tracks
+            .distinctBy { it.id }
+            .filter { !mutableDownloads.value.contains(it.id) && !mutableDownloading.value.contains(it.id) }
+        if (pending.isEmpty()) return
+        appScope.launch {
+            for (track in pending) {
+                if (!mutableDownloads.value.contains(track.id)) {
+                    performDownload(track)
+                }
+            }
+        }
+    }
+
     private fun triggerDownload(track: MusicTrack) {
         val trackId = track.id
         if (mutableDownloading.value.contains(trackId)) return
-        mutableDownloading.update { it + trackId }
-
         appScope.launch {
-            val stagingFile = File(getStagingDir(), "${trackId}_${System.currentTimeMillis()}.tmp")
-            try {
+            performDownload(track)
+        }
+    }
+
+    private suspend fun performDownload(track: MusicTrack) = withContext(Dispatchers.IO) {
+        val trackId = track.id
+        if (mutableDownloading.value.contains(trackId)) return@withContext
+        mutableDownloading.update { it + trackId }
+        val stagingFile = File(getStagingDir(), "${trackId}_${System.currentTimeMillis()}.tmp")
+        try {
                 val streamInfo = innerTubeService.extractPlayerStream(
                     track.youtubeId.ifBlank { track.id },
                     allowFallback = false
@@ -1094,7 +1115,6 @@ class MusicApplication : Application() {
                 mutableDownloading.update { it - trackId }
             }
         }
-    }
 
     fun getNotificationPromptCount(): Int {
         return prefs.getInt(PREF_NOTIF_PROMPT_COUNT, 0)

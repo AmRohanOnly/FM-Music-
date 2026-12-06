@@ -1,23 +1,35 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronRight,
   Clock,
   CornerDownRight,
+  Disc3,
   Download,
   FolderOpen,
+  GripVertical,
   HardDrive,
   Heart,
   ListMusic,
+  Loader2,
   MoreVertical,
   Play,
   Plus,
   Radio,
   Share2,
+  Shuffle,
+  User,
   X,
 } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
-import { VisitorSessionState } from '../services/musicNetworkClient';
+import {
+  AlbumDetailResult,
+  ArtistDetailResult,
+  musicNetworkClient,
+  VisitorSessionState,
+} from '../services/musicNetworkClient';
 import { InAppPlayerState } from '../services/inAppPlayerManager';
 import {
   AccentConfig,
@@ -82,6 +94,7 @@ export function UpNextQueueModal({
   state,
   onPlayQueueIndex,
   onRemoveQueueIndex,
+  onMoveQueueItem,
   onClearUpcoming,
   onPlaySuggestion,
   onEnqueueSuggestion,
@@ -91,12 +104,14 @@ export function UpNextQueueModal({
   state: InAppPlayerState;
   onPlayQueueIndex: (index: number) => void;
   onRemoveQueueIndex: (index: number) => void;
+  onMoveQueueItem?: (fromIndex: number, toIndex: number) => void;
   onClearUpcoming: () => void;
   onPlaySuggestion: (track: Track) => void;
   onEnqueueSuggestion: (track: Track) => void;
   onToggleAutoplay: () => void;
   onClose: () => void;
 }) {
+  const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
   const queueIds = useMemo(() => new Set(state.queue.map((t) => t.id)), [state.queue]);
   const queuedSuggested = useMemo(
     () => state.suggestedTracks.filter((t) => !queueIds.has(t.id)),
@@ -134,16 +149,33 @@ export function UpNextQueueModal({
       <div className="space-y-2">
         {state.queue.map((track, idx) => {
           const isCurrent = idx === state.queueIndex;
+          const canMoveUp = !isCurrent && idx > 0 && idx - 1 !== state.queueIndex;
+          const canMoveDown = !isCurrent && idx < state.queue.length - 1 && idx + 1 !== state.queueIndex;
           return (
             <div
               key={`q_${track.id}_${idx}`}
+              draggable={!isCurrent && Boolean(onMoveQueueItem)}
+              onDragStart={() => setDragFromIdx(idx)}
+              onDragOver={(e) => {
+                if (dragFromIdx !== null && !isCurrent) e.preventDefault();
+              }}
+              onDrop={() => {
+                if (dragFromIdx !== null && !isCurrent && dragFromIdx !== idx) {
+                  onMoveQueueItem?.(dragFromIdx, idx);
+                }
+                setDragFromIdx(null);
+              }}
+              onDragEnd={() => setDragFromIdx(null)}
               onClick={() => onPlayQueueIndex(idx)}
-              className={`flex items-center gap-3 p-2.5 rounded-[14px] border cursor-pointer transition ${
+              className={`flex items-center gap-2.5 p-2.5 rounded-[14px] border cursor-pointer transition ${
                 isCurrent
                   ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)]'
                   : 'bg-[var(--fm-surface-card)] border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)]'
               }`}
             >
+              {!isCurrent && onMoveQueueItem && (
+                <GripVertical className="w-3.5 h-3.5 text-[var(--fm-text-muted)] shrink-0 cursor-grab" />
+              )}
               <TrackArtwork
                 src={track.thumbnail}
                 alt={track.title}
@@ -162,16 +194,44 @@ export function UpNextQueueModal({
                 </div>
               </div>
               {!isCurrent && (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onRemoveQueueIndex(idx);
-                  }}
-                  title="Remove from queue"
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-white hover:bg-white/10 shrink-0 transition"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  {onMoveQueueItem && (
+                    <>
+                      <button
+                        disabled={!canMoveUp}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (canMoveUp) onMoveQueueItem(idx, idx - 1);
+                        }}
+                        title="Move up"
+                        className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-white hover:bg-white/10 disabled:opacity-25 transition"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        disabled={!canMoveDown}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (canMoveDown) onMoveQueueItem(idx, idx + 1);
+                        }}
+                        title="Move down"
+                        className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-white hover:bg-white/10 disabled:opacity-25 transition"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemoveQueueIndex(idx);
+                    }}
+                    title="Remove from queue"
+                    className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-white hover:bg-white/10 shrink-0 transition"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               )}
             </div>
           );
@@ -728,6 +788,8 @@ export function TrackOptionsModal({
   onToggleFavorite,
   onToggleDownload,
   onAddToPlaylist,
+  onOpenArtist,
+  onOpenAlbum,
   onShare,
   onClose,
 }: {
@@ -744,6 +806,8 @@ export function TrackOptionsModal({
   onToggleFavorite: () => void;
   onToggleDownload: () => void;
   onAddToPlaylist: () => void;
+  onOpenArtist?: (artistName: string) => void;
+  onOpenAlbum?: (albumTitle: string, artistName: string) => void;
   onShare: () => void;
   onClose: () => void;
 }) {
@@ -816,6 +880,24 @@ export function TrackOptionsModal({
       icon: <Plus className="w-4 h-4 text-[var(--fm-text)]" />,
       action: onAddToPlaylist,
     },
+    ...(onOpenArtist && track.artist
+      ? [
+          {
+            label: `Go to Artist (${track.artist})`,
+            icon: <User className="w-4 h-4 text-[var(--fm-accent)]" />,
+            action: () => onOpenArtist(track.artist),
+          },
+        ]
+      : []),
+    ...(onOpenAlbum && track.album && track.album !== 'Single' && track.album !== 'FM Music'
+      ? [
+          {
+            label: `View Album (${track.album})`,
+            icon: <Disc3 className="w-4 h-4 text-[var(--fm-text)]" />,
+            action: () => onOpenAlbum(track.album || '', track.artist),
+          },
+        ]
+      : []),
     {
       label: 'Share track',
       icon: <Share2 className="w-4 h-4 text-[var(--fm-text)]" />,
@@ -1172,6 +1254,224 @@ export function ImportPlaylistModal({
           </button>
         </div>
       </form>
+    </ModalBackdrop>
+  );
+}
+
+export function ArtistAlbumModal({
+  target,
+  activeTrackId,
+  onPlayTrack,
+  onOpenTrackOptions,
+  onClose,
+}: {
+  target:
+    | { type: 'artist'; name: string; browseId?: string }
+    | { type: 'album'; title: string; artist: string; browseId?: string };
+  activeTrackId?: string;
+  onPlayTrack: (track: Track, explicitQueue?: Track[]) => void;
+  onOpenTrackOptions: (track: Track) => void;
+  onClose: () => void;
+}) {
+  const [viewTarget, setViewTarget] = useState(target);
+  const [loading, setLoading] = useState(true);
+  const [artistData, setArtistData] = useState<ArtistDetailResult | null>(null);
+  const [albumData, setAlbumData] = useState<AlbumDetailResult | null>(null);
+
+  useEffect(() => {
+    setViewTarget(target);
+  }, [target]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    if (viewTarget.type === 'artist') {
+      setAlbumData(null);
+      musicNetworkClient
+        .browseArtist(viewTarget.name, viewTarget.browseId)
+        .then((res) => {
+          if (!cancelled) setArtistData(res);
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    } else {
+      setArtistData(null);
+      musicNetworkClient
+        .browseAlbum(viewTarget.title, viewTarget.artist, viewTarget.browseId)
+        .then((res) => {
+          if (!cancelled) setAlbumData(res);
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [viewTarget]);
+
+  const toTrack = (item: ArtistDetailResult['topSongs'][number]): Track => ({
+    id: item.id,
+    title: item.title,
+    artist: item.artist,
+    album: item.album || 'Single',
+    vibe: 'Top hits',
+    duration: item.durationSeconds,
+    durationFormatted:
+      item.duration ||
+      (item.durationSeconds > 0
+        ? `${Math.floor(item.durationSeconds / 60)}:${String(Math.floor(item.durationSeconds % 60)).padStart(2, '0')}`
+        : '0:00'),
+    youtubeId: item.youtubeId,
+    lyrics: [],
+    thumbnail: item.thumbnailUrl,
+  });
+
+  const tracks = useMemo(() => {
+    const raw = viewTarget.type === 'artist' ? artistData?.topSongs || [] : albumData?.tracks || [];
+    return raw.map(toTrack);
+  }, [albumData, artistData, viewTarget.type]);
+
+  const headerTitle =
+    viewTarget.type === 'artist'
+      ? artistData?.name || viewTarget.name
+      : albumData?.title || viewTarget.title;
+  const headerSub =
+    viewTarget.type === 'artist'
+      ? artistData?.description || 'Artist'
+      : albumData?.subtitle || viewTarget.artist;
+  const heroThumb =
+    viewTarget.type === 'artist' ? artistData?.thumbnailUrl : albumData?.thumbnailUrl;
+
+  return (
+    <ModalBackdrop title={headerTitle} subtitle={headerSub} onClose={onClose}>
+      {loading ? (
+        <div className="py-12 flex flex-col items-center gap-3 text-xs text-[var(--fm-text-muted)]">
+          <Loader2 className="w-6 h-6 animate-spin text-[var(--fm-accent)]" />
+          <span>Loading {viewTarget.type === 'artist' ? 'artist catalog' : 'album tracks'}...</span>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          <div className="flex items-center gap-4">
+            <TrackArtwork
+              src={heroThumb || tracks[0]?.thumbnail || ''}
+              alt={headerTitle}
+              className={`w-20 h-20 shrink-0 ${
+                viewTarget.type === 'artist' ? 'rounded-full' : 'rounded-[16px]'
+              }`}
+            />
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="text-base font-bold text-[var(--fm-text)] truncate">{headerTitle}</div>
+              {headerSub && (
+                <div className="text-xs text-[var(--fm-text-muted)] line-clamp-2">{headerSub}</div>
+              )}
+              {tracks.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => onPlayTrack(tracks[0], tracks)}
+                    className="px-4 py-1.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    Play All
+                  </button>
+                  <button
+                    onClick={() => {
+                      const mixed = [...tracks].sort(() => Math.random() - 0.5);
+                      if (mixed[0]) onPlayTrack(mixed[0], mixed);
+                    }}
+                    className="px-3.5 py-1.5 rounded-full bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-xs font-semibold text-[var(--fm-text)] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                    Shuffle
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {viewTarget.type === 'artist' && artistData && artistData.albums.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--fm-text-muted)]">
+                Albums &amp; Singles
+              </h4>
+              <div className="flex gap-3 overflow-x-auto pb-1 no-scrollbar">
+                {artistData.albums.map((alb) => (
+                  <button
+                    key={alb.browseId}
+                    onClick={() =>
+                      setViewTarget({
+                        type: 'album',
+                        title: alb.title,
+                        artist: artistData.name,
+                        browseId: alb.browseId,
+                      })
+                    }
+                    className="w-28 shrink-0 text-left group cursor-pointer"
+                  >
+                    <TrackArtwork
+                      src={alb.thumbnailUrl}
+                      alt={alb.title}
+                      className="w-28 h-28 rounded-[12px] mb-1.5 group-hover:brightness-110 transition"
+                    />
+                    <div className="text-xs font-semibold text-[var(--fm-text)] truncate">
+                      {alb.title}
+                    </div>
+                    <div className="text-[11px] text-[var(--fm-text-muted)] truncate">
+                      {alb.subtitle}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {tracks.length > 0 && (
+            <div className="space-y-1.5">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--fm-text-muted)]">
+                {viewTarget.type === 'artist' ? 'Top Songs' : 'Tracks'}
+              </h4>
+              {tracks.map((t, i) => {
+                const isActive = t.id === activeTrackId;
+                return (
+                  <div
+                    key={`${t.id}_${i}`}
+                    onClick={() => onPlayTrack(t, tracks)}
+                    className="flex items-center gap-3 p-2 rounded-[14px] hover:bg-[var(--fm-surface-card)] cursor-pointer transition"
+                  >
+                    <TrackArtwork
+                      src={t.thumbnail}
+                      alt={t.title}
+                      className="w-11 h-11 rounded-[10px] shrink-0"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div
+                        className={`text-sm font-semibold truncate ${
+                          isActive ? 'text-[var(--fm-accent)]' : 'text-[var(--fm-text)]'
+                        }`}
+                      >
+                        {t.title}
+                      </div>
+                      <div className="text-xs text-[var(--fm-text-muted)] truncate">
+                        {t.artist} • {t.durationFormatted}
+                      </div>
+                    </div>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenTrackOptions(t);
+                      }}
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--fm-text-muted)]"
+                    >
+                      <MoreVertical className="w-4 h-4" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
     </ModalBackdrop>
   );
 }

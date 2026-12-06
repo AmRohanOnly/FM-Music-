@@ -251,6 +251,31 @@ export interface StreamFormatInfo {
   requiresYouTubeEngine?: boolean;
 }
 
+export interface BrowseCardItem {
+  title: string;
+  subtitle: string;
+  browseId: string;
+  thumbnailUrl: string;
+}
+
+export interface ArtistDetailResult {
+  browseId: string;
+  name: string;
+  description: string;
+  thumbnailUrl: string;
+  topSongs: CatalogSearchItem[];
+  albums: BrowseCardItem[];
+}
+
+export interface AlbumDetailResult {
+  browseId: string;
+  title: string;
+  artist: string;
+  subtitle: string;
+  thumbnailUrl: string;
+  tracks: CatalogSearchItem[];
+}
+
 export class MusicNetworkClient {
   readonly catalog: InnerTubeCatalogClient;
   private session: SessionSnapshot;
@@ -663,6 +688,152 @@ export class MusicNetworkClient {
       return this.searchOnlineTracks(q);
     }
     return [];
+  }
+
+  async fetchSearchSuggestions(query: string): Promise<string[]> {
+    const clean = query.trim();
+    if (!clean || typeof window === 'undefined') return [];
+    try {
+      const res = await fetch(`/api/search-suggestions?q=${encodeURIComponent(clean)}`, {
+        signal: AbortSignal.timeout(3000),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.suggestions)) {
+          return data.suggestions.map((s: any) => String(s)).filter(Boolean);
+        }
+      }
+    } catch {
+      // Ignore autocomplete timeout
+    }
+    return [];
+  }
+
+  async browseArtist(name: string, browseId?: string): Promise<ArtistDetailResult> {
+    const params = new URLSearchParams();
+    if (name) params.set('name', name);
+    if (browseId) params.set('id', browseId);
+    const fallbackResult: ArtistDetailResult = {
+      browseId: browseId || '',
+      name: name || 'Artist',
+      description: '',
+      thumbnailUrl: '',
+      topSongs: [],
+      albums: [],
+    };
+    if (typeof window === 'undefined') return fallbackResult;
+    try {
+      const res = await fetch(`/api/browse/artist?${params.toString()}`, {
+        signal: AbortSignal.timeout(9000),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const topSongs: CatalogSearchItem[] = Array.isArray(data?.topSongs)
+          ? data.topSongs.map((item: any) => ({
+              id: String(item.id || `ytm_${item.youtubeId}`),
+              youtubeId: String(item.youtubeId || ''),
+              title: String(item.title || 'Unknown Title'),
+              artist: String(item.artist || name || 'Artist'),
+              album: String(item.album || 'Top Song'),
+              type: 'song' as const,
+              duration: String(item.duration || '3:30'),
+              durationSeconds: Number(item.durationSeconds) || 210,
+              thumbnailUrl: String(item.thumbnailUrl || ''),
+              source: 'youtube_music' as const,
+            }))
+          : [];
+        return {
+          browseId: String(data?.browseId || browseId || ''),
+          name: String(data?.name || name || 'Artist'),
+          description: String(data?.description || ''),
+          thumbnailUrl: String(data?.thumbnailUrl || topSongs[0]?.thumbnailUrl || ''),
+          topSongs,
+          albums: Array.isArray(data?.albums) ? data.albums : [],
+        };
+      }
+    } catch {
+      // Fallback via searchOnlineTracks
+    }
+    const searchRes = await this.searchOnlineTracks(name);
+    return {
+      ...fallbackResult,
+      topSongs: searchRes.map((t) => ({
+        id: t.id,
+        youtubeId: t.youtubeId,
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        type: 'song',
+        duration: t.durationFormatted,
+        durationSeconds: t.duration,
+        thumbnailUrl: t.thumbnail,
+        source: 'youtube_music',
+      })),
+    };
+  }
+
+  async browseAlbum(title: string, artist: string, browseId?: string): Promise<AlbumDetailResult> {
+    const params = new URLSearchParams();
+    if (title) params.set('title', title);
+    if (artist) params.set('artist', artist);
+    if (browseId) params.set('id', browseId);
+    const fallbackResult: AlbumDetailResult = {
+      browseId: browseId || '',
+      title: title || 'Album',
+      artist: artist || 'Artist',
+      subtitle: '',
+      thumbnailUrl: '',
+      tracks: [],
+    };
+    if (typeof window === 'undefined') return fallbackResult;
+    try {
+      const res = await fetch(`/api/browse/album?${params.toString()}`, {
+        signal: AbortSignal.timeout(9000),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const tracks: CatalogSearchItem[] = Array.isArray(data?.tracks)
+          ? data.tracks.map((item: any) => ({
+              id: String(item.id || `ytm_${item.youtubeId}`),
+              youtubeId: String(item.youtubeId || ''),
+              title: String(item.title || 'Unknown Title'),
+              artist: String(item.artist || artist || 'Artist'),
+              album: String(item.album || title || 'Album'),
+              type: 'song' as const,
+              duration: String(item.duration || '3:30'),
+              durationSeconds: Number(item.durationSeconds) || 210,
+              thumbnailUrl: String(item.thumbnailUrl || ''),
+              source: 'youtube_music' as const,
+            }))
+          : [];
+        return {
+          browseId: String(data?.browseId || browseId || ''),
+          title: String(data?.title || title || 'Album'),
+          artist: String(data?.artist || artist || 'Artist'),
+          subtitle: String(data?.subtitle || ''),
+          thumbnailUrl: String(data?.thumbnailUrl || tracks[0]?.thumbnailUrl || ''),
+          tracks,
+        };
+      }
+    } catch {
+      // Fallback below
+    }
+    const searchRes = await this.searchOnlineTracks(`${title} ${artist}`.trim());
+    return {
+      ...fallbackResult,
+      tracks: searchRes.map((t) => ({
+        id: t.id,
+        youtubeId: t.youtubeId,
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        type: 'song',
+        duration: t.durationFormatted,
+        durationSeconds: t.duration,
+        thumbnailUrl: t.thumbnail,
+        source: 'youtube_music',
+      })),
+    };
   }
 
   close(): void {

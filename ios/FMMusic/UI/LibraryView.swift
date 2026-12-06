@@ -212,6 +212,26 @@ struct LibraryView: View {
                             .padding(.vertical, 9)
                             .background(Color.white.opacity(0.10), in: Capsule())
                     }
+
+                    let downloadable = tracks.filter { !$0.isLocalTrack }
+                    if !downloadable.isEmpty {
+                        let remaining = downloadable.filter { !store.isDownloaded($0.id) }.count
+                        let isBulkDl = downloadable.contains { store.downloadingTrackIds.contains($0.id) }
+                        Button {
+                            Task { await store.downloadAllTracks(downloadable) }
+                        } label: {
+                            Label(
+                                remaining == 0 ? "Offline" : (isBulkDl ? "Downloading..." : "Download All"),
+                                systemImage: remaining == 0 ? "checkmark.circle.fill" : "arrow.down.circle"
+                            )
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(remaining == 0 ? theme.primaryAccent : .white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(Color.white.opacity(0.10), in: Capsule())
+                        }
+                        .disabled(remaining == 0 || isBulkDl)
+                    }
                 }
 
                 LazyVStack(spacing: 2) {
@@ -320,29 +340,48 @@ struct PlaylistDetailView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(.white.opacity(0.65))
                             if !playlist.tracks.isEmpty {
-                                HStack(spacing: 8) {
-                                    Button("Play All") {
-                                        if let first = playlist.tracks.first {
-                                            audio.playTrack(first, inQueue: playlist.tracks)
+                                let remaining = playlist.tracks.filter { !$0.isLocalTrack && !store.isDownloaded($0.id) }.count
+                                let isBulkDl = playlist.tracks.contains { store.downloadingTrackIds.contains($0.id) }
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        Button("Play All") {
+                                            if let first = playlist.tracks.first {
+                                                audio.playTrack(first, inQueue: playlist.tracks)
+                                            }
                                         }
-                                    }
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(.black)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 7)
-                                    .background(theme.primaryAccent, in: Capsule())
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 7)
+                                        .background(theme.primaryAccent, in: Capsule())
 
-                                    Button("Shuffle") {
-                                        let mixed = playlist.tracks.shuffled()
-                                        if let first = mixed.first {
-                                            audio.playTrack(first, inQueue: mixed)
+                                        Button("Shuffle") {
+                                            let mixed = playlist.tracks.shuffled()
+                                            if let first = mixed.first {
+                                                audio.playTrack(first, inQueue: mixed)
+                                            }
                                         }
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 7)
+                                        .background(Color.white.opacity(0.10), in: Capsule())
+
+                                        Button {
+                                            Task { await store.downloadAllTracks(playlist.tracks) }
+                                        } label: {
+                                            Label(
+                                                remaining == 0 ? "Offline" : (isBulkDl ? "Downloading..." : "Download All (\(remaining))"),
+                                                systemImage: remaining == 0 ? "checkmark.circle.fill" : "arrow.down.circle"
+                                            )
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(remaining == 0 ? theme.primaryAccent : .white)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 7)
+                                            .background(Color.white.opacity(0.10), in: Capsule())
+                                        }
+                                        .disabled(remaining == 0 || isBulkDl)
                                     }
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 7)
-                                    .background(Color.white.opacity(0.10), in: Capsule())
                                 }
                                 .padding(.top, 4)
                             }

@@ -149,6 +149,33 @@ class MusicApplication : Application() {
     private val mutableHandoffPeerUrl = MutableStateFlow("")
     val handoffPeerUrl = mutableHandoffPeerUrl.asStateFlow()
 
+    private val mutableArtworkStyle = MutableStateFlow("CARD")
+    val artworkStyle = mutableArtworkStyle.asStateFlow()
+
+    private val mutableHapticFeedbackEnabled = MutableStateFlow(true)
+    val hapticFeedbackEnabled = mutableHapticFeedbackEnabled.asStateFlow()
+
+    private val mutableLyricsFontScale = MutableStateFlow("LARGE")
+    val lyricsFontScale = mutableLyricsFontScale.asStateFlow()
+
+    private val mutableLyricsAlign = MutableStateFlow("LEFT")
+    val lyricsAlign = mutableLyricsAlign.asStateFlow()
+
+    private val mutableStartupTab = MutableStateFlow("HOME")
+    val startupTab = mutableStartupTab.asStateFlow()
+
+    private val mutableShowContinueListening = MutableStateFlow(true)
+    val showContinueListening = mutableShowContinueListening.asStateFlow()
+
+    private val mutableShowPersonalMixes = MutableStateFlow(true)
+    val showPersonalMixes = mutableShowPersonalMixes.asStateFlow()
+
+    private val mutableShowRegionalCharts = MutableStateFlow(true)
+    val showRegionalCharts = mutableShowRegionalCharts.asStateFlow()
+
+    private val mutableShowMoodTiles = MutableStateFlow(true)
+    val showMoodTiles = mutableShowMoodTiles.asStateFlow()
+
     @Volatile
     private var lastLocalScanMs: Long = 0L
     @Volatile
@@ -195,6 +222,15 @@ class MusicApplication : Application() {
             mutableLyricsOffsetMs.value = prefs.getLong(PREF_LYRICS_OFFSET_MS, 0L).coerceIn(-5000L, 5000L)
             mutableChartsRegion.value = prefs.getString(PREF_CHARTS_REGION, "ZZ") ?: "ZZ"
             mutableHandoffPeerUrl.value = prefs.getString(PREF_HANDOFF_PEER_URL, "") ?: ""
+            mutableArtworkStyle.value = prefs.getString(PREF_ARTWORK_STYLE, "CARD") ?: "CARD"
+            mutableHapticFeedbackEnabled.value = prefs.getBoolean(PREF_HAPTIC_FEEDBACK, true)
+            mutableLyricsFontScale.value = prefs.getString(PREF_LYRICS_FONT_SCALE, "LARGE") ?: "LARGE"
+            mutableLyricsAlign.value = prefs.getString(PREF_LYRICS_ALIGN, "LEFT") ?: "LEFT"
+            mutableStartupTab.value = prefs.getString(PREF_STARTUP_TAB, "HOME") ?: "HOME"
+            mutableShowContinueListening.value = prefs.getBoolean(PREF_SHOW_CONTINUE_LISTENING, true)
+            mutableShowPersonalMixes.value = prefs.getBoolean(PREF_SHOW_PERSONAL_MIXES, true)
+            mutableShowRegionalCharts.value = prefs.getBoolean(PREF_SHOW_REGIONAL_CHARTS, true)
+            mutableShowMoodTiles.value = prefs.getBoolean(PREF_SHOW_MOOD_TILES, true)
 
             val resumeJson = prefs.getString(PREF_RESUME_POSITIONS, null)
             if (!resumeJson.isNullOrBlank()) {
@@ -608,6 +644,61 @@ class MusicApplication : Application() {
         val clean = url.trim().trimEnd('/')
         mutableHandoffPeerUrl.value = clean
         prefs.edit().putString(PREF_HANDOFF_PEER_URL, clean).apply()
+    }
+
+    fun setArtworkStyle(style: String) {
+        val clean = if (style in listOf("CARD", "VINYL", "GLOW")) style else "CARD"
+        mutableArtworkStyle.value = clean
+        prefs.edit().putString(PREF_ARTWORK_STYLE, clean).apply()
+    }
+
+    fun setHapticFeedbackEnabled(enabled: Boolean) {
+        mutableHapticFeedbackEnabled.value = enabled
+        prefs.edit().putBoolean(PREF_HAPTIC_FEEDBACK, enabled).apply()
+    }
+
+    fun setLyricsFontScale(scale: String) {
+        val clean = if (scale in listOf("COMPACT", "LARGE", "XLARGE")) scale else "LARGE"
+        mutableLyricsFontScale.value = clean
+        prefs.edit().putString(PREF_LYRICS_FONT_SCALE, clean).apply()
+    }
+
+    fun setLyricsAlign(align: String) {
+        val clean = if (align in listOf("LEFT", "CENTER")) align else "LEFT"
+        mutableLyricsAlign.value = clean
+        prefs.edit().putString(PREF_LYRICS_ALIGN, clean).apply()
+    }
+
+    fun setStartupTab(tab: String) {
+        val clean = if (tab in listOf("HOME", "SEARCH", "LIBRARY")) tab else "HOME"
+        mutableStartupTab.value = clean
+        prefs.edit().putString(PREF_STARTUP_TAB, clean).apply()
+    }
+
+    fun setHomeSectionVisibility(
+        continueListening: Boolean? = null,
+        personalMixes: Boolean? = null,
+        regionalCharts: Boolean? = null,
+        moodTiles: Boolean? = null
+    ) {
+        val editor = prefs.edit()
+        continueListening?.let {
+            mutableShowContinueListening.value = it
+            editor.putBoolean(PREF_SHOW_CONTINUE_LISTENING, it)
+        }
+        personalMixes?.let {
+            mutableShowPersonalMixes.value = it
+            editor.putBoolean(PREF_SHOW_PERSONAL_MIXES, it)
+        }
+        regionalCharts?.let {
+            mutableShowRegionalCharts.value = it
+            editor.putBoolean(PREF_SHOW_REGIONAL_CHARTS, it)
+        }
+        moodTiles?.let {
+            mutableShowMoodTiles.value = it
+            editor.putBoolean(PREF_SHOW_MOOD_TILES, it)
+        }
+        editor.apply()
     }
 
     fun getResumePositionMs(trackId: String): Long {
@@ -1268,6 +1359,15 @@ class MusicApplication : Application() {
         private const val PREF_CHARTS_REGION = "pref_charts_region_v1"
         private const val PREF_RESUME_POSITIONS = "pref_resume_positions_v1"
         private const val PREF_HANDOFF_PEER_URL = "pref_handoff_peer_url_v1"
+        private const val PREF_ARTWORK_STYLE = "pref_artwork_style_v1"
+        private const val PREF_HAPTIC_FEEDBACK = "pref_haptic_feedback_v1"
+        private const val PREF_LYRICS_FONT_SCALE = "pref_lyrics_font_scale_v1"
+        private const val PREF_LYRICS_ALIGN = "pref_lyrics_align_v1"
+        private const val PREF_STARTUP_TAB = "pref_startup_tab_v1"
+        private const val PREF_SHOW_CONTINUE_LISTENING = "pref_show_continue_listening_v1"
+        private const val PREF_SHOW_PERSONAL_MIXES = "pref_show_personal_mixes_v1"
+        private const val PREF_SHOW_REGIONAL_CHARTS = "pref_show_regional_charts_v1"
+        private const val PREF_SHOW_MOOD_TILES = "pref_show_mood_tiles_v1"
         private const val PREF_NOTIF_PROMPT_COUNT = "pref_notif_prompt_count_v1"
         private const val PREF_HISTORY = "pref_history_v1"
         private const val PREF_PLAY_COUNTS = "pref_play_counts_v1"

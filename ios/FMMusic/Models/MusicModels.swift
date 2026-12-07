@@ -196,6 +196,27 @@ struct EqualizerConfig: Codable, Hashable {
     var enabled: Bool = true
     var activeProfileId: String = "flat"
     var bands: EqualizerBands = .flat
+    var customProfiles: [EqualizerProfile] = []
+
+    init(
+        enabled: Bool = true,
+        activeProfileId: String = "flat",
+        bands: EqualizerBands = .flat,
+        customProfiles: [EqualizerProfile] = []
+    ) {
+        self.enabled = enabled
+        self.activeProfileId = activeProfileId
+        self.bands = bands
+        self.customProfiles = customProfiles
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        activeProfileId = try c.decodeIfPresent(String.self, forKey: .activeProfileId) ?? "flat"
+        bands = try c.decodeIfPresent(EqualizerBands.self, forKey: .bands) ?? .flat
+        customProfiles = try c.decodeIfPresent([EqualizerProfile].self, forKey: .customProfiles) ?? []
+    }
 }
 
 enum AppThemeId: String, Codable, CaseIterable, Identifiable {
@@ -203,6 +224,9 @@ enum AppThemeId: String, Codable, CaseIterable, Identifiable {
     case oledDynamic = "OLED_DYNAMIC"
     case obsidianRose = "OBSIDIAN_ROSE"
     case azureFrost = "AZURE_FROST"
+    case midnightLime = "MIDNIGHT_LIME"
+    case auroraCyan = "AURORA_CYAN"
+    case amberVinyl = "AMBER_VINYL"
 
     var id: String { rawValue }
 
@@ -212,6 +236,9 @@ enum AppThemeId: String, Codable, CaseIterable, Identifiable {
         case .oledDynamic: return "OLED Black"
         case .obsidianRose: return "Velvet Rose"
         case .azureFrost: return "Apple Azure"
+        case .midnightLime: return "Midnight Lime"
+        case .auroraCyan: return "Aurora Glass"
+        case .amberVinyl: return "Amber Vinyl"
         }
     }
 
@@ -221,6 +248,109 @@ enum AppThemeId: String, Codable, CaseIterable, Identifiable {
         case .oledDynamic: return Color(red: 0.85, green: 0.87, blue: 0.96)
         case .obsidianRose: return Color(red: 1.0, green: 0.45, blue: 0.62)
         case .azureFrost: return Color(red: 0.0, green: 0.48, blue: 1.0)
+        case .midnightLime: return Color(red: 0.73, green: 0.95, blue: 0.42)
+        case .auroraCyan: return Color(red: 0.22, green: 0.74, blue: 0.97)
+        case .amberVinyl: return Color(red: 0.98, green: 0.75, blue: 0.14)
+        }
+    }
+}
+
+enum ArtworkStyleOption: String, Codable, CaseIterable, Identifiable {
+    case card = "CARD"
+    case vinyl = "VINYL"
+    case glow = "GLOW"
+
+    var id: String { rawValue }
+    var displayName: String {
+        switch self {
+        case .card: return "Card"
+        case .vinyl: return "Vinyl"
+        case .glow: return "Glow"
+        }
+    }
+}
+
+enum LyricsFontSizeOption: String, Codable, CaseIterable, Identifiable {
+    case compact = "COMPACT"
+    case large = "LARGE"
+    case xlarge = "XLARGE"
+
+    var id: String { rawValue }
+    var displayName: String {
+        switch self {
+        case .compact: return "Small"
+        case .large: return "Large"
+        case .xlarge: return "XL"
+        }
+    }
+}
+
+enum LyricsAlignmentOption: String, Codable, CaseIterable, Identifiable {
+    case left = "LEFT"
+    case center = "CENTER"
+
+    var id: String { rawValue }
+    var displayName: String {
+        switch self {
+        case .left: return "Left"
+        case .center: return "Center"
+        }
+    }
+}
+
+enum StartupTabOption: String, Codable, CaseIterable, Identifiable {
+    case home = "HOME"
+    case search = "SEARCH"
+    case library = "LIBRARY"
+
+    var id: String { rawValue }
+    var displayName: String {
+        switch self {
+        case .home: return "Home"
+        case .search: return "Search"
+        case .library: return "Library"
+        }
+    }
+}
+
+enum ManualAccentPreset: String, Codable, CaseIterable, Identifiable {
+    case themeDefault = "theme-default"
+    case platinum = "platinum"
+    case roseQuartz = "rose-quartz"
+    case sageMint = "sage-mint"
+    case youtubeRed = "yt-red"
+    case electricLime = "electric-lime"
+    case appleAzure = "apple-azure"
+    case royalPurple = "royal-purple"
+    case warmAmber = "warm-amber"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .themeDefault: return "Theme Default"
+        case .platinum: return "Platinum"
+        case .roseQuartz: return "Rose"
+        case .sageMint: return "Mint"
+        case .youtubeRed: return "Red"
+        case .electricLime: return "Lime"
+        case .appleAzure: return "Azure"
+        case .royalPurple: return "Purple"
+        case .warmAmber: return "Amber"
+        }
+    }
+
+    var color: Color? {
+        switch self {
+        case .themeDefault: return nil
+        case .platinum: return Color(red: 0.96, green: 0.96, blue: 0.97)
+        case .roseQuartz: return Color(red: 1.0, green: 0.71, blue: 0.78)
+        case .sageMint: return Color(red: 0.62, green: 0.89, blue: 0.75)
+        case .youtubeRed: return Color(red: 1.0, green: 0.16, blue: 0.16)
+        case .electricLime: return Color(red: 0.73, green: 0.95, blue: 0.42)
+        case .appleAzure: return Color(red: 0.0, green: 0.48, blue: 1.0)
+        case .royalPurple: return Color(red: 0.55, green: 0.36, blue: 0.96)
+        case .warmAmber: return Color(red: 0.98, green: 0.75, blue: 0.14)
         }
     }
 }

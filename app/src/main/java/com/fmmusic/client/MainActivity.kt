@@ -451,11 +451,23 @@ private fun ModernMusicAppRoot(
     val chartsRegion by app.chartsRegion.collectAsState()
     val continueListening by app.continueListening.collectAsState()
     val savedHandoffPeerUrl by app.handoffPeerUrl.collectAsState()
+    val showContinueListening by app.showContinueListening.collectAsState()
+    val showPersonalMixes by app.showPersonalMixes.collectAsState()
+    val showRegionalCharts by app.showRegionalCharts.collectAsState()
+    val showMoodTiles by app.showMoodTiles.collectAsState()
 
     val updateManager = app.updateManager
     val updateState by updateManager.state.collectAsState()
 
-    var currentTab by remember { mutableStateOf(NavigationTab.HOME) }
+    var currentTab by remember {
+        mutableStateOf(
+            when (app.startupTab.value) {
+                "SEARCH" -> NavigationTab.SEARCH
+                "LIBRARY" -> NavigationTab.LIBRARY
+                else -> NavigationTab.HOME
+            }
+        )
+    }
     var selectedMood by remember { mutableStateOf<String?>(null) }
     var moodTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var isLoadingMood by remember { mutableStateOf(false) }
@@ -716,7 +728,7 @@ private fun ModernMusicAppRoot(
     val searchListState = rememberLazyListState()
     val libraryListState = rememberLazyListState()
 
-    val visitedTabs = remember { HashSet<NavigationTab>(3).apply { add(NavigationTab.HOME) } }
+    val visitedTabs = remember { HashSet<NavigationTab>(3).apply { add(currentTab) } }
     visitedTabs.add(currentTab)
     val onPlayTrack = remember(playbackManager) {
         { track: MusicTrack, queue: List<MusicTrack> -> playbackManager.playTrack(track, queue) }
@@ -900,6 +912,10 @@ private fun ModernMusicAppRoot(
                             chartsRegion = chartsRegion,
                             regionalCharts = regionalCharts,
                             isLoadingCharts = isLoadingCharts,
+                            showContinueListening = showContinueListening,
+                            showPersonalMixes = showPersonalMixes,
+                            showRegionalCharts = showRegionalCharts,
+                            showMoodTiles = showMoodTiles,
                             onSelectChartsRegion = { app.setChartsRegion(it) },
                             onResumeTrack = { entry ->
                                 playbackManager.playTrack(

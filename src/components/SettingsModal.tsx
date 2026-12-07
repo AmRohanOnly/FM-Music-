@@ -799,6 +799,84 @@ export function SettingsModal({
                 </div>
               </div>
 
+              {/* Home Layout & Startup Customization */}
+              <div className="liquid-glass rounded-2xl p-4 space-y-3">
+                <div>
+                  <h4 className="text-sm font-bold">Home Screen &amp; Startup Tab</h4>
+                  <p className="text-xs text-[var(--fm-text-muted)]">
+                    Choose default screen on launch and declutter Home shelves
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'home', label: 'Home' },
+                      { id: 'search', label: 'Search' },
+                      { id: 'library', label: 'Library' },
+                    ] as const
+                  ).map((tab) => {
+                    const active = customization.startupTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        onClick={() => onUpdateCustomization({ startupTab: tab.id })}
+                        className={`min-h-9 px-3 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
+                            : 'liquid-glass-button text-[var(--fm-text-muted)]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  {(
+                    [
+                      { key: 'showContinueListening', label: 'Continue Listening' },
+                      { key: 'showPersonalMixes', label: 'Personal Mixes' },
+                      { key: 'showRegionalCharts', label: 'Live Charts' },
+                      { key: 'showMoodTiles', label: 'Mood Tiles' },
+                    ] as const
+                  ).map((item) => {
+                    const enabled = customization[item.key];
+                    return (
+                      <button
+                        key={item.key}
+                        onClick={() => onUpdateCustomization({ [item.key]: !enabled })}
+                        className={`min-h-9 px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                          enabled
+                            ? 'bg-[var(--fm-accent-subtle)] text-[var(--fm-accent)] border border-[var(--fm-accent-border)]'
+                            : 'liquid-glass-button text-[var(--fm-text-muted)]'
+                        }`}
+                      >
+                        <span className="truncate">{item.label}</span>
+                        <span>{enabled ? 'On' : 'Off'}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Desktop Keyboard Shortcuts */}
+              <div className="liquid-glass rounded-2xl p-4 space-y-2">
+                <h4 className="text-sm font-bold">Desktop Keyboard Shortcuts</h4>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[11px] text-[var(--fm-text-muted)]">
+                  <div><span className="font-mono text-[var(--fm-text)]">Space</span> Play/Pause</div>
+                  <div><span className="font-mono text-[var(--fm-text)]">N / P</span> Next / Prev</div>
+                  <div><span className="font-mono text-[var(--fm-text)]">← / →</span> Seek ±5s</div>
+                  <div><span className="font-mono text-[var(--fm-text)]">↑ / ↓</span> Volume ±5%</div>
+                  <div><span className="font-mono text-[var(--fm-text)]">L</span> Like Track</div>
+                  <div><span className="font-mono text-[var(--fm-text)]">Y</span> Toggle Lyrics</div>
+                  <div><span className="font-mono text-[var(--fm-text)]">Q</span> Open Queue</div>
+                  <div><span className="font-mono text-[var(--fm-text)]">S / R</span> Shuffle / Repeat</div>
+                  <div><span className="font-mono text-[var(--fm-text)]">Ctrl+F</span> Search</div>
+                </div>
+              </div>
+
               {/* Lyrics Provider Customization */}
               <div className="liquid-glass rounded-2xl p-4 space-y-3">
                 <div className="flex items-center justify-between">

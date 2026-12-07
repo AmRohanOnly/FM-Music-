@@ -949,6 +949,12 @@ fun ProfileSettingsSheet(
 
             // 4. Playback (Crossfade, Speed, Sleep Timer) Card
             item {
+                val hapticEnabled by app.hapticFeedbackEnabled.collectAsState()
+                val startupTab by app.startupTab.collectAsState()
+                val showContinue by app.showContinueListening.collectAsState()
+                val showMixes by app.showPersonalMixes.collectAsState()
+                val showCharts by app.showRegionalCharts.collectAsState()
+                val showMoods by app.showMoodTiles.collectAsState()
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = palette.surfaceCard,
@@ -1111,6 +1117,114 @@ fun ProfileSettingsSheet(
                                 onOpenHandoff()
                             }
                         )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.surfaceElevated)
+                                .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                                .clickable { app.setHapticFeedbackEnabled(!hapticEnabled) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Tactile Haptics",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = "Subtle vibration on player controls & swipe gestures",
+                                    fontSize = 11.sp,
+                                    color = palette.textSecondary
+                                )
+                            }
+                            Switch(
+                                checked = hapticEnabled,
+                                onCheckedChange = { app.setHapticFeedbackEnabled(it) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = palette.onAccent,
+                                    checkedTrackColor = palette.accent
+                                )
+                            )
+                        }
+
+                        Text(
+                            text = "Startup Tab & Home Shelves",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("HOME" to "Home", "SEARCH" to "Search", "LIBRARY" to "Library").forEach { (id, label) ->
+                                val selected = startupTab == id
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) palette.accent else palette.surfaceElevated)
+                                        .clickable { app.setStartupTab(id) }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) palette.onAccent else palette.textSecondary
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val row1 = listOf(
+                                Triple("Continue Listening", showContinue) { v: Boolean -> app.setHomeSectionVisibility(continueListening = v) },
+                                Triple("Personal Mixes", showMixes) { v: Boolean -> app.setHomeSectionVisibility(personalMixes = v) }
+                            )
+                            val row2 = listOf(
+                                Triple("Live Charts", showCharts) { v: Boolean -> app.setHomeSectionVisibility(regionalCharts = v) },
+                                Triple("Mood Tiles", showMoods) { v: Boolean -> app.setHomeSectionVisibility(moodTiles = v) }
+                            )
+                            listOf(row1, row2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    pair.forEach { (label, enabled, updater) ->
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(if (enabled) palette.accentContainer else palette.surfaceElevated)
+                                                .border(
+                                                    1.dp,
+                                                    if (enabled) palette.accent.copy(alpha = 0.45f) else palette.borderSubtle,
+                                                    RoundedCornerShape(12.dp)
+                                                )
+                                                .clickable { updater(!enabled) }
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "$label: ${if (enabled) "On" else "Off"}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (enabled) palette.accent else palette.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1512,6 +1626,8 @@ fun EqualizerSheet(
 ) {
     val palette = LocalAppPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showSavePresetRow by remember { mutableStateOf(false) }
+    var customPresetName by remember { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1537,27 +1653,80 @@ fun EqualizerSheet(
                     fontWeight = FontWeight.Bold,
                     color = palette.textPrimary
                 )
-                val eqOn = MusicEqualizerController.isEnabled
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (eqOn) palette.accent else palette.surfaceCard)
-                        .border(1.dp, if (eqOn) palette.accent else palette.borderSubtle, RoundedCornerShape(50))
-                        .clickable { MusicEqualizerController.setEqEnabled(!eqOn) }
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = if (eqOn) "On" else "Off",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (eqOn) palette.onAccent else palette.textSecondary
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(palette.surfaceCard)
+                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
+                            .clickable { showSavePresetRow = !showSavePresetRow }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (showSavePresetRow) "Cancel" else "+ Save Preset",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.accent
+                        )
+                    }
+                    val eqOn = MusicEqualizerController.isEnabled
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (eqOn) palette.accent else palette.surfaceCard)
+                            .border(1.dp, if (eqOn) palette.accent else palette.borderSubtle, RoundedCornerShape(50))
+                            .clickable { MusicEqualizerController.setEqEnabled(!eqOn) }
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (eqOn) "On" else "Off",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (eqOn) palette.onAccent else palette.textSecondary
+                        )
+                    }
                 }
             }
+            if (showSavePresetRow) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = customPresetName,
+                        onValueChange = { customPresetName = it },
+                        placeholder = { Text("Custom preset name", color = palette.textMuted, fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
+                            focusedBorderColor = palette.accent,
+                            unfocusedBorderColor = palette.borderSubtle
+                        )
+                    )
+                    Button(
+                        onClick = {
+                            if (MusicEqualizerController.saveCustomPreset(customPresetName)) {
+                                customPresetName = ""
+                                showSavePresetRow = false
+                            }
+                        },
+                        enabled = customPresetName.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
+                    ) {
+                        Text("Save")
+                    }
+                }
+            }
+            val builtInNames = remember { EqualizerPresets.map { it.name }.toSet() }
+            val allPresets = EqualizerPresets + MusicEqualizerController.customPresets
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(EqualizerPresets) { preset ->
+                items(allPresets, key = { it.name }) { preset ->
                     val selected = MusicEqualizerController.selectedPresetName == preset.name
-                    Box(
+                    val isCustom = !builtInNames.contains(preset.name)
+                    Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(if (selected) palette.accent else palette.surfaceCard)
@@ -1567,7 +1736,9 @@ fun EqualizerSheet(
                                 RoundedCornerShape(50)
                             )
                             .clickable { MusicEqualizerController.selectPreset(preset) }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = preset.name,
@@ -1575,6 +1746,17 @@ fun EqualizerSheet(
                             fontWeight = FontWeight.SemiBold,
                             color = if (selected) palette.onAccent else palette.textPrimary
                         )
+                        if (isCustom) {
+                            Text(
+                                text = "×",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) palette.onAccent else palette.textMuted,
+                                modifier = Modifier.clickable {
+                                    MusicEqualizerController.deleteCustomPreset(preset.name)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -2138,12 +2320,19 @@ fun ThemeCustomizationDialog(
     onDismiss: () -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val app = MusicApplication.instance
+    val artworkStyle by app.artworkStyle.collectAsState()
+    var customHexInput by remember(currentAccentHex) { mutableStateOf(currentAccentHex) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = if (palette.isLiquidGlass) Color(0xEB111622) else palette.surfaceCard,
         title = { Text("Theme & Color Engine", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2158,6 +2347,33 @@ fun ThemeCustomizationDialog(
                         onCheckedChange = onToggleDynamicColor,
                         colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
                     )
+                }
+
+                Text("Now Playing Artwork Style", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("CARD" to "Card", "VINYL" to "Vinyl", "GLOW" to "Glow").forEach { (id, label) ->
+                        val selected = artworkStyle == id
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) palette.accent else palette.surfaceElevated)
+                                .border(1.dp, if (selected) palette.accent else palette.borderSubtle, RoundedCornerShape(10.dp))
+                                .clickable { app.setArtworkStyle(id) }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) palette.onAccent else palette.textSecondary
+                            )
+                        }
+                    }
                 }
 
                 Text("Surface Style", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
@@ -2196,8 +2412,42 @@ fun ThemeCustomizationDialog(
                                     color = if (selected) Color.White else palette.borderSubtle,
                                     shape = CircleShape
                                 )
-                                .clickable { onSelectAccent(preset.hex) }
+                                .clickable {
+                                    customHexInput = preset.hex
+                                    onSelectAccent(preset.hex)
+                                }
                         )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = customHexInput,
+                        onValueChange = { customHexInput = it },
+                        placeholder = { Text("#FF6B8B", color = palette.textMuted, fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
+                            focusedBorderColor = palette.accent,
+                            unfocusedBorderColor = palette.borderSubtle
+                        )
+                    )
+                    Button(
+                        onClick = {
+                            val clean = customHexInput.trim().let { if (it.startsWith("#")) it else "#$it" }
+                            if (clean.matches(Regex("^#[0-9A-Fa-f]{6}$"))) {
+                                onSelectAccent(clean.uppercase())
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
+                    ) {
+                        Text("Apply")
                     }
                 }
             }

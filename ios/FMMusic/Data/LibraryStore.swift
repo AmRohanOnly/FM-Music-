@@ -39,6 +39,42 @@ final class LibraryStore: ObservableObject {
     @Published var handoffPeerUrl: String = "" {
         didSet { UserDefaults.standard.set(handoffPeerUrl, forKey: Keys.handoffPeerUrl) }
     }
+    @Published var manualAccentPreset: ManualAccentPreset = .themeDefault {
+        didSet { UserDefaults.standard.set(manualAccentPreset.rawValue, forKey: Keys.manualAccent) }
+    }
+    @Published var artworkStyle: ArtworkStyleOption = .card {
+        didSet { UserDefaults.standard.set(artworkStyle.rawValue, forKey: Keys.artworkStyle) }
+    }
+    @Published var hapticFeedbackEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(hapticFeedbackEnabled, forKey: Keys.hapticsEnabled) }
+    }
+    @Published var crossfadeSeconds: Int = 0 {
+        didSet { UserDefaults.standard.set(crossfadeSeconds, forKey: Keys.crossfadeSeconds) }
+    }
+    @Published var lyricsFontSize: LyricsFontSizeOption = .large {
+        didSet { UserDefaults.standard.set(lyricsFontSize.rawValue, forKey: Keys.lyricsFontSize) }
+    }
+    @Published var lyricsAlignment: LyricsAlignmentOption = .left {
+        didSet { UserDefaults.standard.set(lyricsAlignment.rawValue, forKey: Keys.lyricsAlignment) }
+    }
+    @Published var lyricsOffsetMs: Int = 0 {
+        didSet { UserDefaults.standard.set(lyricsOffsetMs, forKey: Keys.lyricsOffsetMs) }
+    }
+    @Published var startupTab: StartupTabOption = .home {
+        didSet { UserDefaults.standard.set(startupTab.rawValue, forKey: Keys.startupTab) }
+    }
+    @Published var showContinueListening: Bool = true {
+        didSet { UserDefaults.standard.set(showContinueListening, forKey: Keys.showContinue) }
+    }
+    @Published var showPersonalMixes: Bool = true {
+        didSet { UserDefaults.standard.set(showPersonalMixes, forKey: Keys.showMixes) }
+    }
+    @Published var showRegionalCharts: Bool = true {
+        didSet { UserDefaults.standard.set(showRegionalCharts, forKey: Keys.showCharts) }
+    }
+    @Published var showMoodStrip: Bool = true {
+        didSet { UserDefaults.standard.set(showMoodStrip, forKey: Keys.showMoods) }
+    }
     @Published private(set) var continueListening: [ResumeProgressEntry] = []
 
     @Published private(set) var downloadingTrackIds: Set<String> = []
@@ -59,6 +95,18 @@ final class LibraryStore: ObservableObject {
         static let chartsRegion = "fm_ios_charts_region_v1"
         static let handoffPeerUrl = "fm_ios_handoff_peer_v1"
         static let resumePositions = "fm_ios_resume_positions_v1"
+        static let manualAccent = "fm_ios_manual_accent_v1"
+        static let artworkStyle = "fm_ios_artwork_style_v1"
+        static let hapticsEnabled = "fm_ios_haptics_v1"
+        static let crossfadeSeconds = "fm_ios_crossfade_v1"
+        static let lyricsFontSize = "fm_ios_lyrics_font_v1"
+        static let lyricsAlignment = "fm_ios_lyrics_align_v1"
+        static let lyricsOffsetMs = "fm_ios_lyrics_offset_v1"
+        static let startupTab = "fm_ios_startup_tab_v1"
+        static let showContinue = "fm_ios_show_continue_v1"
+        static let showMixes = "fm_ios_show_mixes_v1"
+        static let showCharts = "fm_ios_show_charts_v1"
+        static let showMoods = "fm_ios_show_moods_v1"
     }
 
     private let decoder = JSONDecoder()
@@ -149,6 +197,40 @@ final class LibraryStore: ObservableObject {
         if let savedPeer = ud.string(forKey: Keys.handoffPeerUrl) {
             handoffPeerUrl = savedPeer
         }
+        if let rawAccent = ud.string(forKey: Keys.manualAccent),
+           let parsedAccent = ManualAccentPreset(rawValue: rawAccent) {
+            manualAccentPreset = parsedAccent
+        }
+        if let rawArt = ud.string(forKey: Keys.artworkStyle),
+           let parsedArt = ArtworkStyleOption(rawValue: rawArt) {
+            artworkStyle = parsedArt
+        }
+        if ud.object(forKey: Keys.hapticsEnabled) != nil {
+            hapticFeedbackEnabled = ud.bool(forKey: Keys.hapticsEnabled)
+        }
+        if ud.object(forKey: Keys.crossfadeSeconds) != nil {
+            crossfadeSeconds = max(0, min(6, ud.integer(forKey: Keys.crossfadeSeconds)))
+        }
+        if let rawFont = ud.string(forKey: Keys.lyricsFontSize),
+           let parsedFont = LyricsFontSizeOption(rawValue: rawFont) {
+            lyricsFontSize = parsedFont
+        }
+        if let rawAlign = ud.string(forKey: Keys.lyricsAlignment),
+           let parsedAlign = LyricsAlignmentOption(rawValue: rawAlign) {
+            lyricsAlignment = parsedAlign
+        }
+        if ud.object(forKey: Keys.lyricsOffsetMs) != nil {
+            lyricsOffsetMs = max(-2000, min(2000, ud.integer(forKey: Keys.lyricsOffsetMs)))
+        }
+        if let rawTab = ud.string(forKey: Keys.startupTab),
+           let parsedTab = StartupTabOption(rawValue: rawTab) {
+            startupTab = parsedTab
+        }
+        if ud.object(forKey: Keys.showContinue) != nil { showContinueListening = ud.bool(forKey: Keys.showContinue) }
+        if ud.object(forKey: Keys.showMixes) != nil { showPersonalMixes = ud.bool(forKey: Keys.showMixes) }
+        if ud.object(forKey: Keys.showCharts) != nil { showRegionalCharts = ud.bool(forKey: Keys.showCharts) }
+        if ud.object(forKey: Keys.showMoods) != nil { showMoodStrip = ud.bool(forKey: Keys.showMoods) }
+        DynamicThemeManager.shared.manualAccentPreset = manualAccentPreset
         if let resumeData = ud.data(forKey: Keys.resumePositions),
            let savedResume = try? decoder.decode([ResumeProgressEntry].self, from: resumeData) {
             continueListening = savedResume.sorted { $0.updatedAtMs > $1.updatedAtMs }
@@ -891,6 +973,29 @@ final class LibraryStore: ObservableObject {
         ArtworkCacheManager.shared.clearAll()
         URLCache.shared.removeAllCachedResponses()
         lastStatusBanner = "Artwork and network caches cleared."
+    }
+
+    @discardableResult
+    func saveCustomEqualizerPreset(name rawName: String) -> Bool {
+        let clean = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return false }
+        let profile = EqualizerProfile(
+            id: "custom_\(UUID().uuidString.prefix(8).lowercased())",
+            name: clean,
+            bands: equalizerConfig.bands
+        )
+        equalizerConfig.customProfiles.removeAll { $0.name.caseInsensitiveCompare(clean) == .orderedSame }
+        equalizerConfig.customProfiles.append(profile)
+        equalizerConfig.activeProfileId = profile.id
+        equalizerConfig.enabled = true
+        return true
+    }
+
+    func deleteCustomEqualizerPreset(id: String) {
+        equalizerConfig.customProfiles.removeAll { $0.id == id }
+        if equalizerConfig.activeProfileId == id {
+            equalizerConfig.activeProfileId = "custom"
+        }
     }
 
     private func sanitizeFilenameComponent(_ raw: String) -> String {

@@ -113,6 +113,10 @@ fun HomeScreen(
     chartsRegion: String = "ZZ",
     regionalCharts: List<MusicTrack> = emptyList(),
     isLoadingCharts: Boolean = false,
+    showContinueListening: Boolean = true,
+    showPersonalMixes: Boolean = true,
+    showRegionalCharts: Boolean = true,
+    showMoodTiles: Boolean = true,
     onSelectChartsRegion: (String) -> Unit = {},
     onResumeTrack: (ResumeProgressEntry) -> Unit = {},
     onDismissContinue: (String) -> Unit = {},
@@ -599,7 +603,7 @@ fun HomeScreen(
             }
 
             // 4b. Continue Listening (Long-Mix / Podcast Resume Memory)
-            if (continueListening.isNotEmpty()) {
+            if (showContinueListening && continueListening.isNotEmpty()) {
                 item(key = "home_continue_listening") {
                     HomeSectionHeader(
                         title = "Continue listening",
@@ -681,7 +685,7 @@ fun HomeScreen(
             }
 
             // 4c. Auto-Generated Personal Mixes
-            if (onRepeatTracks.isNotEmpty()) {
+            if (showPersonalMixes && onRepeatTracks.isNotEmpty()) {
                 item(key = "home_on_repeat") {
                     HomeSectionHeader(
                         title = "On repeat",
@@ -707,7 +711,7 @@ fun HomeScreen(
                 }
             }
 
-            if (forgottenFavorites.isNotEmpty()) {
+            if (showPersonalMixes && forgottenFavorites.isNotEmpty()) {
                 item(key = "home_forgotten_favorites") {
                     HomeSectionHeader(
                         title = "Forgotten favorites",
@@ -766,7 +770,7 @@ fun HomeScreen(
             }
 
             // 6. Live Regional Charts & Trending
-            if (popularEpisodesAndTrending.isNotEmpty()) {
+            if (showRegionalCharts && popularEpisodesAndTrending.isNotEmpty()) {
                 item(key = "home_trending") {
                     HomeSectionHeader(
                         title = "Charts & Trending",
@@ -847,7 +851,8 @@ fun HomeScreen(
             }
 
             // 7. Mood & Genre Grid (Multi-row Horizontal Grid with Accent Left Bar)
-            item(key = "home_moods_genres") {
+            if (showMoodTiles) {
+                item(key = "home_moods_genres") {
                 HomeSectionHeader(
                     title = "Moods & genres",
                     subtitle = "Browse by mood",
@@ -871,6 +876,7 @@ fun HomeScreen(
                         }
                     }
                 }
+            }
             }
         }
 

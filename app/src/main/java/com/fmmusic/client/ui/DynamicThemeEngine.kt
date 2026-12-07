@@ -182,6 +182,58 @@ val AppThemes: List<AppThemeSpec> = listOf(
         textPrimary = Color(0xFFF5F5F7),
         textSecondary = Color(0xFFA1A1AA),
         textMuted = Color(0xFF71717A)
+    ),
+    AppThemeSpec(
+        id = "MIDNIGHT_LIME",
+        name = "Midnight Lime",
+        subtitle = "Obsidian studio glass with electric chartreuse highlights",
+        background = Color(0xFF0B0B10),
+        surfaceLow = Color(0xFF121513),
+        surfaceCard = Color(0xFF181E1A),
+        surfaceElevated = Color(0xFF212B24),
+        borderSubtle = Color(0x20B9F36A),
+        textPrimary = Color(0xFFF5F5F7),
+        textSecondary = Color(0xFFB4BEB6),
+        textMuted = Color(0xFF77827A)
+    ),
+    AppThemeSpec(
+        id = "AURORA_CYAN",
+        name = "Aurora Glass",
+        subtitle = "Deep twilight slate glass with glacier cyan",
+        background = Color(0xFF07101F),
+        surfaceLow = Color(0xFF0C172B),
+        surfaceCard = Color(0xFF10223A),
+        surfaceElevated = Color(0xFF172E4E),
+        borderSubtle = Color(0x2438BDF8),
+        textPrimary = Color(0xFFF5F9FF),
+        textSecondary = Color(0xFFA7C4DF),
+        textMuted = Color(0xFF6B8BAE)
+    ),
+    AppThemeSpec(
+        id = "OBSIDIAN_ROSE",
+        name = "Velvet Rose",
+        subtitle = "Smoked plum glass with warm rose-coral highlights",
+        background = Color(0xFF120B12),
+        surfaceLow = Color(0xFF1B101B),
+        surfaceCard = Color(0xFF261522),
+        surfaceElevated = Color(0xFF331C2E),
+        borderSubtle = Color(0x24FB7185),
+        textPrimary = Color(0xFFFFF5F7),
+        textSecondary = Color(0xFFDAB4BE),
+        textMuted = Color(0xFF9E7784)
+    ),
+    AppThemeSpec(
+        id = "AMBER_VINYL",
+        name = "Amber Vinyl",
+        subtitle = "Warm espresso studio glass with golden amber tone",
+        background = Color(0xFF120F0B),
+        surfaceLow = Color(0xFF1B1610),
+        surfaceCard = Color(0xFF251E15),
+        surfaceElevated = Color(0xFF31281B),
+        borderSubtle = Color(0x24FBBF24),
+        textPrimary = Color(0xFFFFFAF0),
+        textSecondary = Color(0xFFD6C5AA),
+        textMuted = Color(0xFF9C8A70)
     )
 )
 
@@ -190,6 +242,10 @@ val AccentPresets: List<AccentPreset> = listOf(
     AccentPreset("Ice Silver", "#D4D4D8", Color(0xFFD4D4D8)),
     AccentPreset("Rose Quartz", "#FFB4C8", Color(0xFFFFB4C8)),
     AccentPreset("Sage Mint", "#9FE2BF", Color(0xFF9FE2BF)),
+    AccentPreset("YouTube Red", "#FF0000", Color(0xFFFF0000)),
+    AccentPreset("Electric Lime", "#B9F36A", Color(0xFFB9F36A)),
+    AccentPreset("Apple Azure", "#007AFF", Color(0xFF007AFF)),
+    AccentPreset("Royal Purple", "#8B5CF6", Color(0xFF8B5CF6)),
     AccentPreset("Warm Amber", "#FFCC99", Color(0xFFFFCC99)),
     AccentPreset("Soft Coral", "#FF9E9E", Color(0xFFFF9E9E)),
     AccentPreset("Glacier Sky", "#9EDBFF", Color(0xFF9EDBFF))
@@ -848,6 +904,7 @@ object MusicEqualizerController {
     var selectedPresetName by mutableStateOf("Flat")
         private set
     val bandGainsDb = mutableStateListOf(0f, 0f, 0f, 0f, 0f)
+    val customPresets = mutableStateListOf<EqPresetSpec>()
     var isAttachedToHardware by mutableStateOf(false)
         private set
     var loudnessNormalizationEnabled by mutableStateOf(true)
@@ -856,6 +913,7 @@ object MusicEqualizerController {
     private const val PREF_EQ_ENABLED = "eq_enabled_v1"
     private const val PREF_EQ_PRESET = "eq_preset_v1"
     private const val PREF_EQ_BANDS = "eq_bands_v1"
+    private const val PREF_CUSTOM_EQ_PRESETS = "eq_custom_presets_v1"
     private const val PREF_LOUDNESS_NORM = "loudness_norm_v1"
 
     private val eqScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -890,16 +948,63 @@ object MusicEqualizerController {
                 }
             }
         }
+        customPresets.clear()
+        val rawCustom = prefs.getString(PREF_CUSTOM_EQ_PRESETS, null)
+        if (!rawCustom.isNullOrBlank()) {
+            runCatching {
+                val arr = org.json.JSONArray(rawCustom)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val pName = obj.optString("name", "").trim()
+                    val bArr = obj.optJSONArray("bands") ?: continue
+                    if (pName.isNotBlank() && bArr.length() == bandGainsDb.size) {
+                        val bands = List(bandGainsDb.size) { idx ->
+                            bArr.optDouble(idx, 0.0).toFloat().coerceIn(-12f, 12f)
+                        }
+                        customPresets.add(EqPresetSpec(pName, bands))
+                    }
+                }
+            }
+        }
     }
 
     private fun persistSettings() {
         val prefs = appContext?.getSharedPreferences("fm_music_prefs", Context.MODE_PRIVATE) ?: return
+        val customArr = org.json.JSONArray().apply {
+            customPresets.forEach { preset ->
+                put(org.json.JSONObject().apply {
+                    put("name", preset.name)
+                    put("bands", org.json.JSONArray().apply { preset.bandsDb.forEach { put(it.toDouble()) } })
+                })
+            }
+        }
         prefs.edit()
             .putBoolean(PREF_EQ_ENABLED, isEnabled)
             .putString(PREF_EQ_PRESET, selectedPresetName)
             .putString(PREF_EQ_BANDS, bandGainsDb.joinToString(",") { "%.2f".format(java.util.Locale.US, it) })
+            .putString(PREF_CUSTOM_EQ_PRESETS, customArr.toString())
             .putBoolean(PREF_LOUDNESS_NORM, loudnessNormalizationEnabled)
             .apply()
+    }
+
+    fun saveCustomPreset(rawName: String): Boolean {
+        val clean = rawName.trim()
+        if (clean.isBlank()) return false
+        val spec = EqPresetSpec(clean, bandGainsDb.toList())
+        customPresets.removeAll { it.name.equals(clean, ignoreCase = true) }
+        customPresets.add(spec)
+        selectedPresetName = clean
+        isEnabled = true
+        persistSettings()
+        return true
+    }
+
+    fun deleteCustomPreset(name: String) {
+        customPresets.removeAll { it.name.equals(name, ignoreCase = true) }
+        if (selectedPresetName.equals(name, ignoreCase = true)) {
+            selectedPresetName = "Custom"
+        }
+        persistSettings()
     }
 
     fun onAudioSessionChanged(audioSessionId: Int) {

@@ -60,6 +60,10 @@ interface HomeViewProps {
   chartsRegion?: ChartsRegionCode;
   regionalCharts?: Track[];
   isLoadingCharts?: boolean;
+  showContinueListening?: boolean;
+  showPersonalMixes?: boolean;
+  showRegionalCharts?: boolean;
+  showMoodTiles?: boolean;
   onSelectChartsRegion?: (region: ChartsRegionCode) => void;
   onResumeTrack?: (entry: ResumeProgressEntry) => void;
   onDismissContinue?: (trackId: string) => void;
@@ -97,6 +101,10 @@ export function HomeView({
   chartsRegion = 'ZZ',
   regionalCharts = [],
   isLoadingCharts = false,
+  showContinueListening = true,
+  showPersonalMixes = true,
+  showRegionalCharts = true,
+  showMoodTiles = true,
   onSelectChartsRegion,
   onResumeTrack,
   onDismissContinue,
@@ -531,7 +539,7 @@ export function HomeView({
       )}
 
       {/* Continue Listening (Long Mix & Podcast Resume Memory) */}
-      {continueListening.length > 0 && (
+      {showContinueListening && continueListening.length > 0 && (
         <section className="mb-7">
           <div className="flex items-center justify-between mb-3">
             <div>
@@ -595,7 +603,7 @@ export function HomeView({
       )}
 
       {/* Personal Mixes: On Repeat & Forgotten Favorites */}
-      {onRepeatTracks.length > 0 && (
+      {showPersonalMixes && onRepeatTracks.length > 0 && (
         <section className="mb-7">
           <div className="flex items-center justify-between mb-3">
             <div>
@@ -636,7 +644,7 @@ export function HomeView({
         </section>
       )}
 
-      {forgottenFavorites.length > 0 && (
+      {showPersonalMixes && forgottenFavorites.length > 0 && (
         <section className="mb-7">
           <div className="flex items-center justify-between mb-3">
             <div>
@@ -734,7 +742,7 @@ export function HomeView({
       )}
 
       {/* Live Regional Charts */}
-      {(combinedPool.length > 0 || regionalCharts.length > 0) && (
+      {showRegionalCharts && (combinedPool.length > 0 || regionalCharts.length > 0) && (
       <section className="mb-7">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
@@ -872,6 +880,7 @@ export function HomeView({
       )}
 
       {/* Moods & Genres Grid */}
+      {showMoodTiles && (
       <section className="mb-6">
         <div className="flex items-center justify-between mb-3">
           <div>
@@ -906,6 +915,7 @@ export function HomeView({
           ))}
         </div>
       </section>
+      )}
 
       {/* Floating Liquid Glass Shuffle Button */}
       <button

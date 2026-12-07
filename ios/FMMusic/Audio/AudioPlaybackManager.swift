@@ -80,6 +80,7 @@ final class AudioPlaybackManager: ObservableObject {
     private var radioTask: Task<Void, Never>?
     private var lyricsTask: Task<Void, Never>?
     private var sleepTimerTask: Task<Void, Never>?
+    private var fadeInTask: Task<Void, Never>?
     private var currentArtworkTrackId: String?
     private var cachedNowPlayingArtwork: MPMediaItemArtwork?
 
@@ -631,19 +632,52 @@ final class AudioPlaybackManager: ObservableObject {
         }
     }
 
+    private func effectiveTargetVolume() -> Float {
+        if isMuted { return 0 }
+        let normScale: Float = LibraryStore.shared.loudnessNormalizationEnabled
+            ? ((currentTrack?.isPodcast == true) ? 1.0 : 0.84)
+            : 1.0
+        return min(1.0, max(0.0, volume * normScale))
+    }
+
     func applyEffectiveVolume() {
         guard let player else { return }
         player.isMuted = isMuted
-        let normScale: Float
-        if LibraryStore.shared.loudnessNormalizationEnabled {
-            normScale = (currentTrack?.isPodcast == true) ? 1.0 : 0.84
-        } else {
-            normScale = 1.0
+        player.volume = effectiveTargetVolume()
+    }
+
+    private func startSmoothFadeInIfNeeded(generation: UInt64) {
+        fadeInTask?.cancel()
+        fadeInTask = nil
+        let fadeSec = LibraryStore.shared.crossfadeSeconds
+        guard fadeSec > 0, !isMuted, pendingInitialSeekSeconds <= 1, let avPlayer = player else {
+            applyEffectiveVolume()
+            return
         }
-        player.volume = isMuted ? 0 : min(1.0, max(0.0, volume * normScale))
+        let target = effectiveTargetVolume()
+        guard target > 0.05 else {
+            applyEffectiveVolume()
+            return
+        }
+        let durationSec = min(Double(fadeSec) * 0.45, 2.2)
+        let steps = 12
+        let stepNs = UInt64((durationSec / Double(steps)) * 1_000_000_000)
+        avPlayer.volume = 0.04
+        fadeInTask = Task { [weak self] in
+            for i in 1...steps {
+                try? await Task.sleep(nanoseconds: stepNs)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard let self, self.playGeneration == generation, let p = self.player, !self.isMuted else { return }
+                    let frac = Float(i) / Float(steps)
+                    p.volume = min(1.0, max(0.0, self.effectiveTargetVolume() * frac))
+                }
+            }
+        }
     }
 
     private func beginAVPlayer(url: URL, headers: [String: String], generation: UInt64) {
+        fadeInTask?.cancel()
         teardownCurrentPlayerObservers()
         configureAudioSession()
 
@@ -662,7 +696,7 @@ final class AudioPlaybackManager: ObservableObject {
             player = avPlayer
         }
 
-        applyEffectiveVolume()
+        startSmoothFadeInIfNeeded(generation: generation)
 
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
             Task { @MainActor in
@@ -743,6 +777,15 @@ final class AudioPlaybackManager: ObservableObject {
                         positionSeconds: secs,
                         durationSeconds: self.duration
                     )
+                }
+                let fadeOutSec = Double(LibraryStore.shared.crossfadeSeconds)
+                if fadeOutSec > 0, self.duration > 20, !self.isMuted, let p = self.player {
+                    let window = min(fadeOutSec * 0.55, 3.0)
+                    let remaining = self.duration - secs
+                    if remaining > 0 && remaining <= window {
+                        let ratio = Float(max(0.08, remaining / window))
+                        p.volume = min(1.0, max(0.0, self.effectiveTargetVolume() * ratio))
+                    }
                 }
             }
         }

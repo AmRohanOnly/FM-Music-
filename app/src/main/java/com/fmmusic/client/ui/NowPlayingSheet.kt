@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -24,9 +25,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -125,6 +130,9 @@ fun NowPlayingExpandedSheet(
 ) {
     val palette = LocalDynamicPalette.current
     val track = state.currentTrack ?: return
+    val app = MusicApplication.instance
+    val artworkStyle by app.artworkStyle.collectAsState()
+    val hapticEnabled by app.hapticFeedbackEnabled.collectAsState()
 
     var mediaMode by remember { mutableStateOf(NowPlayingMediaMode.AUDIO) }
     var showSyncedLyrics by remember { mutableStateOf(false) }
@@ -274,10 +282,63 @@ fun NowPlayingExpandedSheet(
                 Spacer(modifier = Modifier.height(22.dp))
 
                 // 2. Centerpiece Artwork <-> Video Stage (Lyrics opens full-screen when user taps Lyrics)
+                var artSwipeX by remember { mutableFloatStateOf(0f) }
+                var artWidthPx by remember { mutableFloatStateOf(1f) }
+                var seekHintText by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(seekHintText) {
+                    if (seekHintText != null) {
+                        delay(750L)
+                        seekHintText = null
+                    }
+                }
+                val vinylRotation = remember { Animatable(0f) }
+                LaunchedEffect(artworkStyle, state.isPlaying) {
+                    while (artworkStyle == "VINYL" && state.isPlaying) {
+                        vinylRotation.animateTo(
+                            targetValue = vinylRotation.value + 360f,
+                            animationSpec = tween(durationMillis = 12_000, easing = LinearEasing)
+                        )
+                        vinylRotation.snapTo(vinylRotation.value % 360f)
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f)
+                        .onSizeChanged { artWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                        .pointerInput(track.id, hapticEnabled) {
+                            detectTapGestures(
+                                onDoubleTap = { tapOffset ->
+                                    val deltaMs = if (tapOffset.x < artWidthPx * 0.5f) -10_000L else 10_000L
+                                    val curPos = app.playbackManager.progressState.value.first
+                                    val nextPos = (curPos + deltaMs).coerceIn(0L, baseDurationMs)
+                                    onSeek(nextPos)
+                                    seekHintText = if (deltaMs < 0) "-10s" else "+10s"
+                                    if (hapticEnabled) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                            )
+                        }
+                        .draggable(
+                            orientation = Orientation.Horizontal,
+                            state = rememberDraggableState { delta ->
+                                artSwipeX += delta
+                            },
+                            onDragStopped = { velocity ->
+                                val swipedNext = artSwipeX < -95f || velocity < -900f
+                                val swipedPrev = artSwipeX > 95f || velocity > 900f
+                                artSwipeX = 0f
+                                if (swipedNext) {
+                                    if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onNext()
+                                } else if (swipedPrev) {
+                                    if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onPrev()
+                                }
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     AnimatedContent(
@@ -300,23 +361,70 @@ fun NowPlayingExpandedSheet(
                                 animationSpec = tween(durationMillis = 180),
                                 label = "artworkCrossfade"
                             ) { thumbUrl ->
+                                val isVinyl = artworkStyle == "VINYL"
+                                val isGlow = artworkStyle == "GLOW"
+                                val artShape = if (isVinyl) CircleShape else RoundedCornerShape(22.dp)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth(0.88f)
                                         .aspectRatio(1f)
-                                        .clip(RoundedCornerShape(22.dp))
-                                        .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(22.dp))
+                                        .graphicsLayer {
+                                            translationX = (artSwipeX * 0.35f).coerceIn(-80f, 80f)
+                                            if (isVinyl) rotationZ = vinylRotation.value
+                                        }
+                                        .clip(artShape)
+                                        .border(
+                                            width = if (isGlow) 2.dp else if (isVinyl) 3.dp else 1.dp,
+                                            color = if (isGlow) palette.accent.copy(alpha = 0.72f) else Color(0x28FFFFFF),
+                                            shape = artShape
+                                        )
                                 ) {
                                     TrackArtworkImage(
                                         url = thumbUrl,
                                         contentDescription = track.title,
                                         modifier = Modifier.fillMaxSize(),
-                                        cornerRadius = 22.dp,
+                                        cornerRadius = if (isVinyl) 300.dp else 22.dp,
                                         showBorder = false,
                                         preferredMaxDimPx = 720
                                     )
+                                    if (isVinyl) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .size(54.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xD80A0A0C))
+                                                .border(2.dp, Color(0x44FFFFFF), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFFF5F5F7))
+                                            )
+                                        }
+                                    }
                                 }
                             }
+                        }
+                    }
+
+                    seekHintText?.let { hint ->
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .clip(CircleShape)
+                                .background(Color(0xB8000000))
+                                .border(1.dp, palette.accent.copy(alpha = 0.6f), CircleShape)
+                                .padding(horizontal = 18.dp, vertical = 9.dp)
+                        ) {
+                            Text(
+                                text = hint,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
                         }
                     }
                 }
@@ -457,7 +565,10 @@ fun NowPlayingExpandedSheet(
                             .clip(RoundedCornerShape(18.dp))
                             .background(Color(0x20FFFFFF))
                             .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(18.dp))
-                            .springClickable(pressedScale = 0.90f, onClick = onPrev),
+                            .springClickable(pressedScale = 0.90f) {
+                                if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPrev()
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         PrevIcon(modifier = Modifier.size(26.dp), tint = Color.White)
@@ -471,7 +582,10 @@ fun NowPlayingExpandedSheet(
                             .height(64.dp)
                             .clip(RoundedCornerShape(32.dp))
                             .background(palette.accent)
-                            .springClickable(pressedScale = 0.92f, onClick = onTogglePlay),
+                            .springClickable(pressedScale = 0.92f) {
+                                if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onTogglePlay()
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         if (state.isBuffering) {
@@ -495,7 +609,10 @@ fun NowPlayingExpandedSheet(
                             .clip(RoundedCornerShape(18.dp))
                             .background(Color(0x20FFFFFF))
                             .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(18.dp))
-                            .springClickable(pressedScale = 0.90f, onClick = onNext),
+                            .springClickable(pressedScale = 0.90f) {
+                                if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onNext()
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         NextIcon(modifier = Modifier.size(26.dp), tint = Color.White)
@@ -825,6 +942,8 @@ private fun FullScreenSyncedLyricsOverlay(
     val lyricsLangId by app.lyricsLanguageId.collectAsState()
     val lyricsLang = remember(lyricsLangId) { LyricsLanguageMode.fromId(lyricsLangId) }
     val lyricsOffsetMs by app.lyricsOffsetMs.collectAsState()
+    val lyricsFontScale by app.lyricsFontScale.collectAsState()
+    val lyricsAlign by app.lyricsAlign.collectAsState()
 
     var controlsExpanded by remember { mutableStateOf(false) }
     var showOptionsSheet by remember { mutableStateOf(false) }
@@ -1019,22 +1138,37 @@ private fun FullScreenSyncedLyricsOverlay(
                                         }
                                         .padding(vertical = 4.dp)
                                 ) {
+                                    val resolvedTextAlign = if (lyricsAlign == "CENTER") TextAlign.Center else TextAlign.Start
+                                    val activeSp = when (lyricsFontScale) {
+                                        "COMPACT" -> 22.sp
+                                        "XLARGE" -> 31.sp
+                                        else -> 27.sp
+                                    }
+                                    val inactiveSp = when (lyricsFontScale) {
+                                        "COMPACT" -> 19.sp
+                                        "XLARGE" -> 27.sp
+                                        else -> 24.sp
+                                    }
                                     if (isCurrent) {
                                         ActiveSyncedLyricText(
                                             text = lyricLine.text,
                                             startMs = lyricLine.timestampMs,
                                             endMs = nextMs,
                                             offsetMs = lyricsOffsetMs,
-                                            fontFamily = lyricsTheme.fontFamily
+                                            fontFamily = lyricsTheme.fontFamily,
+                                            fontSizeSp = activeSp,
+                                            textAlign = resolvedTextAlign
                                         )
                                     } else {
                                         Text(
                                             text = lyricLine.text,
-                                            fontSize = 24.sp,
+                                            fontSize = inactiveSp,
                                             fontWeight = FontWeight.Bold,
                                             fontFamily = lyricsTheme.fontFamily,
+                                            textAlign = resolvedTextAlign,
                                             color = Color.White,
-                                            lineHeight = 31.sp
+                                            lineHeight = (inactiveSp.value + 7f).sp,
+                                            modifier = Modifier.fillMaxWidth()
                                         )
                                     }
                                 }
@@ -1313,7 +1447,9 @@ private fun ActiveSyncedLyricText(
     startMs: Long,
     endMs: Long,
     offsetMs: Long,
-    fontFamily: androidx.compose.ui.text.font.FontFamily
+    fontFamily: androidx.compose.ui.text.font.FontFamily,
+    fontSizeSp: androidx.compose.ui.unit.TextUnit = 27.sp,
+    textAlign: TextAlign = TextAlign.Start
 ) {
     // Isolates 250ms progress collection solely to the active line so the rest of the LazyColumn never recomposes.
     val progressPair by MusicApplication.instance.playbackManager.progressState.collectAsState()
@@ -1339,10 +1475,12 @@ private fun ActiveSyncedLyricText(
 
     Text(
         text = annotated,
-        fontSize = 27.sp,
+        fontSize = fontSizeSp,
         fontWeight = FontWeight.Bold,
         fontFamily = fontFamily,
-        lineHeight = 35.sp
+        textAlign = textAlign,
+        lineHeight = (fontSizeSp.value + 8f).sp,
+        modifier = Modifier.fillMaxWidth()
     )
 }
 
@@ -1576,6 +1714,54 @@ private fun LyricsOptionsModalSheet(
             }
 
             // Bottom Copy Preview Row (Screenshot 5)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val appRef = MusicApplication.instance
+                val fontScaleVal by appRef.lyricsFontScale.collectAsState()
+                val alignVal by appRef.lyricsAlign.collectAsState()
+                listOf("COMPACT" to "Small", "LARGE" to "Large", "XLARGE" to "XL").forEach { (id, lbl) ->
+                    val active = fontScaleVal == id
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (active) palette.accent else Color(0x1EFFFFFF))
+                            .clickable { appRef.setLyricsFontScale(id) }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = lbl,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (active) palette.onAccent else Color.White
+                        )
+                    }
+                }
+                listOf("LEFT" to "Left", "CENTER" to "Center").forEach { (id, lbl) ->
+                    val active = alignVal == id
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (active) palette.accent else Color(0x1EFFFFFF))
+                            .clickable { appRef.setLyricsAlign(id) }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = lbl,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (active) palette.onAccent else Color.White
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

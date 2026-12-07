@@ -17,6 +17,18 @@ struct MainTabView: View {
         case home
         case search
         case library
+
+        init(startup: StartupTabOption) {
+            switch startup {
+            case .home: self = .home
+            case .search: self = .search
+            case .library: self = .library
+            }
+        }
+    }
+
+    init() {
+        _selectedTab = State(initialValue: RootTab(startup: LibraryStore.shared.startupTab))
     }
 
     var body: some View {

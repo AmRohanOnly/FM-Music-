@@ -127,12 +127,13 @@ export function App() {
     musicNetworkClient.getVisitorSession()
   );
 
-  const [currentTab, setCurrentTab] = useState<NavTab>('home');
-  const [themeId, setThemeId] = useState<BaseThemeId>(() => loadStoredTheme());
-  const [accentConfig, setAccentConfig] = useState<AccentConfig>(() => getStoredAccent());
   const [customization, setCustomization] = useState<PlayerCustomization>(() =>
     loadPlayerCustomization()
   );
+  const [currentTab, setCurrentTab] = useState<NavTab>(() => loadPlayerCustomization().startupTab);
+  const [themeId, setThemeId] = useState<BaseThemeId>(() => loadStoredTheme());
+  const [accentConfig, setAccentConfig] = useState<AccentConfig>(() => getStoredAccent());
+  const [lyricsShortcutTick, setLyricsShortcutTick] = useState(0);
 
   const [likedTracks, setLikedTracks] = useState<Track[]>(() => loadLikedTracks());
   const [playlists, setPlaylists] = useState<UserPlaylist[]>(() => loadPlaylists());
@@ -276,6 +277,8 @@ export function App() {
     };
   }, []);
 
+  const shortcutActionRef = useRef<((key: string, shiftKey: boolean) => void) | null>(null);
+
   // Desktop keyboard shortcuts (read live player state on keypress without re-binding)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -300,6 +303,7 @@ export function App() {
       }
 
       const cur = inAppPlayer.getState();
+      const lower = e.key.toLowerCase();
       if (e.code === 'Space') {
         e.preventDefault();
         inAppPlayer.togglePlayPause();
@@ -307,8 +311,24 @@ export function App() {
         inAppPlayer.seekTo(cur.currentTime + 5, true);
       } else if (e.code === 'ArrowLeft' && cur.currentTrack) {
         inAppPlayer.seekTo(Math.max(0, cur.currentTime - 5), true);
-      } else if (e.key.toLowerCase() === 'm') {
+      } else if (e.code === 'ArrowUp' && cur.currentTrack) {
+        e.preventDefault();
+        inAppPlayer.setVolume(Math.min(100, cur.volume + 5));
+      } else if (e.code === 'ArrowDown' && cur.currentTrack) {
+        e.preventDefault();
+        inAppPlayer.setVolume(Math.max(0, cur.volume - 5));
+      } else if (lower === 'm') {
         inAppPlayer.toggleMute();
+      } else if (lower === 'n') {
+        inAppPlayer.next();
+      } else if (lower === 'p') {
+        inAppPlayer.prev();
+      } else if (lower === 's') {
+        inAppPlayer.toggleShuffle();
+      } else if (lower === 'r') {
+        inAppPlayer.cycleRepeatMode();
+      } else {
+        shortcutActionRef.current?.(lower, e.shiftKey);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -860,6 +880,19 @@ export function App() {
       Math.abs(eqConfig.bands.mids) > 0.05 ||
       Math.abs(eqConfig.bands.treble) > 0.05);
 
+  shortcutActionRef.current = (key: string) => {
+    if (key === 'l' && playerState.currentTrack) {
+      handleToggleFavorite(playerState.currentTrack);
+    } else if (key === 'q') {
+      setShowQueue((v) => !v);
+    } else if (key === 'y' && playerState.currentTrack) {
+      if (!showNowPlaying) {
+        setShowNowPlaying(true);
+      }
+      setLyricsShortcutTick((t) => t + 1);
+    }
+  };
+
   return (
     <div className="relative h-screen w-screen overflow-hidden flex flex-col bg-[var(--fm-bg)] text-[var(--fm-text)] select-none">
       {/* Calm Artwork Top Tint (Liquid Glass) or Legacy Theme Orbs */}
@@ -924,6 +957,10 @@ export function App() {
             chartsRegion={customization.chartsRegion}
             regionalCharts={regionalCharts}
             isLoadingCharts={isLoadingCharts}
+            showContinueListening={customization.showContinueListening}
+            showPersonalMixes={customization.showPersonalMixes}
+            showRegionalCharts={customization.showRegionalCharts}
+            showMoodTiles={customization.showMoodTiles}
             onSelectChartsRegion={(region: ChartsRegionCode) =>
               handleUpdateCustomization({ chartsRegion: region })
             }
@@ -1285,6 +1322,13 @@ export function App() {
           state={playerState}
           isFavorite={favoriteIds.has(playerState.currentTrack.id)}
           eqActive={eqActive}
+          artworkStyle={customization.artworkStyle}
+          showVisualizer={customization.showVisualizer}
+          lyricsFontScale={customization.lyricsFontScale}
+          lyricsAlign={customization.lyricsAlign}
+          lyricsOffsetMs={customization.lyricsOffsetMs}
+          toggleLyricsSignal={lyricsShortcutTick}
+          onChangeLyricsPrefs={(patch) => handleUpdateCustomization(patch)}
           onDismiss={() => setShowNowPlaying(false)}
           onTogglePlay={() => inAppPlayer.togglePlayPause()}
           onSeek={(sec, isFinal = true) => inAppPlayer.seekTo(sec, isFinal)}

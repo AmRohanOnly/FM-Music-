@@ -17,11 +17,19 @@ struct NowPlayingView: View {
     @State private var isScrubbing = false
     @State private var scrubTime: TimeInterval = 0
     @State private var dismissDragY: CGFloat = 0
+    @State private var swipeSkipX: CGFloat = 0
+    @State private var vinylAngle: Double = 0
+    @State private var seekOverlayHint: String? = nil
 
     private var track: MusicTrack? { audio.currentTrack }
     private var displayedTime: TimeInterval { isScrubbing ? scrubTime : audio.currentTime }
     private var safeDuration: TimeInterval {
         max(1, audio.duration > 0 ? audio.duration : Double(track?.durationSeconds ?? 180))
+    }
+
+    private func triggerHaptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
+        guard store.hapticFeedbackEnabled else { return }
+        UIImpactFeedbackGenerator(style: style).impactOccurred()
     }
 
     private var swipeDownGesture: some Gesture {
@@ -32,13 +40,29 @@ struct NowPlayingView: View {
                 let dx = value.translation.width
                 if dy > 0 && abs(dy) > abs(dx) * 1.15 {
                     dismissDragY = dy
+                    swipeSkipX = 0
+                } else if !showLyricsPanel && abs(dx) > abs(dy) * 1.3 {
+                    swipeSkipX = max(-72, min(72, dx * 0.4))
                 }
             }
             .onEnded { value in
                 let dy = value.translation.height
-                let predicted = value.predictedEndTranslation.height
-                if dy > 120 || predicted > 190 {
+                let dx = value.translation.width
+                let predictedY = value.predictedEndTranslation.height
+                let predictedX = value.predictedEndTranslation.width
+                swipeSkipX = 0
+                if dy > 120 || predictedY > 190 {
                     dismiss()
+                } else if !showLyricsPanel && abs(dx) > abs(dy) * 1.25 && (abs(dx) > 68 || abs(predictedX) > 160) {
+                    triggerHaptic(.medium)
+                    if dx < 0 {
+                        audio.playNext()
+                    } else {
+                        audio.playPrevious()
+                    }
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        dismissDragY = 0
+                    }
                 } else {
                     withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
                         dismissDragY = 0
@@ -228,24 +252,82 @@ struct NowPlayingView: View {
     private var artworkStagePanel: some View {
         GeometryReader { geo in
             let side = min(geo.size.width - 8, max(210, geo.size.height - 36))
+            let isVinyl = store.artworkStyle == .vinyl
+            let isGlow = store.artworkStyle == .glow
             VStack(spacing: 12) {
                 Spacer(minLength: 0)
                 ZStack {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(theme.primaryAccent.opacity(artworkStageActive ? 0.35 : 0.14))
+                    RoundedRectangle(cornerRadius: isVinyl ? side / 2 : 24, style: .continuous)
+                        .fill(theme.primaryAccent.opacity(isGlow ? 0.55 : (artworkStageActive ? 0.35 : 0.14)))
                         .frame(width: side, height: side)
-                        .blur(radius: artworkStageActive ? 28 : 16)
+                        .blur(radius: isGlow ? 36 : (artworkStageActive ? 28 : 16))
                         .offset(y: 10)
 
-                    TrackArtworkView(
-                        track: track,
-                        size: side,
-                        cornerRadius: 22,
-                        highRes: true
+                    ZStack {
+                        TrackArtworkView(
+                            track: track,
+                            size: side,
+                            cornerRadius: isVinyl ? side / 2 : 22,
+                            highRes: true
+                        )
+                        if isVinyl {
+                            Circle()
+                                .fill(Color.black.opacity(0.84))
+                                .frame(width: 52, height: 52)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(Color.white.opacity(0.32), lineWidth: 2)
+                                )
+                                .overlay(
+                                    Circle()
+                                        .fill(Color.white.opacity(0.88))
+                                        .frame(width: 13, height: 13)
+                                )
+                        }
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: isVinyl ? side / 2 : 22, style: .continuous)
+                            .strokeBorder(
+                                isGlow ? theme.primaryAccent.opacity(0.7) : Color.white.opacity(isVinyl ? 0.25 : 0.12),
+                                lineWidth: isGlow ? 2 : (isVinyl ? 3 : 0.8)
+                            )
                     )
+                    .rotationEffect(.degrees(isVinyl ? vinylAngle : 0))
+                    .offset(x: swipeSkipX)
                     .scaleEffect(audio.isPlaying ? 1.0 : 0.94)
                     .shadow(color: Color.black.opacity(0.55), radius: 24, x: 0, y: 14)
                     .animation(.spring(response: 0.45, dampingFraction: 0.78), value: audio.isPlaying)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2, coordinateSpace: .local) { location in
+                        let delta: TimeInterval = location.x < (side * 0.5) ? -10 : 10
+                        let nextTime = max(0, min(safeDuration, audio.currentTime + delta))
+                        audio.seek(to: nextTime)
+                        triggerHaptic(.light)
+                        seekOverlayHint = delta < 0 ? "-10s" : "+10s"
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(750))
+                            await MainActor.run {
+                                seekOverlayHint = nil
+                            }
+                        }
+                    }
+
+                    if let seekOverlayHint {
+                        Text(seekOverlayHint)
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(Color.black.opacity(0.75), in: Capsule())
+                            .overlay(Capsule().strokeBorder(theme.primaryAccent.opacity(0.65), lineWidth: 1))
+                            .transition(.opacity.combined(with: .scale))
+                    }
+                }
+                .task(id: "\(audio.isPlaying)_\(store.artworkStyle.rawValue)") {
+                    while audio.isPlaying && store.artworkStyle == .vinyl && !Task.isCancelled {
+                        try? await Task.sleep(for: .milliseconds(33))
+                        vinylAngle = (vinylAngle + 0.95).truncatingRemainder(dividingBy: 360)
+                    }
                 }
 
                 Button {
@@ -294,6 +376,48 @@ struct NowPlayingView: View {
                                 } else {
                                     Text(mode.label)
                                 }
+                            }
+                        }
+                    }
+
+                    Section("Font Size") {
+                        ForEach(LyricsFontSizeOption.allCases) { sz in
+                            Button {
+                                store.lyricsFontSize = sz
+                            } label: {
+                                if store.lyricsFontSize == sz {
+                                    Label(sz.displayName, systemImage: "checkmark")
+                                } else {
+                                    Text(sz.displayName)
+                                }
+                            }
+                        }
+                    }
+
+                    Section("Alignment") {
+                        ForEach(LyricsAlignmentOption.allCases) { al in
+                            Button {
+                                store.lyricsAlignment = al
+                            } label: {
+                                if store.lyricsAlignment == al {
+                                    Label(al.displayName, systemImage: "checkmark")
+                                } else {
+                                    Text(al.displayName)
+                                }
+                            }
+                        }
+                    }
+
+                    Section("Sync Offset (\(store.lyricsOffsetMs > 0 ? "+\(store.lyricsOffsetMs)" : "\(store.lyricsOffsetMs)") ms)") {
+                        Button("-0.25s") {
+                            store.lyricsOffsetMs = max(-2000, store.lyricsOffsetMs - 250)
+                        }
+                        Button("+0.25s") {
+                            store.lyricsOffsetMs = min(2000, store.lyricsOffsetMs + 250)
+                        }
+                        if store.lyricsOffsetMs != 0 {
+                            Button("Reset Sync Offset") {
+                                store.lyricsOffsetMs = 0
                             }
                         }
                     }
@@ -378,24 +502,41 @@ struct NowPlayingView: View {
         )
     }
 
+    private var activeLyricFontSize: CGFloat {
+        switch store.lyricsFontSize {
+        case .compact: return 19
+        case .large: return 22
+        case .xlarge: return 26
+        }
+    }
+
+    private var inactiveLyricFontSize: CGFloat {
+        switch store.lyricsFontSize {
+        case .compact: return 16
+        case .large: return 18
+        case .xlarge: return 21
+        }
+    }
+
     private func syncedLyricsList(_ lines: [SyncedLyricLine], provider: String) -> some View {
-        let currentMs = Int64(displayedTime * 1000)
+        let currentMs = Int64(displayedTime * 1000) + Int64(store.lyricsOffsetMs)
         let activeIdx = lines.lastIndex(where: { $0.timestampMs <= currentMs + 200 })
+        let centerAligned = store.lyricsAlignment == .center
 
         return ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: centerAligned ? .center : .leading, spacing: 14) {
                     ForEach(Array(lines.enumerated()), id: \.element.id) { idx, line in
                         let isActive = idx == activeIdx
                         Button {
-                            audio.seek(to: line.timeSeconds)
+                            audio.seek(to: max(0, line.timeSeconds - Double(store.lyricsOffsetMs) / 1000.0))
                         } label: {
                             Text(line.text)
-                                .font(.system(size: isActive ? 22 : 18, weight: isActive ? .bold : .semibold))
+                                .font(.system(size: isActive ? activeLyricFontSize : inactiveLyricFontSize, weight: isActive ? .bold : .semibold))
                                 .foregroundStyle(isActive ? .white : .white.opacity(0.44))
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .scaleEffect(isActive ? 1.0 : 0.97, anchor: .leading)
+                                .multilineTextAlignment(centerAligned ? .center : .leading)
+                                .frame(maxWidth: .infinity, alignment: centerAligned ? .center : .leading)
+                                .scaleEffect(isActive ? 1.0 : 0.97, anchor: centerAligned ? .center : .leading)
                                 .animation(.easeOut(duration: 0.18), value: isActive)
                         }
                         .id(idx)
@@ -562,6 +703,7 @@ struct NowPlayingView: View {
             }
 
             Button {
+                triggerHaptic(.light)
                 audio.playPrevious()
             } label: {
                 Image(systemName: "backward.fill")
@@ -571,6 +713,7 @@ struct NowPlayingView: View {
             }
 
             Button {
+                triggerHaptic(.medium)
                 audio.togglePlayPause()
             } label: {
                 ZStack {
@@ -592,6 +735,7 @@ struct NowPlayingView: View {
             }
 
             Button {
+                triggerHaptic(.light)
                 audio.playNext()
             } label: {
                 Image(systemName: "forward.fill")

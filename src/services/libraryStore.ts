@@ -819,6 +819,9 @@ export type ArtworkStyle = 'card' | 'vinyl' | 'glow';
 export type LyricsProviderPreference = 'auto' | 'lrclib' | 'lyricsovh';
 export type RadioTunerMode = 'all' | 'familiar' | 'discover' | 'deep_cuts' | 'chill' | 'upbeat';
 export type ChartsRegionCode = 'ZZ' | 'IN' | 'US' | 'GB';
+export type StartupTabMode = 'home' | 'search' | 'library';
+export type LyricsFontScale = 'compact' | 'large' | 'xlarge';
+export type LyricsAlignMode = 'left' | 'center';
 
 export interface PlayerCustomization {
   crossfadeSeconds: number; // 0 - 12s
@@ -834,6 +837,14 @@ export interface PlayerCustomization {
   dynamicColorEnabled: boolean;
   loudnessNormalization: boolean;
   chartsRegion: ChartsRegionCode;
+  startupTab: StartupTabMode;
+  showContinueListening: boolean;
+  showPersonalMixes: boolean;
+  showRegionalCharts: boolean;
+  showMoodTiles: boolean;
+  lyricsFontScale: LyricsFontScale;
+  lyricsAlign: LyricsAlignMode;
+  lyricsOffsetMs: number;
   equalizer: EqualizerConfig;
 }
 
@@ -851,6 +862,14 @@ export const DEFAULT_PLAYER_CUSTOMIZATION: PlayerCustomization = {
   dynamicColorEnabled: true,
   loudnessNormalization: true,
   chartsRegion: 'ZZ',
+  startupTab: 'home',
+  showContinueListening: true,
+  showPersonalMixes: true,
+  showRegionalCharts: true,
+  showMoodTiles: true,
+  lyricsFontScale: 'large',
+  lyricsAlign: 'left',
+  lyricsOffsetMs: 0,
   equalizer: { ...DEFAULT_EQUALIZER_CONFIG },
 };
 
@@ -939,6 +958,38 @@ export function normalizeCustomization(raw: any): PlayerCustomization {
       (['ZZ', 'IN', 'US', 'GB'] as ChartsRegionCode[]).includes(raw?.chartsRegion)
         ? raw.chartsRegion
         : DEFAULT_PLAYER_CUSTOMIZATION.chartsRegion,
+    startupTab:
+      (['home', 'search', 'library'] as StartupTabMode[]).includes(raw?.startupTab)
+        ? raw.startupTab
+        : DEFAULT_PLAYER_CUSTOMIZATION.startupTab,
+    showContinueListening:
+      typeof raw?.showContinueListening === 'boolean'
+        ? raw.showContinueListening
+        : DEFAULT_PLAYER_CUSTOMIZATION.showContinueListening,
+    showPersonalMixes:
+      typeof raw?.showPersonalMixes === 'boolean'
+        ? raw.showPersonalMixes
+        : DEFAULT_PLAYER_CUSTOMIZATION.showPersonalMixes,
+    showRegionalCharts:
+      typeof raw?.showRegionalCharts === 'boolean'
+        ? raw.showRegionalCharts
+        : DEFAULT_PLAYER_CUSTOMIZATION.showRegionalCharts,
+    showMoodTiles:
+      typeof raw?.showMoodTiles === 'boolean'
+        ? raw.showMoodTiles
+        : DEFAULT_PLAYER_CUSTOMIZATION.showMoodTiles,
+    lyricsFontScale:
+      (['compact', 'large', 'xlarge'] as LyricsFontScale[]).includes(raw?.lyricsFontScale)
+        ? raw.lyricsFontScale
+        : DEFAULT_PLAYER_CUSTOMIZATION.lyricsFontScale,
+    lyricsAlign:
+      (['left', 'center'] as LyricsAlignMode[]).includes(raw?.lyricsAlign)
+        ? raw.lyricsAlign
+        : DEFAULT_PLAYER_CUSTOMIZATION.lyricsAlign,
+    lyricsOffsetMs:
+      Number.isFinite(Number(raw?.lyricsOffsetMs))
+        ? Math.max(-2000, Math.min(2000, Math.round(Number(raw.lyricsOffsetMs) / 250) * 250))
+        : DEFAULT_PLAYER_CUSTOMIZATION.lyricsOffsetMs,
     equalizer: normalizeEqualizerConfig(raw?.equalizer),
   };
 }

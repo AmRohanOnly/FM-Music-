@@ -27,6 +27,12 @@ import {
 } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
 import { formatAudioQualityLabel, inAppPlayer, InAppPlayerState } from '../services/inAppPlayerManager';
+import {
+  ArtworkStyle,
+  LyricsAlignMode,
+  LyricsFontScale,
+  PlayerCustomization,
+} from '../services/libraryStore';
 import { fetchTrackLyrics, LyricsLanguageMode, LyricsResult } from '../services/lyricsService';
 import { TrackArtwork } from './TrackArtwork';
 
@@ -99,6 +105,15 @@ interface NowPlayingModalProps {
   state: InAppPlayerState;
   isFavorite: boolean;
   eqActive: boolean;
+  artworkStyle?: ArtworkStyle;
+  showVisualizer?: boolean;
+  lyricsFontScale?: LyricsFontScale;
+  lyricsAlign?: LyricsAlignMode;
+  lyricsOffsetMs?: number;
+  toggleLyricsSignal?: number;
+  onChangeLyricsPrefs?: (
+    patch: Partial<Pick<PlayerCustomization, 'lyricsFontScale' | 'lyricsAlign' | 'lyricsOffsetMs'>>
+  ) => void;
   onDismiss: () => void;
   onTogglePlay: () => void;
   onSeek: (seconds: number, isFinal?: boolean) => void;
@@ -122,6 +137,13 @@ export function NowPlayingModal({
   state,
   isFavorite,
   eqActive,
+  artworkStyle = 'card',
+  showVisualizer = true,
+  lyricsFontScale = 'large',
+  lyricsAlign = 'left',
+  lyricsOffsetMs = 0,
+  toggleLyricsSignal = 0,
+  onChangeLyricsPrefs,
   onDismiss,
   onTogglePlay,
   onSeek,
@@ -249,6 +271,13 @@ export function NowPlayingModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [onDismiss]);
 
+  useEffect(() => {
+    if (toggleLyricsSignal > 0) {
+      setMediaMode('audio');
+      setShowSyncedLyrics((v) => !v);
+    }
+  }, [toggleLyricsSignal]);
+
   const handleSelectLyricsTheme = (id: LyricsThemeId) => {
     setLyricsTheme(id);
     try {
@@ -322,7 +351,7 @@ export function NowPlayingModal({
 
   const activeLineIdx = useMemo(() => {
     let idx = -1;
-    const t = liveProgress.currentTime + 0.15;
+    const t = liveProgress.currentTime + 0.15 + lyricsOffsetMs / 1000;
     for (let i = 0; i < syncedLines.length; i++) {
       if (t >= syncedLines[i].timeSec) {
         idx = i;
@@ -331,7 +360,7 @@ export function NowPlayingModal({
       }
     }
     return idx;
-  }, [liveProgress.currentTime, syncedLines]);
+  }, [liveProgress.currentTime, lyricsOffsetMs, syncedLines]);
 
   useEffect(() => {
     if (activeLineIdx >= 0 && activeLineRef.current) {
@@ -464,6 +493,72 @@ export function NowPlayingModal({
                 );
               })}
             </div>
+            {onChangeLyricsPrefs && (
+              <div className="pt-1.5 border-t border-white/10 space-y-2 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    {(['compact', 'large', 'xlarge'] as const).map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => onChangeLyricsPrefs({ lyricsFontScale: sz })}
+                        className={`px-2 py-0.5 rounded-full font-semibold capitalize cursor-pointer ${
+                          lyricsFontScale === sz
+                            ? 'bg-white text-black'
+                            : 'bg-white/10 text-white/75 hover:bg-white/20'
+                        }`}
+                      >
+                        {sz === 'xlarge' ? 'XL' : sz}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {(['left', 'center'] as const).map((al) => (
+                      <button
+                        key={al}
+                        type="button"
+                        onClick={() => onChangeLyricsPrefs({ lyricsAlign: al })}
+                        className={`px-2 py-0.5 rounded-full font-semibold capitalize cursor-pointer ${
+                          lyricsAlign === al
+                            ? 'bg-white text-black'
+                            : 'bg-white/10 text-white/75 hover:bg-white/20'
+                        }`}
+                      >
+                        {al}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-white/75">
+                    Sync Offset: <strong className="font-mono text-white">{lyricsOffsetMs > 0 ? `+${(lyricsOffsetMs / 1000).toFixed(2)}s` : `${(lyricsOffsetMs / 1000).toFixed(2)}s`}</strong>
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onChangeLyricsPrefs({ lyricsOffsetMs: Math.max(-2000, lyricsOffsetMs - 250) })}
+                      className="px-2 py-0.5 rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+                    >
+                      -0.25s
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeLyricsPrefs({ lyricsOffsetMs: 0 })}
+                      className="px-2 py-0.5 rounded-full bg-white/10 text-white/80 hover:bg-white/20 cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeLyricsPrefs({ lyricsOffsetMs: Math.min(2000, lyricsOffsetMs + 250) })}
+                      className="px-2 py-0.5 rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+                    >
+                      +0.25s
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -506,43 +601,47 @@ export function NowPlayingModal({
 
           const activeTextClass =
             lyricsTheme === 'karaoke'
-              ? 'text-[18px] font-extrabold text-[var(--fm-accent-fg)]'
+              ? `${lyricsFontScale === 'compact' ? 'text-[16px]' : lyricsFontScale === 'xlarge' ? 'text-[22px]' : 'text-[19px]'} font-extrabold text-[var(--fm-accent-fg)]`
               : lyricsTheme === 'editorial'
-              ? 'text-[19px] font-bold text-white tracking-wide'
-              : 'text-[18px] font-bold text-white';
+              ? `${lyricsFontScale === 'compact' ? 'text-[16px]' : lyricsFontScale === 'xlarge' ? 'text-[23px]' : 'text-[19px]'} font-bold text-white tracking-wide`
+              : `${lyricsFontScale === 'compact' ? 'text-[16px]' : lyricsFontScale === 'xlarge' ? 'text-[22px]' : 'text-[18px]'} font-bold text-white`;
+          const inactiveTextSize =
+            lyricsFontScale === 'compact' ? 'text-[13px]' : lyricsFontScale === 'xlarge' ? 'text-[17px]' : 'text-[15px]';
 
           return (
             <button
               key={`${line.timeSec}_${idx}`}
               ref={isCurrent ? activeLineRef : undefined}
               onClick={() => onSeek(line.timeSec, true)}
-              className={`w-full text-left flex items-center justify-between gap-3 px-3.5 py-2 rounded-[14px] transition-all cursor-pointer ${
+              className={`w-full ${lyricsAlign === 'center' ? 'text-center justify-center' : 'text-left justify-between'} flex items-center gap-3 px-3.5 py-2 rounded-[14px] transition-all cursor-pointer ${
                 isCurrent ? activeContainerClass : 'hover:bg-white/5 border border-transparent'
               }`}
             >
               <span
                 style={{ opacity }}
-                className={`leading-snug transition-all ${
+                className={`leading-snug transition-all ${lyricsAlign === 'center' ? 'flex-1 text-center' : ''} ${
                   isCurrent
                     ? activeTextClass
                     : lyricsTheme === 'editorial'
-                    ? 'text-[15px] font-normal text-white'
-                    : 'text-[14px] font-medium text-white'
+                    ? `${inactiveTextSize} font-normal text-white`
+                    : `${inactiveTextSize} font-medium text-white`
                 }`}
               >
                 {line.text}
               </span>
-              <span
-                className={`text-[11px] shrink-0 ${
-                  isCurrent
-                    ? lyricsTheme === 'karaoke'
-                      ? 'text-[var(--fm-accent-fg)]/80 font-bold'
-                      : 'text-[var(--fm-accent)] font-semibold'
-                    : 'text-white/40'
-                }`}
-              >
-                {formatTimeSec(line.timeSec)}
-              </span>
+              {lyricsAlign !== 'center' && (
+                <span
+                  className={`text-[11px] shrink-0 ${
+                    isCurrent
+                      ? lyricsTheme === 'karaoke'
+                        ? 'text-[var(--fm-accent-fg)]/80 font-bold'
+                        : 'text-[var(--fm-accent)] font-semibold'
+                      : 'text-white/40'
+                  }`}
+                >
+                  {formatTimeSec(line.timeSec)}
+                </span>
+              )}
             </button>
           );
         })}
@@ -702,23 +801,60 @@ export function NowPlayingModal({
                 </div>
               ) : !showSyncedLyrics ? (
                 <div
-                  className="aspect-square rounded-[22px] overflow-hidden shadow-2xl border border-white/15 shrink-0"
+                  className={`relative shrink-0 overflow-hidden transition-all ${
+                    artworkStyle === 'vinyl'
+                      ? 'rounded-full border-4 border-white/20 shadow-[0_18px_50px_rgba(0,0,0,0.65)] animate-spin'
+                      : artworkStyle === 'glow'
+                      ? 'rounded-[24px] border border-white/20 shadow-[0_0_60px_rgba(var(--fm-accent-rgb),0.45)]'
+                      : 'rounded-[22px] shadow-2xl border border-white/15'
+                  }`}
                   style={{
                     width: 'min(272px, 30vh, 74vw)',
                     height: 'min(272px, 30vh, 74vw)',
+                    animationDuration: artworkStyle === 'vinyl' ? '14s' : undefined,
+                    animationPlayState: artworkStyle === 'vinyl' ? (state.isPlaying ? 'running' : 'paused') : undefined,
                   }}
                 >
                   <TrackArtwork src={track.thumbnail} alt={track.title} className="w-full h-full" />
+                  {artworkStyle === 'vinyl' && (
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                      <div className="w-12 h-12 rounded-full bg-black/80 border-2 border-white/30 flex items-center justify-center">
+                        <div className="w-3 h-3 rounded-full bg-white/85" />
+                      </div>
+                    </div>
+                  )}
+                  {showVisualizer && state.isPlaying && artworkStyle !== 'vinyl' && (
+                    <div className="pointer-events-none absolute bottom-2.5 right-2.5 px-2 py-1 rounded-full bg-black/55 backdrop-blur-md flex items-end gap-0.5 h-6">
+                      <span className="w-0.5 h-3 bg-[var(--fm-accent)] animate-pulse rounded-full" />
+                      <span className="w-0.5 h-4 bg-[var(--fm-accent)] animate-pulse rounded-full [animation-delay:150ms]" />
+                      <span className="w-0.5 h-2.5 bg-[var(--fm-accent)] animate-pulse rounded-full [animation-delay:300ms]" />
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div
-                  className="hidden md:block aspect-square rounded-[22px] overflow-hidden shadow-2xl border border-white/15 shrink-0"
+                  className={`hidden md:block relative shrink-0 overflow-hidden transition-all ${
+                    artworkStyle === 'vinyl'
+                      ? 'rounded-full border-4 border-white/20 shadow-[0_18px_50px_rgba(0,0,0,0.65)] animate-spin'
+                      : artworkStyle === 'glow'
+                      ? 'rounded-[24px] border border-white/20 shadow-[0_0_60px_rgba(var(--fm-accent-rgb),0.45)]'
+                      : 'rounded-[22px] shadow-2xl border border-white/15'
+                  }`}
                   style={{
                     width: 'min(320px, 38vh, 34vw)',
                     height: 'min(320px, 38vh, 34vw)',
+                    animationDuration: artworkStyle === 'vinyl' ? '14s' : undefined,
+                    animationPlayState: artworkStyle === 'vinyl' ? (state.isPlaying ? 'running' : 'paused') : undefined,
                   }}
                 >
                   <TrackArtwork src={track.thumbnail} alt={track.title} className="w-full h-full" />
+                  {artworkStyle === 'vinyl' && (
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                      <div className="w-12 h-12 rounded-full bg-black/80 border-2 border-white/30 flex items-center justify-center">
+                        <div className="w-3 h-3 rounded-full bg-white/85" />
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

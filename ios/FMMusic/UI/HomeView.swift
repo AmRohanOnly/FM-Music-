@@ -26,7 +26,9 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 headerRow
-                moodStrip
+                if store.showMoodStrip {
+                    moodStrip
+                }
 
                 if !store.recentlyPlayed.isEmpty {
                     jumpBackInSection
@@ -36,17 +38,21 @@ struct HomeView: View {
                     moodResultsSection
                 }
 
-                if !store.continueListening.isEmpty {
+                if store.showContinueListening && !store.continueListening.isEmpty {
                     continueListeningSection
                 }
 
-                personalMixesSections
+                if store.showPersonalMixes {
+                    personalMixesSections
+                }
 
                 if !store.localTracks.isEmpty || !store.downloadedTracks.isEmpty {
                     offlineShelfSection
                 }
 
-                regionalChartsSection
+                if store.showRegionalCharts {
+                    regionalChartsSection
+                }
 
                 trendingSection
             }

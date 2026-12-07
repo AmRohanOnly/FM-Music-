@@ -331,6 +331,9 @@ struct EqualizerSheetView: View {
     @ObservedObject private var audio = AudioPlaybackManager.shared
     @ObservedObject private var theme = DynamicThemeManager.shared
 
+    @State private var showSavePresetField = false
+    @State private var customPresetName = ""
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -354,9 +357,34 @@ struct EqualizerSheetView: View {
                     frequencyCurveCard
 
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Presets")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                        HStack {
+                            Text("Presets")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button(showSavePresetField ? "Cancel" : "+ Save Preset") {
+                                showSavePresetField.toggle()
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.primaryAccent)
+                        }
+
+                        if showSavePresetField {
+                            HStack(spacing: 8) {
+                                TextField("Custom preset name", text: $customPresetName)
+                                    .textFieldStyle(.roundedBorder)
+                                Button("Save") {
+                                    if store.saveCustomEqualizerPreset(name: customPresetName) {
+                                        customPresetName = ""
+                                        showSavePresetField = false
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(theme.primaryAccent)
+                                .disabled(customPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                        }
+
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], spacing: 8) {
                             ForEach(EqualizerProfile.builtInProfiles) { profile in
                                 let active = store.equalizerConfig.activeProfileId == profile.id
@@ -371,6 +399,31 @@ struct EqualizerSheetView: View {
                                         .padding(.vertical, 10)
                                         .background(active ? theme.primaryAccent : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
                                 }
+                            }
+                            ForEach(store.equalizerConfig.customProfiles) { profile in
+                                let active = store.equalizerConfig.activeProfileId == profile.id
+                                HStack(spacing: 4) {
+                                    Button {
+                                        store.equalizerConfig.activeProfileId = profile.id
+                                        store.equalizerConfig.bands = profile.bands
+                                    } label: {
+                                        Text(profile.name)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(active ? .black : .white)
+                                            .lineLimit(1)
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                    Button {
+                                        store.deleteCustomEqualizerPreset(id: profile.id)
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(active ? .black.opacity(0.7) : .white.opacity(0.55))
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 10)
+                                .background(active ? theme.primaryAccent : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
                             }
                         }
                     }
@@ -698,12 +751,48 @@ struct SettingsSheetView: View {
                             theme.updateForTrack(AudioPlaybackManager.shared.currentTrack)
                         }
 
+                    Picker("Fallback / Manual Accent", selection: $store.manualAccentPreset) {
+                        ForEach(ManualAccentPreset.allCases) { preset in
+                            Text(preset.displayName).tag(preset)
+                        }
+                    }
+                    .onChange(of: store.manualAccentPreset) { newPreset in
+                        theme.manualAccentPreset = newPreset
+                    }
+
+                    Picker("Now Playing Artwork", selection: $store.artworkStyle) {
+                        ForEach(ArtworkStyleOption.allCases) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+
+                    Picker("Smooth Track Fade", selection: $store.crossfadeSeconds) {
+                        Text("Off").tag(0)
+                        Text("2s").tag(2)
+                        Text("4s").tag(4)
+                        Text("6s").tag(6)
+                    }
+
+                    Toggle("Tactile Haptics", isOn: $store.hapticFeedbackEnabled)
+
                     Toggle("Smart Shuffle (Favorites Priority)", isOn: $store.smartShuffleEnabled)
 
                     Toggle("Volume Normalization", isOn: $store.loudnessNormalizationEnabled)
                         .onChange(of: store.loudnessNormalizationEnabled) { _ in
                             AudioPlaybackManager.shared.applyEffectiveVolume()
                         }
+                }
+
+                Section("Home & Startup Layout") {
+                    Picker("Default Startup Tab", selection: $store.startupTab) {
+                        ForEach(StartupTabOption.allCases) { tab in
+                            Text(tab.displayName).tag(tab)
+                        }
+                    }
+                    Toggle("Show Continue Listening", isOn: $store.showContinueListening)
+                    Toggle("Show Personal Mixes", isOn: $store.showPersonalMixes)
+                    Toggle("Show Live Charts", isOn: $store.showRegionalCharts)
+                    Toggle("Show Mood Filter Strip", isOn: $store.showMoodStrip)
                 }
 
                 Section("Insights & Multi-Device") {

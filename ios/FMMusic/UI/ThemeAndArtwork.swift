@@ -179,6 +179,9 @@ final class DynamicThemeManager: ObservableObject {
     @Published var dynamicColorEnabled: Bool = true {
         didSet { applyFallbackPaletteIfNeeded() }
     }
+    @Published var manualAccentPreset: ManualAccentPreset = .themeDefault {
+        didSet { applyFallbackPaletteIfNeeded() }
+    }
 
     @Published private(set) var accentColor: Color = AppThemeId.liquidGlass.defaultAccent
     @Published private(set) var secondaryColor: Color = Color(red: 0.45, green: 0.62, blue: 0.98)
@@ -201,6 +204,12 @@ final class DynamicThemeManager: ObservableObject {
             return Color(red: 0.055, green: 0.025, blue: 0.045)
         case .azureFrost:
             return Color(red: 0.02, green: 0.045, blue: 0.085)
+        case .midnightLime:
+            return Color(red: 0.043, green: 0.043, blue: 0.063)
+        case .auroraCyan:
+            return Color(red: 0.027, green: 0.063, blue: 0.122)
+        case .amberVinyl:
+            return Color(red: 0.071, green: 0.059, blue: 0.043)
         }
     }
 
@@ -214,7 +223,10 @@ final class DynamicThemeManager: ObservableObject {
     }
 
     var primaryAccent: Color {
-        dynamicColorEnabled ? accentColor : activeTheme.defaultAccent
+        if dynamicColorEnabled {
+            return accentColor
+        }
+        return manualAccentPreset.color ?? activeTheme.defaultAccent
     }
 
     func updateForTrack(_ track: MusicTrack?) {
@@ -261,7 +273,7 @@ final class DynamicThemeManager: ObservableObject {
 
     private func applyFallbackPaletteIfNeeded() {
         withAnimation(.easeInOut(duration: 0.3)) {
-            accentColor = activeTheme.defaultAccent
+            accentColor = manualAccentPreset.color ?? activeTheme.defaultAccent
             switch activeTheme {
             case .liquidGlass:
                 secondaryColor = Color(red: 0.48, green: 0.65, blue: 0.96)
@@ -275,6 +287,15 @@ final class DynamicThemeManager: ObservableObject {
             case .azureFrost:
                 secondaryColor = Color(red: 0.24, green: 0.68, blue: 1.0)
                 backgroundTint = Color(red: 0.05, green: 0.16, blue: 0.28)
+            case .midnightLime:
+                secondaryColor = Color(red: 0.37, green: 0.51, blue: 0.96)
+                backgroundTint = Color(red: 0.08, green: 0.14, blue: 0.09)
+            case .auroraCyan:
+                secondaryColor = Color(red: 0.18, green: 0.83, blue: 0.75)
+                backgroundTint = Color(red: 0.04, green: 0.14, blue: 0.24)
+            case .amberVinyl:
+                secondaryColor = Color(red: 0.96, green: 0.58, blue: 0.22)
+                backgroundTint = Color(red: 0.18, green: 0.12, blue: 0.05)
             }
         }
     }

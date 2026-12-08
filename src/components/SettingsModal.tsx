@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { apiUrl } from '../services/apiBase';
 import {
   X,
   Palette,
@@ -1169,7 +1170,7 @@ export function SettingsModal({
 
                 <div className="flex flex-wrap items-center gap-2.5 pt-1">
                   <a
-                    href="/api/download-apk"
+                    href={apiUrl('/api/download-apk')}
                     download="FM-Music-Android.apk"
                     onClick={() => onNotify('Downloading FM-Music-Android.apk...')}
                     className="min-h-11 px-4 py-2.5 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold text-xs sm:text-sm inline-flex items-center gap-2 shadow-sm hover:opacity-95 transition-opacity"

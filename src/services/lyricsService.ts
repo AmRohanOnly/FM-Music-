@@ -1,3 +1,4 @@
+import { apiUrl } from './apiBase';
 import { LyricsLanguageMode, romanizeIndicToHinglish } from './lyricsTransform';
 
 export type { LyricsLanguageMode };
@@ -48,7 +49,7 @@ export async function fetchTrackLyrics(params: {
       lang,
       ...(videoId ? { videoId } : {}),
     });
-    const res = await fetch(`/api/lyrics?${qs.toString()}`, {
+    const res = await fetch(apiUrl(`/api/lyrics?${qs.toString()}`), {
       signal: AbortSignal.timeout(12000),
     });
     if (res.ok) {

@@ -1,3 +1,5 @@
+import { apiUrl } from './apiBase';
+
 const desktopVer =
   typeof window !== 'undefined' && (window as any)?.fmDesktop?.appVersion
     ? String((window as any).fmDesktop.appVersion)
@@ -169,7 +171,7 @@ export function markAutoUpdateChecked(timestampMs = Date.now()): void {
 
 export async function fetchDefaultUpdateRepo(): Promise<string> {
   try {
-    const res = await fetch('/api/app-update/config', {
+    const res = await fetch(apiUrl('/api/app-update/config'), {
       signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return '';
@@ -364,7 +366,7 @@ export async function checkAppUpdate(
   });
 
   try {
-    const response = await fetch(`/api/app-update?${params.toString()}`, {
+    const response = await fetch(apiUrl(`/api/app-update?${params.toString()}`), {
       cache: 'no-store',
       signal: AbortSignal.timeout(8000),
     });

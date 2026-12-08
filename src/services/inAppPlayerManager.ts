@@ -1,3 +1,4 @@
+import { apiUrl, isApiOriginUrl } from './apiBase';
 import { Track } from '../data/musicCatalog';
 import { musicNetworkClient, StreamFormatInfo } from './musicNetworkClient';
 import {
@@ -340,7 +341,7 @@ class InAppPlayerManager {
     if (typeof window === 'undefined') return false;
     try {
       const parsed = new URL(trimmed, window.location.origin);
-      return parsed.origin === window.location.origin;
+      return parsed.origin === window.location.origin || isApiOriginUrl(parsed.toString());
     } catch {
       return false;
     }
@@ -954,7 +955,7 @@ class InAppPlayerManager {
 
           if (streamInfo.proxyUrl && !streamInfo.requiresYouTubeEngine) {
             playDirectAudioUrl(
-              streamInfo.proxyUrl,
+              apiUrl(streamInfo.proxyUrl),
               streamInfo.source,
               streamInfo.mimeType || 'audio/mp4',
               streamInfo.bitrate

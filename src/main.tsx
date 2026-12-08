@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import './index.css';
+import { publicAssetUrl } from './services/apiBase';
 
 if (
   typeof window !== 'undefined' &&
@@ -10,7 +11,7 @@ if (
   !(window as any)?.fmDesktop?.isElectron
 ) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker.register(publicAssetUrl('sw.js')).catch(() => {});
   });
 }
 

@@ -85,13 +85,18 @@ import {
   WifiHandoffModal,
 } from './components/OverlayModals';
 import { WebsiteLandingPage } from './components/WebsiteLandingPage';
+import { getBasePathPrefix } from './services/apiBase';
 
 const WEBSITE_PATHS = new Set(['/welcome', '/download', '/downloads', '/site']);
 const isWebsiteLocation = (): boolean => {
   if (typeof window === 'undefined') return false;
-  const normalizedPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  const basePrefix = getBasePathPrefix().toLowerCase();
+  let rawPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  if (basePrefix && rawPath.startsWith(basePrefix)) {
+    rawPath = rawPath.slice(basePrefix.length) || '/';
+  }
   const hash = window.location.hash.toLowerCase();
-  return WEBSITE_PATHS.has(normalizedPath) || hash === '#/welcome' || hash === '#/download';
+  return WEBSITE_PATHS.has(rawPath) || hash === '#/welcome' || hash === '#/download';
 };
 import { PlaylistPickerModal } from './components/PlaylistPickerModal';
 import { PlaylistRenameModal } from './components/PlaylistRenameModal';
@@ -326,7 +331,8 @@ export function App() {
 
   const navigateToWebsite = (open: boolean) => {
     if (typeof window !== 'undefined' && !window.location.protocol.startsWith('file')) {
-      const targetUrl = open ? '/welcome' : '/';
+      const basePrefix = getBasePathPrefix();
+      const targetUrl = open ? `${basePrefix}/welcome` : `${basePrefix}/`;
       if (window.location.pathname !== targetUrl) {
         try {
           window.history.pushState({}, '', targetUrl);

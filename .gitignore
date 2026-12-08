@@ -16,6 +16,8 @@ app/release/
 .build-outputs/
 dist-electron/
 dist-server/
+dist-worker/
+.wrangler/
 dist-win/
 dist-mac/
 dist-ios/

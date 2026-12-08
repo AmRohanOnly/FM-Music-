@@ -19,6 +19,7 @@ import {
   Terminal,
   Wifi,
 } from 'lucide-react';
+import { apiUrl, getBasePathPrefix, publicAssetUrl } from '../services/apiBase';
 import {
   CURRENT_APP_VERSION,
   formatApkSize,
@@ -164,13 +165,91 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    fetch('/api/releases/catalog', { signal: controller.signal })
+
+    const applyGithubReleaseFallback = async () => {
+      try {
+        const ghRes = await fetch(
+          `https://api.github.com/repos/${OFFICIAL_GITHUB_REPO}/releases/latest`,
+          { signal: controller.signal }
+        );
+        if (!ghRes.ok) return;
+        const rel: any = await ghRes.json();
+        const tag = String(rel?.tag_name || '');
+        const ver = tag.replace(/^v/i, '').trim();
+        const assets: Array<{ name?: string; browser_download_url?: string; size?: number }> =
+          Array.isArray(rel?.assets) ? rel.assets : [];
+        const find = (pred: (name: string) => boolean) =>
+          assets.find((a) => typeof a.name === 'string' && pred(a.name.toLowerCase())) || null;
+        const apk = find((n) => n === 'fm-music-latest.apk') || find((n) => n.endsWith('.apk'));
+        const win =
+          find((n) => n === 'fm-music-setup-latest.exe') ||
+          find((n) => n.includes('setup') && n.endsWith('.exe'));
+        const macArmDmg = find((n) => n.includes('arm64') && n.endsWith('.dmg'));
+        const macArmZip = find((n) => n.includes('arm64') && n.endsWith('.zip'));
+        const macX64Dmg = find((n) => n.includes('x64') && n.endsWith('.dmg'));
+        const macX64Zip = find((n) => n.includes('x64') && n.endsWith('.zip'));
+        const ipa = find((n) => n === 'fm-music-ios-latest.ipa') || find((n) => n.endsWith('.ipa'));
+
+        if (!active) return;
+        setCatalog((prev) => ({
+          repo: OFFICIAL_GITHUB_REPO,
+          tagName: tag || prev.tagName,
+          version: ver || prev.version,
+          publishedAt: String(rel?.published_at || prev.publishedAt),
+          releasePageUrl: String(rel?.html_url || prev.releasePageUrl),
+          platforms: {
+            android: {
+              url: apk?.browser_download_url || prev.platforms.android.url,
+              fileName: apk?.name || prev.platforms.android.fileName,
+              sizeBytes: Number(apk?.size || prev.platforms.android.sizeBytes),
+            },
+            windows: {
+              url: win?.browser_download_url || prev.platforms.windows.url,
+              fileName: win?.name || prev.platforms.windows.fileName,
+              sizeBytes: Number(win?.size || prev.platforms.windows.sizeBytes),
+            },
+            macArm64: {
+              dmgUrl: macArmDmg?.browser_download_url || String(rel?.html_url || prev.platforms.macArm64.dmgUrl),
+              zipUrl:
+                macArmZip?.browser_download_url ||
+                macArmDmg?.browser_download_url ||
+                String(rel?.html_url || prev.platforms.macArm64.zipUrl),
+              dmgFileName: macArmDmg?.name || prev.platforms.macArm64.dmgFileName,
+              sizeBytes: Number(macArmDmg?.size || macArmZip?.size || prev.platforms.macArm64.sizeBytes),
+            },
+            macX64: {
+              dmgUrl: macX64Dmg?.browser_download_url || String(rel?.html_url || prev.platforms.macX64.dmgUrl),
+              zipUrl:
+                macX64Zip?.browser_download_url ||
+                macX64Dmg?.browser_download_url ||
+                String(rel?.html_url || prev.platforms.macX64.zipUrl),
+              dmgFileName: macX64Dmg?.name || prev.platforms.macX64.dmgFileName,
+              sizeBytes: Number(macX64Dmg?.size || macX64Zip?.size || prev.platforms.macX64.sizeBytes),
+            },
+            ios: {
+              url: ipa?.browser_download_url || prev.platforms.ios.url,
+              fileName: ipa?.name || prev.platforms.ios.fileName,
+              sizeBytes: Number(ipa?.size || prev.platforms.ios.sizeBytes),
+            },
+          },
+        }));
+        setCatalogLoaded(true);
+      } catch {
+        // Static latest URLs remain valid
+      }
+    };
+
+    fetch(apiUrl('/api/releases/catalog'), { signal: controller.signal })
       .then(async (res) => {
         if (!res.ok) return null;
         return (await res.json()) as Partial<ReleaseCatalogPayload>;
       })
       .then((data) => {
-        if (!active || !data || !data.platforms) return;
+        if (!active) return;
+        if (!data || !data.platforms) {
+          applyGithubReleaseFallback();
+          return;
+        }
         setCatalog((prev) => ({
           repo: data.repo || prev.repo,
           tagName: data.tagName || prev.tagName,
@@ -188,7 +267,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
         setCatalogLoaded(true);
       })
       .catch(() => {
-        // Fallback links to latest GitHub release already work cleanly
+        applyGithubReleaseFallback();
       });
 
     return () => {
@@ -198,8 +277,11 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
   }, []);
 
   const handleCopyShareLink = async () => {
+    const basePrefix = getBasePathPrefix();
     const shareUrl =
-      typeof window !== 'undefined' ? `${window.location.origin}/welcome` : '/welcome';
+      typeof window !== 'undefined'
+        ? `${window.location.origin}${basePrefix}/welcome`
+        : `${basePrefix}/welcome`;
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopiedLink(true);
@@ -233,7 +315,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5 sm:px-8">
           <div className="flex items-center gap-3">
             <img
-              src="/icon-192.png"
+              src={publicAssetUrl('icon-192.png')}
               alt="FM Music"
               className="h-8 w-8 rounded-lg border border-white/10 object-cover"
             />
@@ -1058,7 +1140,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
         <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-5 text-xs text-[#8E8E98] sm:flex-row sm:items-center sm:px-8">
           <div className="flex items-center gap-2.5">
             <img
-              src="/icon-192.png"
+              src={publicAssetUrl('icon-192.png')}
               alt="FM Music"
               className="h-5 w-5 rounded border border-white/10"
             />

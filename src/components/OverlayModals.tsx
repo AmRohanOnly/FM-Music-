@@ -28,6 +28,7 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
+import { apiUrl, publicAssetUrl } from '../services/apiBase';
 import { Track } from '../data/musicCatalog';
 import {
   AlbumDetailResult,
@@ -897,7 +898,7 @@ export function InstallShortcutModal({
     <ModalBackdrop title="Install FM Music Shortcut" onClose={onClose}>
       <div className="space-y-3 text-sm">
         <div className="rounded-[18px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-4 flex items-center gap-3">
-          <img src="/icon-180.png" alt="FM Music" className="w-12 h-12 rounded-2xl shadow-lg shrink-0" />
+          <img src={publicAssetUrl('icon-180.png')} alt="FM Music" className="w-12 h-12 rounded-2xl shadow-lg shrink-0" />
           <div>
             <div className="font-bold text-[var(--fm-text)]">FM Music App Shortcut</div>
             <div className="text-xs text-[var(--fm-text-muted)]">
@@ -1405,7 +1406,7 @@ export function ImportPlaylistModal({
     setIsImporting(true);
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/playlists/import', {
+      const res = await fetch(apiUrl('/api/playlists/import'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

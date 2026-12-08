@@ -1,3 +1,5 @@
+import { apiUrl } from './apiBase';
+
 export interface RgbColor {
   r: number;
   g: number;
@@ -304,7 +306,7 @@ function resolveCanvasReadableUrl(imageUrl: string): string {
       return imageUrl;
     }
     if (parsed.protocol === 'https:') {
-      return `/api/artwork-proxy?url=${encodeURIComponent(imageUrl)}`;
+      return apiUrl(`/api/artwork-proxy?url=${encodeURIComponent(imageUrl)}`);
     }
   } catch {
     return imageUrl;

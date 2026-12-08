@@ -1,3 +1,4 @@
+import { apiUrl } from './apiBase';
 import {
   cipherDeobfuscator,
   PlayerCodePreloadResult,
@@ -130,7 +131,7 @@ export class InnerTubeCatalogClient {
     // Returns authentic full-length songs with real videoId, artist, album, and exact track duration
     if (typeof window !== 'undefined') {
       try {
-        const apiRes = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}`, {
+        const apiRes = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(trimmed)}`), {
           signal: AbortSignal.timeout(7000),
         });
         if (apiRes.ok) {
@@ -383,7 +384,9 @@ export class MusicNetworkClient {
     try {
       const q = `${title} ${artist}`.trim();
       const res = await fetch(
-        `/api/resolve-track?q=${encodeURIComponent(q)}&exclude=${encodeURIComponent(excludeVideoId || '')}`,
+        apiUrl(
+          `/api/resolve-track?q=${encodeURIComponent(q)}&exclude=${encodeURIComponent(excludeVideoId || '')}`
+        ),
         { signal: AbortSignal.timeout(5000) }
       );
       if (res.ok) {
@@ -423,7 +426,7 @@ export class MusicNetworkClient {
     // 2. Query server-side /api/stream/:videoId proxy (bypasses browser CORS)
     if (typeof window !== 'undefined') {
       try {
-        const res = await fetch(`/api/stream/${encodeURIComponent(cleanId)}`, {
+        const res = await fetch(apiUrl(`/api/stream/${encodeURIComponent(cleanId)}`), {
           signal: AbortSignal.timeout(6000),
         });
         if (res.ok) {
@@ -622,7 +625,7 @@ export class MusicNetworkClient {
         if (options.tuner && options.tuner !== 'all') params.set('tuner', options.tuner);
 
         const res = await fetch(
-          `/api/suggestions/${encodeURIComponent(cleanId)}?${params.toString()}`,
+          apiUrl(`/api/suggestions/${encodeURIComponent(cleanId)}?${params.toString()}`),
           { signal: AbortSignal.timeout(8000) }
         );
         if (res.ok) {
@@ -667,7 +670,7 @@ export class MusicNetworkClient {
       if (tuner && tuner !== 'all') params.set('tuner', tuner);
       params.set('q', `${seedTrack.artist || ''} ${seedTrack.title || ''}`.trim());
 
-      const res = await fetch(`/api/radio?${params.toString()}`, {
+      const res = await fetch(apiUrl(`/api/radio?${params.toString()}`), {
         signal: AbortSignal.timeout(9000),
       });
       if (res.ok) {
@@ -699,7 +702,7 @@ export class MusicNetworkClient {
     const clean = query.trim();
     if (!clean || typeof window === 'undefined') return [];
     try {
-      const res = await fetch(`/api/search-suggestions?q=${encodeURIComponent(clean)}`, {
+      const res = await fetch(apiUrl(`/api/search-suggestions?q=${encodeURIComponent(clean)}`), {
         signal: AbortSignal.timeout(3000),
       });
       if (res.ok) {
@@ -728,7 +731,7 @@ export class MusicNetworkClient {
     };
     if (typeof window === 'undefined') return fallbackResult;
     try {
-      const res = await fetch(`/api/browse/artist?${params.toString()}`, {
+      const res = await fetch(apiUrl(`/api/browse/artist?${params.toString()}`), {
         signal: AbortSignal.timeout(9000),
       });
       if (res.ok) {
@@ -792,7 +795,7 @@ export class MusicNetworkClient {
     };
     if (typeof window === 'undefined') return fallbackResult;
     try {
-      const res = await fetch(`/api/browse/album?${params.toString()}`, {
+      const res = await fetch(apiUrl(`/api/browse/album?${params.toString()}`), {
         signal: AbortSignal.timeout(9000),
       });
       if (res.ok) {
@@ -849,7 +852,7 @@ export class MusicNetworkClient {
       return { region: cleanRegion, label: 'Global', tracks: [] };
     }
     try {
-      const res = await fetch(`/api/charts?region=${encodeURIComponent(cleanRegion)}`, {
+      const res = await fetch(apiUrl(`/api/charts?region=${encodeURIComponent(cleanRegion)}`), {
         signal: AbortSignal.timeout(9000),
       });
       if (res.ok) {

@@ -484,7 +484,7 @@ function renderPortalFallbackHtml(pagesBase: string, origin: string): string {
       </div>
       <div class="actions">
         <a class="btn btn-secondary" href="https://github.com/AmRohanOnly/FM-Music-/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>
-        <a class="btn btn-primary" href="${pagesBase}/">Open Web Player</a>
+        <a class="btn btn-primary" href="${pagesBase}/player">Open Web Player</a>
       </div>
     </div>
   </header>
@@ -494,7 +494,7 @@ function renderPortalFallbackHtml(pagesBase: string, origin: string): string {
       <h1>A high-craft music player built for every screen you listen on.</h1>
       <p class="lead">Stream full-length tracks with 10-band EQ, ReplayGain loudness normalization, synced lyrics, resume memory, and local JSON backups across Android, Windows PC, Mac, iPhone, and Web.</p>
       <div class="actions">
-        <a class="btn btn-primary" href="${pagesBase}/">Open Web Player</a>
+        <a class="btn btn-primary" href="${pagesBase}/player">Open Web Player</a>
         <a class="btn btn-secondary" href="#downloads">Download Apps &amp; Shortcuts</a>
       </div>
     </section>
@@ -553,7 +553,7 @@ function renderPortalFallbackHtml(pagesBase: string, origin: string): string {
           </ol>
         </div>
         <div class="actions">
-          <a class="btn btn-primary" href="${pagesBase}/">Open Safari Web Player</a>
+          <a class="btn btn-primary" href="${pagesBase}/player">Open Safari Web Player</a>
           <a id="iosBtn" class="btn btn-secondary" href="https://github.com/AmRohanOnly/FM-Music-/releases/latest/download/FM-Music-iOS-latest.ipa" target="_blank" rel="noopener noreferrer">Download Unsigned IPA</a>
         </div>
       </article>
@@ -590,12 +590,12 @@ export default {
     if (!env.ASSETS) {
       const pagesBase = (env.PAGES_ORIGIN || 'https://amrohanonly.github.io/FM-Music-').replace(/\/+$/, '');
       const cleanPath = url.pathname.replace(/\/+$/, '').toLowerCase();
-      const isPortalPath =
-        cleanPath === '/welcome' || cleanPath === '/download' || cleanPath === '/downloads' || cleanPath === '/site';
+      const isPlayerPath =
+        cleanPath === '/player' || cleanPath === '/app' || cleanPath === '/listen';
       try {
         const probe = await fetch(`${pagesBase}/`, { method: 'HEAD', signal: AbortSignal.timeout(2500) });
         if (probe.ok) {
-          return Response.redirect(isPortalPath ? `${pagesBase}/welcome` : `${pagesBase}/`, 302);
+          return Response.redirect(isPlayerPath ? `${pagesBase}/player` : `${pagesBase}/`, 302);
         }
       } catch {
         // GitHub Pages not enabled yet; serve built-in portal page instead of 404

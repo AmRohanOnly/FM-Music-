@@ -35,7 +35,7 @@ function multiHostSpaPlugin(base: string): Plugin {
           try {
             const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
             manifest.id = normalizedBase;
-            manifest.start_url = `${normalizedBase}?source=pwa`;
+            manifest.start_url = `${normalizedBase}player?source=pwa`;
             manifest.scope = `${scopeNoTrailing}/`;
             if (Array.isArray(manifest.icons)) {
               manifest.icons = manifest.icons.map((ic: { src?: string }) => ({

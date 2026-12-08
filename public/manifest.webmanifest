@@ -3,7 +3,7 @@
   "name": "FM Music",
   "short_name": "FM Music",
   "description": "Stream full-length music, synced lyrics, equalizer, mixes, and live charts across iPhone, Mac, and Desktop.",
-  "start_url": "/?source=pwa",
+  "start_url": "/player?source=pwa",
   "scope": "/",
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone"],

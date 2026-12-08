@@ -87,7 +87,8 @@ import {
 import { WebsiteLandingPage } from './components/WebsiteLandingPage';
 import { getBasePathPrefix } from './services/apiBase';
 
-const WEBSITE_PATHS = new Set(['/welcome', '/download', '/downloads', '/site']);
+const WEBSITE_PATHS = new Set(['/', '/welcome', '/download', '/downloads', '/site']);
+const PLAYER_PATHS = new Set(['/player', '/app', '/listen']);
 const isWebsiteLocation = (): boolean => {
   if (typeof window === 'undefined') return false;
   const basePrefix = getBasePathPrefix().toLowerCase();
@@ -96,7 +97,26 @@ const isWebsiteLocation = (): boolean => {
     rawPath = rawPath.slice(basePrefix.length) || '/';
   }
   const hash = window.location.hash.toLowerCase();
-  return WEBSITE_PATHS.has(rawPath) || hash === '#/welcome' || hash === '#/download';
+  if (PLAYER_PATHS.has(rawPath) || hash === '#/player' || hash === '#/app') {
+    return false;
+  }
+  if (WEBSITE_PATHS.has(rawPath) && rawPath !== '/') {
+    return true;
+  }
+  if (hash === '#/welcome' || hash === '#/download') {
+    return true;
+  }
+  const isNativeOrStandalone =
+    Boolean((window as any)?.fmDesktop?.isElectron) ||
+    Boolean((window as any)?.Capacitor?.isNativePlatform?.()) ||
+    window.location.protocol.startsWith('file') ||
+    window.matchMedia?.('(display-mode: standalone)')?.matches ||
+    (window.navigator as any)?.standalone === true ||
+    window.location.search.includes('source=pwa');
+  if (isNativeOrStandalone) {
+    return false;
+  }
+  return true;
 };
 import { PlaylistPickerModal } from './components/PlaylistPickerModal';
 import { PlaylistRenameModal } from './components/PlaylistRenameModal';
@@ -332,7 +352,7 @@ export function App() {
   const navigateToWebsite = (open: boolean) => {
     if (typeof window !== 'undefined' && !window.location.protocol.startsWith('file')) {
       const basePrefix = getBasePathPrefix();
-      const targetUrl = open ? `${basePrefix}/welcome` : `${basePrefix}/`;
+      const targetUrl = open ? (basePrefix || '/') : `${basePrefix}/player`;
       if (window.location.pathname !== targetUrl) {
         try {
           window.history.pushState({}, '', targetUrl);

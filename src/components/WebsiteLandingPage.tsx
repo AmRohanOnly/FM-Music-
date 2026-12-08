@@ -280,8 +280,8 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
     const basePrefix = getBasePathPrefix();
     const shareUrl =
       typeof window !== 'undefined'
-        ? `${window.location.origin}${basePrefix}/welcome`
-        : `${basePrefix}/welcome`;
+        ? `${window.location.origin}${basePrefix || '/'}`
+        : basePrefix || '/';
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopiedLink(true);

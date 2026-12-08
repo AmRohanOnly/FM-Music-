@@ -1526,12 +1526,22 @@ export async function startServer(
     }
 
     const forceRefresh = req.query.refresh === '1';
-    const entry = await extractBestAudioStream(cleanId, forceRefresh);
+    const streamOpts = {
+      title: typeof req.query.title === 'string' ? req.query.title : undefined,
+      artist: typeof req.query.artist === 'string' ? req.query.artist : undefined,
+      durationSec: Number(req.query.duration || 0) || undefined,
+    };
+    const entry = await extractBestAudioStream(cleanId, forceRefresh, streamOpts);
     if (entry) {
+      const proxyParams = new URLSearchParams();
+      if (streamOpts.title) proxyParams.set('title', streamOpts.title);
+      if (streamOpts.artist) proxyParams.set('artist', streamOpts.artist);
+      if (streamOpts.durationSec) proxyParams.set('duration', String(streamOpts.durationSec));
+      const proxyQs = proxyParams.toString();
       return res.json({
         videoId: entry.videoId,
         url: entry.url,
-        proxyUrl: `/api/audio-proxy/${encodeURIComponent(entry.videoId)}`,
+        proxyUrl: `/api/audio-proxy/${encodeURIComponent(entry.videoId)}${proxyQs ? `?${proxyQs}` : ''}`,
         mimeType: entry.mimeType,
         bitrate: entry.bitrate,
         audioQuality: entry.audioQuality,
@@ -1542,6 +1552,7 @@ export async function startServer(
         source: entry.source,
         isSigned: entry.isSigned,
         cipherDeobfuscated: entry.cipherDeobfuscated,
+        directCorsSafe: Boolean(entry.directCorsSafe),
         expiresAt: entry.expiresAt,
       });
     }
@@ -1569,7 +1580,13 @@ export async function startServer(
       return res.status(400).end();
     }
 
-    let entry = await extractBestAudioStream(cleanId, false);
+    const streamOpts = {
+      title: typeof req.query.title === 'string' ? req.query.title : undefined,
+      artist: typeof req.query.artist === 'string' ? req.query.artist : undefined,
+      durationSec: Number(req.query.duration || 0) || undefined,
+    };
+
+    let entry = await extractBestAudioStream(cleanId, false, streamOpts);
     if (!entry) {
       return res.status(404).json({ error: 'Stream unavailable' });
     }
@@ -1592,7 +1609,7 @@ export async function startServer(
     try {
       let upstream = await performUpstreamFetch(entry);
       if (upstream.status === 403 || upstream.status === 410) {
-        const refreshed = await extractBestAudioStream(cleanId, true);
+        const refreshed = await extractBestAudioStream(cleanId, true, streamOpts);
         if (refreshed) {
           entry = refreshed;
           upstream = await performUpstreamFetch(entry);

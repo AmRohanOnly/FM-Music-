@@ -199,6 +199,9 @@ class InAppPlayerManager {
   private recentlySkipped = new Map<string, SkipRecord>();
   private recentHistory: string[] = [];
   private smartShufflePreferred = true;
+  private adFreeOnly = true;
+  private pendingFallbackProxyUrl: string | null = null;
+  private retriedStreamForTrackId: string | null = null;
   private isSeeking = false;
   private seekDebounceTimeout: any = null;
   private seekGeneration = 0;
@@ -253,6 +256,7 @@ class InAppPlayerManager {
       this.state.crossfadeSeconds = savedCustom.crossfadeSeconds;
       this.state.playbackRate = savedCustom.playbackRate;
       this.smartShufflePreferred = savedCustom.smartShuffleEnabled;
+      this.adFreeOnly = savedCustom.adFreeOnly;
       webAudioEqualizer.setLoudnessNormalization(savedCustom.loudnessNormalization);
       try {
         const rawVol = localStorage.getItem('fm_player_volume_v1');
@@ -267,7 +271,9 @@ class InAppPlayerManager {
       this.favoriteTrackIds = new Set(loadLikedTracks().map((t) => t.id));
       webAudioEqualizer.applyConfig(savedCustom.equalizer);
       this.initAudioFallback();
-      this.initYouTubeApi();
+      if (!this.adFreeOnly) {
+        this.initYouTubeApi();
+      }
       this.initMediaSessionHandlers();
       this.startProgressTracker();
       this.startSleepTimerLoop();
@@ -341,7 +347,12 @@ class InAppPlayerManager {
     if (typeof window === 'undefined') return false;
     try {
       const parsed = new URL(trimmed, window.location.origin);
-      return parsed.origin === window.location.origin || isApiOriginUrl(parsed.toString());
+      const host = parsed.hostname.toLowerCase();
+      return (
+        parsed.origin === window.location.origin ||
+        isApiOriginUrl(parsed.toString()) ||
+        host.endsWith('.saavncdn.com')
+      );
     } catch {
       return false;
     }
@@ -385,14 +396,46 @@ class InAppPlayerManager {
       if (this.audioFallback !== audio) return;
       if (this.currentMode === 'audio' && this.state.currentTrack) {
         const track = this.state.currentTrack;
-        if (track.youtubeId) {
-          this.playViaYouTubeIframe(track, Math.floor(this.state.currentTime || 0));
-        } else {
-          this.state.isPlaying = false;
-          this.state.isBuffering = false;
-          this.state.errorMessage = 'Stream failed to load. Tap retry or try next track.';
-          this.publish();
+        if (this.pendingFallbackProxyUrl) {
+          const nextProxy = this.pendingFallbackProxyUrl;
+          this.pendingFallbackProxyUrl = null;
+          this.state.extractedStreamUrl = nextProxy;
+          audio.src = nextProxy;
+          audio.play().catch(() => {});
+          return;
         }
+        if (track.youtubeId && this.retriedStreamForTrackId !== track.id) {
+          this.retriedStreamForTrackId = track.id;
+          musicNetworkClient
+            .extractPlayerStreamUrl(track.youtubeId, {
+              title: track.title,
+              artist: track.artist,
+              duration: track.duration,
+              refresh: true,
+            })
+            .then((refreshed) => {
+              if (this.state.currentTrack?.id !== track.id) return;
+              const nextUrl =
+                refreshed.url && refreshed.directCorsSafe
+                  ? refreshed.url
+                  : refreshed.proxyUrl && !refreshed.requiresYouTubeEngine
+                  ? apiUrl(refreshed.proxyUrl)
+                  : '';
+              if (nextUrl && nextUrl !== audio.src) {
+                this.state.streamSource = refreshed.source;
+                this.state.extractedStreamUrl = nextUrl;
+                audio.src = nextUrl;
+                audio.play().catch(() => {});
+                return;
+              }
+              this.handleAdFreeStreamUnavailable(track, Math.floor(this.state.currentTime || 0));
+            })
+            .catch(() => {
+              this.handleAdFreeStreamUnavailable(track, Math.floor(this.state.currentTime || 0));
+            });
+          return;
+        }
+        this.handleAdFreeStreamUnavailable(track, Math.floor(this.state.currentTime || 0));
       }
     });
     audio.addEventListener('ended', () => {
@@ -837,6 +880,24 @@ class InAppPlayerManager {
     }
   }
 
+  public setAdFreeOnly(enabled: boolean) {
+    this.adFreeOnly = enabled;
+    if (!enabled && typeof window !== 'undefined' && !this.ytPlayer) {
+      this.initYouTubeApi();
+    }
+  }
+
+  private handleAdFreeStreamUnavailable(track: Track, startSec = 0) {
+    if (!this.adFreeOnly && track.youtubeId) {
+      this.playViaYouTubeIframe(track, startSec);
+      return;
+    }
+    this.state.isPlaying = false;
+    this.state.isBuffering = false;
+    this.state.errorMessage = 'No ad-free audio stream found for this track.';
+    this.publish();
+  }
+
   public setLoudnessNormalization(enabled: boolean) {
     webAudioEqualizer.setLoudnessNormalization(enabled);
   }
@@ -887,6 +948,8 @@ class InAppPlayerManager {
     this.state.streamBitrate = undefined;
     this.state.streamMimeType = undefined;
     this.state.extractedStreamUrl = undefined;
+    this.pendingFallbackProxyUrl = null;
+    this.retriedStreamForTrackId = null;
     this.recentHistory.push(track.id);
     if (this.recentHistory.length > 12) {
       this.recentHistory.shift();
@@ -907,13 +970,21 @@ class InAppPlayerManager {
     this.loadUpNextSuggestions(track);
 
     const currentRequestId = ++this.activeExtractionRequestId;
-    const playDirectAudioUrl = (srcUrl: string, sourceLabel: string, mimeType: string, bitrate?: number) => {
+    const playDirectAudioUrl = (
+      srcUrl: string,
+      sourceLabel: string,
+      mimeType: string,
+      bitrate?: number,
+      fallbackProxyUrl?: string | null
+    ) => {
       this.currentMode = 'audio';
       if (this.ytPlayer && this.ytReady) {
         try {
           this.ytPlayer.pauseVideo?.();
         } catch {}
       }
+      this.pendingFallbackProxyUrl =
+        fallbackProxyUrl && fallbackProxyUrl !== srcUrl ? fallbackProxyUrl : null;
       const audio = this.prepareAudioElementForUrl(srcUrl);
       this.state.streamEngine = 'local_audio';
       this.state.streamSource = sourceLabel;
@@ -923,10 +994,24 @@ class InAppPlayerManager {
       this.state.extractedStreamUrl = srcUrl;
       audio.src = srcUrl;
       audio.playbackRate = this.state.playbackRate;
-      audio.play().catch(() => {
-        if (this.activeExtractionRequestId === currentRequestId && track.youtubeId) {
-          this.playViaYouTubeIframe(track, 0);
+      audio.play().catch((err) => {
+        if (this.activeExtractionRequestId !== currentRequestId) return;
+        if (err && err.name === 'NotAllowedError') {
+          this.state.isPlaying = false;
+          this.state.isBuffering = false;
+          this.state.errorMessage = 'Tap Play to start audio.';
+          this.publish();
+          return;
         }
+        if (this.pendingFallbackProxyUrl) {
+          const proxySrc = this.pendingFallbackProxyUrl;
+          this.pendingFallbackProxyUrl = null;
+          this.state.extractedStreamUrl = proxySrc;
+          audio.src = proxySrc;
+          audio.play().catch(() => {});
+          return;
+        }
+        this.handleAdFreeStreamUnavailable(track, 0);
       });
       this.publish();
     };
@@ -943,8 +1028,12 @@ class InAppPlayerManager {
 
     if (track.youtubeId) {
       musicNetworkClient
-        .extractPlayerStreamUrl(track.youtubeId)
-        .then((streamInfo: StreamFormatInfo) => {
+        .extractPlayerStreamUrl(track.youtubeId, {
+          title: track.title,
+          artist: track.artist,
+          duration: track.duration,
+        })
+        .then(async (streamInfo: StreamFormatInfo) => {
           if (this.activeExtractionRequestId !== currentRequestId) return;
           if (streamInfo.approxDurationMs && streamInfo.approxDurationMs > 30000) {
             const streamSec = Math.round(streamInfo.approxDurationMs / 1000);
@@ -953,24 +1042,64 @@ class InAppPlayerManager {
             }
           }
 
-          if (streamInfo.proxyUrl && !streamInfo.requiresYouTubeEngine) {
+          if (streamInfo.url && streamInfo.directCorsSafe && !streamInfo.requiresYouTubeEngine) {
+            playDirectAudioUrl(
+              streamInfo.url,
+              streamInfo.source,
+              streamInfo.mimeType || 'audio/mp4',
+              streamInfo.bitrate,
+              streamInfo.proxyUrl ? apiUrl(streamInfo.proxyUrl) : null
+            );
+          } else if (streamInfo.proxyUrl && !streamInfo.requiresYouTubeEngine) {
             playDirectAudioUrl(
               apiUrl(streamInfo.proxyUrl),
               streamInfo.source,
               streamInfo.mimeType || 'audio/mp4',
               streamInfo.bitrate
             );
-          } else {
+          } else if (!this.adFreeOnly) {
             this.state.streamBitrate = streamInfo.bitrate;
             this.state.streamMimeType = streamInfo.mimeType;
             this.state.isSignedStream = streamInfo.isSigned;
             this.state.extractedStreamUrl = streamInfo.url || `youtube://watch?v=${track.youtubeId}`;
             this.playViaYouTubeIframe(track, startSec);
+          } else {
+            const altId = await musicNetworkClient
+              .resolveAlternateVideoId(track.title, track.artist, track.youtubeId)
+              .catch(() => null);
+            if (this.activeExtractionRequestId !== currentRequestId) return;
+            if (altId && altId !== track.youtubeId) {
+              const altStream = await musicNetworkClient
+                .extractPlayerStreamUrl(altId, {
+                  title: track.title,
+                  artist: track.artist,
+                  duration: track.duration,
+                })
+                .catch(() => null);
+              if (this.activeExtractionRequestId !== currentRequestId) return;
+              if (altStream && !altStream.requiresYouTubeEngine && (altStream.url || altStream.proxyUrl)) {
+                const chosenUrl =
+                  altStream.url && altStream.directCorsSafe
+                    ? altStream.url
+                    : altStream.proxyUrl
+                    ? apiUrl(altStream.proxyUrl)
+                    : altStream.url;
+                playDirectAudioUrl(
+                  chosenUrl,
+                  altStream.source,
+                  altStream.mimeType || 'audio/mp4',
+                  altStream.bitrate,
+                  altStream.proxyUrl ? apiUrl(altStream.proxyUrl) : null
+                );
+                return;
+              }
+            }
+            this.handleAdFreeStreamUnavailable(track, startSec);
           }
         })
         .catch(() => {
           if (this.activeExtractionRequestId === currentRequestId) {
-            this.playViaYouTubeIframe(track, startSec);
+            this.handleAdFreeStreamUnavailable(track, startSec);
           }
         });
       return;
@@ -1213,6 +1342,16 @@ class InAppPlayerManager {
   }
 
   private playViaYouTubeIframe(track: Track, startSeconds: number = 0) {
+    if (this.adFreeOnly) {
+      this.state.isBuffering = false;
+      this.state.isPlaying = false;
+      this.state.errorMessage = 'YouTube embed blocked by Ad-Free Audio Only setting.';
+      this.publish();
+      return;
+    }
+    if (!this.ytPlayer && typeof window !== 'undefined') {
+      this.initYouTubeApi();
+    }
     if (!track.youtubeId) {
       if (track.fallbackAudio) {
         this.currentMode = 'audio';
@@ -1581,6 +1720,7 @@ class InAppPlayerManager {
   private handleTrackEnded() {
     const fullDuration = this.state.currentTrack?.duration || this.state.duration || 0;
     if (
+      !this.adFreeOnly &&
       this.currentMode === 'audio' &&
       this.state.currentTrack?.youtubeId &&
       fullDuration > 40 &&

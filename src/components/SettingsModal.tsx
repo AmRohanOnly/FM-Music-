@@ -798,6 +798,33 @@ export function SettingsModal({
                     {customization.loudnessNormalization ? 'On' : 'Off'}
                   </button>
                 </div>
+
+                {/* Ad-Free Web Audio Only */}
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--fm-glass-border)]">
+                  <div className="flex items-start gap-2">
+                    <ShieldCheck className="w-4 h-4 text-[var(--fm-accent)] shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-sm font-bold">Ad-Free Audio Only</p>
+                      <p className="text-xs text-[var(--fm-text-muted)]">
+                        Stream directly via ad-free audio engines and block YouTube embed ads
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() =>
+                      onUpdateCustomization({
+                        adFreeOnly: !customization.adFreeOnly,
+                      })
+                    }
+                    className={`min-h-9 px-3.5 rounded-full text-xs font-bold cursor-pointer shrink-0 ${
+                      customization.adFreeOnly
+                        ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
+                        : 'liquid-glass-button text-[var(--fm-text-muted)]'
+                    }`}
+                  >
+                    {customization.adFreeOnly ? 'Protected' : 'Allow Embeds'}
+                  </button>
+                </div>
               </div>
 
               {/* Home Layout & Startup Customization */}

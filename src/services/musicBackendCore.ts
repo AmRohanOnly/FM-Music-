@@ -1,5 +1,6 @@
 import { cipherDeobfuscator } from './cipherDeobfuscator';
 import { LyricsLanguageMode, transformLyricsLanguage } from './lyricsTransform';
+import { resolveAdFreeSaavnStream } from './saavnStreamResolver';
 import {
   extractSpotifyInfo,
   extractYouTubePlaylistId,
@@ -83,8 +84,15 @@ export interface ExtractedStreamEntry {
   source: string;
   isSigned: boolean;
   cipherDeobfuscated: boolean;
+  directCorsSafe?: boolean;
   userAgent: string;
   expiresAt: number;
+}
+
+export interface ExtractStreamOptions {
+  title?: string;
+  artist?: string;
+  durationSec?: number;
 }
 
 export interface ReleaseCatalogPayload {
@@ -1008,7 +1016,8 @@ const serverStreamCache = new BoundedLruCache<string, ExtractedStreamEntry>(200,
 
 export async function extractBestAudioStream(
   cleanId: string,
-  forceRefresh = false
+  forceRefresh = false,
+  options: ExtractStreamOptions = {}
 ): Promise<ExtractedStreamEntry | null> {
   if (!forceRefresh) {
     const cached = serverStreamCache.get(cleanId);
@@ -1023,9 +1032,11 @@ export async function extractBestAudioStream(
   }
   const visitorToken = await ensureVisitorToken();
 
-  const visionProfiles = [
+  const innerTubeProfiles = [
     {
       label: 'innertube_visionos_01',
+      endpoint: 'https://music.youtube.com/youtubei/v1/player?prettyPrint=false',
+      origin: 'https://music.youtube.com',
       clientName: 'VISIONOS',
       clientVersion: '0.1',
       clientId: '101',
@@ -1041,6 +1052,8 @@ export async function extractBestAudioStream(
     },
     {
       label: 'innertube_visionos_102',
+      endpoint: 'https://music.youtube.com/youtubei/v1/player?prettyPrint=false',
+      origin: 'https://music.youtube.com',
       clientName: 'VISIONOS',
       clientVersion: '1.02',
       clientId: '101',
@@ -1053,11 +1066,26 @@ export async function extractBestAudioStream(
         deviceModel: 'RealityDevice17,1',
       },
     },
+    {
+      label: 'innertube_ios',
+      endpoint: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+      origin: 'https://www.youtube.com',
+      clientName: 'IOS',
+      clientVersion: '20.10.4',
+      clientId: '5',
+      userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)',
+      extra: {
+        deviceMake: 'Apple',
+        deviceModel: 'iPhone16,2',
+        osName: 'iPhone',
+        osVersion: '18.3.2.22D82',
+      },
+    },
   ];
 
-  for (const profile of visionProfiles) {
+  for (const profile of innerTubeProfiles) {
     try {
-      const response = await fetch('https://music.youtube.com/youtubei/v1/player?prettyPrint=false', {
+      const response = await fetch(profile.endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1065,8 +1093,8 @@ export async function extractBestAudioStream(
           'X-Goog-Api-Format-Version': '1',
           'X-YouTube-Client-Name': profile.clientId,
           'X-YouTube-Client-Version': profile.clientVersion,
-          Origin: 'https://music.youtube.com',
-          Referer: 'https://music.youtube.com/',
+          Origin: profile.origin,
+          Referer: `${profile.origin}/`,
           ...(visitorToken ? { 'X-Goog-Visitor-Id': visitorToken } : {}),
         },
         body: JSON.stringify({
@@ -1084,7 +1112,7 @@ export async function extractBestAudioStream(
           contentCheckOk: true,
           racyCheckOk: true,
         }),
-        signal: AbortSignal.timeout(5500),
+        signal: AbortSignal.timeout(4000),
       });
 
       if (response.ok) {
@@ -1219,15 +1247,41 @@ export async function extractBestAudioStream(
     // Fall through to Piped
   }
 
+  // Fallback: Ad-free 320kbps full-length audio CDN lookup (works cleanly on edge/Worker IPs)
+  const saavnMatch = await resolveAdFreeSaavnStream({
+    videoId: cleanId,
+    title: options.title,
+    artist: options.artist,
+    durationSec: options.durationSec,
+  }).catch(() => null);
+  if (saavnMatch) {
+    const entry: ExtractedStreamEntry = {
+      videoId: cleanId,
+      url: saavnMatch.url,
+      mimeType: saavnMatch.mimeType,
+      bitrate: saavnMatch.bitrate,
+      audioQuality: saavnMatch.audioQuality,
+      contentLength: saavnMatch.contentLength,
+      approxDurationMs: saavnMatch.approxDurationMs,
+      source: saavnMatch.source,
+      isSigned: true,
+      cipherDeobfuscated: true,
+      directCorsSafe: true,
+      userAgent: USER_AGENT,
+      expiresAt: Date.now() + 21600 * 1000,
+    };
+    serverStreamCache.set(cleanId, entry);
+    return entry;
+  }
+
   const pipedEndpoints = [
     `https://pipedapi.kavin.rocks/streams/${encodeURIComponent(cleanId)}`,
     `https://api.piped.video/streams/${encodeURIComponent(cleanId)}`,
-    `https://pipedapi.tokhmi.xyz/streams/${encodeURIComponent(cleanId)}`,
   ];
 
   for (const endpoint of pipedEndpoints) {
     try {
-      const r = await fetch(endpoint, { signal: AbortSignal.timeout(3000) });
+      const r = await fetch(endpoint, { signal: AbortSignal.timeout(2000) });
       if (r.ok) {
         const json = (await r.json()) as any;
         const audioStreams = json?.audioStreams;

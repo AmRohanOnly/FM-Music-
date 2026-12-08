@@ -845,6 +845,7 @@ export interface PlayerCustomization {
   lyricsFontScale: LyricsFontScale;
   lyricsAlign: LyricsAlignMode;
   lyricsOffsetMs: number;
+  adFreeOnly: boolean;
   equalizer: EqualizerConfig;
 }
 
@@ -870,6 +871,7 @@ export const DEFAULT_PLAYER_CUSTOMIZATION: PlayerCustomization = {
   lyricsFontScale: 'large',
   lyricsAlign: 'left',
   lyricsOffsetMs: 0,
+  adFreeOnly: true,
   equalizer: { ...DEFAULT_EQUALIZER_CONFIG },
 };
 
@@ -990,6 +992,10 @@ export function normalizeCustomization(raw: any): PlayerCustomization {
       Number.isFinite(Number(raw?.lyricsOffsetMs))
         ? Math.max(-2000, Math.min(2000, Math.round(Number(raw.lyricsOffsetMs) / 250) * 250))
         : DEFAULT_PLAYER_CUSTOMIZATION.lyricsOffsetMs,
+    adFreeOnly:
+      typeof raw?.adFreeOnly === 'boolean'
+        ? raw.adFreeOnly
+        : DEFAULT_PLAYER_CUSTOMIZATION.adFreeOnly,
     equalizer: normalizeEqualizerConfig(raw?.equalizer),
   };
 }

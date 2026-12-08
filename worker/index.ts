@@ -219,12 +219,22 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
       return jsonResponse({ error: 'videoId is required' }, 400);
     }
     const forceRefresh = getParam(url, 'refresh') === '1';
-    const entry = await extractBestAudioStream(cleanId, forceRefresh);
+    const streamOpts = {
+      title: getParam(url, 'title') || undefined,
+      artist: getParam(url, 'artist') || undefined,
+      durationSec: Number(getParam(url, 'duration', '0')) || undefined,
+    };
+    const entry = await extractBestAudioStream(cleanId, forceRefresh, streamOpts);
     if (entry) {
+      const proxyParams = new URLSearchParams();
+      if (streamOpts.title) proxyParams.set('title', streamOpts.title);
+      if (streamOpts.artist) proxyParams.set('artist', streamOpts.artist);
+      if (streamOpts.durationSec) proxyParams.set('duration', String(streamOpts.durationSec));
+      const proxyQs = proxyParams.toString();
       return jsonResponse({
         videoId: entry.videoId,
         url: entry.url,
-        proxyUrl: `/api/audio-proxy/${encodeURIComponent(entry.videoId)}`,
+        proxyUrl: `/api/audio-proxy/${encodeURIComponent(entry.videoId)}${proxyQs ? `?${proxyQs}` : ''}`,
         mimeType: entry.mimeType,
         bitrate: entry.bitrate,
         audioQuality: entry.audioQuality,
@@ -235,6 +245,7 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         source: entry.source,
         isSigned: entry.isSigned,
         cipherDeobfuscated: entry.cipherDeobfuscated,
+        directCorsSafe: Boolean(entry.directCorsSafe),
         expiresAt: entry.expiresAt,
       });
     }
@@ -260,8 +271,13 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
     if (!cleanId) {
       return new Response(null, { status: 400, headers: CORS_HEADERS });
     }
+    const streamOpts = {
+      title: getParam(url, 'title') || undefined,
+      artist: getParam(url, 'artist') || undefined,
+      durationSec: Number(getParam(url, 'duration', '0')) || undefined,
+    };
 
-    let entry = await extractBestAudioStream(cleanId, false);
+    let entry = await extractBestAudioStream(cleanId, false, streamOpts);
     if (!entry) {
       return jsonResponse({ error: 'Stream unavailable' }, 404);
     }
@@ -284,7 +300,7 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
     try {
       let upstream = await performUpstreamFetch(entry);
       if (upstream.status === 403 || upstream.status === 410) {
-        const refreshed = await extractBestAudioStream(cleanId, true);
+        const refreshed = await extractBestAudioStream(cleanId, true, streamOpts);
         if (refreshed) {
           entry = refreshed;
           upstream = await performUpstreamFetch(entry);

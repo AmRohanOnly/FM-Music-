@@ -9,5 +9,5 @@
     "strict": true,
     "noEmit": true
   },
-  "include": ["worker/index.ts", "src/services/musicBackendCore.ts"]
+  "include": ["worker/index.ts", "src/services/musicBackendCore.ts", "src/services/saavnStreamResolver.ts"]
 }

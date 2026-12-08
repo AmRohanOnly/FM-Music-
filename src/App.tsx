@@ -895,6 +895,9 @@ export function App() {
       if (typeof patch.loudnessNormalization === 'boolean') {
         inAppPlayer.setLoudnessNormalization(patch.loudnessNormalization);
       }
+      if (typeof patch.adFreeOnly === 'boolean') {
+        inAppPlayer.setAdFreeOnly(patch.adFreeOnly);
+      }
       return next;
     });
   };

@@ -74,6 +74,7 @@ import {
   CreatePlaylistModal,
   EqualizerModal,
   ImportPlaylistModal,
+  InstallShortcutModal,
   ListeningHistoryModal,
   ProfileSettingsModal,
   SleepTimerModal,
@@ -181,6 +182,15 @@ export function App() {
   const [showBackupSettings, setShowBackupSettings] = useState(false);
   const [showSoundCapsule, setShowSoundCapsule] = useState(false);
   const [showHandoff, setShowHandoff] = useState(false);
+  const [showInstallShortcut, setShowInstallShortcut] = useState(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
+  const [isInstalledPwa, setIsInstalledPwa] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia?.('(display-mode: standalone)')?.matches ||
+      (window.navigator as any)?.standalone === true
+    );
+  });
   const [showDiagnostics, setShowDiagnostics] = useState(false);
 
   const [optionsTrack, setOptionsTrack] = useState<Track | null>(null);
@@ -259,6 +269,39 @@ export function App() {
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e);
+    };
+    const onAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+      setIsInstalledPwa(true);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, []);
+
+  const handleTriggerNativeInstall = async () => {
+    if (!deferredInstallPrompt?.prompt) {
+      setShowInstallShortcut(true);
+      return;
+    }
+    try {
+      await deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice?.outcome === 'accepted') {
+        setIsInstalledPwa(true);
+        setDeferredInstallPrompt(null);
+      }
+    } catch {}
+  };
 
   // Subscribe to player engine + history
   useEffect(() => {
@@ -943,7 +986,7 @@ export function App() {
       )}
 
       {/* Main Content Area */}
-      <main className="relative z-10 flex-1 min-h-0 overflow-hidden">
+      <main className={`relative z-10 flex-1 min-h-0 overflow-hidden ${!isElectron ? 'fm-safe-top' : ''}`}>
         {currentTab === 'home' && (
           <HomeView
             catalogTracks={homeDiscoveryTracks}
@@ -999,6 +1042,7 @@ export function App() {
             onOpenHistory={() => setShowHistory(true)}
             onOpenCommunity={() => setShowCommunity(true)}
             onOpenProfile={() => setShowProfile(true)}
+            onInstallApp={!isElectron && !isInstalledPwa ? handleTriggerNativeInstall : undefined}
             onRunMoodSearch={(q) => {
               setSearchQuery(q);
               setCurrentTab('search');
@@ -1070,8 +1114,8 @@ export function App() {
       <div
         className={
           themeId === 'apple-liquid-glass'
-            ? 'pointer-events-none fixed inset-x-0 bottom-0 z-20 px-3 md:px-6 pb-3 flex flex-col items-center gap-2'
-            : 'relative z-10 shrink-0 bg-[var(--fm-bg)]'
+            ? 'pointer-events-none fixed inset-x-0 bottom-0 z-20 px-3 md:px-6 pb-3 fm-safe-bottom flex flex-col items-center gap-2'
+            : 'relative z-10 shrink-0 bg-[var(--fm-bg)] fm-safe-bottom'
         }
       >
         {playerState.currentTrack && (
@@ -1407,12 +1451,16 @@ export function App() {
           themeName={activeThemeSpec.name}
           eqProfileName={activeEqName}
           appVersion={CURRENT_APP_VERSION}
+          isDesktopShell={isElectron}
+          isInstalledPwa={isInstalledPwa}
+          hasNativeInstallPrompt={Boolean(deferredInstallPrompt)}
           updateResult={updateResult}
           updateInstallProgress={updateInstallProgress}
           isCheckingUpdate={isCheckingUpdate}
           onCheckUpdates={() => handleCheckUpdates()}
           onInstallWindowsUpdate={handleInstallWindowsUpdate}
           onOpenReleaseDownload={handleOpenExternal}
+          onOpenInstallShortcut={() => setShowInstallShortcut(true)}
           onOpenLocalSongs={() => {
             setShowProfile(false);
             setCurrentTab('library');
@@ -1438,6 +1486,14 @@ export function App() {
           config={customization.equalizer}
           onChangeConfig={(eq) => handleUpdateCustomization({ equalizer: eq })}
           onClose={() => setShowEqualizer(false)}
+        />
+      )}
+
+      {showInstallShortcut && (
+        <InstallShortcutModal
+          hasNativeInstallPrompt={Boolean(deferredInstallPrompt)}
+          onTriggerNativeInstall={handleTriggerNativeInstall}
+          onClose={() => setShowInstallShortcut(false)}
         />
       )}
 

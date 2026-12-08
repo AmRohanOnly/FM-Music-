@@ -10,6 +10,7 @@ import {
   MoreVertical,
   Plus,
   Shuffle,
+  Smartphone,
   User,
   Users,
   X,
@@ -86,6 +87,7 @@ interface HomeViewProps {
   onOpenHistory: () => void;
   onOpenCommunity: () => void;
   onOpenProfile: () => void;
+  onInstallApp?: () => void;
   onRunMoodSearch: (query: string) => void;
 }
 
@@ -127,6 +129,7 @@ export function HomeView({
   onOpenHistory,
   onOpenCommunity,
   onOpenProfile,
+  onInstallApp,
   onRunMoodSearch,
 }: HomeViewProps) {
   const [speedDialPage, setSpeedDialPage] = useState(0);
@@ -188,6 +191,16 @@ export function HomeView({
       <div className="flex items-center justify-between mb-4">
         <h1 className="text-[28px] font-extrabold tracking-tight text-[var(--fm-text)]">Home</h1>
         <div className="flex items-center gap-2.5">
+          {onInstallApp && (
+            <button
+              onClick={onInstallApp}
+              title="Install FM Music Shortcut"
+              className="h-10 px-3.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold flex items-center gap-1.5 shadow cursor-pointer hover:brightness-105 transition"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>Install App</span>
+            </button>
+          )}
           <button
             onClick={onOpenHistory}
             title="Listening History"

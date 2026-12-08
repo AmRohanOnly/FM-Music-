@@ -1,0 +1,13 @@
+node_modules
+dist
+dist-server
+dist-electron
+dist-win
+.gradle
+build
+app/build
+ios
+desktop-win
+.git
+*.log
+hs_err_*

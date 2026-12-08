@@ -1590,6 +1590,14 @@ export async function startServer(
   const app = express();
   app.use(express.json());
 
+  app.get('/api/health', (_req, res) => {
+    return res.json({
+      ok: true,
+      service: 'fm-music-web',
+      uptimeSec: Math.round(process.uptime()),
+    });
+  });
+
   // 1. Live YouTube Music Full-Length Song Search
   app.get('/api/search', async (req, res) => {
     const query = String(req.query.q || '').trim();
@@ -2341,7 +2349,10 @@ export async function startServer(
     return { tracks, discoveredFolders };
   };
 
-  app.get('/api/downloads/info', (_req, res) => {
+  app.get('/api/downloads/info', (req, res) => {
+    if (!isLocalFsAllowed(req)) {
+      return res.json({ directory: 'Cloud Web Stream', count: 0, totalBytes: 0 });
+    }
     ensureDownloadsDir();
     const records = readDownloadsIndex();
     const totalBytes = records.reduce((acc, r) => acc + Number(r.sizeBytes || 0), 0);
@@ -2352,7 +2363,10 @@ export async function startServer(
     });
   });
 
-  app.get('/api/downloads/list', (_req, res) => {
+  app.get('/api/downloads/list', (req, res) => {
+    if (!isLocalFsAllowed(req)) {
+      return res.json({ directory: 'Cloud Web Stream', tracks: [] });
+    }
     ensureDownloadsDir();
     const records = readDownloadsIndex();
     const tracks = records.map((r) => ({
@@ -2367,6 +2381,9 @@ export async function startServer(
   });
 
   app.post('/api/downloads/save', async (req, res) => {
+    if (!isLocalFsAllowed(req)) {
+      return res.status(403).json({ error: 'Offline file saving is only available on the local desktop app.' });
+    }
     const track = req.body?.track;
     if (!track || !track.id) {
       return res.status(400).json({ error: 'Track metadata is required' });
@@ -2578,6 +2595,14 @@ export async function startServer(
 
   // 2d. Device Local Songs Auto-Scanner & Multi-Folder Manager
   app.get('/api/local-songs/scan', async (req, res) => {
+    if (!isLocalFsAllowed(req)) {
+      return res.json({
+        selectedFolders: [],
+        defaultRoots: [],
+        discoveredFolders: [],
+        tracks: [],
+      });
+    }
     const force = String(req.query.force || '') === '1';
     const { selectedFolders } = readLocalFoldersConfig();
     const defaultRoots = resolveDefaultLocalRoots();
@@ -4432,14 +4457,27 @@ export async function startServer(
   });
 
   // Vite middleware in dev or static serving in production
+  const isWebMode = process.argv.includes('--web');
+  const isCloudEnv = Boolean(
+    process.env.RENDER ||
+      process.env.RAILWAY_ENVIRONMENT ||
+      process.env.FLY_APP_NAME ||
+      process.env.K_SERVICE ||
+      process.env.FM_PUBLIC_WEB === '1'
+  );
   const isProd =
     options.forceProdStatic ||
+    isWebMode ||
+    isCloudEnv ||
     process.env.FM_FORCE_STATIC === '1' ||
     process.env.NODE_ENV === 'production';
-  const distPath =
+
+  const preferredDist =
     options.staticDistDir ||
     process.env.FM_STATIC_DIST_DIR ||
     path.join(currentDir, 'dist');
+  const cwdDist = path.join(process.cwd(), 'dist');
+  const distPath = fs.existsSync(preferredDist) ? preferredDist : cwdDist;
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -4449,7 +4487,17 @@ export async function startServer(
     });
     app.use(vite.middlewares);
   } else if (fs.existsSync(distPath)) {
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('sw.js')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (filePath.endsWith('.webmanifest')) {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+          }
+        },
+      })
+    );
     app.get('/{*splat}', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
@@ -4465,13 +4513,23 @@ export async function startServer(
         : process.env.PORT !== undefined && process.env.PORT !== ''
           ? Number(process.env.PORT)
           : 3000;
-  const listenHost = options.host || process.env.HOST || '127.0.0.1';
+  const shouldExposeLan =
+    isWebMode ||
+    isCloudEnv ||
+    (process.env.PORT !== undefined && process.env.PORT !== '');
+  const listenHost = options.host || process.env.HOST || (shouldExposeLan ? '0.0.0.0' : '127.0.0.1');
 
   const server = await new Promise<Server>((resolve, reject) => {
     const s = app.listen(requestedPort, listenHost, () => {
       const addr = s.address();
       const boundPort = typeof addr === 'object' && addr ? addr.port : requestedPort;
       console.log(`FM Music server listening on http://${listenHost}:${boundPort}`);
+      if (listenHost === '0.0.0.0' && !isCloudEnv) {
+        const lanIps = getLocalLanIps();
+        if (lanIps.length > 0) {
+          console.log(`Open on iPhone / Mac (same Wi-Fi): http://${lanIps[0]}:${boundPort}`);
+        }
+      }
       resolve(s);
     });
     s.on('error', reject);
@@ -4479,7 +4537,7 @@ export async function startServer(
 
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : requestedPort;
-  if (handoffEnabled) {
+  if (handoffEnabled && !isCloudEnv) {
     startLanHandoffBridge().catch(() => {});
   }
   server.on('close', () => {

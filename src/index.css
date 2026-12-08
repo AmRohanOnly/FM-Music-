@@ -649,3 +649,24 @@
 .anim-audio-bar-5 {
   animation: audio-bounce-5 0.7s ease-in-out 0.15s infinite alternate;
 }
+
+/* PWA & Mobile Safari Standalone Smoothness + Safe Area Insets */
+html,
+body {
+  overscroll-behavior-y: contain;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+[role="button"] {
+  -webkit-touch-callout: none;
+}
+
+.fm-safe-top {
+  padding-top: max(10px, env(safe-area-inset-top, 0px));
+}
+
+.fm-safe-bottom {
+  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+}
+

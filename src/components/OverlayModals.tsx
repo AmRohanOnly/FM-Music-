@@ -21,6 +21,7 @@ import {
   Radio,
   Share2,
   Shuffle,
+  Smartphone,
   Sparkles,
   User,
   Wifi,
@@ -473,12 +474,16 @@ export function ProfileSettingsModal({
   themeName,
   eqProfileName,
   appVersion,
+  isDesktopShell = false,
+  isInstalledPwa = false,
+  hasNativeInstallPrompt = false,
   updateResult,
   updateInstallProgress,
   isCheckingUpdate,
   onCheckUpdates,
   onInstallWindowsUpdate,
   onOpenReleaseDownload,
+  onOpenInstallShortcut,
   onOpenLocalSongs,
   onToggleDynamicColor,
   onToggleLoudnessNormalization,
@@ -502,12 +507,16 @@ export function ProfileSettingsModal({
   themeName: string;
   eqProfileName: string;
   appVersion: string;
+  isDesktopShell?: boolean;
+  isInstalledPwa?: boolean;
+  hasNativeInstallPrompt?: boolean;
   updateResult: AppUpdateCheckResult | null;
   updateInstallProgress?: WindowsUpdateInstallProgress | null;
   isCheckingUpdate: boolean;
   onCheckUpdates: () => void;
   onInstallWindowsUpdate?: (url: string, version: string) => void;
   onOpenReleaseDownload: (url: string) => void;
+  onOpenInstallShortcut?: () => void;
   onRefreshVisitorSession?: () => void;
   onOpenLocalSongs?: () => void;
   onToggleDynamicColor: (enabled: boolean) => void;
@@ -522,6 +531,40 @@ export function ProfileSettingsModal({
   return (
     <ModalBackdrop title="Settings" onClose={onClose}>
       <div className="space-y-3">
+        {/* 0. App Shortcut (iPhone & Mac Web App Install) */}
+        {!isDesktopShell && (
+          <div className="rounded-[20px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-4 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-full bg-[var(--fm-accent-subtle)] flex items-center justify-center text-[var(--fm-accent)] shrink-0">
+                <Smartphone className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-[var(--fm-text)]">
+                  {isInstalledPwa ? 'App Shortcut Active' : 'Install as App Shortcut'}
+                </div>
+                <div className="text-xs text-[var(--fm-text-muted)] mt-0.5">
+                  {isInstalledPwa
+                    ? 'Running in full-screen standalone app mode'
+                    : hasNativeInstallPrompt
+                    ? 'Add FM Music to your Mac / desktop dock with 1 click'
+                    : 'Add FM Music to iPhone Home Screen or Mac Dock for native app feel'}
+                </div>
+              </div>
+            </div>
+            {!isInstalledPwa && onOpenInstallShortcut && (
+              <button
+                onClick={() => {
+                  onClose();
+                  onOpenInstallShortcut();
+                }}
+                className="px-3.5 py-1.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold shrink-0 cursor-pointer"
+              >
+                {hasNativeInstallPrompt ? 'Install' : 'How to Add'}
+              </button>
+            )}
+          </div>
+        )}
+
         {/* 1. Storage & Local Songs */}
         <div className="rounded-[20px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-4 space-y-2.5">
           <div className="flex items-start gap-3">
@@ -799,6 +842,74 @@ export function ProfileSettingsModal({
                 </div>
               )}
             </div>
+          )}
+        </div>
+      </div>
+    </ModalBackdrop>
+  );
+}
+
+export function InstallShortcutModal({
+  hasNativeInstallPrompt,
+  onTriggerNativeInstall,
+  onClose,
+}: {
+  hasNativeInstallPrompt: boolean;
+  onTriggerNativeInstall: () => void;
+  onClose: () => void;
+}) {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const isIos = /iPad|iPhone|iPod/i.test(ua) || (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isMac = /Macintosh|Mac OS X/i.test(ua) && !isIos;
+
+  return (
+    <ModalBackdrop title="Install FM Music Shortcut" onClose={onClose}>
+      <div className="space-y-3 text-sm">
+        <div className="rounded-[18px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-4 flex items-center gap-3">
+          <img src="/icon-180.png" alt="FM Music" className="w-12 h-12 rounded-2xl shadow-lg shrink-0" />
+          <div>
+            <div className="font-bold text-[var(--fm-text)]">FM Music App Shortcut</div>
+            <div className="text-xs text-[var(--fm-text-muted)]">
+              Full-screen standalone player without browser address bars, Apple warnings, or 7-day expiry.
+            </div>
+          </div>
+        </div>
+
+        {hasNativeInstallPrompt && (
+          <button
+            onClick={() => {
+              onTriggerNativeInstall();
+              onClose();
+            }}
+            className="w-full py-3 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold text-sm cursor-pointer hover:brightness-105 transition"
+          >
+            Install FM Music Shortcut Now
+          </button>
+        )}
+
+        <div className="rounded-[18px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-4 space-y-2.5">
+          <div className="text-xs font-bold uppercase tracking-wider text-[var(--fm-accent)]">
+            {isIos ? 'iPhone / iPad (Safari)' : isMac ? 'MacBook / iMac (Safari or Chrome)' : 'Quick Install Guide'}
+          </div>
+
+          {isIos ? (
+            <ol className="text-xs text-[var(--fm-text-muted)] space-y-2 list-decimal list-inside">
+              <li>Open this page in <strong className="text-[var(--fm-text)]">Safari</strong> on your iPhone.</li>
+              <li>Tap the <strong className="text-[var(--fm-text)]">Share</strong> button (square with up arrow) at the bottom bar.</li>
+              <li>Scroll down and tap <strong className="text-[var(--fm-text)]">Add to Home Screen</strong> → <strong className="text-[var(--fm-text)]">Add</strong>.</li>
+            </ol>
+          ) : isMac ? (
+            <ol className="text-xs text-[var(--fm-text-muted)] space-y-2 list-decimal list-inside">
+              <li>In <strong className="text-[var(--fm-text)]">Safari</strong>: click <strong className="text-[var(--fm-text)]">File → Add to Dock…</strong> (or click the Share icon → Add to Dock).</li>
+              <li>In <strong className="text-[var(--fm-text)]">Chrome / Brave / Edge</strong>: click the Install App icon in the address bar (or the button above).</li>
+              <li>Launch FM Music right from your Mac Dock or Spotlight like a native app.</li>
+            </ol>
+          ) : (
+            <ol className="text-xs text-[var(--fm-text-muted)] space-y-2 list-decimal list-inside">
+              <li><strong className="text-[var(--fm-text)]">iPhone Safari:</strong> Share button → Add to Home Screen.</li>
+              <li><strong className="text-[var(--fm-text)]">Mac Safari:</strong> File → Add to Dock.</li>
+              <li><strong className="text-[var(--fm-text)]">Chrome / Edge:</strong> Click Install App in the address bar.</li>
+            </ol>
           )}
         </div>
       </div>

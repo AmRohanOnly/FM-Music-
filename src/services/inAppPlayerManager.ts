@@ -433,6 +433,14 @@ class InAppPlayerManager {
     });
   }
 
+  private isIosWebKit(): boolean {
+    if (typeof navigator === 'undefined') return false;
+    return (
+      /iPad|iPhone|iPod/i.test(navigator.userAgent || '') ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+    );
+  }
+
   private prepareAudioElementForUrl(srcUrl: string): HTMLAudioElement {
     const corsSafe = this.isCorsSafeAudioUrl(srcUrl);
     if (!this.audioFallback || (!corsSafe && webAudioEqualizer.isAttachedTo(this.audioFallback))) {
@@ -444,14 +452,19 @@ class InAppPlayerManager {
         } catch {}
       }
       const nextAudio = new Audio();
+      nextAudio.preload = 'auto';
+      (nextAudio as any).playsInline = true;
+      nextAudio.setAttribute?.('playsinline', 'true');
       this.bindAudioFallbackElement(nextAudio);
       this.audioFallback = nextAudio;
     }
 
     const audio = this.audioFallback;
-    if (corsSafe) {
+    audio.preload = 'auto';
+    (audio as any).playsInline = true;
+    if (corsSafe && !this.isIosWebKit()) {
       audio.crossOrigin = 'anonymous';
-      // Lazily bind WebAudio EQ only on CORS-capable streams and after playback begins
+      // Lazily bind WebAudio EQ on non-iOS browsers (iOS Safari suspends AudioContext on lock screen)
       webAudioEqualizer.attachAudioElement(audio);
       webAudioEqualizer.resumeIfSuspended().catch(() => {});
     } else {
@@ -466,6 +479,9 @@ class InAppPlayerManager {
 
   private initAudioFallback() {
     this.audioFallback = new Audio();
+    this.audioFallback.preload = 'auto';
+    (this.audioFallback as any).playsInline = true;
+    this.audioFallback.setAttribute?.('playsinline', 'true');
     // Defer AudioContext creation and crossOrigin assignment until an actual playback gesture loads a URL.
     this.bindAudioFallbackElement(this.audioFallback);
   }

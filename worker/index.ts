@@ -423,6 +423,147 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
   return jsonResponse({ error: 'Not found' }, 404);
 }
 
+function renderPortalFallbackHtml(pagesBase: string, origin: string): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FM Music — Multi-Platform Music Player &amp; Downloads</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #070709; color: #f5f5f7; line-height: 1.5; }
+    a { color: inherit; text-decoration: none; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+    header { border-bottom: 1px solid rgba(255,255,255,.08); padding: 14px 0; position: sticky; top: 0; background: rgba(7,7,9,.9); backdrop-filter: blur(10px); }
+    .nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .brand { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 10px; }
+    .tag { font-size: 12px; color: #8e8e98; font-variant-numeric: tabular-nums; }
+    .btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 10px; font-size: 13px; font-weight: 600; cursor: pointer; border: 1px solid transparent; }
+    .btn-primary { background: #f5f5f7; color: #070709; }
+    .btn-secondary { background: #111114; color: #f5f5f7; border-color: rgba(255,255,255,.12); }
+    .hero { padding: 56px 0 40px; border-bottom: 1px solid rgba(255,255,255,.08); }
+    .pill { display: inline-block; font-size: 12px; color: #a1a1aa; background: #111114; border: 1px solid rgba(255,255,255,.1); border-radius: 999px; padding: 4px 12px; margin-bottom: 18px; }
+    h1 { font-size: clamp(28px, 4vw, 44px); line-height: 1.1; margin: 0 0 16px; letter-spacing: -0.02em; max-width: 720px; }
+    .lead { color: #a1a1aa; max-width: 620px; font-size: 15px; margin: 0 0 26px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; padding: 40px 0; }
+    .card { background: #111114; border: 1px solid rgba(255,255,255,.09); border-radius: 16px; padding: 22px; display: flex; flex-direction: column; justify-content: space-between; gap: 16px; }
+    .card h2 { margin: 0 0 4px; font-size: 17px; }
+    .sub { color: #8e8e98; font-size: 12px; margin: 0 0 14px; }
+    .steps { margin: 0; padding-left: 18px; color: #a1a1aa; font-size: 13px; }
+    .steps li { margin-bottom: 8px; }
+    code { background: #070709; border: 1px solid rgba(255,255,255,.1); padding: 2px 6px; border-radius: 6px; font-size: 12px; color: #e4e4e7; }
+    .note { background: #0b0b0e; border: 1px solid rgba(255,255,255,.08); border-radius: 10px; padding: 10px 12px; font-size: 12px; color: #a1a1aa; margin-bottom: 12px; }
+    footer { border-top: 1px solid rgba(255,255,255,.08); padding: 24px 0; font-size: 12px; color: #8e8e98; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <div class="brand">
+        <span>FM Music</span>
+        <span class="tag" id="verTag">Latest Release</span>
+      </div>
+      <div class="actions">
+        <a class="btn btn-secondary" href="https://github.com/AmRohanOnly/FM-Music-/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>
+        <a class="btn btn-primary" href="${pagesBase}/">Open Web Player</a>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="hero">
+      <div class="pill" id="heroPill">Android · Windows · macOS · iPhone</div>
+      <h1>A high-craft music player built for every screen you listen on.</h1>
+      <p class="lead">Stream full-length tracks with 10-band EQ, ReplayGain loudness normalization, synced lyrics, resume memory, and local JSON backups across Android, Windows PC, Mac, iPhone, and Web.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="${pagesBase}/">Open Web Player</a>
+        <a class="btn btn-secondary" href="#downloads">Download Apps &amp; Shortcuts</a>
+      </div>
+    </section>
+    <section id="downloads" class="grid">
+      <article class="card">
+        <div>
+          <h2>Android</h2>
+          <p class="sub" id="androidMeta">Signed APK · Android 8.0+</p>
+          <ol class="steps">
+            <li>Download the signed APK package directly to your Android phone.</li>
+            <li>Open the downloaded file and permit installation when prompted.</li>
+            <li>Includes native background audio, swipe lyrics, EQ, crossfade, and offline cache.</li>
+          </ol>
+        </div>
+        <div class="actions">
+          <a id="androidBtn" class="btn btn-primary" href="https://github.com/AmRohanOnly/FM-Music-/releases/latest/download/FM-Music-latest.apk" target="_blank" rel="noopener noreferrer">Download Android APK</a>
+        </div>
+      </article>
+      <article class="card">
+        <div>
+          <h2>Windows PC</h2>
+          <p class="sub" id="winMeta">Lightweight Setup EXE · Windows 10 &amp; 11</p>
+          <ol class="steps">
+            <li>Download and run the lightweight NSIS installer.</li>
+            <li>If Windows SmartScreen warns on first run, click <strong>More info</strong> &rarr; <strong>Run anyway</strong>.</li>
+            <li>Or open the Web Player in Edge/Chrome and click Install App Shortcut.</li>
+          </ol>
+        </div>
+        <div class="actions">
+          <a id="winBtn" class="btn btn-primary" href="https://github.com/AmRohanOnly/FM-Music-/releases/latest/download/FM-Music-Setup-latest.exe" target="_blank" rel="noopener noreferrer">Download Windows Setup</a>
+        </div>
+      </article>
+      <article class="card">
+        <div>
+          <h2>macOS</h2>
+          <p class="sub" id="macMeta">Dock Shortcut (Recommended) or Unsigned DMG</p>
+          <div class="note"><strong>Fastest:</strong> Open the Web Player in Safari (Sonoma 14+) and choose <strong>File &rarr; Add to Dock&hellip;</strong></div>
+          <ol class="steps">
+            <li>Or download the Apple Silicon (arm64) or Intel (x64) DMG below and drag <strong>FM Music.app</strong> to Applications.</li>
+            <li>For unsigned Gatekeeper prompt: Control-click &rarr; Open, or run <code>xattr -cr "/Applications/FM Music.app"</code>.</li>
+          </ol>
+        </div>
+        <div class="actions">
+          <a id="macArmBtn" class="btn btn-primary" href="https://github.com/AmRohanOnly/FM-Music-/releases/latest" target="_blank" rel="noopener noreferrer">Silicon DMG</a>
+          <a id="macX64Btn" class="btn btn-secondary" href="https://github.com/AmRohanOnly/FM-Music-/releases/latest" target="_blank" rel="noopener noreferrer">Intel DMG</a>
+        </div>
+      </article>
+      <article class="card">
+        <div>
+          <h2>iPhone &amp; iPad</h2>
+          <p class="sub" id="iosMeta">Safari Home Screen App (Recommended) or Unsigned IPA</p>
+          <div class="note"><strong>No PC / No 7-day expiry:</strong> Open the Web Player in <strong>Safari</strong>, tap <strong>Share</strong> &rarr; <strong>Add to Home Screen</strong> for full-screen Lock Screen controls.</div>
+          <ol class="steps">
+            <li>Or download the unsigned IPA package and sign it via <strong>SideStore</strong>, <strong>AltStore</strong>, or <strong>Sideloadly</strong>.</li>
+            <li>Trust your developer profile under <strong>Settings &rarr; General &rarr; VPN &amp; Device Management</strong>.</li>
+          </ol>
+        </div>
+        <div class="actions">
+          <a class="btn btn-primary" href="${pagesBase}/">Open Safari Web Player</a>
+          <a id="iosBtn" class="btn btn-secondary" href="https://github.com/AmRohanOnly/FM-Music-/releases/latest/download/FM-Music-iOS-latest.ipa" target="_blank" rel="noopener noreferrer">Download Unsigned IPA</a>
+        </div>
+      </article>
+    </section>
+    <footer>
+      <span>FM Music Edge Portal · API powered by ${origin}</span>
+      <a href="https://github.com/AmRohanOnly/FM-Music-" target="_blank" rel="noopener noreferrer">github.com/AmRohanOnly/FM-Music-</a>
+    </footer>
+  </main>
+  <script>
+    fetch('${origin}/api/releases/catalog').then(r => r.ok ? r.json() : null).then(d => {
+      if (!d || !d.platforms) return;
+      document.getElementById('verTag').textContent = d.tagName || ('v' + d.version);
+      document.getElementById('heroPill').textContent = 'Release ' + (d.tagName || d.version) + ' · Android, Windows, macOS & iPhone';
+      const fmt = b => !b ? 'Latest build' : (b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB');
+      if (d.platforms.android) { document.getElementById('androidBtn').href = d.platforms.android.url; document.getElementById('androidMeta').textContent = d.platforms.android.fileName + ' · ' + fmt(d.platforms.android.sizeBytes); }
+      if (d.platforms.windows) { document.getElementById('winBtn').href = d.platforms.windows.url; document.getElementById('winMeta').textContent = d.platforms.windows.fileName + ' · ' + fmt(d.platforms.windows.sizeBytes); }
+      if (d.platforms.macArm64) { document.getElementById('macArmBtn').href = d.platforms.macArm64.dmgUrl; document.getElementById('macMeta').textContent = 'Dock Shortcut or DMG (' + fmt(d.platforms.macArm64.sizeBytes) + ')'; }
+      if (d.platforms.macX64) { document.getElementById('macX64Btn').href = d.platforms.macX64.dmgUrl; }
+      if (d.platforms.ios) { document.getElementById('iosBtn').href = d.platforms.ios.url; document.getElementById('iosMeta').textContent = 'Safari Shortcut or ' + d.platforms.ios.fileName + ' (' + fmt(d.platforms.ios.sizeBytes) + ')'; }
+    }).catch(() => {});
+  </script>
+</body>
+</html>`;
+}
+
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
@@ -433,10 +574,23 @@ export default {
     if (!env.ASSETS) {
       const pagesBase = (env.PAGES_ORIGIN || 'https://amrohanonly.github.io/FM-Music-').replace(/\/+$/, '');
       const cleanPath = url.pathname.replace(/\/+$/, '').toLowerCase();
-      if (cleanPath === '/welcome' || cleanPath === '/download' || cleanPath === '/downloads' || cleanPath === '/site') {
-        return Response.redirect(`${pagesBase}/welcome`, 302);
+      const isPortalPath =
+        cleanPath === '/welcome' || cleanPath === '/download' || cleanPath === '/downloads' || cleanPath === '/site';
+      try {
+        const probe = await fetch(`${pagesBase}/`, { method: 'HEAD', signal: AbortSignal.timeout(2500) });
+        if (probe.ok) {
+          return Response.redirect(isPortalPath ? `${pagesBase}/welcome` : `${pagesBase}/`, 302);
+        }
+      } catch {
+        // GitHub Pages not enabled yet; serve built-in portal page instead of 404
       }
-      return Response.redirect(`${pagesBase}/`, 302);
+      return new Response(renderPortalFallbackHtml(pagesBase, url.origin), {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'public, max-age=120',
+        },
+      });
     }
 
     const assetResponse = await env.ASSETS.fetch(request);

@@ -84,6 +84,15 @@ import {
   UpNextQueueModal,
   WifiHandoffModal,
 } from './components/OverlayModals';
+import { WebsiteLandingPage } from './components/WebsiteLandingPage';
+
+const WEBSITE_PATHS = new Set(['/welcome', '/download', '/downloads', '/site']);
+const isWebsiteLocation = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  const normalizedPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  const hash = window.location.hash.toLowerCase();
+  return WEBSITE_PATHS.has(normalizedPath) || hash === '#/welcome' || hash === '#/download';
+};
 import { PlaylistPickerModal } from './components/PlaylistPickerModal';
 import { PlaylistRenameModal } from './components/PlaylistRenameModal';
 import { RestoreMode, SettingsModal } from './components/SettingsModal';
@@ -191,6 +200,7 @@ export function App() {
       (window.navigator as any)?.standalone === true
     );
   });
+  const [isWebsiteRoute, setIsWebsiteRoute] = useState<boolean>(() => isWebsiteLocation());
   const [showDiagnostics, setShowDiagnostics] = useState(false);
 
   const [optionsTrack, setOptionsTrack] = useState<Track | null>(null);
@@ -301,6 +311,30 @@ export function App() {
         setDeferredInstallPrompt(null);
       }
     } catch {}
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => setIsWebsiteRoute(isWebsiteLocation());
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('hashchange', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('hashchange', onPopState);
+    };
+  }, []);
+
+  const navigateToWebsite = (open: boolean) => {
+    if (typeof window !== 'undefined' && !window.location.protocol.startsWith('file')) {
+      const targetUrl = open ? '/welcome' : '/';
+      if (window.location.pathname !== targetUrl) {
+        try {
+          window.history.pushState({}, '', targetUrl);
+        } catch {}
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    setIsWebsiteRoute(open);
   };
 
   // Subscribe to player engine + history
@@ -936,6 +970,32 @@ export function App() {
     }
   };
 
+  if (isWebsiteRoute) {
+    return (
+      <>
+        <WebsiteLandingPage
+          isDesktopShell={isElectron}
+          isInstalledPwa={isInstalledPwa}
+          hasNativeInstallPrompt={Boolean(deferredInstallPrompt)}
+          onTriggerInstallShortcut={handleTriggerNativeInstall}
+          onEnterPlayer={() => navigateToWebsite(false)}
+        />
+        {showInstallShortcut && (
+          <InstallShortcutModal
+            hasNativeInstallPrompt={Boolean(deferredInstallPrompt)}
+            onTriggerNativeInstall={handleTriggerNativeInstall}
+            onClose={() => setShowInstallShortcut(false)}
+          />
+        )}
+        {toastMsg && (
+          <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full bg-[var(--fm-surface-hover)] border border-[var(--fm-glass-border)] text-xs font-semibold text-[var(--fm-text)] shadow-xl">
+            {toastMsg}
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <div className="relative h-screen w-screen overflow-hidden flex flex-col bg-[var(--fm-bg)] text-[var(--fm-text)] select-none">
       {/* Calm Artwork Top Tint (Liquid Glass) or Legacy Theme Orbs */}
@@ -1461,6 +1521,10 @@ export function App() {
           onInstallWindowsUpdate={handleInstallWindowsUpdate}
           onOpenReleaseDownload={handleOpenExternal}
           onOpenInstallShortcut={() => setShowInstallShortcut(true)}
+          onOpenWebsite={() => {
+            setShowProfile(false);
+            navigateToWebsite(true);
+          }}
           onOpenLocalSongs={() => {
             setShowProfile(false);
             setCurrentTab('library');

@@ -1,0 +1,1093 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Check,
+  ChevronRight,
+  Compass,
+  Copy,
+  Download,
+  ExternalLink,
+  HardDrive,
+  Laptop,
+  MessageSquareText,
+  Monitor,
+  Play,
+  Radio,
+  ShieldCheck,
+  Sliders,
+  Smartphone,
+  Terminal,
+  Wifi,
+} from 'lucide-react';
+import {
+  CURRENT_APP_VERSION,
+  formatApkSize,
+  OFFICIAL_GITHUB_REPO,
+} from '../services/appUpdateService';
+
+export type VisitorPlatform = 'android' | 'windows' | 'mac' | 'ios' | 'unknown';
+
+interface ReleaseCatalogPayload {
+  repo: string;
+  tagName: string;
+  version: string;
+  publishedAt: string;
+  releasePageUrl: string;
+  platforms: {
+    android: { url: string; fileName: string; sizeBytes: number };
+    windows: { url: string; fileName: string; sizeBytes: number };
+    macArm64: { dmgUrl: string; zipUrl: string; dmgFileName: string; sizeBytes: number };
+    macX64: { dmgUrl: string; zipUrl: string; dmgFileName: string; sizeBytes: number };
+    ios: { url: string; fileName: string; sizeBytes: number };
+  };
+}
+
+export interface WebsiteLandingPageProps {
+  isDesktopShell?: boolean;
+  isInstalledPwa?: boolean;
+  hasNativeInstallPrompt?: boolean;
+  onTriggerInstallShortcut: () => void;
+  onEnterPlayer: () => void;
+}
+
+const DEFAULT_RELEASE_PAGE = `https://github.com/${OFFICIAL_GITHUB_REPO}/releases/latest`;
+const DEFAULT_RELEASE_DOWNLOAD = `https://github.com/${OFFICIAL_GITHUB_REPO}/releases/latest/download`;
+
+const FALLBACK_CATALOG: ReleaseCatalogPayload = {
+  repo: OFFICIAL_GITHUB_REPO,
+  tagName: `v${CURRENT_APP_VERSION}`,
+  version: CURRENT_APP_VERSION,
+  publishedAt: '',
+  releasePageUrl: DEFAULT_RELEASE_PAGE,
+  platforms: {
+    android: {
+      url: `${DEFAULT_RELEASE_DOWNLOAD}/FM-Music-latest.apk`,
+      fileName: 'FM-Music-latest.apk',
+      sizeBytes: 0,
+    },
+    windows: {
+      url: `${DEFAULT_RELEASE_DOWNLOAD}/FM-Music-Setup-latest.exe`,
+      fileName: 'FM-Music-Setup-latest.exe',
+      sizeBytes: 0,
+    },
+    macArm64: {
+      dmgUrl: DEFAULT_RELEASE_PAGE,
+      zipUrl: DEFAULT_RELEASE_PAGE,
+      dmgFileName: 'FM-Music-macOS-arm64.dmg',
+      sizeBytes: 0,
+    },
+    macX64: {
+      dmgUrl: DEFAULT_RELEASE_PAGE,
+      zipUrl: DEFAULT_RELEASE_PAGE,
+      dmgFileName: 'FM-Music-macOS-x64.dmg',
+      sizeBytes: 0,
+    },
+    ios: {
+      url: `${DEFAULT_RELEASE_DOWNLOAD}/FM-Music-iOS-latest.ipa`,
+      fileName: 'FM-Music-iOS-latest.ipa',
+      sizeBytes: 0,
+    },
+  },
+};
+
+function detectVisitorPlatform(): VisitorPlatform {
+  if (typeof navigator === 'undefined') return 'unknown';
+  const ua = navigator.userAgent || '';
+  const platform = (navigator.platform || '').toLowerCase();
+  const maxTouchPoints = navigator.maxTouchPoints || 0;
+
+  if (/android/i.test(ua)) return 'android';
+  if (/iphone|ipad|ipod/i.test(ua) || (platform.includes('mac') && maxTouchPoints > 1)) {
+    return 'ios';
+  }
+  if (/mac/i.test(ua) || platform.includes('mac')) return 'mac';
+  if (/win/i.test(ua) || platform.includes('win')) return 'windows';
+  return 'unknown';
+}
+
+const CAPABILITIES = [
+  {
+    icon: Sliders,
+    title: 'Cross-Platform Audio Engine',
+    detail:
+      '10-band equalizer, ReplayGain loudness normalization, silence trim, configurable crossfade, and hardware-smooth WebAudio, Android, and iOS background playback.',
+  },
+  {
+    icon: MessageSquareText,
+    title: 'Synced Lyrics & Word Timing',
+    detail:
+      'Live LRCLIB synced lyrics with selectable typography, alignment, sync offset controls, and dedicated full-screen lyrics view kept closed until you ask for it.',
+  },
+  {
+    icon: Compass,
+    title: 'On Repeat & Resume Memory',
+    detail:
+      'Speed Dial shortcuts, On Repeat and Forgotten Favorites smart shelves, and automatic playback position resume for mixes and long sessions.',
+  },
+  {
+    icon: Radio,
+    title: 'Regional Charts & Radio Tuner',
+    detail:
+      'Browse regional trending feeds, genre hubs, mood radio presets, and multi-seed instant radio queues built from your current track.',
+  },
+  {
+    icon: Wifi,
+    title: 'Wi-Fi Queue Handoff',
+    detail:
+      'Move an active listening session between phone and computer on your local network without signing into third-party cloud accounts.',
+  },
+  {
+    icon: HardDrive,
+    title: 'Offline Downloads & Local Backup',
+    detail:
+      'Save tracks locally for offline playback and export or restore your playlists, likes, settings, and EQ presets as portable JSON backups.',
+  },
+] as const;
+
+export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
+  isDesktopShell = false,
+  isInstalledPwa = false,
+  hasNativeInstallPrompt = false,
+  onTriggerInstallShortcut,
+  onEnterPlayer,
+}) => {
+  const [catalog, setCatalog] = useState<ReleaseCatalogPayload>(FALLBACK_CATALOG);
+  const [catalogLoaded, setCatalogLoaded] = useState(false);
+  const [macArch, setMacArch] = useState<'arm64' | 'x64'>('arm64');
+  const [macGuideTab, setMacGuideTab] = useState<'shortcut' | 'dmg'>('shortcut');
+  const [iosGuideTab, setIosGuideTab] = useState<'shortcut' | 'ipa'>('shortcut');
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedGatekeeperCmd, setCopiedGatekeeperCmd] = useState(false);
+
+  const detectedPlatform = useMemo(() => detectVisitorPlatform(), []);
+
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    fetch('/api/releases/catalog', { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json()) as Partial<ReleaseCatalogPayload>;
+      })
+      .then((data) => {
+        if (!active || !data || !data.platforms) return;
+        setCatalog((prev) => ({
+          repo: data.repo || prev.repo,
+          tagName: data.tagName || prev.tagName,
+          version: data.version || prev.version,
+          publishedAt: data.publishedAt || prev.publishedAt,
+          releasePageUrl: data.releasePageUrl || prev.releasePageUrl,
+          platforms: {
+            android: { ...prev.platforms.android, ...data.platforms?.android },
+            windows: { ...prev.platforms.windows, ...data.platforms?.windows },
+            macArm64: { ...prev.platforms.macArm64, ...data.platforms?.macArm64 },
+            macX64: { ...prev.platforms.macX64, ...data.platforms?.macX64 },
+            ios: { ...prev.platforms.ios, ...data.platforms?.ios },
+          },
+        }));
+        setCatalogLoaded(true);
+      })
+      .catch(() => {
+        // Fallback links to latest GitHub release already work cleanly
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, []);
+
+  const handleCopyShareLink = async () => {
+    const shareUrl =
+      typeof window !== 'undefined' ? `${window.location.origin}/welcome` : '/welcome';
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2200);
+    } catch {
+      // Fallback ignored on restricted origins
+    }
+  };
+
+  const handleCopyGatekeeperCommand = async () => {
+    try {
+      await navigator.clipboard.writeText('xattr -cr "/Applications/FM Music.app"');
+      setCopiedGatekeeperCmd(true);
+      setTimeout(() => setCopiedGatekeeperCmd(false), 2200);
+    } catch {
+      // Fallback ignored
+    }
+  };
+
+  const selectedMacAsset = macArch === 'arm64' ? catalog.platforms.macArm64 : catalog.platforms.macX64;
+
+  const formatSizeLabel = (sizeBytes: number): string => {
+    if (!sizeBytes || sizeBytes <= 0) return 'Latest build';
+    return formatApkSize(sizeBytes);
+  };
+
+  return (
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#070709] text-[#F5F5F7] selection:bg-white/20 selection:text-white">
+      {/* Top Navigation */}
+      <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#070709]/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5 sm:px-8">
+          <div className="flex items-center gap-3">
+            <img
+              src="/icon-192.png"
+              alt="FM Music"
+              className="h-8 w-8 rounded-lg border border-white/10 object-cover"
+            />
+            <div className="flex items-baseline gap-2.5">
+              <span className="text-[15px] font-semibold tracking-tight text-[#F5F5F7]">
+                FM Music
+              </span>
+              <span className="hidden text-xs font-medium tabular-nums text-[#8E8E98] sm:inline">
+                {catalog.tagName}
+              </span>
+            </div>
+          </div>
+
+          <nav className="hidden items-center gap-6 text-sm text-[#A1A1AA] md:flex">
+            <a href="#downloads" className="transition-colors hover:text-[#F5F5F7]">
+              Downloads
+            </a>
+            <a href="#guides" className="transition-colors hover:text-[#F5F5F7]">
+              Mac &amp; iPhone Setup
+            </a>
+            <a href="#features" className="transition-colors hover:text-[#F5F5F7]">
+              Capabilities
+            </a>
+          </nav>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleCopyShareLink}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#111114] px-3 py-2 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white"
+            >
+              {copiedLink ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Copied Link</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5 text-[#8E8E98]" />
+                  <span className="hidden sm:inline">Copy Site Link</span>
+                  <span className="sm:hidden">Share</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onEnterPlayer}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 py-2 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" />
+              <span>{isDesktopShell ? 'Back to Player' : 'Open Web Player'}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main>
+        {/* Asymmetric Hero Section */}
+        <section className="mx-auto max-w-6xl px-5 pb-16 pt-12 sm:px-8 sm:pt-16 lg:pb-24 lg:pt-20">
+          <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12">
+            {/* Left Copy & Actions */}
+            <div className="lg:col-span-6">
+              <div className="mb-5 inline-flex flex-wrap items-center gap-2 rounded-full border border-white/10 bg-[#111114] px-3 py-1 text-xs text-[#A1A1AA]">
+                <span className="font-medium tabular-nums text-[#F5F5F7]">
+                  Release {catalog.tagName}
+                </span>
+                <span className="text-white/20">/</span>
+                <span>Android, Windows, Mac &amp; iPhone</span>
+                {catalogLoaded && catalog.publishedAt && (
+                  <>
+                    <span className="text-white/20">/</span>
+                    <span className="tabular-nums text-[#8E8E98]">
+                      {new Date(catalog.publishedAt).toLocaleDateString(undefined, {
+                        month: 'short',
+                        day: 'numeric',
+                      })}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <h1 className="text-3xl font-semibold tracking-tight text-[#F5F5F7] sm:text-5xl sm:leading-[1.08]">
+                A high-craft music player built for every screen you listen on.
+              </h1>
+
+              <p className="mt-5 max-w-xl text-base leading-relaxed text-[#A1A1AA]">
+                Stream lossless-feeling mixes, follow frame-synced lyrics, shape your sound with a
+                10-band equalizer, and carry your playlists across devices with offline caching and
+                local JSON backups.
+              </p>
+
+              <div className="mt-8 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={onEnterPlayer}
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-5 py-3 text-sm font-semibold text-[#070709] transition-colors hover:bg-white"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  <span>{isDesktopShell ? 'Return to Music Player' : 'Open Web Player'}</span>
+                </button>
+
+                <a
+                  href="#downloads"
+                  className="inline-flex items-center gap-2 rounded-xl border border-white/12 bg-[#111114] px-5 py-3 text-sm font-medium text-[#F5F5F7] transition-colors hover:border-white/25 hover:bg-[#17171C]"
+                >
+                  <Download className="h-4 w-4 text-[#A1A1AA]" />
+                  <span>Download Native Apps</span>
+                </a>
+
+                {!isDesktopShell && (
+                  <button
+                    type="button"
+                    onClick={onTriggerInstallShortcut}
+                    className="inline-flex items-center gap-1.5 px-2 py-2 text-sm font-medium text-[#A1A1AA] transition-colors hover:text-[#F5F5F7]"
+                  >
+                    <span>
+                      {isInstalledPwa
+                        ? 'Shortcut installed'
+                        : hasNativeInstallPrompt
+                        ? 'Install browser app'
+                        : 'Mac / iPhone shortcut guide'}
+                    </span>
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-8 grid grid-cols-3 gap-4 border-t border-white/[0.08] pt-6">
+                <div>
+                  <div className="text-lg font-semibold tabular-nums text-[#F5F5F7]">4 Platforms</div>
+                  <div className="mt-0.5 text-xs text-[#8E8E98]">Android, Win, Mac, iOS</div>
+                </div>
+                <div>
+                  <div className="text-lg font-semibold tabular-nums text-[#F5F5F7]">10-Band EQ</div>
+                  <div className="mt-0.5 text-xs text-[#8E8E98]">Normalize, Crossfade</div>
+                </div>
+                <div>
+                  <div className="text-lg font-semibold tabular-nums text-[#F5F5F7]">Zero Lock-In</div>
+                  <div className="mt-0.5 text-xs text-[#8E8E98]">Local JSON Backup</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Realistic Product Surface Preview */}
+            <div className="lg:col-span-6">
+              <div className="rounded-2xl border border-white/[0.1] bg-[#111114] p-4 shadow-2xl sm:p-5">
+                {/* Mock Window Chrome */}
+                <div className="mb-4 flex items-center justify-between border-b border-white/[0.06] pb-3">
+                  <div className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
+                  </div>
+                  <span className="text-[11px] font-medium text-[#8E8E98]">
+                    FM Music — Studio Player
+                  </span>
+                  <span className="rounded border border-white/10 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[#A1A1AA]">
+                    {catalog.tagName}
+                  </span>
+                </div>
+
+                {/* Speed Dial + Now Playing Split Preview */}
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                  {/* Vinyl Now Playing Card */}
+                  <div className="rounded-xl border border-white/[0.08] bg-[#0B0B0E] p-4 sm:col-span-7">
+                    <div className="flex items-center justify-between text-[11px] text-[#8E8E98]">
+                      <span>Now Playing</span>
+                      <span className="tabular-nums">EQ Flat · Crossfade 4s</span>
+                    </div>
+
+                    <div className="mt-4 flex items-center gap-4">
+                      <div className="relative flex h-20 w-20 shrink-0 items-center justify-center rounded-full border border-white/15 bg-[#18181D]">
+                        <div className="h-7 w-7 rounded-full border border-white/20 bg-[#070709]" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-semibold text-[#F5F5F7]">
+                          Midnight Session
+                        </div>
+                        <div className="mt-0.5 truncate text-xs text-[#A1A1AA]">
+                          Adaptive Mix · 256 kbps Opus
+                        </div>
+                        <div className="mt-3 flex items-center gap-2">
+                          <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] font-medium text-[#F5F5F7]">
+                            On Repeat
+                          </span>
+                          <span className="rounded border border-white/10 px-2 py-0.5 text-[10px] text-[#A1A1AA]">
+                            Offline Ready
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Progress bar */}
+                    <div className="mt-5">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                        <div className="h-full w-2/3 rounded-full bg-[#F5F5F7]" />
+                      </div>
+                      <div className="mt-1.5 flex justify-between text-[11px] tabular-nums text-[#8E8E98]">
+                        <span>2:14</span>
+                        <span>3:28</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Synced Lyrics + Keyboard Shortcuts Panel */}
+                  <div className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#0B0B0E] p-4 sm:col-span-5">
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] text-[#8E8E98]">
+                        <span>LRCLIB Sync</span>
+                        <span>Tap Y</span>
+                      </div>
+                      <div className="mt-3 space-y-2 text-xs leading-relaxed">
+                        <p className="text-[#71717A]">Signals across the room tonight</p>
+                        <p className="font-medium text-[#F5F5F7]">
+                          Holding every frame in time
+                        </p>
+                        <p className="text-[#71717A]">Fade the noise out down the line</p>
+                      </div>
+                    </div>
+
+                    <div className="mt-5 border-t border-white/[0.06] pt-3">
+                      <div className="text-[10px] uppercase tracking-wider text-[#71717A]">
+                        Desktop Hotkeys
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-[#A1A1AA]">
+                        <kbd className="rounded border border-white/12 bg-[#16161B] px-1.5 py-0.5 font-mono text-[10px] text-[#F5F5F7]">
+                          Space
+                        </kbd>
+                        <kbd className="rounded border border-white/12 bg-[#16161B] px-1.5 py-0.5 font-mono text-[10px] text-[#F5F5F7]">
+                          N
+                        </kbd>
+                        <kbd className="rounded border border-white/12 bg-[#16161B] px-1.5 py-0.5 font-mono text-[10px] text-[#F5F5F7]">
+                          Y
+                        </kbd>
+                        <kbd className="rounded border border-white/12 bg-[#16161B] px-1.5 py-0.5 font-mono text-[10px] text-[#F5F5F7]">
+                          /
+                        </kbd>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Multi-Platform Downloads & Mac/iPhone Instructions */}
+        <section
+          id="downloads"
+          className="border-t border-white/[0.08] bg-[#0A0A0D] py-16 sm:py-20"
+        >
+          <div className="mx-auto max-w-6xl px-5 sm:px-8">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+              <div>
+                <h2 className="text-2xl font-semibold tracking-tight text-[#F5F5F7] sm:text-3xl">
+                  Download FM Music for your device
+                </h2>
+                <p className="mt-2 max-w-2xl text-sm text-[#A1A1AA]">
+                  Native installers for Android and Windows PC, plus both an instant Web App
+                  Shortcut (recommended for smooth updates and background Lock Screen controls) and
+                  native packages for Mac and iPhone.
+                </p>
+              </div>
+              <a
+                href={catalog.releasePageUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#A1A1AA] transition-colors hover:text-[#F5F5F7]"
+              >
+                <span>All GitHub releases ({catalog.tagName})</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </div>
+
+            <div id="guides" className="mt-10 grid grid-cols-1 gap-5 lg:grid-cols-2">
+              {/* 1. ANDROID CARD */}
+              <div className="flex flex-col justify-between rounded-2xl border border-white/[0.09] bg-[#111114] p-6">
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#18181C]">
+                        <Smartphone className="h-5 w-5 text-[#F5F5F7]" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-base font-semibold text-[#F5F5F7]">Android</h3>
+                          {detectedPlatform === 'android' && (
+                            <span className="rounded bg-white/12 px-2 py-0.5 text-[10px] font-medium text-[#F5F5F7]">
+                              Detected
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#8E8E98]">
+                          Signed APK · Android 8.0 and newer
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-xs font-medium tabular-nums text-[#A1A1AA]">
+                      {formatSizeLabel(catalog.platforms.android.sizeBytes)}
+                    </span>
+                  </div>
+
+                  <ul className="mt-5 space-y-2 text-xs leading-relaxed text-[#A1A1AA]">
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 font-mono text-[#71717A]">01</span>
+                      <span>
+                        Download <code className="text-[#D4D4D8]">{catalog.platforms.android.fileName}</code> directly to your phone.
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 font-mono text-[#71717A]">02</span>
+                      <span>
+                        Open the downloaded file and allow your browser to install apps from unknown sources if Android prompts you.
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 font-mono text-[#71717A]">03</span>
+                      <span>
+                        Includes native audio service, full-screen swipe lyrics, EQ, crossfade, offline cache, and in-app updater.
+                      </span>
+                    </li>
+                  </ul>
+                </div>
+
+                <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-4">
+                  <a
+                    href={catalog.platforms.android.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Download Android APK</span>
+                  </a>
+                  <span className="text-xs tabular-nums text-[#71717A]">
+                    {catalog.tagName} · Signed
+                  </span>
+                </div>
+              </div>
+
+              {/* 2. WINDOWS PC CARD */}
+              <div className="flex flex-col justify-between rounded-2xl border border-white/[0.09] bg-[#111114] p-6">
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#18181C]">
+                        <Monitor className="h-5 w-5 text-[#F5F5F7]" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-base font-semibold text-[#F5F5F7]">Windows PC</h3>
+                          {detectedPlatform === 'windows' && (
+                            <span className="rounded bg-white/12 px-2 py-0.5 text-[10px] font-medium text-[#F5F5F7]">
+                              Detected
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#8E8E98]">
+                          Lightweight Setup EXE · Windows 10 &amp; 11 (x64)
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-xs font-medium tabular-nums text-[#A1A1AA]">
+                      {formatSizeLabel(catalog.platforms.windows.sizeBytes)}
+                    </span>
+                  </div>
+
+                  <ul className="mt-5 space-y-2 text-xs leading-relaxed text-[#A1A1AA]">
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 font-mono text-[#71717A]">01</span>
+                      <span>
+                        Download <code className="text-[#D4D4D8]">{catalog.platforms.windows.fileName}</code> and run the installer.
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 font-mono text-[#71717A]">02</span>
+                      <span>
+                        If Windows SmartScreen shows a warning on first launch, click{' '}
+                        <strong className="font-medium text-[#F5F5F7]">More info</strong> then{' '}
+                        <strong className="font-medium text-[#F5F5F7]">Run anyway</strong>.
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 font-mono text-[#71717A]">03</span>
+                      <span>
+                        Includes local playback engine, media keys, mini-player mode, EQ, and Edge/Chrome web shortcut support too.
+                      </span>
+                    </li>
+                  </ul>
+                </div>
+
+                <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-4">
+                  <a
+                    href={catalog.platforms.windows.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Download Windows Setup</span>
+                  </a>
+                  {!isDesktopShell && (
+                    <button
+                      type="button"
+                      onClick={onTriggerInstallShortcut}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#18181C] px-3.5 py-2.5 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white"
+                    >
+                      <span>Or install Edge/Chrome Shortcut</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* 3. MAC CARD (Web Dock Shortcut + Native DMG with Gatekeeper Steps) */}
+              <div className="flex flex-col justify-between rounded-2xl border border-white/[0.09] bg-[#111114] p-6">
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#18181C]">
+                        <Laptop className="h-5 w-5 text-[#F5F5F7]" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-base font-semibold text-[#F5F5F7]">macOS</h3>
+                          {detectedPlatform === 'mac' && (
+                            <span className="rounded bg-white/12 px-2 py-0.5 text-[10px] font-medium text-[#F5F5F7]">
+                              Detected
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#8E8E98]">
+                          Safari Dock App Shortcut (Recommended) or Universal / Silicon DMG
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Mode Switcher */}
+                  <div className="mt-4 inline-flex rounded-lg border border-white/10 bg-[#0B0B0E] p-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setMacGuideTab('shortcut')}
+                      className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                        macGuideTab === 'shortcut'
+                          ? 'bg-white/12 text-[#F5F5F7]'
+                          : 'text-[#8E8E98] hover:text-[#D4D4D8]'
+                      }`}
+                    >
+                      1. Dock Shortcut (Fastest)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMacGuideTab('dmg')}
+                      className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                        macGuideTab === 'dmg'
+                          ? 'bg-white/12 text-[#F5F5F7]'
+                          : 'text-[#8E8E98] hover:text-[#D4D4D8]'
+                      }`}
+                    >
+                      2. Native DMG App
+                    </button>
+                  </div>
+
+                  {macGuideTab === 'shortcut' ? (
+                    <div className="mt-4 space-y-2.5 text-xs leading-relaxed text-[#A1A1AA]">
+                      <div className="rounded-xl border border-white/[0.06] bg-[#0B0B0E] p-3.5">
+                        <div className="font-medium text-[#F5F5F7]">
+                          Why Shortcut works best on Mac:
+                        </div>
+                        <p className="mt-1 text-[#8E8E98]">
+                          No Gatekeeper warnings, stays in your Dock as an isolated app window with
+                          Now Playing media keys, and updates automatically.
+                        </p>
+                      </div>
+                      <ol className="space-y-2">
+                        <li className="flex items-start gap-2">
+                          <span className="mt-0.5 font-mono text-[#71717A]">01</span>
+                          <span>
+                            Open the FM Music Web Player in{' '}
+                            <strong className="font-medium text-[#F5F5F7]">Safari</strong> (macOS
+                            Sonoma 14+ or newer) or Google Chrome.
+                          </span>
+                        </li>
+                        <li className="flex items-start gap-2">
+                          <span className="mt-0.5 font-mono text-[#71717A]">02</span>
+                          <span>
+                            In Safari, click{' '}
+                            <strong className="font-medium text-[#F5F5F7]">
+                              File &rarr; Add to Dock&hellip;
+                            </strong>{' '}
+                            (or the Share button &rarr; Add to Dock). In Chrome, click the Install
+                            icon in the address bar.
+                          </span>
+                        </li>
+                        <li className="flex items-start gap-2">
+                          <span className="mt-0.5 font-mono text-[#71717A]">03</span>
+                          <span>
+                            Launch FM Music anytime from Spotlight or your Mac Dock as a standalone
+                            app window.
+                          </span>
+                        </li>
+                      </ol>
+                    </div>
+                  ) : (
+                    <div className="mt-4 space-y-3 text-xs leading-relaxed text-[#A1A1AA]">
+                      {/* Silicon vs Intel Toggle */}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex rounded-lg border border-white/10 bg-[#0B0B0E] p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setMacArch('arm64')}
+                            className={`rounded-md px-2.5 py-1 text-[11px] font-medium ${
+                              macArch === 'arm64'
+                                ? 'bg-white/12 text-[#F5F5F7]'
+                                : 'text-[#8E8E98]'
+                            }`}
+                          >
+                            Apple Silicon (M1-M4)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMacArch('x64')}
+                            className={`rounded-md px-2.5 py-1 text-[11px] font-medium ${
+                              macArch === 'x64' ? 'bg-white/12 text-[#F5F5F7]' : 'text-[#8E8E98]'
+                            }`}
+                          >
+                            Intel Mac (x64)
+                          </button>
+                        </div>
+                        <span className="tabular-nums text-[#8E8E98]">
+                          {formatSizeLabel(selectedMacAsset.sizeBytes)}
+                        </span>
+                      </div>
+
+                      <div className="rounded-xl border border-amber-500/20 bg-amber-500/[0.06] p-3">
+                        <div className="flex items-center gap-1.5 font-medium text-amber-200">
+                          <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                          <span>Opening an unsigned Mac app (Gatekeeper):</span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-[#D4D4D8]">
+                          Drag <strong>FM Music.app</strong> into Applications, then Control-click
+                          the app &rarr; <strong>Open</strong>, or open{' '}
+                          <strong>System Settings &rarr; Privacy &amp; Security &rarr; Open Anyway</strong>.
+                        </p>
+                        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#070709] px-2.5 py-1.5">
+                          <code className="flex items-center gap-1.5 truncate font-mono text-[11px] text-[#D4D4D8]">
+                            <Terminal className="h-3 w-3 shrink-0 text-[#8E8E98]" />
+                            xattr -cr &quot;/Applications/FM Music.app&quot;
+                          </code>
+                          <button
+                            type="button"
+                            onClick={handleCopyGatekeeperCommand}
+                            className="shrink-0 text-[11px] font-medium text-[#A1A1AA] hover:text-white"
+                          >
+                            {copiedGatekeeperCmd ? 'Copied' : 'Copy'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-4">
+                  {macGuideTab === 'shortcut' ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={onEnterPlayer}
+                        className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        <span>Open Player to Add to Dock</span>
+                      </button>
+                      {!isDesktopShell && (
+                        <button
+                          type="button"
+                          onClick={onTriggerInstallShortcut}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#18181C] px-3.5 py-2.5 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white"
+                        >
+                          <span>Show Mac Dock Steps</span>
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <a
+                        href={selectedMacAsset.dmgUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>
+                          Download {macArch === 'arm64' ? 'Silicon DMG' : 'Intel DMG'}
+                        </span>
+                      </a>
+                      <a
+                        href={selectedMacAsset.zipUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#18181C] px-3.5 py-2.5 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white"
+                      >
+                        <span>ZIP Archive</span>
+                      </a>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* 4. IPHONE & IPAD CARD (Safari Home Screen Shortcut + Unsigned IPA) */}
+              <div className="flex flex-col justify-between rounded-2xl border border-white/[0.09] bg-[#111114] p-6">
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#18181C]">
+                        <Smartphone className="h-5 w-5 text-[#F5F5F7]" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-base font-semibold text-[#F5F5F7]">
+                            iPhone &amp; iPad
+                          </h3>
+                          {detectedPlatform === 'ios' && (
+                            <span className="rounded bg-white/12 px-2 py-0.5 text-[10px] font-medium text-[#F5F5F7]">
+                              Detected
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#8E8E98]">
+                          Safari Home Screen App (Recommended) or Unsigned IPA
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Mode Switcher */}
+                  <div className="mt-4 inline-flex rounded-lg border border-white/10 bg-[#0B0B0E] p-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setIosGuideTab('shortcut')}
+                      className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                        iosGuideTab === 'shortcut'
+                          ? 'bg-white/12 text-[#F5F5F7]'
+                          : 'text-[#8E8E98] hover:text-[#D4D4D8]'
+                      }`}
+                    >
+                      1. Home Screen App (No PC)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIosGuideTab('ipa')}
+                      className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                        iosGuideTab === 'ipa'
+                          ? 'bg-white/12 text-[#F5F5F7]'
+                          : 'text-[#8E8E98] hover:text-[#D4D4D8]'
+                      }`}
+                    >
+                      2. Sideload IPA
+                    </button>
+                  </div>
+
+                  {iosGuideTab === 'shortcut' ? (
+                    <div className="mt-4 space-y-2.5 text-xs leading-relaxed text-[#A1A1AA]">
+                      <div className="rounded-xl border border-white/[0.06] bg-[#0B0B0E] p-3.5">
+                        <div className="font-medium text-[#F5F5F7]">
+                          Runs full-screen with Lock Screen controls:
+                        </div>
+                        <p className="mt-1 text-[#8E8E98]">
+                          No 7-day certificate expiry, no computer required, background audio
+                          controls via MediaSession, and instant updates.
+                        </p>
+                      </div>
+                      <ol className="space-y-2">
+                        <li className="flex items-start gap-2">
+                          <span className="mt-0.5 font-mono text-[#71717A]">01</span>
+                          <span>
+                            Tap{' '}
+                            <strong className="font-medium text-[#F5F5F7]">Open Web Player</strong>{' '}
+                            below using{' '}
+                            <strong className="font-medium text-[#F5F5F7]">Safari</strong> on your
+                            iPhone or iPad (must be Safari, not Chrome).
+                          </span>
+                        </li>
+                        <li className="flex items-start gap-2">
+                          <span className="mt-0.5 font-mono text-[#71717A]">02</span>
+                          <span>
+                            Tap the <strong className="font-medium text-[#F5F5F7]">Share</strong>{' '}
+                            button at the bottom bar, scroll down, and select{' '}
+                            <strong className="font-medium text-[#F5F5F7]">
+                              Add to Home Screen
+                            </strong>
+                            .
+                          </span>
+                        </li>
+                        <li className="flex items-start gap-2">
+                          <span className="mt-0.5 font-mono text-[#71717A]">03</span>
+                          <span>
+                            Tap <strong className="font-medium text-[#F5F5F7]">Add</strong>, then
+                            open FM Music from your Home Screen icon for full-screen app playback.
+                          </span>
+                        </li>
+                      </ol>
+                    </div>
+                  ) : (
+                    <div className="mt-4 space-y-2.5 text-xs leading-relaxed text-[#A1A1AA]">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-[#D4D4D8]">
+                          {catalog.platforms.ios.fileName}
+                        </span>
+                        <span className="tabular-nums text-[#8E8E98]">
+                          {formatSizeLabel(catalog.platforms.ios.sizeBytes)}
+                        </span>
+                      </div>
+                      <ol className="space-y-2">
+                        <li className="flex items-start gap-2">
+                          <span className="mt-0.5 font-mono text-[#71717A]">01</span>
+                          <span>
+                            Download the unsigned <code className="text-[#D4D4D8]">.ipa</code>{' '}
+                            package below on your computer or iPhone.
+                          </span>
+                        </li>
+                        <li className="flex items-start gap-2">
+                          <span className="mt-0.5 font-mono text-[#71717A]">02</span>
+                          <span>
+                            Sign and install it with{' '}
+                            <strong className="font-medium text-[#F5F5F7]">SideStore</strong>,{' '}
+                            <strong className="font-medium text-[#F5F5F7]">AltStore</strong>, or{' '}
+                            <strong className="font-medium text-[#F5F5F7]">Sideloadly</strong> using
+                            your Apple ID.
+                          </span>
+                        </li>
+                        <li className="flex items-start gap-2">
+                          <span className="mt-0.5 font-mono text-[#71717A]">03</span>
+                          <span>
+                            Enable Developer Mode and trust your certificate under{' '}
+                            <strong className="font-medium text-[#F5F5F7]">
+                              Settings &rarr; General &rarr; VPN &amp; Device Management
+                            </strong>
+                            .
+                          </span>
+                        </li>
+                      </ol>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-4">
+                  {iosGuideTab === 'shortcut' ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={onEnterPlayer}
+                        className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        <span>Open Safari Web Player</span>
+                      </button>
+                      {!isDesktopShell && (
+                        <button
+                          type="button"
+                          onClick={onTriggerInstallShortcut}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#18181C] px-3.5 py-2.5 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white"
+                        >
+                          <span>Show iPhone Steps</span>
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <a
+                      href={catalog.platforms.ios.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Download Unsigned iOS IPA</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Capabilities Grid */}
+        <section id="features" className="border-t border-white/[0.08] py-16 sm:py-20">
+          <div className="mx-auto max-w-6xl px-5 sm:px-8">
+            <div className="max-w-2xl">
+              <h2 className="text-2xl font-semibold tracking-tight text-[#F5F5F7] sm:text-3xl">
+                Consistent features across mobile, desktop, and web
+              </h2>
+              <p className="mt-2 text-sm text-[#A1A1AA]">
+                Everything you configure — equalizer curves, lyrics presentation, custom accents,
+                and saved libraries — stays portable.
+              </p>
+            </div>
+
+            <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {CAPABILITIES.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div
+                    key={item.title}
+                    className="rounded-2xl border border-white/[0.08] bg-[#111114] p-5"
+                  >
+                    <div className="mb-3.5 flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-[#18181C]">
+                      <Icon className="h-4 w-4 text-[#F5F5F7]" />
+                    </div>
+                    <h3 className="text-sm font-semibold text-[#F5F5F7]">{item.title}</h3>
+                    <p className="mt-1.5 text-xs leading-relaxed text-[#8E8E98]">{item.detail}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Footer */}
+      <footer className="border-t border-white/[0.08] bg-[#070709] py-8">
+        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-5 text-xs text-[#8E8E98] sm:flex-row sm:items-center sm:px-8">
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/icon-192.png"
+              alt="FM Music"
+              className="h-5 w-5 rounded border border-white/10"
+            />
+            <span className="font-medium text-[#D4D4D8]">FM Music</span>
+            <span className="text-white/20">·</span>
+            <span className="tabular-nums">{catalog.tagName}</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-5">
+            <a
+              href={`https://github.com/${catalog.repo}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 transition-colors hover:text-[#F5F5F7]"
+            >
+              <span>GitHub Repository</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+            <button
+              type="button"
+              onClick={onEnterPlayer}
+              className="inline-flex items-center gap-1 font-medium text-[#F5F5F7] transition-colors hover:text-white"
+            >
+              <span>Launch Web Player</span>
+              <ArrowRight className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+};

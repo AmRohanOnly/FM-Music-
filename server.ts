@@ -3893,6 +3893,144 @@ export async function startServer(
     }
   });
 
+  const releaseCatalogCache = new BoundedLruCache<string, any>(4, 5 * 60 * 1000);
+
+  app.get('/api/releases/catalog', async (_req, res) => {
+    const repo = 'AmRohanOnly/FM-Music-';
+    const cached = releaseCatalogCache.get(repo);
+    if (cached) {
+      return res.json(cached);
+    }
+
+    const fallbackReleasePage = `https://github.com/${repo}/releases/latest`;
+    const buildFallbackPayload = (tagName = '', version = '1.0.72', publishedAt = '') => ({
+      repo,
+      tagName: tagName || `v${version}`,
+      version,
+      publishedAt,
+      releasePageUrl: tagName ? `https://github.com/${repo}/releases/tag/${tagName}` : fallbackReleasePage,
+      platforms: {
+        android: {
+          url: `https://github.com/${repo}/releases/latest/download/FM-Music-latest.apk`,
+          fileName: 'FM-Music-latest.apk',
+          sizeBytes: 0,
+        },
+        windows: {
+          url: `https://github.com/${repo}/releases/latest/download/FM-Music-Setup-latest.exe`,
+          fileName: 'FM-Music-Setup-latest.exe',
+          sizeBytes: 0,
+        },
+        macArm64: {
+          dmgUrl: fallbackReleasePage,
+          zipUrl: fallbackReleasePage,
+          dmgFileName: 'FM-Music-macOS-arm64.dmg',
+          sizeBytes: 0,
+        },
+        macX64: {
+          dmgUrl: fallbackReleasePage,
+          zipUrl: fallbackReleasePage,
+          dmgFileName: 'FM-Music-macOS-x64.dmg',
+          sizeBytes: 0,
+        },
+        ios: {
+          url: `https://github.com/${repo}/releases/latest/download/FM-Music-iOS-latest.ipa`,
+          fileName: 'FM-Music-iOS-latest.ipa',
+          sizeBytes: 0,
+        },
+      },
+    });
+
+    try {
+      const ghRes = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'FM-Music-Website/1.0',
+        },
+        signal: AbortSignal.timeout(5500),
+      });
+
+      if (ghRes.ok) {
+        const rel: any = await ghRes.json();
+        const tag = String(rel?.tag_name || '');
+        const version = tag.replace(/^v/i, '').trim() || '1.0.72';
+        const assets: Array<{ name?: string; browser_download_url?: string; size?: number }> =
+          Array.isArray(rel?.assets) ? rel.assets : [];
+
+        const findAsset = (pred: (name: string) => boolean) =>
+          assets.find((a) => typeof a.name === 'string' && pred(a.name.toLowerCase())) || null;
+
+        const apk =
+          findAsset((n) => n === 'fm-music-latest.apk') || findAsset((n) => n.endsWith('.apk'));
+        const win =
+          findAsset((n) => n === 'fm-music-setup-latest.exe') ||
+          findAsset((n) => n.includes('setup') && n.endsWith('.exe'));
+        const macArmDmg = findAsset((n) => n.includes('arm64') && n.endsWith('.dmg'));
+        const macArmZip = findAsset((n) => n.includes('arm64') && n.endsWith('.zip'));
+        const macX64Dmg = findAsset((n) => n.includes('x64') && n.endsWith('.dmg'));
+        const macX64Zip = findAsset((n) => n.includes('x64') && n.endsWith('.zip'));
+        const ipa =
+          findAsset((n) => n === 'fm-music-ios-latest.ipa') || findAsset((n) => n.endsWith('.ipa'));
+
+        const payload = {
+          repo,
+          tagName: tag || `v${version}`,
+          version,
+          publishedAt: String(rel?.published_at || ''),
+          releasePageUrl: String(rel?.html_url || fallbackReleasePage),
+          platforms: {
+            android: {
+              url: apk?.browser_download_url || `https://github.com/${repo}/releases/latest/download/FM-Music-latest.apk`,
+              fileName: apk?.name || 'FM-Music-latest.apk',
+              sizeBytes: Number(apk?.size || 0),
+            },
+            windows: {
+              url: win?.browser_download_url || `https://github.com/${repo}/releases/latest/download/FM-Music-Setup-latest.exe`,
+              fileName: win?.name || 'FM-Music-Setup-latest.exe',
+              sizeBytes: Number(win?.size || 0),
+            },
+            macArm64: {
+              dmgUrl: macArmDmg?.browser_download_url || String(rel?.html_url || fallbackReleasePage),
+              zipUrl: macArmZip?.browser_download_url || macArmDmg?.browser_download_url || String(rel?.html_url || fallbackReleasePage),
+              dmgFileName: macArmDmg?.name || `FM-Music-macOS-${version}-arm64.dmg`,
+              sizeBytes: Number(macArmDmg?.size || macArmZip?.size || 0),
+            },
+            macX64: {
+              dmgUrl: macX64Dmg?.browser_download_url || String(rel?.html_url || fallbackReleasePage),
+              zipUrl: macX64Zip?.browser_download_url || macX64Dmg?.browser_download_url || String(rel?.html_url || fallbackReleasePage),
+              dmgFileName: macX64Dmg?.name || `FM-Music-macOS-${version}-x64.dmg`,
+              sizeBytes: Number(macX64Dmg?.size || macX64Zip?.size || 0),
+            },
+            ios: {
+              url: ipa?.browser_download_url || `https://github.com/${repo}/releases/latest/download/FM-Music-iOS-latest.ipa`,
+              fileName: ipa?.name || 'FM-Music-iOS-latest.ipa',
+              sizeBytes: Number(ipa?.size || 0),
+            },
+          },
+        };
+        releaseCatalogCache.set(repo, payload);
+        return res.json(payload);
+      }
+    } catch {
+      // Fall back to update-manifest.json or static latest URLs
+    }
+
+    try {
+      const mRes = await fetch(`https://github.com/${repo}/releases/latest/download/update-manifest.json`, {
+        signal: AbortSignal.timeout(4500),
+      });
+      if (mRes.ok) {
+        const mJson: any = await mRes.json();
+        const ver = String(mJson?.versionName || '1.0.72').replace(/^v/i, '').trim();
+        const tag = String(mJson?.tagName || `v${ver}`);
+        const payload = buildFallbackPayload(tag, ver, String(mJson?.publishedAt || ''));
+        releaseCatalogCache.set(repo, payload);
+        return res.json(payload);
+      }
+    } catch {}
+
+    return res.json(buildFallbackPayload());
+  });
+
   // 7. Playlist Importer (Spotify URL, YouTube Music URL, Apple Music URL, CSV/M3U/Text)
   app.post('/api/playlists/import', async (req, res) => {
     const rawUrl = String(req.body?.url || '').trim();

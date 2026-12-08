@@ -10,6 +10,7 @@ import {
   Disc3,
   Download,
   FolderOpen,
+  Globe,
   GripVertical,
   HardDrive,
   Heart,
@@ -484,6 +485,7 @@ export function ProfileSettingsModal({
   onInstallWindowsUpdate,
   onOpenReleaseDownload,
   onOpenInstallShortcut,
+  onOpenWebsite,
   onOpenLocalSongs,
   onToggleDynamicColor,
   onToggleLoudnessNormalization,
@@ -517,6 +519,7 @@ export function ProfileSettingsModal({
   onInstallWindowsUpdate?: (url: string, version: string) => void;
   onOpenReleaseDownload: (url: string) => void;
   onOpenInstallShortcut?: () => void;
+  onOpenWebsite?: () => void;
   onRefreshVisitorSession?: () => void;
   onOpenLocalSongs?: () => void;
   onToggleDynamicColor: (enabled: boolean) => void;
@@ -562,6 +565,34 @@ export function ProfileSettingsModal({
                 {hasNativeInstallPrompt ? 'Install' : 'How to Add'}
               </button>
             )}
+          </div>
+        )}
+
+        {/* 0b. Promotional Website & Multi-Platform Download Portal */}
+        {onOpenWebsite && (
+          <div className="rounded-[20px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-4 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-full bg-[var(--fm-accent-subtle)] flex items-center justify-center text-[var(--fm-accent)] shrink-0">
+                <Globe className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-[var(--fm-text)]">
+                  Website &amp; All Downloads
+                </div>
+                <div className="text-xs text-[var(--fm-text-muted)] mt-0.5">
+                  Android, Windows, Mac &amp; iPhone download links and setup guides
+                </div>
+              </div>
+            </div>
+            <button
+              onClick={() => {
+                onClose();
+                onOpenWebsite();
+              }}
+              className="px-3.5 py-1.5 rounded-full liquid-glass-button text-xs font-semibold text-[var(--fm-text)] shrink-0 cursor-pointer"
+            >
+              Open Site
+            </button>
           </div>
         )}
 

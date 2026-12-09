@@ -19,14 +19,21 @@ import {
   Terminal,
   Wifi,
 } from 'lucide-react';
-import { apiUrl, getBasePathPrefix, publicAssetUrl } from '../services/apiBase';
+import {
+  apiUrl,
+  detectVisitorPlatform,
+  getBasePathPrefix,
+  isWebPlayerAllowedForDevice,
+  publicAssetUrl,
+  type VisitorPlatform,
+} from '../services/apiBase';
 import {
   CURRENT_APP_VERSION,
   formatApkSize,
   OFFICIAL_GITHUB_REPO,
 } from '../services/appUpdateService';
 
-export type VisitorPlatform = 'android' | 'windows' | 'mac' | 'ios' | 'unknown';
+export type { VisitorPlatform };
 
 interface ReleaseCatalogPayload {
   repo: string;
@@ -91,21 +98,6 @@ const FALLBACK_CATALOG: ReleaseCatalogPayload = {
   },
 };
 
-function detectVisitorPlatform(): VisitorPlatform {
-  if (typeof navigator === 'undefined') return 'unknown';
-  const ua = navigator.userAgent || '';
-  const platform = (navigator.platform || '').toLowerCase();
-  const maxTouchPoints = navigator.maxTouchPoints || 0;
-
-  if (/android/i.test(ua)) return 'android';
-  if (/iphone|ipad|ipod/i.test(ua) || (platform.includes('mac') && maxTouchPoints > 1)) {
-    return 'ios';
-  }
-  if (/mac/i.test(ua) || platform.includes('mac')) return 'mac';
-  if (/win/i.test(ua) || platform.includes('win')) return 'windows';
-  return 'unknown';
-}
-
 const CAPABILITIES = [
   {
     icon: Sliders,
@@ -161,6 +153,10 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
   const [copiedGatekeeperCmd, setCopiedGatekeeperCmd] = useState(false);
 
   const detectedPlatform = useMemo(() => detectVisitorPlatform(), []);
+  const canUseWebPlayer = useMemo(
+    () => isDesktopShell || isWebPlayerAllowedForDevice(),
+    [isDesktopShell]
+  );
 
   useEffect(() => {
     let active = true;
@@ -361,14 +357,44 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={onEnterPlayer}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 py-2 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
-            >
-              <Play className="h-3.5 w-3.5 fill-current" />
-              <span>{isDesktopShell ? 'Back to Player' : 'Open Web Player'}</span>
-            </button>
+            {canUseWebPlayer ? (
+              <button
+                type="button"
+                onClick={onEnterPlayer}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 py-2 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                <span>{isDesktopShell ? 'Back to Player' : 'Open Web Player'}</span>
+              </button>
+            ) : detectedPlatform === 'android' ? (
+              <a
+                href={catalog.platforms.android.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 py-2 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Download APK</span>
+              </a>
+            ) : detectedPlatform === 'windows' ? (
+              <a
+                href={catalog.platforms.windows.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 py-2 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Download Windows App</span>
+              </a>
+            ) : (
+              <a
+                href="#downloads"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 py-2 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Get FM Music</span>
+              </a>
+            )}
           </div>
         </div>
       </header>
@@ -403,44 +429,109 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
               </h1>
 
               <p className="mt-5 max-w-xl text-base leading-relaxed text-[#A1A1AA]">
-                Stream lossless-feeling mixes, follow frame-synced lyrics, shape your sound with a
-                10-band equalizer, and carry your playlists across devices with offline caching and
-                local JSON backups.
+                Download the native app on Android and Windows PC, or stream seamlessly on Mac &amp;
+                iPhone via Safari with one-tap Home Screen and Dock shortcuts—ad-free audio,
+                synced lyrics, 10-band EQ, and offline backups across every device.
               </p>
 
-              <div className="mt-8 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={onEnterPlayer}
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-5 py-3 text-sm font-semibold text-[#070709] transition-colors hover:bg-white"
-                >
-                  <Play className="h-4 w-4 fill-current" />
-                  <span>{isDesktopShell ? 'Return to Music Player' : 'Open Web Player'}</span>
-                </button>
+              {!canUseWebPlayer && (
+                <div className="mt-5 rounded-xl border border-white/12 bg-[#111114] px-4 py-3 text-xs leading-relaxed text-[#D4D4D8]">
+                  <span className="font-semibold text-[#F5F5F7]">
+                    {detectedPlatform === 'android'
+                      ? 'Android Phone Detected — Native App Required: '
+                      : detectedPlatform === 'windows'
+                      ? 'Windows PC Detected — Native Desktop App Recommended: '
+                      : 'App Download Portal: '}
+                  </span>
+                  <span className="text-[#A1A1AA]">
+                    {detectedPlatform === 'android'
+                      ? 'Browser web playback is disabled on phones. Download and install the Android APK below for ad-free playback, lock-screen controls, and offline storage.'
+                      : 'The Web Player service is reserved for Mac & iPhone/iPad users. Download the native installer for your device below.'}
+                  </span>
+                </div>
+              )}
 
-                <a
-                  href="#downloads"
-                  className="inline-flex items-center gap-2 rounded-xl border border-white/12 bg-[#111114] px-5 py-3 text-sm font-medium text-[#F5F5F7] transition-colors hover:border-white/25 hover:bg-[#17171C]"
-                >
-                  <Download className="h-4 w-4 text-[#A1A1AA]" />
-                  <span>Download Native Apps</span>
-                </a>
+              <div className="mt-7 flex flex-wrap items-center gap-3">
+                {canUseWebPlayer ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onEnterPlayer}
+                      className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-5 py-3 text-sm font-semibold text-[#070709] transition-colors hover:bg-white"
+                    >
+                      <Play className="h-4 w-4 fill-current" />
+                      <span>{isDesktopShell ? 'Return to Music Player' : 'Open Web Player'}</span>
+                    </button>
 
-                {!isDesktopShell && (
-                  <button
-                    type="button"
-                    onClick={onTriggerInstallShortcut}
-                    className="inline-flex items-center gap-1.5 px-2 py-2 text-sm font-medium text-[#A1A1AA] transition-colors hover:text-[#F5F5F7]"
+                    <a
+                      href="#downloads"
+                      className="inline-flex items-center gap-2 rounded-xl border border-white/12 bg-[#111114] px-5 py-3 text-sm font-medium text-[#F5F5F7] transition-colors hover:border-white/25 hover:bg-[#17171C]"
+                    >
+                      <Download className="h-4 w-4 text-[#A1A1AA]" />
+                      <span>All Device Downloads</span>
+                    </a>
+
+                    {!isDesktopShell && (
+                      <button
+                        type="button"
+                        onClick={onTriggerInstallShortcut}
+                        className="inline-flex items-center gap-1.5 px-2 py-2 text-sm font-medium text-[#A1A1AA] transition-colors hover:text-[#F5F5F7]"
+                      >
+                        <span>
+                          {isInstalledPwa
+                            ? 'Shortcut installed'
+                            : hasNativeInstallPrompt
+                            ? 'Install browser app'
+                            : 'Mac / iPhone shortcut guide'}
+                        </span>
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
+                    )}
+                  </>
+                ) : detectedPlatform === 'android' ? (
+                  <>
+                    <a
+                      href={catalog.platforms.android.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-5 py-3 text-sm font-semibold text-[#070709] transition-colors hover:bg-white"
+                    >
+                      <Download className="h-4 w-4" />
+                      <span>Download Android APK</span>
+                    </a>
+                    <a
+                      href="#downloads"
+                      className="inline-flex items-center gap-2 rounded-xl border border-white/12 bg-[#111114] px-5 py-3 text-sm font-medium text-[#F5F5F7] transition-colors hover:border-white/25 hover:bg-[#17171C]"
+                    >
+                      <span>Install Instructions</span>
+                    </a>
+                  </>
+                ) : detectedPlatform === 'windows' ? (
+                  <>
+                    <a
+                      href={catalog.platforms.windows.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-5 py-3 text-sm font-semibold text-[#070709] transition-colors hover:bg-white"
+                    >
+                      <Download className="h-4 w-4" />
+                      <span>Download Windows Setup (.exe)</span>
+                    </a>
+                    <a
+                      href="#downloads"
+                      className="inline-flex items-center gap-2 rounded-xl border border-white/12 bg-[#111114] px-5 py-3 text-sm font-medium text-[#F5F5F7] transition-colors hover:border-white/25 hover:bg-[#17171C]"
+                    >
+                      <span>All Platforms</span>
+                    </a>
+                  </>
+                ) : (
+                  <a
+                    href="#downloads"
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-5 py-3 text-sm font-semibold text-[#070709] transition-colors hover:bg-white"
                   >
-                    <span>
-                      {isInstalledPwa
-                        ? 'Shortcut installed'
-                        : hasNativeInstallPrompt
-                        ? 'Install browser app'
-                        : 'Mac / iPhone shortcut guide'}
-                    </span>
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
+                    <Download className="h-4 w-4" />
+                    <span>Download Native Apps</span>
+                  </a>
                 )}
               </div>
 
@@ -702,7 +793,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                     <li className="flex items-start gap-2">
                       <span className="mt-0.5 font-mono text-[#71717A]">03</span>
                       <span>
-                        Includes local playback engine, media keys, mini-player mode, EQ, and Edge/Chrome web shortcut support too.
+                        Includes local playback engine, media keys, mini-player mode, EQ, and portable local JSON backups.
                       </span>
                     </li>
                   </ul>
@@ -718,15 +809,9 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                     <Download className="h-3.5 w-3.5" />
                     <span>Download Windows Setup</span>
                   </a>
-                  {!isDesktopShell && (
-                    <button
-                      type="button"
-                      onClick={onTriggerInstallShortcut}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#18181C] px-3.5 py-2.5 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white"
-                    >
-                      <span>Or install Edge/Chrome Shortcut</span>
-                    </button>
-                  )}
+                  <span className="text-xs tabular-nums text-[#71717A]">
+                    {catalog.tagName} · Installer
+                  </span>
                 </div>
               </div>
 
@@ -881,25 +966,31 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
 
                 <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-4">
                   {macGuideTab === 'shortcut' ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={onEnterPlayer}
-                        className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
-                      >
-                        <Play className="h-3.5 w-3.5 fill-current" />
-                        <span>Open Player to Add to Dock</span>
-                      </button>
-                      {!isDesktopShell && (
+                    canUseWebPlayer ? (
+                      <>
                         <button
                           type="button"
-                          onClick={onTriggerInstallShortcut}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#18181C] px-3.5 py-2.5 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white"
+                          onClick={onEnterPlayer}
+                          className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
                         >
-                          <span>Show Mac Dock Steps</span>
+                          <Play className="h-3.5 w-3.5 fill-current" />
+                          <span>Open Player to Add to Dock</span>
                         </button>
-                      )}
-                    </>
+                        {!isDesktopShell && (
+                          <button
+                            type="button"
+                            onClick={onTriggerInstallShortcut}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#18181C] px-3.5 py-2.5 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white"
+                          >
+                            <span>Show Mac Dock Steps</span>
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <span className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#18181C] px-4 py-2.5 text-xs font-medium text-[#8E8E98]">
+                        Open this page in Safari on macOS to Add to Dock
+                      </span>
+                    )
                   ) : (
                     <>
                       <a
@@ -1065,25 +1156,31 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
 
                 <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-4">
                   {iosGuideTab === 'shortcut' ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={onEnterPlayer}
-                        className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
-                      >
-                        <Play className="h-3.5 w-3.5 fill-current" />
-                        <span>Open Safari Web Player</span>
-                      </button>
-                      {!isDesktopShell && (
+                    canUseWebPlayer ? (
+                      <>
                         <button
                           type="button"
-                          onClick={onTriggerInstallShortcut}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#18181C] px-3.5 py-2.5 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white"
+                          onClick={onEnterPlayer}
+                          className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
                         >
-                          <span>Show iPhone Steps</span>
+                          <Play className="h-3.5 w-3.5 fill-current" />
+                          <span>Open Safari Web Player</span>
                         </button>
-                      )}
-                    </>
+                        {!isDesktopShell && (
+                          <button
+                            type="button"
+                            onClick={onTriggerInstallShortcut}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#18181C] px-3.5 py-2.5 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white"
+                          >
+                            <span>Show iPhone Steps</span>
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <span className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#18181C] px-4 py-2.5 text-xs font-medium text-[#8E8E98]">
+                        Open this page in Safari on iPhone or iPad to stream
+                      </span>
+                    )
                   ) : (
                     <a
                       href={catalog.platforms.ios.url}
@@ -1159,14 +1256,16 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
               <span>GitHub Repository</span>
               <ExternalLink className="h-3 w-3" />
             </a>
-            <button
-              type="button"
-              onClick={onEnterPlayer}
-              className="inline-flex items-center gap-1 font-medium text-[#F5F5F7] transition-colors hover:text-white"
-            >
-              <span>Launch Web Player</span>
-              <ArrowRight className="h-3 w-3" />
-            </button>
+            {canUseWebPlayer && (
+              <button
+                type="button"
+                onClick={onEnterPlayer}
+                className="inline-flex items-center gap-1 font-medium text-[#F5F5F7] transition-colors hover:text-white"
+              >
+                <span>Launch Web Player</span>
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            )}
           </div>
         </div>
       </footer>

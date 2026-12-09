@@ -484,17 +484,17 @@ function renderPortalFallbackHtml(pagesBase: string, origin: string): string {
       </div>
       <div class="actions">
         <a class="btn btn-secondary" href="https://github.com/AmRohanOnly/FM-Music-/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>
-        <a class="btn btn-primary" href="${pagesBase}/player">Open Web Player</a>
+        <a class="btn btn-primary apple-only-player" href="${pagesBase}/player">Open Web Player</a>
       </div>
     </div>
   </header>
   <main class="wrap">
     <section class="hero">
-      <div class="pill" id="heroPill">Android · Windows · macOS · iPhone</div>
+      <div class="pill" id="heroPill">Android APK · Windows EXE · Mac &amp; iPhone Web App</div>
       <h1>A high-craft music player built for every screen you listen on.</h1>
-      <p class="lead">Stream full-length tracks with 10-band EQ, ReplayGain loudness normalization, synced lyrics, resume memory, and local JSON backups across Android, Windows PC, Mac, iPhone, and Web.</p>
+      <p class="lead">Download the native app on Android or Windows PC, or stream on Mac &amp; iPhone via Safari with one-tap Dock and Home Screen shortcuts—ad-free audio, 10-band EQ, synced lyrics, and local backups.</p>
       <div class="actions">
-        <a class="btn btn-primary" href="${pagesBase}/player">Open Web Player</a>
+        <a id="heroPrimaryBtn" class="btn btn-primary" href="${pagesBase}/player">Open Web Player</a>
         <a class="btn btn-secondary" href="#downloads">Download Apps &amp; Shortcuts</a>
       </div>
     </section>
@@ -564,6 +564,24 @@ function renderPortalFallbackHtml(pagesBase: string, origin: string): string {
     </footer>
   </main>
   <script>
+    (function(){
+      var ua = navigator.userAgent || '';
+      var isAndroid = /android/i.test(ua);
+      var isWin = /win/i.test(ua);
+      var isApple = /iphone|ipad|ipod|macintosh|mac os/i.test(ua) && !isAndroid;
+      if (!isApple) {
+        var hdrBtn = document.querySelector('.apple-only-player');
+        if (hdrBtn) {
+          hdrBtn.textContent = isAndroid ? 'Download APK' : isWin ? 'Download Windows App' : 'Get Apps';
+          hdrBtn.href = '#downloads';
+        }
+        var heroBtn = document.getElementById('heroPrimaryBtn');
+        if (heroBtn) {
+          heroBtn.textContent = isAndroid ? 'Download Android APK' : isWin ? 'Download Windows Setup' : 'Download Native Apps';
+          heroBtn.href = '#downloads';
+        }
+      }
+    })();
     fetch('${origin}/api/releases/catalog').then(r => r.ok ? r.json() : null).then(d => {
       if (!d || !d.platforms) return;
       document.getElementById('verTag').textContent = d.tagName || ('v' + d.version);
@@ -574,6 +592,9 @@ function renderPortalFallbackHtml(pagesBase: string, origin: string): string {
       if (d.platforms.macArm64) { document.getElementById('macArmBtn').href = d.platforms.macArm64.dmgUrl; document.getElementById('macMeta').textContent = 'Dock Shortcut or DMG (' + fmt(d.platforms.macArm64.sizeBytes) + ')'; }
       if (d.platforms.macX64) { document.getElementById('macX64Btn').href = d.platforms.macX64.dmgUrl; }
       if (d.platforms.ios) { document.getElementById('iosBtn').href = d.platforms.ios.url; document.getElementById('iosMeta').textContent = 'Safari Shortcut or ' + d.platforms.ios.fileName + ' (' + fmt(d.platforms.ios.sizeBytes) + ')'; }
+      var ua = navigator.userAgent || '';
+      if (/android/i.test(ua) && d.platforms.android) { var h = document.getElementById('heroPrimaryBtn'); if (h) h.href = d.platforms.android.url; }
+      else if (/win/i.test(ua) && d.platforms.windows) { var h2 = document.getElementById('heroPrimaryBtn'); if (h2) h2.href = d.platforms.windows.url; }
     }).catch(() => {});
   </script>
 </body>
@@ -590,8 +611,10 @@ export default {
     if (!env.ASSETS) {
       const pagesBase = (env.PAGES_ORIGIN || 'https://amrohanonly.github.io/FM-Music-').replace(/\/+$/, '');
       const cleanPath = url.pathname.replace(/\/+$/, '').toLowerCase();
+      const ua = request.headers.get('user-agent') || '';
+      const isAppleClient = /iphone|ipad|ipod|macintosh|mac os/i.test(ua) && !/android/i.test(ua);
       const isPlayerPath =
-        cleanPath === '/player' || cleanPath === '/app' || cleanPath === '/listen';
+        isAppleClient && (cleanPath === '/player' || cleanPath === '/app' || cleanPath === '/listen');
       try {
         const probe = await fetch(`${pagesBase}/`, { method: 'HEAD', signal: AbortSignal.timeout(2500) });
         if (probe.ok) {

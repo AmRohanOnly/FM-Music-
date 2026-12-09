@@ -85,7 +85,7 @@ import {
   WifiHandoffModal,
 } from './components/OverlayModals';
 import { WebsiteLandingPage } from './components/WebsiteLandingPage';
-import { getBasePathPrefix } from './services/apiBase';
+import { getBasePathPrefix, isNativeAppShell, isWebPlayerAllowedForDevice } from './services/apiBase';
 
 const WEBSITE_PATHS = new Set(['/', '/welcome', '/download', '/downloads', '/site']);
 const PLAYER_PATHS = new Set(['/player', '/app', '/listen']);
@@ -97,6 +97,12 @@ const isWebsiteLocation = (): boolean => {
     rawPath = rawPath.slice(basePrefix.length) || '/';
   }
   const hash = window.location.hash.toLowerCase();
+
+  // Only Mac & iPhone/iPad web users (or native app shells) can enter the Web Player
+  if (!isWebPlayerAllowedForDevice()) {
+    return true;
+  }
+
   if (PLAYER_PATHS.has(rawPath) || hash === '#/player' || hash === '#/app') {
     return false;
   }
@@ -107,9 +113,7 @@ const isWebsiteLocation = (): boolean => {
     return true;
   }
   const isNativeOrStandalone =
-    Boolean((window as any)?.fmDesktop?.isElectron) ||
-    Boolean((window as any)?.Capacitor?.isNativePlatform?.()) ||
-    window.location.protocol.startsWith('file') ||
+    isNativeAppShell() ||
     window.matchMedia?.('(display-mode: standalone)')?.matches ||
     (window.navigator as any)?.standalone === true ||
     window.location.search.includes('source=pwa');
@@ -340,6 +344,16 @@ export function App() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    const basePrefix = getBasePathPrefix().toLowerCase();
+    let rawPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+    if (basePrefix && rawPath.startsWith(basePrefix)) {
+      rawPath = rawPath.slice(basePrefix.length) || '/';
+    }
+    if ((PLAYER_PATHS.has(rawPath) || window.location.hash.toLowerCase().startsWith('#/player')) && !isWebPlayerAllowedForDevice()) {
+      try {
+        window.history.replaceState({}, '', getBasePathPrefix() || '/');
+      } catch {}
+    }
     const onPopState = () => setIsWebsiteRoute(isWebsiteLocation());
     window.addEventListener('popstate', onPopState);
     window.addEventListener('hashchange', onPopState);
@@ -350,6 +364,10 @@ export function App() {
   }, []);
 
   const navigateToWebsite = (open: boolean) => {
+    if (!open && !isWebPlayerAllowedForDevice()) {
+      setToastMsg('Web Player is only available on Mac & iPhone/iPad. Download the native app below.');
+      return;
+    }
     if (typeof window !== 'undefined' && !window.location.protocol.startsWith('file')) {
       const basePrefix = getBasePathPrefix();
       const targetUrl = open ? (basePrefix || '/') : `${basePrefix}/player`;

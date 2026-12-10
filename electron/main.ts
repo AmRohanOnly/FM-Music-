@@ -1,10 +1,16 @@
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, shell } from 'electron';
 import path from 'path';
+import fs from 'fs';
+import os from 'os';
+import { spawn } from 'child_process';
 import type { Server } from 'http';
 import { startServer } from '../server';
 
 let mainWindow: BrowserWindow | null = null;
 let serverInstance: Server | null = null;
+let activeServerPort = 0;
+
+const PREFERRED_DESKTOP_PORTS = [47321, 47322, 47323];
 
 function resolveAssetPath(...segments: string[]): string {
   const base = app.isPackaged ? app.getAppPath() : process.cwd();
@@ -16,22 +22,41 @@ function resolveDistPath(): string {
   return path.join(base, 'dist');
 }
 
-async function createMainWindow() {
-  const iconPath = resolveAssetPath('icon.png');
-  const icon = nativeImage.createFromPath(iconPath);
-
-  process.env.FM_APP_VERSION = app.getVersion();
-  process.env.NODE_ENV = 'production';
-
-  const { server, port } = await startServer({
-    port: 0,
+async function startDesktopServer(appVersion: string) {
+  const baseOptions = {
     host: '127.0.0.1',
     staticDistDir: resolveDistPath(),
     forceProdStatic: true,
     githubRepo: process.env.FM_GITHUB_REPO || 'AmRohanOnly/FM-Music-',
-    appVersion: app.getVersion(),
-  });
+    appVersion,
+  };
+
+  for (const candidatePort of PREFERRED_DESKTOP_PORTS) {
+    try {
+      return await startServer({ ...baseOptions, port: candidatePort });
+    } catch (err: any) {
+      const code = err?.code;
+      if (code === 'EADDRINUSE' || code === 'EACCES') {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  return startServer({ ...baseOptions, port: 0 });
+}
+
+async function createMainWindow() {
+  const iconPath = resolveAssetPath('icon.png');
+  const icon = nativeImage.createFromPath(iconPath);
+
+  const appVersion = app.getVersion();
+  process.env.FM_APP_VERSION = appVersion;
+  process.env.NODE_ENV = 'production';
+
+  const { server, port } = await startDesktopServer(appVersion);
   serverInstance = server;
+  activeServerPort = port;
 
   const isWin = process.platform === 'win32';
   const isMac = process.platform === 'darwin';
@@ -79,6 +104,7 @@ async function createMainWindow() {
       ),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: false,
       webSecurity: true,
     },
   });
@@ -99,6 +125,65 @@ async function createMainWindow() {
     mainWindow = null;
   });
 }
+
+ipcMain.handle('fm:run-installer', async (event, rawInstallerPath: string) => {
+  if (process.platform !== 'win32' || activeServerPort <= 0) {
+    return false;
+  }
+  const senderUrl = String(event.senderFrame?.url || event.sender?.getURL() || '');
+  const expectedOrigin = `http://127.0.0.1:${activeServerPort}`;
+  if (
+    !senderUrl.startsWith(expectedOrigin) ||
+    (senderUrl.length > expectedOrigin.length &&
+      !['/', '?', '#'].includes(senderUrl[expectedOrigin.length]))
+  ) {
+    return false;
+  }
+  if (typeof rawInstallerPath !== 'string' || !rawInstallerPath || rawInstallerPath.includes('\0')) {
+    return false;
+  }
+  if (rawInstallerPath.split(/[\\/]/).includes('..')) {
+    return false;
+  }
+
+  try {
+    const updateDir = path.join(os.tmpdir(), 'FMMusicUpdate');
+    if (!fs.existsSync(updateDir)) return false;
+    const canonUpdateDir = fs.realpathSync(updateDir);
+    const resolved = path.resolve(rawInstallerPath);
+    if (!resolved.toLowerCase().endsWith('.exe')) return false;
+
+    const lstat = fs.lstatSync(resolved);
+    if (!lstat.isFile() || lstat.isSymbolicLink()) return false;
+
+    const canonInstaller = fs.realpathSync(resolved);
+    const dirPrefix = canonUpdateDir.endsWith(path.sep) ? canonUpdateDir : `${canonUpdateDir}${path.sep}`;
+    if (!canonInstaller.toLowerCase().startsWith(dirPrefix.toLowerCase())) {
+      return false;
+    }
+
+    const child = spawn(canonInstaller, ['/S'], {
+      cwd: canonUpdateDir,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+
+    setImmediate(() => {
+      if (serverInstance) {
+        try {
+          serverInstance.close();
+        } catch {}
+        serverInstance = null;
+      }
+      app.quit();
+    });
+    return true;
+  } catch {
+    return false;
+  }
+});
 
 ipcMain.handle('fm:open-external', async (_event, url: string) => {
   if (typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'))) {

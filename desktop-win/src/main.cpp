@@ -505,109 +505,130 @@ bool LaunchLocalBackend(const std::wstring& exeDir, std::wstring& outUrl) {
     SetEnvironmentVariableW(L"NODE_ENV", L"production");
     SetEnvironmentVariableW(L"FM_FORCE_STATIC", L"1");
     SetEnvironmentVariableW(L"HOST", L"127.0.0.1");
-    SetEnvironmentVariableW(L"PORT", L"0");
     SetEnvironmentVariableW(L"FM_STATIC_DIST_DIR", distDir.c_str());
     SetEnvironmentVariableW(L"FM_GITHUB_REPO", L"AmRohanOnly/FM-Music-");
     SetEnvironmentVariableW(L"FM_APP_VERSION", Utf8ToWide(FM_APP_VERSION).c_str());
 
-    SECURITY_ATTRIBUTES sa{};
-    sa.nLength = sizeof(sa);
-    sa.bInheritHandle = TRUE;
+    // Try fixed high ports first so WebView2 keeps the same http://127.0.0.1:<port>
+    // origin (localStorage, IndexedDB, SW caches) across restarts and updates.
+    const wchar_t* candidatePorts[] = { L"47321", L"47322", L"47323", L"0" };
 
-    HANDLE hReadPipe = nullptr;
-    HANDLE hWritePipe = nullptr;
-    if (!CreatePipe(&hReadPipe, &hWritePipe, &sa, 0)) {
-        return false;
-    }
-    SetHandleInformation(hReadPipe, HANDLE_FLAG_INHERIT, 0);
+    for (const wchar_t* candidatePort : candidatePorts) {
+        SetEnvironmentVariableW(L"PORT", candidatePort);
 
-    g_job = CreateJobObjectW(nullptr, nullptr);
-    if (g_job) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
-        jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(g_job, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
-    }
+        SECURITY_ATTRIBUTES sa{};
+        sa.nLength = sizeof(sa);
+        sa.bInheritHandle = TRUE;
 
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-    si.hStdOutput = hWritePipe;
-    si.hStdError = hWritePipe;
-    si.hStdInput = nullptr;
+        HANDLE hReadPipe = nullptr;
+        HANDLE hWritePipe = nullptr;
+        if (!CreatePipe(&hReadPipe, &hWritePipe, &sa, 0)) {
+            return false;
+        }
+        SetHandleInformation(hReadPipe, HANDLE_FLAG_INHERIT, 0);
 
-    PROCESS_INFORMATION pi{};
-    std::wstring cmdLine = L"\"" + nodeExe + L"\" \"" + serverScript + L"\"";
+        g_job = CreateJobObjectW(nullptr, nullptr);
+        if (g_job) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
+            jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(g_job, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
+        }
 
-    BOOL created = CreateProcessW(
-        nodeExe.c_str(),
-        &cmdLine[0],
-        nullptr,
-        nullptr,
-        TRUE,
-        CREATE_NO_WINDOW | CREATE_SUSPENDED,
-        nullptr,
-        exeDir.c_str(),
-        &si,
-        &pi
-    );
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        si.hStdOutput = hWritePipe;
+        si.hStdError = hWritePipe;
+        si.hStdInput = nullptr;
 
-    CloseHandle(hWritePipe);
-    if (!created) {
-        CloseHandle(hReadPipe);
-        return false;
-    }
+        PROCESS_INFORMATION pi{};
+        std::wstring cmdLine = L"\"" + nodeExe + L"\" \"" + serverScript + L"\"";
 
-    if (g_job) {
-        AssignProcessToJobObject(g_job, pi.hProcess);
-    }
-    ResumeThread(pi.hThread);
-    CloseHandle(pi.hThread);
-    g_nodeProcess = pi.hProcess;
+        BOOL created = CreateProcessW(
+            nodeExe.c_str(),
+            &cmdLine[0],
+            nullptr,
+            nullptr,
+            TRUE,
+            CREATE_NO_WINDOW | CREATE_SUSPENDED,
+            nullptr,
+            exeDir.c_str(),
+            &si,
+            &pi
+        );
 
-    std::string accumulated;
-    char buf[1024];
-    DWORD startTick = GetTickCount();
-    const std::string marker = "http://127.0.0.1:";
+        CloseHandle(hWritePipe);
+        if (!created) {
+            CloseHandle(hReadPipe);
+            if (g_job) {
+                CloseHandle(g_job);
+                g_job = nullptr;
+            }
+            return false;
+        }
 
-    while (GetTickCount() - startTick < 15000) {
-        DWORD available = 0;
-        if (PeekNamedPipe(hReadPipe, nullptr, 0, nullptr, &available, nullptr) && available > 0) {
-            DWORD toRead = available < sizeof(buf) ? available : static_cast<DWORD>(sizeof(buf));
-            DWORD readBytes = 0;
-            if (ReadFile(hReadPipe, buf, toRead, &readBytes, nullptr) && readBytes > 0) {
-                accumulated.append(buf, readBytes);
-                size_t idx = accumulated.find(marker);
-                if (idx != std::string::npos) {
-                    size_t lineEnd = accumulated.find('\n', idx);
-                    if (lineEnd != std::string::npos) {
-                        size_t end = idx + marker.size();
-                        while (end < lineEnd && accumulated[end] >= '0' && accumulated[end] <= '9') {
-                            ++end;
-                        }
-                        if (end > idx + marker.size()) {
-                            outUrl = Utf8ToWide(accumulated.substr(idx, end - idx));
-                            std::thread([hReadPipe]() {
-                                char drain[1024];
-                                DWORD n = 0;
-                                while (ReadFile(hReadPipe, drain, sizeof(drain), &n, nullptr) && n > 0) {}
-                                CloseHandle(hReadPipe);
-                            }).detach();
-                            return true;
+        if (g_job) {
+            AssignProcessToJobObject(g_job, pi.hProcess);
+        }
+        ResumeThread(pi.hThread);
+        CloseHandle(pi.hThread);
+        g_nodeProcess = pi.hProcess;
+
+        std::string accumulated;
+        char buf[1024];
+        DWORD startTick = GetTickCount();
+        const std::string marker = "http://127.0.0.1:";
+
+        while (GetTickCount() - startTick < 15000) {
+            DWORD available = 0;
+            if (PeekNamedPipe(hReadPipe, nullptr, 0, nullptr, &available, nullptr) && available > 0) {
+                DWORD toRead = available < sizeof(buf) ? available : static_cast<DWORD>(sizeof(buf));
+                DWORD readBytes = 0;
+                if (ReadFile(hReadPipe, buf, toRead, &readBytes, nullptr) && readBytes > 0) {
+                    accumulated.append(buf, readBytes);
+                    size_t idx = accumulated.find(marker);
+                    if (idx != std::string::npos) {
+                        size_t lineEnd = accumulated.find('\n', idx);
+                        if (lineEnd != std::string::npos) {
+                            size_t end = idx + marker.size();
+                            while (end < lineEnd && accumulated[end] >= '0' && accumulated[end] <= '9') {
+                                ++end;
+                            }
+                            if (end > idx + marker.size()) {
+                                outUrl = Utf8ToWide(accumulated.substr(idx, end - idx));
+                                std::thread([hReadPipe]() {
+                                    char drain[1024];
+                                    DWORD n = 0;
+                                    while (ReadFile(hReadPipe, drain, sizeof(drain), &n, nullptr) && n > 0) {}
+                                    CloseHandle(hReadPipe);
+                                }).detach();
+                                return true;
+                            }
                         }
                     }
                 }
+            } else {
+                DWORD exitCode = 0;
+                if (GetExitCodeProcess(g_nodeProcess, &exitCode) && exitCode != STILL_ACTIVE) {
+                    break;
+                }
+                Sleep(25);
             }
-        } else {
-            DWORD exitCode = 0;
-            if (GetExitCodeProcess(g_nodeProcess, &exitCode) && exitCode != STILL_ACTIVE) {
-                break;
-            }
-            Sleep(25);
+        }
+
+        CloseHandle(hReadPipe);
+        if (g_nodeProcess) {
+            TerminateProcess(g_nodeProcess, 0);
+            CloseHandle(g_nodeProcess);
+            g_nodeProcess = nullptr;
+        }
+        if (g_job) {
+            CloseHandle(g_job);
+            g_job = nullptr;
         }
     }
 
-    CloseHandle(hReadPipe);
     return false;
 }
 

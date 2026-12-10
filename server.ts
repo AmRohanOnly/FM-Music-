@@ -35,6 +35,37 @@ const currentDir =
     ? __dirname
     : path.dirname(fileURLToPath(import.meta.url));
 
+const repoSearchRoots = Array.from(
+  new Set([currentDir, path.resolve(currentDir, '..'), process.cwd()])
+);
+
+function findRepoFile(relativeCandidates: string[]): string | undefined {
+  for (const rel of relativeCandidates) {
+    for (const root of repoSearchRoots) {
+      const candidate = path.join(root, rel);
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return undefined;
+}
+
+function readPackageVersion(): string {
+  try {
+    const pkgPath = findRepoFile(['package.json']);
+    if (pkgPath) {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      if (typeof pkg?.version === 'string' && pkg.version.trim()) {
+        return pkg.version.trim();
+      }
+    }
+  } catch {
+    // ignore invalid package.json
+  }
+  return '1.0.0';
+}
+
 function normalizeRemoteIp(raw?: string): string {
   const trimmed = String(raw || '').trim().split('%')[0];
   return trimmed.toLowerCase().startsWith('::ffff:') ? trimmed.slice(7) : trimmed;
@@ -720,27 +751,22 @@ export async function startServer(
     return cleaned || fallback;
   };
 
-  const readDownloadsIndex = (): StoredDownloadRecord[] => {
+  const readRawDownloadsIndex = (): StoredDownloadRecord[] => {
     try {
       if (!fs.existsSync(FM_DOWNLOADS_INDEX)) return [];
       const raw = JSON.parse(fs.readFileSync(FM_DOWNLOADS_INDEX, 'utf8'));
       if (!Array.isArray(raw)) return [];
-      const valid: StoredDownloadRecord[] = [];
-      let changed = false;
-      for (const entry of raw) {
-        if (entry?.track?.id && entry?.filePath && fs.existsSync(entry.filePath)) {
-          valid.push(entry);
-        } else {
-          changed = true;
-        }
-      }
-      if (changed) {
-        writeDownloadsIndex(valid);
-      }
-      return valid;
+      return raw.filter(
+        (entry): entry is StoredDownloadRecord =>
+          Boolean(entry?.track?.id && typeof entry.filePath === 'string' && entry.filePath.trim())
+      );
     } catch {
       return [];
     }
+  };
+
+  const readDownloadsIndex = (): StoredDownloadRecord[] => {
+    return readRawDownloadsIndex().filter((entry) => fs.existsSync(entry.filePath));
   };
 
   const writeDownloadsIndex = (records: StoredDownloadRecord[]) => {
@@ -1093,7 +1119,7 @@ export async function startServer(
       return res.status(400).json({ error: 'Track metadata is required' });
     }
     ensureDownloadsDir();
-    const records = readDownloadsIndex();
+    const records = readRawDownloadsIndex();
     const existing = records.find((r) => r.track?.id === track.id && fs.existsSync(r.filePath));
     if (existing) {
       return res.json({
@@ -1268,7 +1294,7 @@ export async function startServer(
     if (!trackId) {
       return res.status(400).json({ error: 'trackId is required' });
     }
-    const records = readDownloadsIndex();
+    const records = readRawDownloadsIndex();
     const target = findDownloadRecordByTrackId(records, trackId);
     if (target?.filePath && !String(target.filePath).includes('\0')) {
       const canonDlDir = canonicalizeExistingPath(FM_DOWNLOADS_DIR) || path.resolve(FM_DOWNLOADS_DIR);
@@ -1710,14 +1736,59 @@ export async function startServer(
     }
   });
 
+  const resolvedDefaultAppVersion =
+    String(options.appVersion || process.env.FM_APP_VERSION || readPackageVersion()).trim() || '1.0.0';
+
+  const apkRelativeCandidates = [
+    path.join('app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'),
+    path.join('dist-apk', 'FM-Music-latest.apk'),
+    path.join('.build-outputs', 'app-debug.apk'),
+    path.join('app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
+  ];
+  const manifestRelativeCandidates = [
+    path.join('dist-apk', 'update-manifest.json'),
+    path.join('.build-outputs', 'update-manifest.json'),
+  ];
+
+  let cachedApkHash: { path: string; mtimeMs: number; size: number; sha256: string } | null = null;
+  const getFileSha256Hex = (filePath: string, stat: fs.Stats): string => {
+    if (
+      cachedApkHash &&
+      cachedApkHash.path === filePath &&
+      cachedApkHash.mtimeMs === stat.mtimeMs &&
+      cachedApkHash.size === stat.size
+    ) {
+      return cachedApkHash.sha256;
+    }
+    const hash = crypto.createHash('sha256');
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const buf = Buffer.allocUnsafe(64 * 1024);
+      let bytesRead = 0;
+      while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+        hash.update(buf.subarray(0, bytesRead));
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    const digest = hash.digest('hex').toLowerCase();
+    cachedApkHash = { path: filePath, mtimeMs: stat.mtimeMs, size: stat.size, sha256: digest };
+    return digest;
+  };
+
+  const parseFallbackVersionCode = (ver: string): number => {
+    const envCode = Number(process.env.FM_VERSION_CODE || 0);
+    if (Number.isInteger(envCode) && envCode > 0) return envCode;
+    const parts = ver.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10));
+    if (parts.length >= 3 && Number.isFinite(parts[2]) && parts[2] > 0) {
+      return parts[2];
+    }
+    return 1;
+  };
+
   // 6. Serve local Android APK directly for testing & sideloading
   app.get('/api/download-apk', (_req, res) => {
-    const candidates = [
-      path.join(currentDir, 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'),
-      path.join(currentDir, '.build-outputs', 'app-debug.apk'),
-      path.join(currentDir, 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
-    ];
-    const apkPath = candidates.find((p) => fs.existsSync(p));
+    const apkPath = findRepoFile(apkRelativeCandidates);
     if (!apkPath) {
       return res.status(404).json({
         error: 'Built APK not found locally. Push to GitHub to build via GitHub Actions.',
@@ -1734,41 +1805,66 @@ export async function startServer(
 
   // 6b. Self-Hosted Android APK Update Manifest Feed
   app.get('/api/update-manifest.json', (req, res) => {
-    const manifestCandidates = [
-      path.join(currentDir, 'dist-apk', 'update-manifest.json'),
-      path.join(currentDir, '.build-outputs', 'update-manifest.json'),
-    ];
-    const existingManifest = manifestCandidates.find((p) => fs.existsSync(p));
+    const existingManifest = findRepoFile(manifestRelativeCandidates);
     if (existingManifest) {
       try {
         const parsed = JSON.parse(fs.readFileSync(existingManifest, 'utf8'));
+        const versionName =
+          String(parsed?.versionName || resolvedDefaultAppVersion)
+            .replace(/^v/i, '')
+            .trim() || resolvedDefaultAppVersion;
+        const versionCode =
+          typeof parsed?.versionCode === 'number' && parsed.versionCode > 0
+            ? parsed.versionCode
+            : parseFallbackVersionCode(versionName);
+        let sha256 = typeof parsed?.sha256 === 'string' ? parsed.sha256.trim().toLowerCase() : '';
+        let sizeBytes = Number(parsed?.sizeBytes || 0);
+        if (!/^[a-f0-9]{64}$/.test(sha256)) {
+          const fallbackApk = findRepoFile(apkRelativeCandidates);
+          if (fallbackApk) {
+            const stat = fs.statSync(fallbackApk);
+            sha256 = getFileSha256Hex(fallbackApk, stat);
+            if (!sizeBytes) sizeBytes = stat.size;
+          }
+        }
         res.setHeader('Cache-Control', 'no-cache');
-        return res.json(parsed);
+        return res.json({
+          ...parsed,
+          versionName,
+          versionCode,
+          tagName: String(parsed?.tagName || `v${versionName}`),
+          ...(sha256 ? { sha256 } : {}),
+          ...(sizeBytes ? { sizeBytes } : {}),
+        });
       } catch {
         // fallback below
       }
     }
 
-    const apkCandidates = [
-      path.join(currentDir, 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'),
-      path.join(currentDir, '.build-outputs', 'app-debug.apk'),
-      path.join(currentDir, 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
-    ];
-    const apkPath = apkCandidates.find((p) => fs.existsSync(p));
-    const stat = apkPath ? fs.statSync(apkPath) : null;
+    const apkPath = findRepoFile(apkRelativeCandidates);
+    if (!apkPath) {
+      return res.status(404).json({
+        error: 'No local APK or update-manifest.json found.',
+      });
+    }
+    const stat = fs.statSync(apkPath);
+    const sha256 = getFileSha256Hex(apkPath, stat);
     const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
     const host = req.get('host') || 'localhost:3000';
+    const versionName = resolvedDefaultAppVersion;
+    const versionCode = parseFallbackVersionCode(versionName);
 
     res.setHeader('Cache-Control', 'no-cache');
     return res.json({
       appName: 'FM Music',
       packageId: 'com.fmmusic.client',
-      versionCode: 1,
-      versionName: '1.0.0',
-      tagName: 'v1.0.0',
+      versionCode,
+      versionName,
+      tagName: `v${versionName}`,
       apkUrl: `${proto}://${host}/api/download-apk`,
-      sizeBytes: stat ? stat.size : 0,
-      publishedAt: stat ? stat.mtime.toISOString() : new Date().toISOString(),
+      sha256,
+      sizeBytes: stat.size,
+      publishedAt: stat.mtime.toISOString(),
       releaseNotes: 'FM Music Android release build.',
       mandatory: false,
     });
@@ -1781,7 +1877,7 @@ export async function startServer(
     ).trim();
     return res.json({
       defaultRepo,
-      currentVersion: options.appVersion || process.env.FM_APP_VERSION || '1.0.0',
+      currentVersion: resolvedDefaultAppVersion,
     });
   });
 
@@ -1793,7 +1889,7 @@ export async function startServer(
     const out = await checkGitHubAppUpdate({
       rawRepo: String(req.query.repo || defaultRepo),
       defaultRepo,
-      currentVersion: String(req.query.currentVersion || '1.0.0'),
+      currentVersion: String(req.query.currentVersion || resolvedDefaultAppVersion),
       targetPlatform: String(req.query.target || ''),
     });
     return res.status(out.status).json(out.body);
@@ -1803,7 +1899,7 @@ export async function startServer(
     const defaultRepo = String(
       options.githubRepo || process.env.GITHUB_REPO || process.env.VITE_GITHUB_REPO || 'AmRohanOnly/FM-Music-'
     ).trim();
-    const catalog = await fetchReleaseCatalog(defaultRepo);
+    const catalog = await fetchReleaseCatalog(defaultRepo, resolvedDefaultAppVersion);
     return res.json(catalog);
   });
 
@@ -1953,8 +2049,12 @@ export async function startServer(
           if (shaErr instanceof Error && shaErr.message.includes('malformed')) {
             throw shaErr;
           }
-          // Companion .sha256 may not exist on older pre-Phase-3.1 releases
         }
+      }
+
+      const allowUnverified = process.env.FM_ALLOW_UNVERIFIED_WINDOWS_UPDATE === 'true';
+      if (!expectedSha256 && !allowUnverified) {
+        throw new Error('Release SHA-256 checksum (.sha256) is missing or unavailable; aborting update for safety.');
       }
 
       const dlRes = await fetchPinnedReleaseAsset(parsed.toString(), 120000);

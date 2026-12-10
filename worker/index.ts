@@ -16,7 +16,7 @@ import {
   USER_AGENT,
 } from '../src/services/musicBackendCore';
 
-const FALLBACK_APP_VERSION = '1.0.74';
+const FALLBACK_APP_VERSION = '1.0.0';
 
 interface AssetsBinding {
   fetch(request: Request | string, init?: RequestInit): Promise<Response>;

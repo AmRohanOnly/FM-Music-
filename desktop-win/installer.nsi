@@ -2,6 +2,9 @@ Unicode True
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
+!insertmacro un.GetParameters
+!insertmacro un.GetOptions
 
 !ifndef APP_VERSION
   !define APP_VERSION "1.0.0"
@@ -68,6 +71,10 @@ Section "FM Music" SecMain
 
   Call EnsureWebView2Runtime
 
+  ; Replace old hashed frontend assets and server bundle cleanly without touching WebView2Data
+  RMDir /r "$INSTDIR\app\dist\assets"
+  RMDir /r "$INSTDIR\app"
+
   SetOutPath "$INSTDIR"
   File /r "..\dist-win-stage\*.*"
 
@@ -103,8 +110,30 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\runtime"
   Delete "$INSTDIR\${EXE_NAME}"
   Delete "$INSTDIR\Uninstall.exe"
+
+  ; Preserve WebView2 user data (localStorage, IndexedDB, SW caches) by default.
+  ; Only delete when /PURGE is passed explicitly or the user confirms interactively.
+  StrCpy $R2 "0"
+  ${un.GetParameters} $R0
+  ClearErrors
+  ${un.GetOptions} $R0 "/PURGE" $R1
+  ${IfNot} ${Errors}
+    StrCpy $R2 "1"
+  ${Else}
+    ${IfNot} ${Silent}
+      ${If} ${FileExists} "$LOCALAPPDATA\FM Music\WebView2Data\*.*"
+        MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Do you also want to delete your saved FM Music library, playlists, and preferences?$\r$\n$\r$\nChoose No to keep your data for future reinstalls." IDNO keep_user_data
+        StrCpy $R2 "1"
+        keep_user_data:
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+
+  ${If} $R2 == "1"
+    RMDir /r "$LOCALAPPDATA\FM Music\WebView2Data"
+  ${EndIf}
+
   RMDir "$INSTDIR"
-  RMDir /r "$LOCALAPPDATA\FM Music\WebView2Data"
 
   DeleteRegKey HKCU "${REG_UNINSTALL}"
 SectionEnd

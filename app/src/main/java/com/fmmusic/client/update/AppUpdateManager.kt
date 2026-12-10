@@ -126,9 +126,13 @@ class AppUpdateManager(
                         fetchDirectManifest(source, fallbackRepo = null)
                     } else {
                         val latestManifestUrl = "https://github.com/$source/releases/latest/download/update-manifest.json"
-                        runCatching { fetchDirectManifest(latestManifestUrl, fallbackRepo = source) }
+                        val manifestRelease = runCatching { fetchDirectManifest(latestManifestUrl, fallbackRepo = source) }
                             .getOrNull()
-                            ?: fetchLatestGithubRelease(source)
+                        if (manifestRelease != null && isValidSha256Hex(manifestRelease.sha256)) {
+                            manifestRelease
+                        } else {
+                            fetchLatestGithubRelease(source) ?: manifestRelease
+                        }
                     }
                 }
 
@@ -370,115 +374,125 @@ class AppUpdateManager(
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "FM-Music-Android/$CURRENT_APP_VERSION")
         }
-        conn.connect()
+        try {
+            conn.connect()
 
-        if (conn.responseCode == 404) return null
-        if (conn.responseCode !in 200..299) {
-            throw IllegalStateException("Update server returned HTTP ${conn.responseCode}")
-        }
+            if (conn.responseCode == 404) return null
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException("Update server returned HTTP ${conn.responseCode}")
+            }
 
-        val bodyText = conn.inputStream.bufferedReader().use { it.readText() }
-        val json = JSONObject(bodyText)
+            val bodyText = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(bodyText)
 
-        val tagName = json.optString("tag_name", "").trim()
-        val releaseTitle = json.optString("name", tagName).ifBlank { tagName }
-        val releaseBody = json.optString("body", "").trim()
-        val releasePageUrl = json.optString("html_url", "https://github.com/$repo/releases")
-        val publishedAt = json.optString("published_at", "")
-        val assets = json.optJSONArray("assets")
+            val tagName = json.optString("tag_name", "").trim()
+            val releaseTitle = json.optString("name", tagName).ifBlank { tagName }
+            val releaseBody = json.optString("body", "").trim()
+            val releasePageUrl = json.optString("html_url", "https://github.com/$repo/releases")
+            val publishedAt = json.optString("published_at", "")
+            val assets = json.optJSONArray("assets")
 
-        var apkUrl = ""
-        var apkSize = 0L
-        var manifestUrl = ""
-        var shaAssetUrl = ""
+            var apkUrl = ""
+            var apkSize = 0L
+            var manifestUrl = ""
+            var shaAssetUrl = ""
 
-        if (assets != null) {
-            for (i in 0 until assets.length()) {
-                val asset = assets.optJSONObject(i) ?: continue
-                val assetName = asset.optString("name", "")
-                val downloadUrl = asset.optString("browser_download_url", "").trim()
-                if (!isHttpsUrl(downloadUrl)) continue
-                if (assetName == "update-manifest.json") {
-                    manifestUrl = downloadUrl
-                } else if (assetName.endsWith(".apk.sha256", ignoreCase = true)) {
-                    if (shaAssetUrl.isBlank() || !assetName.contains("latest", ignoreCase = true)) {
-                        shaAssetUrl = downloadUrl
-                    }
-                } else if (assetName.endsWith(".apk", ignoreCase = true)) {
-                    // Prefer versioned APK over FM-Music-latest.apk if both exist
-                    if (apkUrl.isBlank() || !assetName.contains("latest", ignoreCase = true)) {
-                        apkUrl = downloadUrl
-                        apkSize = asset.optLong("size", 0L)
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val assetName = asset.optString("name", "")
+                    val downloadUrl = asset.optString("browser_download_url", "").trim()
+                    if (!isHttpsUrl(downloadUrl)) continue
+                    if (assetName == "update-manifest.json") {
+                        manifestUrl = downloadUrl
+                    } else if (assetName.endsWith(".apk.sha256", ignoreCase = true)) {
+                        if (shaAssetUrl.isBlank() || !assetName.contains("latest", ignoreCase = true)) {
+                            shaAssetUrl = downloadUrl
+                        }
+                    } else if (assetName.endsWith(".apk", ignoreCase = true)) {
+                        // Prefer versioned APK over FM-Music-latest.apk if both exist
+                        if (apkUrl.isBlank() || !assetName.contains("latest", ignoreCase = true)) {
+                            apkUrl = downloadUrl
+                            apkSize = asset.optLong("size", 0L)
+                        }
                     }
                 }
             }
-        }
 
-        var manifestVersionCode: Int? = null
-        var manifestVersionName: String? = null
-        var manifestNotes: String? = null
-        var manifestMandatory = false
-        var manifestSha256 = ""
+            var manifestVersionCode: Int? = null
+            var manifestVersionName: String? = null
+            var manifestNotes: String? = null
+            var manifestMandatory = false
+            var manifestSha256 = ""
 
-        if (manifestUrl.isNotBlank()) {
-            try {
-                val mConn = openHttpsConnection(manifestUrl, "application/json", 6000)
-                if (mConn.responseCode in 200..299) {
-                    val mJson = JSONObject(mConn.inputStream.bufferedReader().use { it.readText() })
-                    if (mJson.has("versionCode")) {
-                        manifestVersionCode = mJson.optInt("versionCode")
-                    }
-                    manifestVersionName = mJson.optString("versionName", "").takeIf { it.isNotBlank() }
-                    manifestNotes = mJson.optString("releaseNotes", "").takeIf { it.isNotBlank() }
-                    manifestMandatory = mJson.optBoolean("mandatory", false)
-                    manifestSha256 = mJson.optString("sha256", "").trim().lowercase()
-                    if (apkUrl.isBlank()) {
-                        val candidateUrl = mJson.optString("apkUrl", "").trim()
-                        if (isHttpsUrl(candidateUrl)) {
-                            apkUrl = candidateUrl
+            if (manifestUrl.isNotBlank()) {
+                try {
+                    val mConn = openHttpsConnection(manifestUrl, "application/json", 6000)
+                    try {
+                        if (mConn.responseCode in 200..299) {
+                            val mJson = JSONObject(mConn.inputStream.bufferedReader().use { it.readText() })
+                            if (mJson.has("versionCode") && !mJson.isNull("versionCode")) {
+                                manifestVersionCode = mJson.optInt("versionCode", 0).takeIf { it > 0 }
+                            }
+                            manifestVersionName = mJson.optString("versionName", "").takeIf { it.isNotBlank() }
+                            manifestNotes = mJson.optString("releaseNotes", "").takeIf { it.isNotBlank() }
+                            manifestMandatory = mJson.optBoolean("mandatory", false)
+                            manifestSha256 = mJson.optString("sha256", "").trim().lowercase()
+                            if (apkUrl.isBlank()) {
+                                val candidateUrl = mJson.optString("apkUrl", "").trim()
+                                if (isHttpsUrl(candidateUrl)) {
+                                    apkUrl = candidateUrl
+                                }
+                            }
+                            if (apkSize <= 0L && mJson.has("sizeBytes")) {
+                                apkSize = mJson.optLong("sizeBytes", 0L)
+                            }
                         }
+                    } finally {
+                        mConn.disconnect()
                     }
-                    if (apkSize <= 0L && mJson.has("sizeBytes")) {
-                        apkSize = mJson.optLong("sizeBytes", 0L)
+                } catch (_: Exception) {}
+            }
+
+            if (!isValidSha256Hex(manifestSha256) && shaAssetUrl.isNotBlank()) {
+                try {
+                    val sConn = openHttpsConnection(shaAssetUrl, "text/plain", 6000)
+                    try {
+                        if (sConn.responseCode in 200..299) {
+                            val rawSha = sConn.inputStream.bufferedReader().use { it.readText() }
+                                .trim().split(Regex("\\s+")).firstOrNull()?.lowercase().orEmpty()
+                            if (isValidSha256Hex(rawSha)) {
+                                manifestSha256 = rawSha
+                            }
+                        }
+                    } finally {
+                        sConn.disconnect()
                     }
-                }
-                mConn.disconnect()
-            } catch (_: Exception) {}
+                } catch (_: Exception) {}
+            }
+
+            if (apkUrl.isBlank() || !isHttpsUrl(apkUrl)) return null
+
+            val cleanVersionName = (manifestVersionName ?: tagName).removePrefix("v").removePrefix("V")
+            val cleanNotes = (manifestNotes ?: releaseBody)
+                .ifBlank { "A newer FM Music update is ready to install." }
+
+            return ReleaseUpdateInfo(
+                tagName = tagName.ifBlank { "v$cleanVersionName" },
+                versionName = cleanVersionName,
+                versionCode = manifestVersionCode,
+                releaseTitle = releaseTitle,
+                releaseNotes = cleanNotes,
+                apkDownloadUrl = apkUrl,
+                releasePageUrl = releasePageUrl,
+                apkSizeBytes = apkSize,
+                publishedAt = publishedAt,
+                isMandatory = manifestMandatory,
+                sha256 = manifestSha256
+            )
+        } finally {
+            conn.disconnect()
         }
-
-        if (!isValidSha256Hex(manifestSha256) && shaAssetUrl.isNotBlank()) {
-            try {
-                val sConn = openHttpsConnection(shaAssetUrl, "text/plain", 6000)
-                if (sConn.responseCode in 200..299) {
-                    val rawSha = sConn.inputStream.bufferedReader().use { it.readText() }
-                        .trim().split(Regex("\\s+")).firstOrNull()?.lowercase().orEmpty()
-                    if (isValidSha256Hex(rawSha)) {
-                        manifestSha256 = rawSha
-                    }
-                }
-                sConn.disconnect()
-            } catch (_: Exception) {}
-        }
-
-        if (apkUrl.isBlank() || !isHttpsUrl(apkUrl)) return null
-
-        val cleanVersionName = (manifestVersionName ?: tagName).removePrefix("v").removePrefix("V")
-        val cleanNotes = (manifestNotes ?: releaseBody)
-            .ifBlank { "A newer FM Music update is ready to install." }
-
-        return ReleaseUpdateInfo(
-            tagName = tagName.ifBlank { "v$cleanVersionName" },
-            versionName = cleanVersionName,
-            versionCode = manifestVersionCode,
-            releaseTitle = releaseTitle,
-            releaseNotes = cleanNotes,
-            apkDownloadUrl = apkUrl,
-            releasePageUrl = releasePageUrl,
-            apkSizeBytes = apkSize,
-            publishedAt = publishedAt,
-            isMandatory = manifestMandatory,
-            sha256 = manifestSha256
-        )
     }
 
     private fun fetchDirectManifest(manifestUrl: String, fallbackRepo: String?): ReleaseUpdateInfo? {
@@ -500,8 +514,14 @@ class AppUpdateManager(
         val mJson = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
         conn.disconnect()
         val rawApkUrl = mJson.optString("apkUrl", "").trim()
-        val versionName = mJson.optString("versionName", "1.0.0").removePrefix("v").removePrefix("V")
-        val versionCode = if (mJson.has("versionCode")) mJson.optInt("versionCode") else null
+        val versionName = mJson.optString("versionName", "1.0.0")
+            .removePrefix("v")
+            .removePrefix("V")
+            .trim()
+            .ifBlank { "1.0.0" }
+        val versionCode = if (mJson.has("versionCode") && !mJson.isNull("versionCode")) {
+            mJson.optInt("versionCode", 0).takeIf { it > 0 }
+        } else null
         val tagName = mJson.optString("tagName", "v$versionName").ifBlank { "v$versionName" }
         val sha256 = mJson.optString("sha256", "").trim().lowercase()
 
@@ -641,8 +661,13 @@ class AppUpdateManager(
             currentVersionName: String,
             currentVersionCode: Int
         ): Boolean {
-            if (remoteVersionCode != null && remoteVersionCode > currentVersionCode) {
-                return true
+            if (remoteVersionCode != null && remoteVersionCode > 0) {
+                if (remoteVersionCode > currentVersionCode) {
+                    return true
+                }
+                if (remoteVersionCode < currentVersionCode) {
+                    return false
+                }
             }
             return compareSemanticVersions(remoteVersionName, currentVersionName) > 0
         }

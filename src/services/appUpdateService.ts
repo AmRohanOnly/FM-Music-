@@ -74,27 +74,68 @@ export function sanitizeGithubRepo(raw: string): string {
   return `${owner}/${repo}`;
 }
 
-export function compareSemver(remoteVersion: string, currentVersion: string): number {
-  const parse = (v: string): number[] =>
-    v
-      .trim()
-      .replace(/^(win|mac|ios)-/i, '')
-      .replace(/^v/i, '')
-      .split('-')[0]
-      .split('.')
-      .map((part) => {
-        const match = part.match(/^\d+/);
-        return match ? parseInt(match[0], 10) : 0;
-      });
+function createTimeoutSignal(ms: number): { signal?: AbortSignal; cleanup: () => void } {
+  if (typeof AbortSignal !== 'undefined' && typeof (AbortSignal as any).timeout === 'function') {
+    return { signal: (AbortSignal as any).timeout(ms), cleanup: () => {} };
+  }
+  if (typeof AbortController !== 'undefined') {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    return { signal: controller.signal, cleanup: () => clearTimeout(timer) };
+  }
+  return { signal: undefined, cleanup: () => {} };
+}
 
-  const a = parse(remoteVersion);
-  const b = parse(currentVersion);
-  const maxLen = Math.max(a.length, b.length, 3);
+export function compareSemver(remoteVersion: string, currentVersion: string): number {
+  const splitVer = (v: string): { nums: number[]; pre: string[] } => {
+    const stripped = v
+      .trim()
+      .replace(/^(win|mac|macos|android|ios)-/i, '')
+      .replace(/^v/i, '');
+    const dashIdx = stripped.indexOf('-');
+    const core = dashIdx >= 0 ? stripped.slice(0, dashIdx) : stripped;
+    const preRaw = dashIdx >= 0 ? stripped.slice(dashIdx + 1).trim() : '';
+    const nums = core.split('.').map((part) => {
+      const match = part.match(/^\d+/);
+      return match ? parseInt(match[0], 10) : 0;
+    });
+    const pre = preRaw ? preRaw.split('.').filter(Boolean) : [];
+    return { nums, pre };
+  };
+
+  const a = splitVer(remoteVersion);
+  const b = splitVer(currentVersion);
+  const maxLen = Math.max(a.nums.length, b.nums.length, 3);
   for (let i = 0; i < maxLen; i++) {
-    const av = a[i] ?? 0;
-    const bv = b[i] ?? 0;
+    const av = a.nums[i] ?? 0;
+    const bv = b.nums[i] ?? 0;
     if (av > bv) return 1;
     if (av < bv) return -1;
+  }
+
+  // SemVer: stable release (no prerelease) is newer than a prerelease of the same core version
+  if (a.pre.length === 0 && b.pre.length === 0) return 0;
+  if (a.pre.length === 0) return 1;
+  if (b.pre.length === 0) return -1;
+
+  const maxPre = Math.max(a.pre.length, b.pre.length);
+  for (let i = 0; i < maxPre; i++) {
+    const ap = a.pre[i];
+    const bp = b.pre[i];
+    if (ap === undefined) return -1;
+    if (bp === undefined) return 1;
+    const aNum = /^\d+$/.test(ap) ? parseInt(ap, 10) : null;
+    const bNum = /^\d+$/.test(bp) ? parseInt(bp, 10) : null;
+    if (aNum !== null && bNum !== null) {
+      if (aNum > bNum) return 1;
+      if (aNum < bNum) return -1;
+    } else if (aNum !== null) {
+      return -1;
+    } else if (bNum !== null) {
+      return 1;
+    } else if (ap !== bp) {
+      return ap > bp ? 1 : -1;
+    }
   }
   return 0;
 }
@@ -170,15 +211,18 @@ export function markAutoUpdateChecked(timestampMs = Date.now()): void {
 }
 
 export async function fetchDefaultUpdateRepo(): Promise<string> {
+  const timeout = createTimeoutSignal(3000);
   try {
     const res = await fetch(apiUrl('/api/app-update/config'), {
-      signal: AbortSignal.timeout(3000),
+      signal: timeout.signal,
     });
     if (!res.ok) return '';
     const data = await res.json();
     return sanitizeGithubRepo(String(data?.defaultRepo || ''));
   } catch {
     return '';
+  } finally {
+    timeout.cleanup();
   }
 }
 
@@ -202,7 +246,8 @@ export function evaluateGithubReleasePayload(
   currentVersion = CURRENT_APP_VERSION
 ): AppUpdateCheckResult {
   const tagName = String(release?.tag_name || '').trim();
-  const latestVersion = tagName.replace(/^(win|mac|ios)-/i, '').replace(/^v/i, '').trim() || currentVersion;
+  const latestVersion =
+    tagName.replace(/^(win|mac|macos|android|ios)-/i, '').replace(/^v/i, '').trim() || currentVersion;
   const assets = Array.isArray(release?.assets) ? release.assets : [];
 
   const target = getDesktopPlatformTarget();
@@ -244,13 +289,19 @@ async function fetchGithubReleaseDirect(
 ): Promise<AppUpdateCheckResult> {
   const target = getDesktopPlatformTarget();
   const isDesktop = target === 'windows' || target === 'macos';
-  const apiUrl = isDesktop
+  const ghApiUrl = isDesktop
     ? `https://api.github.com/repos/${repo}/releases?per_page=15`
     : `https://api.github.com/repos/${repo}/releases/latest`;
-  const ghRes = await fetch(apiUrl, {
-    headers: { Accept: 'application/vnd.github+json' },
-    signal: AbortSignal.timeout(7000),
-  });
+  const timeout = createTimeoutSignal(7000);
+  let ghRes: Response;
+  try {
+    ghRes = await fetch(ghApiUrl, {
+      headers: { Accept: 'application/vnd.github+json' },
+      signal: timeout.signal,
+    });
+  } finally {
+    timeout.cleanup();
+  }
 
   if (ghRes.status === 404) {
     return {
@@ -317,18 +368,26 @@ async function fetchLatestManifestDirect(
   currentVersion: string,
   target: 'windows' | 'macos' | 'android'
 ): Promise<AppUpdateCheckResult | null> {
-  if (target !== 'android') {
+  const directUrl = isDirectManifestUrl(repo);
+  if (target !== 'android' && !directUrl) {
     return null;
   }
+  const manifestUrl = directUrl
+    ? repo
+    : `https://github.com/${repo}/releases/latest/download/update-manifest.json`;
+  const timeout = createTimeoutSignal(6000);
   try {
-    const res = await fetch(`https://github.com/${repo}/releases/latest/download/update-manifest.json`, {
+    const res = await fetch(manifestUrl, {
       headers: { Accept: 'application/json' },
       cache: 'no-store',
-      signal: AbortSignal.timeout(6000),
+      signal: timeout.signal,
     });
     if (!res.ok) return null;
     const m: any = await res.json();
-    const latestVersion = String(m?.versionName || '').replace(/^(win|mac|ios)-/i, '').replace(/^v/i, '').trim();
+    const latestVersion = String(m?.versionName || '')
+      .replace(/^(win|mac|macos|android|ios)-/i, '')
+      .replace(/^v/i, '')
+      .trim();
     if (!latestVersion) return null;
     const tagName = String(m?.tagName || `v${latestVersion}`);
     return {
@@ -340,15 +399,22 @@ async function fetchLatestManifestDirect(
       updateAvailable: compareSemver(tagName, currentVersion) > 0,
       releaseTitle: `FM Music ${tagName}`,
       releaseNotes: String(m?.releaseNotes || '').trim(),
-      apkDownloadUrl: String(m?.apkUrl || `https://github.com/${repo}/releases/latest/download/FM-Music-latest.apk`),
-      releasePageUrl: `https://github.com/${repo}/releases/tag/${tagName}`,
-      packagesUrl: `https://github.com/${repo}?tab=packages`,
+      apkDownloadUrl: String(
+        m?.apkUrl ||
+          (directUrl
+            ? ''
+            : `https://github.com/${repo}/releases/latest/download/FM-Music-latest.apk`)
+      ) || null,
+      releasePageUrl: directUrl ? repo : `https://github.com/${repo}/releases/tag/${tagName}`,
+      packagesUrl: directUrl ? repo : `https://github.com/${repo}?tab=packages`,
       sizeBytes: Number(m?.sizeBytes || 0),
       publishedAt: String(m?.publishedAt || ''),
       mandatory: Boolean(m?.mandatory),
     };
   } catch {
     return null;
+  } finally {
+    timeout.cleanup();
   }
 }
 
@@ -365,10 +431,11 @@ export async function checkAppUpdate(
     ...(target !== 'android' ? { target } : {}),
   });
 
+  const timeout = createTimeoutSignal(8000);
   try {
     const response = await fetch(apiUrl(`/api/app-update?${params.toString()}`), {
       cache: 'no-store',
-      signal: AbortSignal.timeout(8000),
+      signal: timeout.signal,
     });
 
     const data = await response.json();
@@ -383,9 +450,14 @@ export async function checkAppUpdate(
       markAutoUpdateChecked();
       return manifestDirect;
     }
+    if (isDirectManifestUrl(repo)) {
+      throw new Error('Unable to reach custom update manifest.');
+    }
     const directResult = await fetchGithubReleaseDirect(repo, currentVersion);
     markAutoUpdateChecked();
     return directResult;
+  } finally {
+    timeout.cleanup();
   }
 }
 
@@ -419,9 +491,16 @@ export async function installWindowsUpdateInApp(
   }
 
   onProgress?.({ phase: 'downloading', percent: 2, downloadedBytes: 0, totalBytes: 0 });
+  let pollInFlight = false;
   const poller = setInterval(async () => {
+    if (pollInFlight) return;
+    pollInFlight = true;
+    const pollTimeout = createTimeoutSignal(2000);
     try {
-      const sr = await fetch('/api/app/install-windows-update/status');
+      const sr = await fetch(apiUrl('/api/app/install-windows-update/status'), {
+        cache: 'no-store',
+        signal: pollTimeout.signal,
+      });
       if (sr.ok) {
         const st = await sr.json();
         onProgress?.({
@@ -434,11 +513,14 @@ export async function installWindowsUpdateInApp(
       }
     } catch {
       // ignore poll hiccup
+    } finally {
+      pollTimeout.cleanup();
+      pollInFlight = false;
     }
   }, 260);
 
   try {
-    const res = await fetch('/api/app/install-windows-update', {
+    const res = await fetch(apiUrl('/api/app/install-windows-update'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ downloadUrl, version }),
@@ -447,13 +529,22 @@ export async function installWindowsUpdateInApp(
     if (!res.ok || !data?.ready || !data?.installerPath) {
       throw new Error(data?.error || 'Update download failed');
     }
+    clearInterval(poller);
     onProgress?.({
       phase: 'installing',
       percent: 100,
       downloadedBytes: Number(data.sizeBytes || 0),
       totalBytes: Number(data.sizeBytes || 0),
     });
-    await desktop.runInstaller(String(data.installerPath));
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      try {
+        window.dispatchEvent(new CustomEvent('fm:before-update-restart'));
+      } catch {}
+    }
+    const launched = await desktop.runInstaller(String(data.installerPath));
+    if (launched === false) {
+      throw new Error('Unable to launch Windows update installer.');
+    }
     return true;
   } catch (err: any) {
     onProgress?.({

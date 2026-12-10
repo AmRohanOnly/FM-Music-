@@ -5,6 +5,7 @@ import {
   loadPlayerCustomization,
   loadLikedTracks,
   loadResumePositions,
+  PlayerCustomization,
   RadioTunerMode,
   recordTrackPlayInStore,
   saveResumePosition,
@@ -206,7 +207,10 @@ class InAppPlayerManager {
   private seekDebounceTimeout: any = null;
   private seekGeneration = 0;
   private radioRequestId = 0;
+  private endedAutoplayRequestId = 0;
+  private ytApiRequested = false;
   private unshuffledQueue: Track[] | null = null;
+  private lifecycleCleanup: (() => void) | null = null;
 
   private state: InAppPlayerState = {
     currentTrack: null,
@@ -283,13 +287,71 @@ class InAppPlayerManager {
         if (s.volume !== prevVol || s.isMuted !== prevMuted) {
           prevVol = s.volume;
           prevMuted = s.isMuted;
-          try {
-            localStorage.setItem('fm_player_volume_v1', String(s.volume));
-            localStorage.setItem('fm_player_muted_v1', s.isMuted ? '1' : '0');
-          } catch {}
+          this.persistVolumeState(s.volume, s.isMuted);
         }
       });
+
+      const onFlush = () => {
+        this.flushPersistence();
+      };
+      const onVisibilityChange = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          this.flushPersistence();
+        }
+      };
+      const onCustomizationUpdated = (e: Event) => {
+        const detail = (e as CustomEvent<PlayerCustomization>)?.detail;
+        this.applyCustomizationSync(detail || loadPlayerCustomization());
+      };
+      const onStorage = (e: StorageEvent) => {
+        if (e.key === 'fm_player_customization') {
+          this.applyCustomizationSync(loadPlayerCustomization());
+        } else if (e.key === 'fm_liked_tracks') {
+          this.favoriteTrackIds = new Set(loadLikedTracks().map((t) => t.id));
+        }
+      };
+
+      window.addEventListener('pagehide', onFlush);
+      window.addEventListener('beforeunload', onFlush);
+      window.addEventListener('fm:before-update-restart', onFlush);
+      window.addEventListener('fm:customization-updated', onCustomizationUpdated);
+      window.addEventListener('storage', onStorage);
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onVisibilityChange);
+      }
+
+      this.lifecycleCleanup = () => {
+        window.removeEventListener('pagehide', onFlush);
+        window.removeEventListener('beforeunload', onFlush);
+        window.removeEventListener('fm:before-update-restart', onFlush);
+        window.removeEventListener('fm:customization-updated', onCustomizationUpdated);
+        window.removeEventListener('storage', onStorage);
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', onVisibilityChange);
+        }
+      };
     }
+  }
+
+  private persistVolumeState(volume: number, isMuted: boolean) {
+    try {
+      localStorage.setItem('fm_player_volume_v1', String(volume));
+      localStorage.setItem('fm_player_muted_v1', isMuted ? '1' : '0');
+    } catch {}
+  }
+
+  private applyCustomizationSync(custom: PlayerCustomization) {
+    this.setCrossfadeSeconds(custom.crossfadeSeconds);
+    this.setPlaybackRate(custom.playbackRate);
+    this.setSmartShufflePreferred(custom.smartShuffleEnabled);
+    this.setAdFreeOnly(custom.adFreeOnly);
+    this.setLoudnessNormalization(custom.loudnessNormalization);
+    this.setEqualizerConfig(custom.equalizer);
+  }
+
+  public flushPersistence() {
+    this.persistCurrentTrackResume(true);
+    this.persistVolumeState(this.state.volume, this.state.isMuted);
   }
 
   private initMediaSessionHandlers() {
@@ -400,8 +462,14 @@ class InAppPlayerManager {
           const nextProxy = this.pendingFallbackProxyUrl;
           this.pendingFallbackProxyUrl = null;
           this.state.extractedStreamUrl = nextProxy;
-          audio.src = nextProxy;
-          audio.play().catch(() => {});
+          const prepared = this.prepareAudioElementForUrl(nextProxy);
+          prepared.src = nextProxy;
+          prepared.play().catch((err) => {
+            if (err?.name === 'AbortError') return;
+            if (this.audioFallback === prepared && this.state.currentTrack?.id === track.id) {
+              this.handleAdFreeStreamUnavailable(track, Math.floor(this.state.currentTime || 0));
+            }
+          });
           return;
         }
         if (track.youtubeId && this.retriedStreamForTrackId !== track.id) {
@@ -414,7 +482,7 @@ class InAppPlayerManager {
               refresh: true,
             })
             .then((refreshed) => {
-              if (this.state.currentTrack?.id !== track.id) return;
+              if (this.audioFallback !== audio || this.state.currentTrack?.id !== track.id) return;
               const nextUrl =
                 refreshed.url && refreshed.directCorsSafe
                   ? refreshed.url
@@ -424,13 +492,20 @@ class InAppPlayerManager {
               if (nextUrl && nextUrl !== audio.src) {
                 this.state.streamSource = refreshed.source;
                 this.state.extractedStreamUrl = nextUrl;
-                audio.src = nextUrl;
-                audio.play().catch(() => {});
+                const prepared = this.prepareAudioElementForUrl(nextUrl);
+                prepared.src = nextUrl;
+                prepared.play().catch((err) => {
+                  if (err?.name === 'AbortError') return;
+                  if (this.audioFallback === prepared && this.state.currentTrack?.id === track.id) {
+                    this.handleAdFreeStreamUnavailable(track, Math.floor(this.state.currentTime || 0));
+                  }
+                });
                 return;
               }
               this.handleAdFreeStreamUnavailable(track, Math.floor(this.state.currentTime || 0));
             })
             .catch(() => {
+              if (this.audioFallback !== audio || this.state.currentTrack?.id !== track.id) return;
               this.handleAdFreeStreamUnavailable(track, Math.floor(this.state.currentTime || 0));
             });
           return;
@@ -531,10 +606,15 @@ class InAppPlayerManager {
   }
 
   private initYouTubeApi() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
     if (window.YT && window.YT.Player) {
-      this.createYouTubePlayer();
+      if (!this.ytPlayer) {
+        this.createYouTubePlayer();
+      }
       return;
     }
+    if (this.ytApiRequested) return;
+    this.ytApiRequested = true;
 
     const prevReady = window.onYouTubeIframeAPIReady;
     window.onYouTubeIframeAPIReady = () => {
@@ -547,7 +627,11 @@ class InAppPlayerManager {
       tag.id = 'yt-iframe-api-script';
       tag.src = 'https://www.youtube.com/iframe_api';
       const firstScriptTag = document.getElementsByTagName('script')[0];
-      firstScriptTag.parentNode?.insertBefore(tag, firstScriptTag);
+      if (firstScriptTag?.parentNode) {
+        firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+      } else {
+        document.head?.appendChild(tag);
+      }
     }
   }
 
@@ -830,7 +914,11 @@ class InAppPlayerManager {
     }
     const cur = this.state.currentTime;
     const dur = this.state.duration;
-    this.progressListeners.forEach((fn) => fn(cur, dur));
+    this.progressListeners.forEach((fn) => {
+      try {
+        fn(cur, dur);
+      } catch {}
+    });
   }
 
   public getState(): InAppPlayerState {
@@ -839,7 +927,11 @@ class InAppPlayerManager {
 
   private publish() {
     const s = this.getState();
-    this.listeners.forEach((fn) => fn(s));
+    this.listeners.forEach((fn) => {
+      try {
+        fn(s);
+      } catch {}
+    });
     this.publishProgress(true);
   }
 
@@ -907,6 +999,7 @@ class InAppPlayerManager {
     this.clearActiveFade();
     this.crossfadeTriggeredForTrackId = null;
     this.radioRequestId += 1;
+    this.endedAutoplayRequestId += 1;
     this.isSeeking = false;
     const savedResumeSec =
       typeof initialTimeSec === 'number'
@@ -996,6 +1089,7 @@ class InAppPlayerManager {
       audio.playbackRate = this.state.playbackRate;
       audio.play().catch((err) => {
         if (this.activeExtractionRequestId !== currentRequestId) return;
+        if (err && err.name === 'AbortError') return;
         if (err && err.name === 'NotAllowedError') {
           this.state.isPlaying = false;
           this.state.isBuffering = false;
@@ -1007,8 +1101,20 @@ class InAppPlayerManager {
           const proxySrc = this.pendingFallbackProxyUrl;
           this.pendingFallbackProxyUrl = null;
           this.state.extractedStreamUrl = proxySrc;
-          audio.src = proxySrc;
-          audio.play().catch(() => {});
+          const prepared = this.prepareAudioElementForUrl(proxySrc);
+          prepared.src = proxySrc;
+          prepared.play().catch((proxyErr) => {
+            if (this.activeExtractionRequestId !== currentRequestId) return;
+            if (proxyErr && proxyErr.name === 'AbortError') return;
+            if (proxyErr && proxyErr.name === 'NotAllowedError') {
+              this.state.isPlaying = false;
+              this.state.isBuffering = false;
+              this.state.errorMessage = 'Tap Play to start audio.';
+              this.publish();
+              return;
+            }
+            this.handleAdFreeStreamUnavailable(track, 0);
+          });
           return;
         }
         this.handleAdFreeStreamUnavailable(track, 0);
@@ -1113,13 +1219,57 @@ class InAppPlayerManager {
         if (resolvedId) {
           const updatedTrack = { ...track, youtubeId: resolvedId };
           this.state.currentTrack = updatedTrack;
-          this.playTrack(updatedTrack, this.state.queue, withFadeIn);
+          this.state.queue = this.state.queue.map((t) => (t.id === track.id ? updatedTrack : t));
+          if (this.unshuffledQueue) {
+            this.unshuffledQueue = this.unshuffledQueue.map((t) => (t.id === track.id ? updatedTrack : t));
+          }
+          musicNetworkClient
+            .extractPlayerStreamUrl(resolvedId, {
+              title: updatedTrack.title,
+              artist: updatedTrack.artist,
+              duration: updatedTrack.duration,
+            })
+            .then((streamInfo: StreamFormatInfo) => {
+              if (this.activeExtractionRequestId !== currentRequestId) return;
+              if (streamInfo.url && streamInfo.directCorsSafe && !streamInfo.requiresYouTubeEngine) {
+                playDirectAudioUrl(
+                  streamInfo.url,
+                  streamInfo.source,
+                  streamInfo.mimeType || 'audio/mp4',
+                  streamInfo.bitrate,
+                  streamInfo.proxyUrl ? apiUrl(streamInfo.proxyUrl) : null
+                );
+              } else if (streamInfo.proxyUrl && !streamInfo.requiresYouTubeEngine) {
+                playDirectAudioUrl(
+                  apiUrl(streamInfo.proxyUrl),
+                  streamInfo.source,
+                  streamInfo.mimeType || 'audio/mp4',
+                  streamInfo.bitrate
+                );
+              } else if (!this.adFreeOnly) {
+                this.playViaYouTubeIframe(updatedTrack, startSec);
+              } else {
+                this.handleAdFreeStreamUnavailable(updatedTrack, startSec);
+              }
+            })
+            .catch(() => {
+              if (this.activeExtractionRequestId === currentRequestId) {
+                this.handleAdFreeStreamUnavailable(updatedTrack, startSec);
+              }
+            });
         } else {
           this.state.isBuffering = false;
           this.state.isPlaying = false;
           this.state.errorMessage = 'No playable source found for this track.';
           this.publish();
         }
+      })
+      .catch(() => {
+        if (this.activeExtractionRequestId !== currentRequestId) return;
+        this.state.isBuffering = false;
+        this.state.isPlaying = false;
+        this.state.errorMessage = 'No playable source found for this track.';
+        this.publish();
       });
   }
 
@@ -1449,6 +1599,7 @@ class InAppPlayerManager {
   }
 
   public pause() {
+    this.endedAutoplayRequestId += 1;
     this.clearActiveFade();
     if (this.currentMode === 'youtube' && this.ytPlayer && this.ytReady) {
       try {
@@ -1458,12 +1609,14 @@ class InAppPlayerManager {
       this.audioFallback.pause();
     }
     this.state.isPlaying = false;
+    this.persistCurrentTrackResume(true);
     this.applyEffectiveVolume(this.state.isMuted ? 0 : this.state.volume);
     this.publish();
   }
 
   public resume() {
     if (!this.state.currentTrack) return;
+    this.endedAutoplayRequestId += 1;
     this.applyEffectiveVolume(this.state.isMuted ? 0 : this.state.volume);
 
     if (this.currentMode === 'youtube') {
@@ -1491,6 +1644,8 @@ class InAppPlayerManager {
   }
 
   public seekTo(seconds: number, isFinal: boolean = true) {
+    if (!Number.isFinite(seconds)) return;
+    this.endedAutoplayRequestId += 1;
     this.clearActiveFade();
     this.crossfadeTriggeredForTrackId = null;
     this.applyEffectiveVolume(this.state.isMuted ? 0 : this.state.volume);
@@ -1756,13 +1911,18 @@ class InAppPlayerManager {
     } else if ((this.state.autoplayEnabled || this.state.isRadioActive) && this.state.currentTrack) {
       const endedTrack = this.state.currentTrack;
       const reqId = this.activeExtractionRequestId;
+      const autoplayReqId = ++this.endedAutoplayRequestId;
       musicNetworkClient
         .fetchUpNextSuggestions(
           endedTrack.youtubeId || endedTrack.id,
           `${endedTrack.title} ${endedTrack.artist}`
         )
         .then((fetched) => {
-          if (this.activeExtractionRequestId !== reqId || this.state.currentTrack?.id !== endedTrack.id) {
+          if (
+            this.endedAutoplayRequestId !== autoplayReqId ||
+            this.activeExtractionRequestId !== reqId ||
+            this.state.currentTrack?.id !== endedTrack.id
+          ) {
             return;
           }
           const queuedIds = new Set(this.state.queue.map((t) => t.id));
@@ -1778,7 +1938,11 @@ class InAppPlayerManager {
           }
         })
         .catch(() => {
-          if (this.activeExtractionRequestId === reqId && this.state.currentTrack?.id === endedTrack.id) {
+          if (
+            this.endedAutoplayRequestId === autoplayReqId &&
+            this.activeExtractionRequestId === reqId &&
+            this.state.currentTrack?.id === endedTrack.id
+          ) {
             this.state.isPlaying = false;
             this.state.currentTime = 0;
             this.applyEffectiveVolume(this.state.isMuted ? 0 : this.state.volume);
@@ -1794,6 +1958,11 @@ class InAppPlayerManager {
   }
 
   public destroy() {
+    this.flushPersistence();
+    if (this.lifecycleCleanup) {
+      this.lifecycleCleanup();
+      this.lifecycleCleanup = null;
+    }
     if (this.progressInterval) clearInterval(this.progressInterval);
     if (this.sleepInterval) clearInterval(this.sleepInterval);
     if (this.seekDebounceTimeout) clearTimeout(this.seekDebounceTimeout);

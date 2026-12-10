@@ -662,7 +662,155 @@ const STORAGE_KEYS = {
   LISTENING_HISTORY: 'fm_listening_history',
   PLAY_COUNTS: 'fm_play_counts',
   OLED_MIGRATED: 'fm_oled_v1_migrated',
+  SCHEMA_VERSION: 'fm_storage_schema_v1',
 };
+
+const CURRENT_STORAGE_SCHEMA_VERSION = '2';
+
+/* ==========================================================================
+   Resilient Storage Helpers & IndexedDB Shadow Mirror
+   ========================================================================== */
+
+const IDB_NAME = 'fm_music_persistence_v1';
+const IDB_STORE = 'kv';
+let idbPromise: Promise<IDBDatabase | null> | null = null;
+
+function openPersistenceDb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || typeof indexedDB === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (idbPromise) return idbPromise;
+  idbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return idbPromise;
+}
+
+function mirrorKeyToIdb(key: string, serializedValue: string): void {
+  openPersistenceDb()
+    .then((db) => {
+      if (!db) return;
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(serializedValue, key);
+      } catch {}
+    })
+    .catch(() => {});
+}
+
+function compactTrackForStorage(t: Track): Track {
+  const { lyrics: _droppedLyrics, ...rest } = t;
+  return rest;
+}
+
+function freeNonCriticalStorageForQuota(): void {
+  try {
+    const rawHist = localStorage.getItem(STORAGE_KEYS.LISTENING_HISTORY);
+    if (rawHist) {
+      const parsed = JSON.parse(rawHist);
+      if (Array.isArray(parsed)) {
+        const compacted = parsed.filter(isValidTrack).slice(0, 40).map((t) => compactTrackForStorage(normalizeTrack(t)));
+        localStorage.setItem(STORAGE_KEYS.LISTENING_HISTORY, JSON.stringify(compacted));
+      }
+    }
+  } catch {}
+  try {
+    const rawResume = localStorage.getItem(RESUME_POSITIONS_KEY);
+    if (rawResume) {
+      const parsed = JSON.parse(rawResume);
+      if (parsed && typeof parsed === 'object') {
+        const trimmed = Object.entries<any>(parsed)
+          .filter(([, v]) => v?.track && isValidTrack(v.track))
+          .sort(([, a], [, b]) => (Number(b?.updatedAt) || 0) - (Number(a?.updatedAt) || 0))
+          .slice(0, 12)
+          .map(([k, v]) => [k, { ...v, track: compactTrackForStorage(normalizeTrack(v.track)) }]);
+        localStorage.setItem(RESUME_POSITIONS_KEY, JSON.stringify(Object.fromEntries(trimmed)));
+      }
+    }
+  } catch {}
+}
+
+function safeSetStorageItem(key: string, value: string): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    localStorage.setItem(key, value);
+    mirrorKeyToIdb(key, value);
+    return true;
+  } catch {
+    freeNonCriticalStorageForQuota();
+    try {
+      localStorage.setItem(key, value);
+      mirrorKeyToIdb(key, value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function normalizeLegacyThemeId(raw: string | null | undefined): BaseThemeId | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (trimmed === 'ios-frost') return 'ios-glass-light';
+  if (trimmed === 'clean-light') return 'modern-light';
+  const androidMap: Record<string, BaseThemeId> = {
+    LIQUID_GLASS: 'apple-liquid-glass',
+    OLED_DYNAMIC: 'oled-dynamic',
+    YT_DARK: 'yt-dark',
+    IOS_GLASS_DARK: 'ios-glass-dark',
+    IOS_GLASS_LIGHT: 'ios-glass-light',
+    MODERN_LIGHT: 'modern-light',
+    MIDNIGHT_LIME: 'midnight-lime',
+    AURORA_CYAN: 'aurora-cyan',
+    OBSIDIAN_ROSE: 'obsidian-rose',
+    AMBER_VINYL: 'amber-vinyl',
+  };
+  if (androidMap[trimmed]) return androidMap[trimmed];
+  if (THEMES.some((t) => t.id === trimmed)) return trimmed as BaseThemeId;
+  return null;
+}
+
+let hasRunStorageMigrations = false;
+
+export function runStorageMigrations(): void {
+  if (hasRunStorageMigrations || typeof window === 'undefined' || typeof localStorage === 'undefined') {
+    return;
+  }
+  hasRunStorageMigrations = true;
+  try {
+    const rawTheme = localStorage.getItem(STORAGE_KEYS.THEME);
+    if (!localStorage.getItem(STORAGE_KEYS.OLED_MIGRATED)) {
+      localStorage.setItem(STORAGE_KEYS.OLED_MIGRATED, '1');
+      if (!rawTheme || rawTheme === 'yt-dark') {
+        localStorage.setItem(STORAGE_KEYS.THEME, 'apple-liquid-glass');
+      }
+    }
+    const currentTheme = localStorage.getItem(STORAGE_KEYS.THEME);
+    if (currentTheme === 'ios-frost' || currentTheme === 'clean-light') {
+      const normalized = normalizeLegacyThemeId(currentTheme);
+      if (normalized) {
+        localStorage.setItem(STORAGE_KEYS.THEME, normalized);
+      }
+    }
+    if (localStorage.getItem(STORAGE_KEYS.SCHEMA_VERSION) !== CURRENT_STORAGE_SCHEMA_VERSION) {
+      localStorage.setItem(STORAGE_KEYS.SCHEMA_VERSION, CURRENT_STORAGE_SCHEMA_VERSION);
+    }
+  } catch {}
+}
+
+runStorageMigrations();
 
 /* ==========================================================================
    Theme & Accent Persistence & Application Logic
@@ -675,24 +823,26 @@ const DEFAULT_ACCENT_CONFIG: AccentConfig = {
 
 export function getStoredTheme(): BaseThemeId {
   try {
+    runStorageMigrations();
     const val = localStorage.getItem(STORAGE_KEYS.THEME) as string | null;
     if (!localStorage.getItem(STORAGE_KEYS.OLED_MIGRATED)) {
       localStorage.setItem(STORAGE_KEYS.OLED_MIGRATED, '1');
       if (!val || val === 'yt-dark') {
-        localStorage.setItem(STORAGE_KEYS.THEME, 'apple-liquid-glass');
+        safeSetStorageItem(STORAGE_KEYS.THEME, 'apple-liquid-glass');
         return 'apple-liquid-glass';
       }
     }
-    if (val === 'ios-frost') return 'ios-glass-light';
-    if (val && THEMES.some((t) => t.id === val)) return val as BaseThemeId;
+    const normalized = normalizeLegacyThemeId(val);
+    if (normalized) return normalized;
   } catch {}
   return 'apple-liquid-glass';
 }
 
 export function setStoredTheme(themeId: BaseThemeId): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.THEME, themeId);
+    localStorage.setItem(STORAGE_KEYS.OLED_MIGRATED, '1');
   } catch {}
+  safeSetStorageItem(STORAGE_KEYS.THEME, themeId);
 }
 
 export const loadStoredTheme = getStoredTheme;
@@ -711,10 +861,14 @@ export function getStoredAccent(): AccentConfig {
           typeof parsed.presetId === 'string' && CURATED_ACCENTS.some((a) => a.id === parsed.presetId)
             ? parsed.presetId
             : 'platinum';
+        const customHex =
+          typeof parsed.customHex === 'string' && hexToRgb(parsed.customHex)
+            ? parsed.customHex
+            : undefined;
         return {
           mode,
           presetId: resolvedPreset,
-          customHex: typeof parsed.customHex === 'string' ? parsed.customHex : undefined,
+          customHex,
         };
       }
     }
@@ -723,9 +877,7 @@ export function getStoredAccent(): AccentConfig {
 }
 
 export function setStoredAccent(accent: AccentConfig): void {
-  try {
-    localStorage.setItem(STORAGE_KEYS.ACCENT, JSON.stringify(accent));
-  } catch {}
+  safeSetStorageItem(STORAGE_KEYS.ACCENT, JSON.stringify(accent));
   if (typeof document !== 'undefined') {
     if (accent.mode === 'preset' && accent.presetId) {
       const found = CURATED_ACCENTS.find((a) => a.id === accent.presetId);
@@ -754,10 +906,7 @@ export function applyThemeToDocument(
   themeId: BaseThemeId,
   accentHexOverride?: string
 ): ThemeConfig {
-  let normalizedId: BaseThemeId = themeId;
-  if ((themeId as string) === 'ios-frost') {
-    normalizedId = 'ios-glass-light';
-  }
+  let normalizedId: BaseThemeId = normalizeLegacyThemeId(themeId) || THEMES[0].id;
   const theme = THEMES.find((t) => t.id === normalizedId) || THEMES[0];
 
   if (typeof document !== 'undefined') {
@@ -882,6 +1031,10 @@ export interface FmMusicBackup {
   likedTracks: Track[];
   playlists: UserPlaylist[];
   downloadedTracks: Track[];
+  listeningHistory?: Track[];
+  playCounts?: Record<string, number>;
+  resumePositions?: Record<string, ResumeProgressEntry>;
+  searchHistory?: string[];
   settings: {
     theme: BaseThemeId;
     accent?: AccentConfig;
@@ -903,9 +1056,13 @@ export function loadPlayerCustomization(): PlayerCustomization {
 }
 
 export function savePlayerCustomization(custom: PlayerCustomization): void {
-  try {
-    localStorage.setItem(STORAGE_KEYS.CUSTOMIZATION, JSON.stringify(custom));
-  } catch {}
+  const normalized = normalizeCustomization(custom);
+  safeSetStorageItem(STORAGE_KEYS.CUSTOMIZATION, JSON.stringify(normalized));
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    try {
+      window.dispatchEvent(new CustomEvent('fm:customization-updated', { detail: normalized }));
+    } catch {}
+  }
 }
 
 export function normalizeCustomization(raw: any): PlayerCustomization {
@@ -1001,16 +1158,23 @@ export function normalizeCustomization(raw: any): PlayerCustomization {
 }
 
 export function normalizeEqualizerConfig(raw: any): EqualizerConfig {
+  const seenProfileIds = new Set<string>();
   const customProfiles: EqualizerProfile[] = Array.isArray(raw?.customProfiles)
     ? raw.customProfiles
         .filter(
           (p: any) =>
             p &&
             typeof p.id === 'string' &&
+            p.id.trim().length > 0 &&
             typeof p.name === 'string' &&
             p.bands &&
             typeof p.bands === 'object'
         )
+        .filter((p: any) => {
+          if (seenProfileIds.has(p.id)) return false;
+          seenProfileIds.add(p.id);
+          return true;
+        })
         .map((p: any) => ({
           id: p.id,
           name: String(p.name).trim() || 'Custom Profile',
@@ -1026,7 +1190,7 @@ export function normalizeEqualizerConfig(raw: any): EqualizerConfig {
     enabled:
       typeof raw?.enabled === 'boolean' ? raw.enabled : DEFAULT_EQUALIZER_CONFIG.enabled,
     activeProfileId:
-      typeof raw?.activeProfileId === 'string'
+      typeof raw?.activeProfileId === 'string' && raw.activeProfileId.trim().length > 0
         ? raw.activeProfileId
         : DEFAULT_EQUALIZER_CONFIG.activeProfileId,
     bands: {
@@ -1061,16 +1225,22 @@ export function loadLikedTracks(): Track[] {
     const raw = localStorage.getItem(STORAGE_KEYS.LIKED_TRACKS);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed.filter(isValidTrack);
+      if (Array.isArray(parsed)) {
+        return dedupeTracksById(parsed.filter(isValidTrack).map(normalizeTrack));
+      }
     }
   } catch {}
   return [];
 }
 
 export function saveLikedTracks(tracks: Track[]): void {
-  try {
-    localStorage.setItem(STORAGE_KEYS.LIKED_TRACKS, JSON.stringify(tracks));
-  } catch {}
+  const payload = JSON.stringify(tracks);
+  if (!safeSetStorageItem(STORAGE_KEYS.LIKED_TRACKS, payload)) {
+    safeSetStorageItem(
+      STORAGE_KEYS.LIKED_TRACKS,
+      JSON.stringify(tracks.map((t) => compactTrackForStorage(normalizeTrack(t))))
+    );
+  }
 }
 
 export function toggleLikedTrack(track: Track): boolean {
@@ -1092,7 +1262,22 @@ export function loadPlaylists(defaultPlaylists: UserPlaylist[] = []): UserPlayli
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return parsed.filter(isValidPlaylist);
+        const seenIds = new Set<string>();
+        const cleaned: UserPlaylist[] = [];
+        for (const pl of parsed) {
+          if (!isValidPlaylist(pl)) continue;
+          if (seenIds.has(pl.id)) continue;
+          seenIds.add(pl.id);
+          cleaned.push({
+            id: pl.id,
+            name: pl.name.trim() || 'Untitled Playlist',
+            description: typeof pl.description === 'string' ? pl.description : undefined,
+            createdAt: typeof pl.createdAt === 'number' && Number.isFinite(pl.createdAt) ? pl.createdAt : Date.now(),
+            updatedAt: typeof pl.updatedAt === 'number' && Number.isFinite(pl.updatedAt) ? pl.updatedAt : Date.now(),
+            tracks: dedupeTracksById(pl.tracks.filter(isValidTrack).map(normalizeTrack)),
+          });
+        }
+        return cleaned;
       }
     }
   } catch {}
@@ -1100,9 +1285,14 @@ export function loadPlaylists(defaultPlaylists: UserPlaylist[] = []): UserPlayli
 }
 
 export function savePlaylists(playlists: UserPlaylist[]): void {
-  try {
-    localStorage.setItem(STORAGE_KEYS.PLAYLISTS, JSON.stringify(playlists));
-  } catch {}
+  const payload = JSON.stringify(playlists);
+  if (!safeSetStorageItem(STORAGE_KEYS.PLAYLISTS, payload)) {
+    const compacted = playlists.map((pl) => ({
+      ...pl,
+      tracks: pl.tracks.map((t) => compactTrackForStorage(normalizeTrack(t))),
+    }));
+    safeSetStorageItem(STORAGE_KEYS.PLAYLISTS, JSON.stringify(compacted));
+  }
 }
 
 export function renamePlaylist(playlistId: string, newName: string): UserPlaylist[] {
@@ -1122,42 +1312,67 @@ export function loadDownloadedTracks(fallbackCatalog: Track[]): Track[] {
     const rawTracks = localStorage.getItem(STORAGE_KEYS.DOWNLOADED_TRACKS);
     if (rawTracks) {
       const parsed = JSON.parse(rawTracks);
-      if (Array.isArray(parsed)) return parsed.filter(isValidTrack);
+      if (Array.isArray(parsed)) {
+        return dedupeTracksById(parsed.filter(isValidTrack).map(normalizeTrack));
+      }
     }
     const rawIds = localStorage.getItem(STORAGE_KEYS.DOWNLOADED_IDS);
     if (rawIds) {
-      const ids: string[] = JSON.parse(rawIds);
-      return fallbackCatalog.filter((t) => ids.includes(t.id));
+      const parsedIds = JSON.parse(rawIds);
+      if (Array.isArray(parsedIds)) {
+        const idSet = new Set(parsedIds.filter((id): id is string => typeof id === 'string'));
+        return fallbackCatalog.filter((t) => idSet.has(t.id));
+      }
     }
   } catch {}
   return fallbackCatalog.filter((t) => ['hindi-1', 'chill-1', 'new-1'].includes(t.id));
 }
 
 export function saveDownloadedTracks(tracks: Track[]): void {
-  try {
-    localStorage.setItem(STORAGE_KEYS.DOWNLOADED_TRACKS, JSON.stringify(tracks));
-    localStorage.setItem(STORAGE_KEYS.DOWNLOADED_IDS, JSON.stringify(tracks.map((t) => t.id)));
-  } catch {}
+  const payload = JSON.stringify(tracks);
+  const savedTracks =
+    safeSetStorageItem(STORAGE_KEYS.DOWNLOADED_TRACKS, payload) ||
+    safeSetStorageItem(
+      STORAGE_KEYS.DOWNLOADED_TRACKS,
+      JSON.stringify(tracks.map((t) => compactTrackForStorage(normalizeTrack(t))))
+    );
+  if (savedTracks) {
+    safeSetStorageItem(STORAGE_KEYS.DOWNLOADED_IDS, JSON.stringify(tracks.map((t) => t.id)));
+  }
+}
+
+function dedupeTracksById(tracks: Track[]): Track[] {
+  const seen = new Set<string>();
+  const out: Track[] = [];
+  for (const t of tracks) {
+    if (t?.id && !seen.has(t.id)) {
+      seen.add(t.id);
+      out.push(t);
+    }
+  }
+  return out;
 }
 
 function isValidTrack(obj: any): obj is Track {
-  return (
+  return Boolean(
     obj &&
-    typeof obj === 'object' &&
-    typeof obj.id === 'string' &&
-    typeof obj.title === 'string' &&
-    typeof obj.artist === 'string' &&
-    (typeof obj.youtubeId === 'string' || obj.youtubeId === undefined)
+      typeof obj === 'object' &&
+      typeof obj.id === 'string' &&
+      obj.id.length > 0 &&
+      typeof obj.title === 'string' &&
+      (typeof obj.artist === 'string' || obj.artist === undefined || obj.artist === null) &&
+      (typeof obj.youtubeId === 'string' || obj.youtubeId === undefined || obj.youtubeId === null)
   );
 }
 
 function isValidPlaylist(obj: any): obj is UserPlaylist {
-  return (
+  return Boolean(
     obj &&
-    typeof obj === 'object' &&
-    typeof obj.id === 'string' &&
-    typeof obj.name === 'string' &&
-    Array.isArray(obj.tracks)
+      typeof obj === 'object' &&
+      typeof obj.id === 'string' &&
+      obj.id.length > 0 &&
+      typeof obj.name === 'string' &&
+      Array.isArray(obj.tracks)
   );
 }
 
@@ -1168,6 +1383,10 @@ export function buildBackupPayload(params: {
   theme: BaseThemeId;
   accent?: AccentConfig;
   customization?: PlayerCustomization;
+  listeningHistory?: Track[];
+  playCounts?: Record<string, number>;
+  resumePositions?: Record<string, ResumeProgressEntry>;
+  searchHistory?: string[];
 }): FmMusicBackup {
   return {
     version: 3,
@@ -1176,6 +1395,10 @@ export function buildBackupPayload(params: {
     likedTracks: params.likedTracks,
     playlists: params.playlists,
     downloadedTracks: params.downloadedTracks,
+    listeningHistory: params.listeningHistory ?? loadListeningHistory(),
+    playCounts: params.playCounts ?? loadPlayCounts(),
+    resumePositions: params.resumePositions ?? loadResumePositions(),
+    searchHistory: params.searchHistory ?? loadSearchHistory(),
     settings: {
       theme: params.theme,
       accent: params.accent || getStoredAccent(),
@@ -1194,9 +1417,11 @@ export function downloadBackupFile(backup: FmMusicBackup): string {
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = filename;
-  document.body.appendChild(anchor);
+  document.body?.appendChild(anchor);
   anchor.click();
-  document.body.removeChild(anchor);
+  if (anchor.parentNode) {
+    anchor.parentNode.removeChild(anchor);
+  }
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return filename;
 }
@@ -1209,21 +1434,22 @@ export function parseBackupJson(rawText: string): FmMusicBackup {
     throw new Error('Invalid JSON file. Please select a valid FM Music backup file.');
   }
 
-  if (!parsed || typeof parsed !== 'object') {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('Backup data is empty or malformed.');
   }
 
   const hasKnownArrays =
     Array.isArray(parsed.likedTracks) ||
     Array.isArray(parsed.playlists) ||
-    Array.isArray(parsed.downloadedTracks);
+    Array.isArray(parsed.downloadedTracks) ||
+    Boolean(parsed.settings && typeof parsed.settings === 'object');
 
   if (!hasKnownArrays) {
     throw new Error('Backup does not contain playlists, liked songs, or offline tracks.');
   }
 
   const likedTracks: Track[] = Array.isArray(parsed.likedTracks)
-    ? parsed.likedTracks.filter(isValidTrack).map(normalizeTrack)
+    ? dedupeTracksById(parsed.likedTracks.filter(isValidTrack).map(normalizeTrack))
     : [];
 
   const playlists: UserPlaylist[] = Array.isArray(parsed.playlists)
@@ -1233,21 +1459,18 @@ export function parseBackupJson(rawText: string): FmMusicBackup {
           id: String(pl.id),
           name: String(pl.name).trim() || 'Imported Playlist',
           description: typeof pl.description === 'string' ? pl.description : undefined,
-          createdAt: typeof pl.createdAt === 'number' ? pl.createdAt : Date.now(),
-          updatedAt: Date.now(),
-          tracks: Array.isArray(pl.tracks) ? pl.tracks.filter(isValidTrack).map(normalizeTrack) : [],
+          createdAt: typeof pl.createdAt === 'number' && Number.isFinite(pl.createdAt) ? pl.createdAt : Date.now(),
+          updatedAt: typeof pl.updatedAt === 'number' && Number.isFinite(pl.updatedAt) ? pl.updatedAt : Date.now(),
+          tracks: Array.isArray(pl.tracks) ? dedupeTracksById(pl.tracks.filter(isValidTrack).map(normalizeTrack)) : [],
         }))
     : [];
 
   const downloadedTracks: Track[] = Array.isArray(parsed.downloadedTracks)
-    ? parsed.downloadedTracks.filter(isValidTrack).map(normalizeTrack)
+    ? dedupeTracksById(parsed.downloadedTracks.filter(isValidTrack).map(normalizeTrack))
     : [];
 
-  let candidateTheme = parsed?.settings?.theme;
-  if (candidateTheme === 'ios-frost') candidateTheme = 'ios-glass-light';
-  const theme: BaseThemeId = THEMES.some((t) => t.id === candidateTheme)
-    ? candidateTheme
-    : 'yt-dark';
+  const theme: BaseThemeId =
+    normalizeLegacyThemeId(parsed?.settings?.theme) || 'apple-liquid-glass';
 
   let accent: AccentConfig | undefined = undefined;
   if (parsed?.settings?.accent && typeof parsed.settings.accent === 'object') {
@@ -1258,12 +1481,57 @@ export function parseBackupJson(rawText: string): FmMusicBackup {
     accent = {
       mode,
       presetId: typeof rawAcc.presetId === 'string' ? rawAcc.presetId : undefined,
-      customHex: typeof rawAcc.customHex === 'string' ? rawAcc.customHex : undefined,
+      customHex: typeof rawAcc.customHex === 'string' && hexToRgb(rawAcc.customHex) ? rawAcc.customHex : undefined,
     };
+  } else if (typeof parsed?.settings?.accentHex === 'string' && hexToRgb(parsed.settings.accentHex)) {
+    const hexUpper = parsed.settings.accentHex.trim().toUpperCase();
+    const matchedPreset = CURATED_ACCENTS.find((a) => a.hex.toUpperCase() === hexUpper);
+    accent = matchedPreset
+      ? { mode: 'preset', presetId: matchedPreset.id }
+      : { mode: 'custom', customHex: hexUpper };
   }
 
-  const customization = parsed?.settings?.customization
-    ? normalizeCustomization(parsed.settings.customization)
+  let customization: PlayerCustomization | undefined = undefined;
+  if (parsed?.settings?.customization && typeof parsed.settings.customization === 'object') {
+    customization = normalizeCustomization(parsed.settings.customization);
+  } else if (
+    parsed?.settings &&
+    (typeof parsed.settings.crossfadeSeconds === 'number' ||
+      typeof parsed.settings.playbackSpeed === 'number' ||
+      typeof parsed.settings.dynamicColorEnabled === 'boolean')
+  ) {
+    customization = normalizeCustomization({
+      ...DEFAULT_PLAYER_CUSTOMIZATION,
+      ...(typeof parsed.settings.crossfadeSeconds === 'number'
+        ? { crossfadeSeconds: parsed.settings.crossfadeSeconds }
+        : {}),
+      ...(typeof parsed.settings.playbackSpeed === 'number'
+        ? { playbackRate: parsed.settings.playbackSpeed }
+        : {}),
+      ...(typeof parsed.settings.dynamicColorEnabled === 'boolean'
+        ? { dynamicColorEnabled: parsed.settings.dynamicColorEnabled }
+        : {}),
+    });
+  }
+
+  const listeningHistory = Array.isArray(parsed.listeningHistory)
+    ? dedupeTracksById(parsed.listeningHistory.filter(isValidTrack).map(normalizeTrack)).slice(0, 80)
+    : undefined;
+
+  let playCounts: Record<string, number> | undefined = undefined;
+  if (parsed.playCounts && typeof parsed.playCounts === 'object' && !Array.isArray(parsed.playCounts)) {
+    playCounts = sanitizePlayCounts(parsed.playCounts);
+  }
+
+  let resumePositions: Record<string, ResumeProgressEntry> | undefined = undefined;
+  if (parsed.resumePositions && typeof parsed.resumePositions === 'object' && !Array.isArray(parsed.resumePositions)) {
+    resumePositions = sanitizeResumePositionsMap(parsed.resumePositions);
+  }
+
+  const searchHistory = Array.isArray(parsed.searchHistory)
+    ? parsed.searchHistory
+        .filter((item: any): item is string => typeof item === 'string' && item.trim().length > 0)
+        .slice(0, MAX_SEARCH_HISTORY)
     : undefined;
 
   return {
@@ -1273,25 +1541,64 @@ export function parseBackupJson(rawText: string): FmMusicBackup {
     likedTracks,
     playlists,
     downloadedTracks,
+    listeningHistory,
+    playCounts,
+    resumePositions,
+    searchHistory,
     settings: { theme, accent, customization },
   };
 }
 
-function normalizeTrack(t: Track): Track {
+function formatDurationSeconds(sec: number): string {
+  const safe = Math.max(1, Math.round(sec));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const rem = safe % 60;
+  if (hrs > 0) {
+    return `${hrs}:${mins < 10 ? '0' : ''}${mins}:${rem < 10 ? '0' : ''}${rem}`;
+  }
+  return `${mins}:${rem < 10 ? '0' : ''}${rem}`;
+}
+
+function normalizeTrack(t: any): Track {
+  const rawDuration =
+    typeof t.duration === 'number' && Number.isFinite(t.duration) && t.duration > 0
+      ? t.duration
+      : typeof t.durationSeconds === 'number' && Number.isFinite(t.durationSeconds) && t.durationSeconds > 0
+      ? t.durationSeconds
+      : 210;
+  const youtubeId = typeof t.youtubeId === 'string' ? t.youtubeId : '';
+  const rawThumb =
+    typeof t.thumbnail === 'string' && t.thumbnail
+      ? t.thumbnail
+      : typeof t.thumbnailUrl === 'string' && t.thumbnailUrl
+      ? t.thumbnailUrl
+      : youtubeId
+      ? `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`
+      : '';
+  const fallbackAudio =
+    typeof t.fallbackAudio === 'string' && t.fallbackAudio
+      ? t.fallbackAudio
+      : typeof t.streamUrl === 'string' && t.streamUrl
+      ? t.streamUrl
+      : undefined;
+
   return {
-    id: t.id,
-    youtubeId: typeof t.youtubeId === 'string' ? t.youtubeId : '',
-    title: t.title,
-    artist: t.artist,
-    album: t.album || 'FM Music',
+    id: String(t.id),
+    youtubeId,
+    title: String(t.title),
+    artist: typeof t.artist === 'string' && t.artist.trim() ? t.artist : 'Unknown Artist',
+    album: typeof t.album === 'string' && t.album.trim() ? t.album : 'FM Music',
     vibe: t.vibe || 'Top hits',
-    duration: typeof t.duration === 'number' && t.duration > 0 ? t.duration : 210,
-    durationFormatted: t.durationFormatted || '3:30',
-    thumbnail:
-      t.thumbnail ||
-      (t.youtubeId ? `https://i.ytimg.com/vi/${t.youtubeId}/hqdefault.jpg` : ''),
-    fallbackAudio: t.fallbackAudio,
-    lyrics: Array.isArray(t.lyrics) ? t.lyrics : undefined,
+    duration: rawDuration,
+    durationFormatted:
+      typeof t.durationFormatted === 'string' && t.durationFormatted.trim()
+        ? t.durationFormatted
+        : formatDurationSeconds(rawDuration),
+    thumbnail: rawThumb,
+    ...(fallbackAudio ? { fallbackAudio } : {}),
+    ...(Array.isArray(t.lyrics) ? { lyrics: t.lyrics } : {}),
+    ...(t.isPodcast === true ? { isPodcast: true } : {}),
   };
 }
 
@@ -1319,6 +1626,7 @@ export function mergePlaylists(existing: UserPlaylist[], incoming: UserPlaylist[
       map.set(pl.id, {
         ...prev,
         name: pl.name || prev.name,
+        description: prev.description || pl.description,
         updatedAt: Date.now(),
         tracks: mergeUniqueTracks(prev.tracks, pl.tracks),
       });
@@ -1364,12 +1672,10 @@ export function loadSearchHistory(): string[] {
 }
 
 export function saveSearchHistory(items: string[]): void {
-  try {
-    localStorage.setItem(
-      STORAGE_KEYS.SEARCH_HISTORY,
-      JSON.stringify(items.slice(0, MAX_SEARCH_HISTORY))
-    );
-  } catch {}
+  safeSetStorageItem(
+    STORAGE_KEYS.SEARCH_HISTORY,
+    JSON.stringify(items.slice(0, MAX_SEARCH_HISTORY))
+  );
 }
 
 export function loadListeningHistory(): Track[] {
@@ -1378,11 +1684,22 @@ export function loadListeningHistory(): Track[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return parsed.filter(isValidTrack).map(normalizeTrack);
+        return dedupeTracksById(parsed.filter(isValidTrack).map(normalizeTrack));
       }
     }
   } catch {}
   return [];
+}
+
+function sanitizePlayCounts(raw: Record<string, any>): Record<string, number> {
+  const clean: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const n = Number(v);
+    if (typeof k === 'string' && k.length > 0 && Number.isFinite(n) && n >= 0) {
+      clean[k] = Math.floor(n);
+    }
+  }
+  return clean;
 }
 
 export function loadPlayCounts(): Record<string, number> {
@@ -1390,8 +1707,8 @@ export function loadPlayCounts(): Record<string, number> {
     const raw = localStorage.getItem(STORAGE_KEYS.PLAY_COUNTS);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        return parsed as Record<string, number>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return sanitizePlayCounts(parsed);
       }
     }
   } catch {}
@@ -1402,14 +1719,13 @@ export function recordTrackPlayInStore(track: Track): {
   history: Track[];
   playCounts: Record<string, number>;
 } {
-  const prevHistory = loadListeningHistory();
-  const nextHistory = [track, ...prevHistory.filter((t) => t.id !== track.id)].slice(0, 80);
+  const compact = compactTrackForStorage(normalizeTrack(track));
+  const prevHistory = loadListeningHistory().map(compactTrackForStorage);
+  const nextHistory = [compact, ...prevHistory.filter((t) => t.id !== compact.id)].slice(0, 80);
   const counts = loadPlayCounts();
-  counts[track.id] = (counts[track.id] || 0) + 1;
-  try {
-    localStorage.setItem(STORAGE_KEYS.LISTENING_HISTORY, JSON.stringify(nextHistory));
-    localStorage.setItem(STORAGE_KEYS.PLAY_COUNTS, JSON.stringify(counts));
-  } catch {}
+  counts[compact.id] = (counts[compact.id] || 0) + 1;
+  safeSetStorageItem(STORAGE_KEYS.LISTENING_HISTORY, JSON.stringify(nextHistory));
+  safeSetStorageItem(STORAGE_KEYS.PLAY_COUNTS, JSON.stringify(counts));
   return { history: nextHistory, playCounts: counts };
 }
 
@@ -1422,19 +1738,44 @@ export interface ResumeProgressEntry {
   updatedAt: number;
 }
 
+function sanitizeResumePositionsMap(raw: Record<string, any>): Record<string, ResumeProgressEntry> {
+  const clean: Record<string, ResumeProgressEntry> = {};
+  for (const [k, v] of Object.entries<any>(raw)) {
+    if (!v || typeof v !== 'object' || !isValidTrack(v.track)) continue;
+    const posSec =
+      typeof v.positionSec === 'number' && Number.isFinite(v.positionSec)
+        ? v.positionSec
+        : typeof v.positionMs === 'number' && Number.isFinite(v.positionMs)
+        ? v.positionMs / 1000
+        : 0;
+    const normTrack = compactTrackForStorage(normalizeTrack(v.track));
+    const durSec =
+      typeof v.durationSec === 'number' && Number.isFinite(v.durationSec) && v.durationSec > 0
+        ? v.durationSec
+        : typeof v.durationMs === 'number' && Number.isFinite(v.durationMs) && v.durationMs > 0
+        ? Math.round(v.durationMs / 1000)
+        : normTrack.duration;
+    const updAt =
+      typeof v.updatedAt === 'number' && Number.isFinite(v.updatedAt) ? v.updatedAt : Date.now();
+    if (posSec > 10) {
+      clean[k] = {
+        track: normTrack,
+        positionSec: Math.floor(posSec),
+        durationSec: Math.round(durSec),
+        updatedAt: updAt,
+      };
+    }
+  }
+  return clean;
+}
+
 export function loadResumePositions(): Record<string, ResumeProgressEntry> {
   try {
     const raw = localStorage.getItem(RESUME_POSITIONS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        const clean: Record<string, ResumeProgressEntry> = {};
-        for (const [k, v] of Object.entries<any>(parsed)) {
-          if (v?.track?.id && typeof v.positionSec === 'number' && v.positionSec > 10) {
-            clean[k] = v as ResumeProgressEntry;
-          }
-        }
-        return clean;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return sanitizeResumePositionsMap(parsed);
       }
     }
   } catch {}
@@ -1446,16 +1787,16 @@ export function listContinueListening(): ResumeProgressEntry[] {
 }
 
 export function saveResumePosition(track: Track, positionSec: number, durationSec: number): boolean {
-  const effectiveDur = Math.max(durationSec || 0, track.duration || 0);
+  if (!Number.isFinite(positionSec) || positionSec < 0) return false;
+  const safeDur = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0;
+  const effectiveDur = Math.max(safeDur, track.duration || 0);
   if (!(effectiveDur >= 600 || track.isPodcast)) return false;
 
   const map = loadResumePositions();
   if (effectiveDur > 0 && positionSec >= effectiveDur - 15) {
     if (map[track.id]) {
       delete map[track.id];
-      try {
-        localStorage.setItem(RESUME_POSITIONS_KEY, JSON.stringify(map));
-      } catch {}
+      safeSetStorageItem(RESUME_POSITIONS_KEY, JSON.stringify(map));
       return true;
     }
     return false;
@@ -1463,7 +1804,7 @@ export function saveResumePosition(track: Track, positionSec: number, durationSe
 
   if (positionSec < 12) return false;
   map[track.id] = {
-    track,
+    track: compactTrackForStorage(normalizeTrack(track)),
     positionSec: Math.floor(positionSec),
     durationSec: Math.round(effectiveDur),
     updatedAt: Date.now(),
@@ -1474,9 +1815,7 @@ export function saveResumePosition(track: Track, positionSec: number, durationSe
     .sort(([, a], [, b]) => b.updatedAt - a.updatedAt)
     .slice(0, 20);
   const trimmed = Object.fromEntries(entries);
-  try {
-    localStorage.setItem(RESUME_POSITIONS_KEY, JSON.stringify(trimmed));
-  } catch {}
+  safeSetStorageItem(RESUME_POSITIONS_KEY, JSON.stringify(trimmed));
   return true;
 }
 
@@ -1484,9 +1823,7 @@ export function clearResumePosition(trackId: string): void {
   const map = loadResumePositions();
   if (map[trackId]) {
     delete map[trackId];
-    try {
-      localStorage.setItem(RESUME_POSITIONS_KEY, JSON.stringify(map));
-    } catch {}
+    safeSetStorageItem(RESUME_POSITIONS_KEY, JSON.stringify(map));
   }
 }
 

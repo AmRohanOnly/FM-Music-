@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { apiUrl } from '../services/apiBase';
 import {
   X,
@@ -17,7 +17,7 @@ import {
   FileJson,
   Sun,
   Moon,
-  Sparkles,
+  Layers,
   Gauge,
   Disc3,
   AudioWaveform,
@@ -127,6 +127,27 @@ export function SettingsModal({
   const [customSleepMin, setCustomSleepMin] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   if (!isOpen) return null;
 
@@ -163,7 +184,8 @@ export function SettingsModal({
       setCopiedJson(true);
       setBackupSuccess('Backup JSON copied to clipboard.');
       onNotify('Backup JSON copied to clipboard');
-      setTimeout(() => setCopiedJson(false), 2500);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => setCopiedJson(false), 2500);
     } catch {
       setBackupError('Clipboard permission unavailable. Please use "Export Backup (.json)" instead.');
     }
@@ -225,37 +247,44 @@ export function SettingsModal({
   ];
 
   const ARTWORK_STYLES: Array<{ id: ArtworkStyle; label: string }> = [
-    { id: 'card', label: 'Rounded Card' },
-    { id: 'vinyl', label: 'Spinning Vinyl' },
-    { id: 'glow', label: 'Ambient Glow' },
+    { id: 'card', label: 'Card' },
+    { id: 'vinyl', label: 'Vinyl' },
+    { id: 'glow', label: 'Ambient' },
   ];
 
   const LYRICS_PROVIDERS: Array<{ id: LyricsProviderPreference; label: string; desc: string }> = [
     { id: 'auto', label: 'Auto (LRCLIB + Lyrics.ovh)', desc: 'Synced timestamps first, plain lyrics fallback' },
-    { id: 'lrclib', label: 'LRCLIB Synced', desc: 'Open-source time-synced & plain lyrics' },
-    { id: 'lyricsovh', label: 'Lyrics.ovh', desc: 'Fast standard plain-text lyrics lookup' },
+    { id: 'lrclib', label: 'LRCLIB Synced', desc: 'Time-synced and plain lyrics' },
+    { id: 'lyricsovh', label: 'Lyrics.ovh', desc: 'Standard plain-text lookup' },
   ];
+
+  const parsedCustomSleep = parseInt(customSleepMin, 10);
+  const customSleepValid = Number.isFinite(parsedCustomSleep) && parsedCustomSleep >= 1 && parsedCustomSleep <= 480;
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
+      className="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
         onClick={(e) => e.stopPropagation()}
-        className="liquid-glass-strong w-full sm:max-w-2xl rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 text-[var(--fm-text)] animate-scale-in max-h-[90vh] flex flex-col"
+        className="liquid-glass-strong w-full sm:max-w-2xl rounded-t-3xl sm:rounded-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 text-[var(--fm-text)] animate-scale-in max-h-[90vh] flex flex-col"
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-[var(--fm-glass-border)]">
-          <div>
-            <h2 className="text-lg sm:text-xl font-bold tracking-tight">Settings & Customization</h2>
-            <p className="text-xs text-[var(--fm-text-muted)] mt-0.5">
-              Themes, Liquid Glass effects, crossfade, sleep timer, lyrics, and backups
+        <div className="flex items-center justify-between gap-3 pb-4 border-b border-[var(--fm-glass-border)]">
+          <div className="min-w-0">
+            <h2 className="text-lg sm:text-xl font-semibold tracking-tight">Settings</h2>
+            <p className="text-xs text-[var(--fm-text-muted)] mt-0.5 truncate">
+              Appearance, playback, equalizer, and backups
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-11 h-11 rounded-full liquid-glass-button flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer"
+            className="w-10 h-10 rounded-full liquid-glass-button flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer shrink-0"
             aria-label="Close settings"
           >
             <X className="w-5 h-5" />
@@ -263,10 +292,11 @@ export function SettingsModal({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="mt-4 p-1 rounded-2xl liquid-glass grid grid-cols-5 gap-1">
+        <div className="mt-4 p-1 rounded-2xl liquid-glass grid grid-cols-5 gap-1 shrink-0">
           <button
+            type="button"
             onClick={() => setActiveTab('themes')}
-            className={`min-h-11 px-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+            className={`min-h-11 px-1.5 py-1.5 sm:py-0 rounded-xl text-[11px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors cursor-pointer ${
               activeTab === 'themes'
                 ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-sm'
                 : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
@@ -276,8 +306,9 @@ export function SettingsModal({
             <span className="truncate">Themes</span>
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('player')}
-            className={`min-h-11 px-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+            className={`min-h-11 px-1.5 py-1.5 sm:py-0 rounded-xl text-[11px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors cursor-pointer ${
               activeTab === 'player'
                 ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-sm'
                 : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
@@ -287,8 +318,9 @@ export function SettingsModal({
             <span className="truncate">Player</span>
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('eq')}
-            className={`min-h-11 px-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+            className={`min-h-11 px-1.5 py-1.5 sm:py-0 rounded-xl text-[11px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors cursor-pointer ${
               activeTab === 'eq'
                 ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-sm'
                 : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
@@ -298,8 +330,9 @@ export function SettingsModal({
             <span className="truncate">EQ</span>
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('backup')}
-            className={`min-h-11 px-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+            className={`min-h-11 px-1.5 py-1.5 sm:py-0 rounded-xl text-[11px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors cursor-pointer ${
               activeTab === 'backup'
                 ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-sm'
                 : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
@@ -309,8 +342,9 @@ export function SettingsModal({
             <span className="truncate">Backup</span>
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('apk')}
-            className={`min-h-11 px-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer relative ${
+            className={`min-h-11 px-1.5 py-1.5 sm:py-0 rounded-xl text-[11px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors cursor-pointer relative ${
               activeTab === 'apk'
                 ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-sm'
                 : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
@@ -319,22 +353,22 @@ export function SettingsModal({
             <Smartphone className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">APK</span>
             {updateCheckResult?.updateAvailable && activeTab !== 'apk' && (
-              <span className="w-2 h-2 rounded-full bg-[var(--fm-accent)] absolute top-2 right-2" />
+              <span className="w-2 h-2 rounded-full bg-[var(--fm-accent)] absolute top-1.5 right-1.5 sm:top-2 sm:right-2" />
             )}
           </button>
         </div>
 
         {/* Scrollable Content */}
-        <div className="mt-4 flex-1 overflow-y-auto space-y-4 pr-1 pb-2">
+        <div className="mt-4 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4 pr-1 pb-2">
           {activeTab === 'themes' && (
             <div className="space-y-5">
               {/* Theme Picker */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--fm-text-muted)]">
-                    Color Themes
+                  <h3 className="text-xs font-semibold text-[var(--fm-text-muted)]">
+                    Color themes
                   </h3>
-                  <span className="text-xs text-[var(--fm-text-muted)]">{THEMES.length} themes</span>
+                  <span className="text-xs tabular-nums text-[var(--fm-text-muted)]">{THEMES.length} themes</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -343,11 +377,12 @@ export function SettingsModal({
                     return (
                       <button
                         key={theme.id}
+                        type="button"
                         onClick={() => onSelectTheme(theme.id)}
-                        className={`p-4 rounded-2xl text-left transition-all cursor-pointer flex flex-col justify-between gap-3 ${
+                        className={`p-4 rounded-2xl text-left transition-colors cursor-pointer flex flex-col justify-between gap-3 ${
                           isActive
                             ? 'liquid-glass ring-2 ring-[var(--fm-accent)]'
-                            : 'liquid-glass-button hover:scale-[1.01]'
+                            : 'liquid-glass-button'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -361,7 +396,7 @@ export function SettingsModal({
                                 />
                               ))}
                             </div>
-                            <span className="text-xs font-semibold text-[var(--fm-text-muted)] flex items-center gap-1">
+                            <span className="text-xs font-medium text-[var(--fm-text-muted)] flex items-center gap-1">
                               {theme.isLight ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                               {theme.isLight ? 'Light' : 'Dark'}
                             </span>
@@ -374,7 +409,7 @@ export function SettingsModal({
                         </div>
 
                         <div>
-                          <h4 className="text-sm font-bold text-[var(--fm-text)]">{theme.name}</h4>
+                          <h4 className="text-sm font-semibold text-[var(--fm-text)]">{theme.name}</h4>
                           <p className="text-xs text-[var(--fm-text-muted)] mt-0.5 leading-snug">
                             {theme.subtitle}
                           </p>
@@ -387,43 +422,40 @@ export function SettingsModal({
 
               {/* Accent Color Palette */}
               <div className="liquid-glass rounded-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Palette className="w-4 h-4 text-[var(--fm-accent)]" />
-                    <h4 className="text-sm font-bold">Accent Color</h4>
+                    <h4 className="text-sm font-semibold">Accent color</h4>
                   </div>
                   <span className="text-xs text-[var(--fm-text-muted)] font-medium capitalize">
                     {accentConfig.mode === 'preset' ? accentConfig.presetId?.replace('-', ' ') : accentConfig.mode}
                   </span>
                 </div>
 
-                <p className="text-xs text-[var(--fm-text-muted)] leading-snug">
-                  Choose a vibrant highlight color for buttons, track sliders, and active tabs.
-                </p>
-
-                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 pt-1">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
                   {CURATED_ACCENTS.map((accent) => {
                     const isSelected = accentConfig.mode === 'preset' && accentConfig.presetId === accent.id;
                     return (
                       <button
                         key={accent.id}
+                        type="button"
                         onClick={() => {
                           const newConfig: AccentConfig = { mode: 'preset', presetId: accent.id };
                           setAccentConfig(newConfig);
                           setStoredAccent(newConfig);
                           onNotify(`Accent color updated to ${accent.name}`);
                         }}
-                        className={`p-2.5 rounded-xl border flex items-center gap-2 transition-all cursor-pointer ${
+                        className={`p-2.5 rounded-xl border flex items-center gap-2 transition-colors cursor-pointer ${
                           isSelected
                             ? 'border-[var(--fm-accent)] bg-[var(--fm-accent-subtle)] ring-1 ring-[var(--fm-accent)]'
-                            : 'border-[var(--fm-glass-border)] bg-[var(--fm-glass)] hover:scale-[1.02]'
+                            : 'border-[var(--fm-glass-border)] bg-[var(--fm-glass)] hover:bg-[var(--fm-surface-hover)]'
                         }`}
                       >
                         <span
                           style={{ backgroundColor: accent.hex }}
                           className="w-4 h-4 rounded-full border border-white/40 shrink-0 shadow-xs"
                         />
-                        <span className="text-xs font-semibold truncate text-[var(--fm-text)]">{accent.name}</span>
+                        <span className="text-xs font-medium truncate text-[var(--fm-text)]">{accent.name}</span>
                       </button>
                     );
                   })}
@@ -438,18 +470,19 @@ export function SettingsModal({
                       style={{ backgroundColor: dynamicAccentHex || 'var(--fm-accent)' }}
                       className="w-3.5 h-3.5 rounded-full border border-white/30 shrink-0"
                     />
-                    <h4 className="text-sm font-bold">Dynamic Color</h4>
+                    <h4 className="text-sm font-semibold">Dynamic color</h4>
                   </div>
                   <p className="text-xs text-[var(--fm-text-muted)] mt-0.5 leading-snug">
-                    Automatically adapts app accent and glow orbs to match the current track&apos;s album art
+                    Adapts accent color to the active track artwork
                     {customization.dynamicColorEnabled && dynamicAccentHex ? ` · ${dynamicAccentHex.toUpperCase()}` : ''}
                   </p>
                 </div>
                 <button
+                  type="button"
                   onClick={() =>
                     onUpdateCustomization({ dynamicColorEnabled: !customization.dynamicColorEnabled })
                   }
-                  className={`min-h-10 px-4 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-colors ${
+                  className={`min-h-10 px-4 rounded-xl text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
                     customization.dynamicColorEnabled
                       ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                       : 'liquid-glass-button text-[var(--fm-text-muted)]'
@@ -461,12 +494,12 @@ export function SettingsModal({
 
               {/* Liquid Glass Effect Customizer */}
               <div className="liquid-glass rounded-2xl p-4 space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-[var(--fm-accent)]" />
-                    <h4 className="text-sm font-bold">iOS Liquid Glass Effect</h4>
+                    <Layers className="w-4 h-4 text-[var(--fm-accent)]" />
+                    <h4 className="text-sm font-semibold">Glass surface</h4>
                   </div>
-                  <span className="text-xs font-mono text-[var(--fm-accent)]">
+                  <span className="text-xs font-mono tabular-nums text-[var(--fm-accent)]">
                     {customization.glassBlurPx}px blur
                   </span>
                 </div>
@@ -478,13 +511,14 @@ export function SettingsModal({
                     return (
                       <button
                         key={preset.id}
+                        type="button"
                         onClick={() =>
                           onUpdateCustomization({
                             glassPreset: preset.id,
                             glassBlurPx: preset.blur,
                           })
                         }
-                        className={`min-h-10 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        className={`min-h-10 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                           active
                             ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                             : 'liquid-glass-button text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
@@ -499,11 +533,12 @@ export function SettingsModal({
                 {/* Blur Depth Slider */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs text-[var(--fm-text-muted)]">
-                    <span>Glass Frosted Blur Depth</span>
-                    <span className="font-mono">{customization.glassBlurPx}px</span>
+                    <span>Blur depth</span>
+                    <span className="font-mono tabular-nums">{customization.glassBlurPx}px</span>
                   </div>
                   <input
                     type="range"
+                    aria-label="Glass blur depth"
                     min={8}
                     max={40}
                     step={2}
@@ -513,19 +548,20 @@ export function SettingsModal({
                   />
                 </div>
 
-                {/* Ambient Orbs Toggle */}
-                <div className="flex items-center justify-between pt-1">
+                {/* Ambient Backdrop Toggle */}
+                <div className="flex items-center justify-between gap-3 pt-1">
                   <div>
-                    <p className="text-xs sm:text-sm font-semibold">Ambient Liquid Glow Orbs</p>
+                    <p className="text-xs sm:text-sm font-semibold">Ambient backdrop</p>
                     <p className="text-xs text-[var(--fm-text-muted)]">
-                      Soft refracted color gradients behind frosted panels
+                      Soft color wash behind frosted panels
                     </p>
                   </div>
                   <button
+                    type="button"
                     onClick={() =>
                       onUpdateCustomization({ ambientOrbsEnabled: !customization.ambientOrbsEnabled })
                     }
-                    className={`min-h-9 px-3.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
+                    className={`min-h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer transition-colors shrink-0 ${
                       customization.ambientOrbsEnabled
                         ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                         : 'liquid-glass-button text-[var(--fm-text-muted)]'
@@ -542,23 +578,24 @@ export function SettingsModal({
             <div className="space-y-4">
               {/* Crossfade */}
               <div className="liquid-glass rounded-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <AudioWaveform className="w-4 h-4 text-[var(--fm-accent)]" />
-                    <div>
-                      <h4 className="text-sm font-bold">Crossfade</h4>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AudioWaveform className="w-4 h-4 text-[var(--fm-accent)] shrink-0" />
+                    <div className="min-w-0">
+                      <h4 className="text-sm font-semibold">Crossfade</h4>
                       <p className="text-xs text-[var(--fm-text-muted)]">
-                        Smoothly blend volume between consecutive songs
+                        Blend transitions between consecutive tracks
                       </p>
                     </div>
                   </div>
-                  <span className="text-xs font-mono font-bold text-[var(--fm-accent)]">
+                  <span className="text-xs font-mono font-semibold tabular-nums text-[var(--fm-accent)] shrink-0">
                     {customization.crossfadeSeconds === 0 ? 'Off' : `${customization.crossfadeSeconds}s`}
                   </span>
                 </div>
 
                 <input
                   type="range"
+                  aria-label="Crossfade seconds"
                   min={0}
                   max={12}
                   step={1}
@@ -571,8 +608,9 @@ export function SettingsModal({
                   {[0, 3, 6, 9, 12].map((sec) => (
                     <button
                       key={sec}
+                      type="button"
                       onClick={() => onUpdateCustomization({ crossfadeSeconds: sec })}
-                      className={`min-h-9 px-3 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                      className={`min-h-9 px-3 rounded-xl text-xs font-semibold tabular-nums cursor-pointer transition-colors ${
                         customization.crossfadeSeconds === sec
                           ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                           : 'liquid-glass-button text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
@@ -586,17 +624,17 @@ export function SettingsModal({
 
               {/* Sleep Timer */}
               <div className="liquid-glass rounded-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Clock className="w-4 h-4 text-[var(--fm-accent)]" />
-                    <div>
-                      <h4 className="text-sm font-bold">Sleep Timer</h4>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Clock className="w-4 h-4 text-[var(--fm-accent)] shrink-0" />
+                    <div className="min-w-0">
+                      <h4 className="text-sm font-semibold">Sleep timer</h4>
                       <p className="text-xs text-[var(--fm-text-muted)]">
-                        Automatically pause playback with gentle fade-out
+                        Pause playback after a set duration
                       </p>
                     </div>
                   </div>
-                  <span className="text-xs font-mono font-bold text-[var(--fm-accent)]">
+                  <span className="text-xs font-mono font-semibold tabular-nums text-[var(--fm-accent)] shrink-0">
                     {sleepAtTrackEnd
                       ? 'End of song'
                       : sleepTimerRemainingSec
@@ -607,11 +645,12 @@ export function SettingsModal({
 
                 <div className="flex items-center gap-2 flex-wrap">
                   <button
+                    type="button"
                     onClick={() => {
                       onSetSleepTimer(null);
                       onSetSleepAtTrackEnd(false);
                     }}
-                    className={`min-h-9 px-3 rounded-xl text-xs font-bold cursor-pointer ${
+                    className={`min-h-9 px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
                       !sleepTimerRemainingSec && !sleepAtTrackEnd
                         ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                         : 'liquid-glass-button text-[var(--fm-text-muted)]'
@@ -622,30 +661,31 @@ export function SettingsModal({
                   {[10, 15, 30, 45, 60].map((min) => (
                     <button
                       key={min}
+                      type="button"
                       onClick={() => onSetSleepTimer(min)}
-                      className="min-h-9 px-3 rounded-xl liquid-glass-button text-xs font-bold text-[var(--fm-text)] hover:border-[var(--fm-accent)] cursor-pointer"
+                      className="min-h-9 px-3 rounded-xl liquid-glass-button text-xs font-semibold tabular-nums text-[var(--fm-text)] hover:border-[var(--fm-accent)] cursor-pointer"
                     >
                       {min}m
                     </button>
                   ))}
                   <button
+                    type="button"
                     onClick={() => onSetSleepAtTrackEnd(!sleepAtTrackEnd)}
-                    className={`min-h-9 px-3 rounded-xl text-xs font-bold cursor-pointer ${
+                    className={`min-h-9 px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
                       sleepAtTrackEnd
                         ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                         : 'liquid-glass-button text-[var(--fm-text-muted)]'
                     }`}
                   >
-                    End of Song
+                    End of song
                   </button>
                 </div>
 
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    const parsed = parseInt(customSleepMin, 10);
-                    if (parsed > 0 && parsed <= 480) {
-                      onSetSleepTimer(parsed);
+                    if (customSleepValid) {
+                      onSetSleepTimer(parsedCustomSleep);
                       setCustomSleepMin('');
                     }
                   }}
@@ -657,13 +697,13 @@ export function SettingsModal({
                     max={480}
                     value={customSleepMin}
                     onChange={(e) => setCustomSleepMin(e.target.value)}
-                    placeholder="Custom minutes (e.g. 25)"
-                    className="flex-1 h-10 px-3 rounded-xl liquid-glass-input text-xs text-[var(--fm-text)] placeholder-[var(--fm-text-muted)]/60 focus:outline-none focus:border-[var(--fm-accent)]"
+                    placeholder="Custom minutes (1–480)"
+                    className="flex-1 min-w-0 h-10 px-3 rounded-xl liquid-glass-input text-xs text-[var(--fm-text)] placeholder-[var(--fm-text-muted)]/60 focus:outline-none focus:border-[var(--fm-accent)]"
                   />
                   <button
                     type="submit"
-                    disabled={!customSleepMin.trim()}
-                    className="h-10 px-3.5 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold text-xs disabled:opacity-40 cursor-pointer"
+                    disabled={!customSleepValid}
+                    className="h-10 px-3.5 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-semibold text-xs disabled:opacity-40 cursor-pointer shrink-0"
                   >
                     Set
                   </button>
@@ -672,17 +712,18 @@ export function SettingsModal({
 
               {/* Playback Speed & Appearance Customization */}
               <div className="liquid-glass rounded-2xl p-4 space-y-4">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2">
                     <Gauge className="w-4 h-4 text-[var(--fm-accent)]" />
-                    <h4 className="text-sm font-bold">Playback Speed</h4>
+                    <h4 className="text-sm font-semibold">Playback speed</h4>
                   </div>
                   <div className="flex items-center gap-1.5">
                     {[0.75, 1, 1.25, 1.5].map((rate) => (
                       <button
                         key={rate}
+                        type="button"
                         onClick={() => onUpdateCustomization({ playbackRate: rate })}
-                        className={`min-h-9 px-2.5 rounded-xl text-xs font-bold cursor-pointer ${
+                        className={`min-h-9 px-2.5 rounded-xl text-xs font-semibold tabular-nums cursor-pointer transition-colors ${
                           customization.playbackRate === rate
                             ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                             : 'liquid-glass-button text-[var(--fm-text-muted)]'
@@ -694,17 +735,18 @@ export function SettingsModal({
                   </div>
                 </div>
 
-                <div className="space-y-2 pt-2 border-t border-[var(--fm-glass-border)]">
+                <div className="space-y-2 pt-3 border-t border-[var(--fm-glass-border)]">
                   <div className="flex items-center gap-2">
                     <Disc3 className="w-4 h-4 text-[var(--fm-accent)]" />
-                    <h4 className="text-sm font-bold">Now Playing Artwork Style</h4>
+                    <h4 className="text-sm font-semibold">Now playing artwork</h4>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     {ARTWORK_STYLES.map((style) => (
                       <button
                         key={style.id}
+                        type="button"
                         onClick={() => onUpdateCustomization({ artworkStyle: style.id })}
-                        className={`min-h-10 px-3 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                        className={`min-h-10 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
                           customization.artworkStyle === style.id
                             ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                             : 'liquid-glass-button text-[var(--fm-text-muted)]'
@@ -716,18 +758,19 @@ export function SettingsModal({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-[var(--fm-glass-border)]">
+                <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--fm-glass-border)]">
                   <div>
-                    <p className="text-sm font-bold">Audio Visualizer Bars</p>
+                    <p className="text-sm font-semibold">Visualizer bars</p>
                     <p className="text-xs text-[var(--fm-text-muted)]">
-                      Show animated equalizer bars in player & cover art
+                      Show playback level indicator on cover art
                     </p>
                   </div>
                   <button
+                    type="button"
                     onClick={() =>
                       onUpdateCustomization({ showVisualizer: !customization.showVisualizer })
                     }
-                    className={`min-h-9 px-3.5 rounded-full text-xs font-bold cursor-pointer ${
+                    className={`min-h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer shrink-0 transition-colors ${
                       customization.showVisualizer
                         ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                         : 'liquid-glass-button text-[var(--fm-text-muted)]'
@@ -737,23 +780,24 @@ export function SettingsModal({
                   </button>
                 </div>
 
-                {/* Smart Shuffle Weighted Algorithm */}
-                <div className="pt-2 border-t border-[var(--fm-glass-border)] space-y-2">
-                  <div className="flex items-center justify-between gap-2">
+                {/* Smart Shuffle */}
+                <div className="pt-3 border-t border-[var(--fm-glass-border)] space-y-2">
+                  <div className="flex items-center justify-between gap-3">
                     <div className="flex items-start gap-2">
                       <Shuffle className="w-4 h-4 text-[var(--fm-accent)] shrink-0 mt-0.5" />
                       <div>
-                        <p className="text-sm font-bold">Smart Shuffle Algorithm</p>
+                        <p className="text-sm font-semibold">Smart shuffle</p>
                         <p className="text-xs text-[var(--fm-text-muted)]">
-                          Weighted randomization favors liked songs (3.2×) and deprioritizes recently skipped tracks
+                          Weights liked songs higher (3.2×) and lowers recently skipped tracks
                         </p>
                       </div>
                     </div>
                     <button
+                      type="button"
                       onClick={() =>
                         onUpdateCustomization({ smartShuffleEnabled: !customization.smartShuffleEnabled })
                       }
-                      className={`min-h-9 px-3.5 rounded-full text-xs font-bold cursor-pointer shrink-0 ${
+                      className={`min-h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer shrink-0 transition-colors ${
                         customization.smartShuffleEnabled
                           ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                           : 'liquid-glass-button text-[var(--fm-text-muted)]'
@@ -764,32 +808,36 @@ export function SettingsModal({
                   </div>
                   {skippedTrackCount > 0 && (
                     <div className="flex items-center justify-between text-xs text-[var(--fm-text-muted)] pl-6">
-                      <span>{skippedTrackCount} recently skipped track{skippedTrackCount === 1 ? '' : 's'} weighted lower</span>
+                      <span className="tabular-nums">
+                        {skippedTrackCount} recently skipped {skippedTrackCount === 1 ? 'track' : 'tracks'} weighted lower
+                      </span>
                       <button
+                        type="button"
                         onClick={onResetSkipHistory}
                         className="text-[var(--fm-accent)] hover:underline font-semibold cursor-pointer"
                       >
-                        Reset Skips
+                        Reset skips
                       </button>
                     </div>
                   )}
                 </div>
 
                 {/* Loudness Normalization */}
-                <div className="flex items-center justify-between pt-2 border-t border-[var(--fm-glass-border)]">
+                <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--fm-glass-border)]">
                   <div>
-                    <p className="text-sm font-bold">Volume Normalization</p>
+                    <p className="text-sm font-semibold">Volume normalization</p>
                     <p className="text-xs text-[var(--fm-text-muted)]">
-                      Keep loudness consistent across tracks using WebAudio dynamics leveling
+                      Keep perceived loudness balanced across tracks
                     </p>
                   </div>
                   <button
+                    type="button"
                     onClick={() =>
                       onUpdateCustomization({
                         loudnessNormalization: !customization.loudnessNormalization,
                       })
                     }
-                    className={`min-h-9 px-3.5 rounded-full text-xs font-bold cursor-pointer shrink-0 ${
+                    className={`min-h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer shrink-0 transition-colors ${
                       customization.loudnessNormalization
                         ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                         : 'liquid-glass-button text-[var(--fm-text-muted)]'
@@ -800,29 +848,30 @@ export function SettingsModal({
                 </div>
 
                 {/* Ad-Free Web Audio Only */}
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--fm-glass-border)]">
+                <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--fm-glass-border)]">
                   <div className="flex items-start gap-2">
                     <ShieldCheck className="w-4 h-4 text-[var(--fm-accent)] shrink-0 mt-0.5" />
                     <div>
-                      <p className="text-sm font-bold">Ad-Free Audio Only</p>
+                      <p className="text-sm font-semibold">Direct audio streams only</p>
                       <p className="text-xs text-[var(--fm-text-muted)]">
-                        Stream directly via ad-free audio engines and block YouTube embed ads
+                        Use ad-free audio engines and block video embed fallbacks
                       </p>
                     </div>
                   </div>
                   <button
+                    type="button"
                     onClick={() =>
                       onUpdateCustomization({
                         adFreeOnly: !customization.adFreeOnly,
                       })
                     }
-                    className={`min-h-9 px-3.5 rounded-full text-xs font-bold cursor-pointer shrink-0 ${
+                    className={`min-h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer shrink-0 transition-colors ${
                       customization.adFreeOnly
                         ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                         : 'liquid-glass-button text-[var(--fm-text-muted)]'
                     }`}
                   >
-                    {customization.adFreeOnly ? 'Protected' : 'Allow Embeds'}
+                    {customization.adFreeOnly ? 'Protected' : 'Allow embeds'}
                   </button>
                 </div>
               </div>
@@ -830,9 +879,9 @@ export function SettingsModal({
               {/* Home Layout & Startup Customization */}
               <div className="liquid-glass rounded-2xl p-4 space-y-3">
                 <div>
-                  <h4 className="text-sm font-bold">Home Screen &amp; Startup Tab</h4>
+                  <h4 className="text-sm font-semibold">Home &amp; startup</h4>
                   <p className="text-xs text-[var(--fm-text-muted)]">
-                    Choose default screen on launch and declutter Home shelves
+                    Default launch tab and visible Home sections
                   </p>
                 </div>
 
@@ -848,8 +897,9 @@ export function SettingsModal({
                     return (
                       <button
                         key={tab.id}
+                        type="button"
                         onClick={() => onUpdateCustomization({ startupTab: tab.id })}
-                        className={`min-h-9 px-3 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                        className={`min-h-9 px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
                           active
                             ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                             : 'liquid-glass-button text-[var(--fm-text-muted)]'
@@ -874,15 +924,16 @@ export function SettingsModal({
                     return (
                       <button
                         key={item.key}
+                        type="button"
                         onClick={() => onUpdateCustomization({ [item.key]: !enabled })}
-                        className={`min-h-9 px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                        className={`min-h-9 px-3 py-2 rounded-xl text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors text-left ${
                           enabled
                             ? 'bg-[var(--fm-accent-subtle)] text-[var(--fm-accent)] border border-[var(--fm-accent-border)]'
                             : 'liquid-glass-button text-[var(--fm-text-muted)]'
                         }`}
                       >
                         <span className="truncate">{item.label}</span>
-                        <span>{enabled ? 'On' : 'Off'}</span>
+                        <span className="shrink-0">{enabled ? 'On' : 'Off'}</span>
                       </button>
                     );
                   })}
@@ -890,44 +941,54 @@ export function SettingsModal({
               </div>
 
               {/* Desktop Keyboard Shortcuts */}
-              <div className="liquid-glass rounded-2xl p-4 space-y-2">
-                <h4 className="text-sm font-bold">Desktop Keyboard Shortcuts</h4>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[11px] text-[var(--fm-text-muted)]">
-                  <div><span className="font-mono text-[var(--fm-text)]">Space</span> Play/Pause</div>
-                  <div><span className="font-mono text-[var(--fm-text)]">N / P</span> Next / Prev</div>
-                  <div><span className="font-mono text-[var(--fm-text)]">← / →</span> Seek ±5s</div>
-                  <div><span className="font-mono text-[var(--fm-text)]">↑ / ↓</span> Volume ±5%</div>
-                  <div><span className="font-mono text-[var(--fm-text)]">L</span> Like Track</div>
-                  <div><span className="font-mono text-[var(--fm-text)]">Y</span> Toggle Lyrics</div>
-                  <div><span className="font-mono text-[var(--fm-text)]">Q</span> Open Queue</div>
-                  <div><span className="font-mono text-[var(--fm-text)]">S / R</span> Shuffle / Repeat</div>
-                  <div><span className="font-mono text-[var(--fm-text)]">Ctrl+F</span> Search</div>
+              <div className="liquid-glass rounded-2xl p-4 space-y-2.5">
+                <h4 className="text-sm font-semibold">Keyboard shortcuts</h4>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs text-[var(--fm-text-muted)]">
+                  {[
+                    ['Space', 'Play / Pause'],
+                    ['N / P', 'Next / Prev'],
+                    ['← / →', 'Seek ±5s'],
+                    ['↑ / ↓', 'Volume ±5%'],
+                    ['L', 'Like track'],
+                    ['Y', 'Lyrics'],
+                    ['Q', 'Queue'],
+                    ['S / R', 'Shuffle / Repeat'],
+                    ['Ctrl+F', 'Search'],
+                  ].map(([keyCap, action]) => (
+                    <div key={keyCap} className="flex items-center gap-2 min-w-0">
+                      <kbd className="px-1.5 py-0.5 rounded-md bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)] font-mono text-[11px] text-[var(--fm-text)] shrink-0">
+                        {keyCap}
+                      </kbd>
+                      <span className="truncate">{action}</span>
+                    </div>
+                  ))}
                 </div>
               </div>
 
               {/* Lyrics Provider Customization */}
               <div className="liquid-glass rounded-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <FileText className="w-4 h-4 text-[var(--fm-accent)]" />
                     <div>
-                      <h4 className="text-sm font-bold">Lyrics Provider</h4>
+                      <h4 className="text-sm font-semibold">Lyrics provider</h4>
                       <p className="text-xs text-[var(--fm-text-muted)]">
-                        Free built-in providers (no API key required)
+                        Built-in lookup sources
                       </p>
                     </div>
                   </div>
                   <button
+                    type="button"
                     onClick={() =>
                       onUpdateCustomization({ autoFetchLyrics: !customization.autoFetchLyrics })
                     }
-                    className={`min-h-9 px-3 rounded-full text-xs font-bold cursor-pointer ${
+                    className={`min-h-9 px-3 rounded-full text-xs font-semibold cursor-pointer shrink-0 transition-colors ${
                       customization.autoFetchLyrics
                         ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                         : 'liquid-glass-button text-[var(--fm-text-muted)]'
                     }`}
                   >
-                    Auto-Fetch: {customization.autoFetchLyrics ? 'On' : 'Off'}
+                    Auto-fetch: {customization.autoFetchLyrics ? 'On' : 'Off'}
                   </button>
                 </div>
 
@@ -937,15 +998,16 @@ export function SettingsModal({
                     return (
                       <button
                         key={prov.id}
+                        type="button"
                         onClick={() => onUpdateCustomization({ lyricsProvider: prov.id })}
-                        className={`w-full p-3 rounded-xl text-left flex items-center justify-between gap-2 cursor-pointer transition-all ${
+                        className={`w-full p-3 rounded-xl text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                           active
                             ? 'liquid-glass ring-2 ring-[var(--fm-accent)]'
                             : 'liquid-glass-button'
                         }`}
                       >
-                        <div>
-                          <p className="text-xs sm:text-sm font-bold">{prov.label}</p>
+                        <div className="min-w-0">
+                          <p className="text-xs sm:text-sm font-semibold">{prov.label}</p>
                           <p className="text-xs text-[var(--fm-text-muted)]">{prov.desc}</p>
                         </div>
                         {active && (
@@ -961,21 +1023,22 @@ export function SettingsModal({
 
               {/* Diagnostics Link */}
               <div className="liquid-glass rounded-2xl p-4 flex items-center justify-between gap-3">
-                <div>
-                  <h4 className="text-sm font-bold">Streaming & Cipher Diagnostics</h4>
+                <div className="min-w-0">
+                  <h4 className="text-sm font-semibold">Diagnostics</h4>
                   <p className="text-xs text-[var(--fm-text-muted)] mt-0.5">
-                    Inspect InnerTube tokens and cipher deobfuscation
+                    Inspect session tokens, stream engine, and EQ status
                   </p>
                 </div>
                 <button
+                  type="button"
                   onClick={() => {
                     onClose();
                     onOpenDiagnostics();
                   }}
-                  className="min-h-10 px-3.5 py-2 rounded-xl liquid-glass-button text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
+                  className="min-h-10 px-3.5 py-2 rounded-xl liquid-glass-button text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
                 >
                   <ShieldCheck className="w-4 h-4 text-[var(--fm-accent)]" />
-                  <span>Diagnostics</span>
+                  <span>Open</span>
                 </button>
               </div>
             </div>
@@ -993,23 +1056,23 @@ export function SettingsModal({
             <div className="space-y-4">
               {/* Library Snapshot */}
               <div className="liquid-glass rounded-2xl p-4">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--fm-text-muted)] mb-3">
-                  Your Library Data
+                <h3 className="text-xs font-semibold text-[var(--fm-text-muted)] mb-3">
+                  Library summary
                 </h3>
                 <div className="grid grid-cols-3 gap-2.5">
                   <div className="p-3 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)]">
-                    <div className="flex items-center gap-1.5 text-[var(--fm-accent)] text-xs font-semibold">
+                    <div className="flex items-center gap-1.5 text-[var(--fm-accent)] text-xs font-medium">
                       <Heart className="w-3.5 h-3.5" />
                       <span>Liked</span>
                     </div>
-                    <p className="text-xl font-bold mt-1">{likedTracks.length}</p>
+                    <p className="text-xl font-semibold tabular-nums mt-1">{likedTracks.length}</p>
                   </div>
                   <div className="p-3 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)]">
-                    <div className="flex items-center gap-1.5 text-[var(--fm-accent)] text-xs font-semibold">
+                    <div className="flex items-center gap-1.5 text-[var(--fm-accent)] text-xs font-medium">
                       <ListMusic className="w-3.5 h-3.5" />
                       <span>Playlists</span>
                     </div>
-                    <p className="text-xl font-bold mt-1">
+                    <p className="text-xl font-semibold tabular-nums mt-1">
                       {playlists.length}
                       <span className="text-xs font-normal text-[var(--fm-text-muted)] ml-1">
                         ({totalPlaylistTracks})
@@ -1017,25 +1080,25 @@ export function SettingsModal({
                     </p>
                   </div>
                   <div className="p-3 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)]">
-                    <div className="flex items-center gap-1.5 text-[var(--fm-accent)] text-xs font-semibold">
+                    <div className="flex items-center gap-1.5 text-[var(--fm-accent)] text-xs font-medium">
                       <HardDrive className="w-3.5 h-3.5" />
                       <span>Offline</span>
                     </div>
-                    <p className="text-xl font-bold mt-1">{downloadedTracks.length}</p>
+                    <p className="text-xl font-semibold tabular-nums mt-1">{downloadedTracks.length}</p>
                   </div>
                 </div>
               </div>
 
               {/* Status Alerts */}
               {backupError && (
-                <div className="p-3.5 rounded-2xl bg-red-500/15 border border-red-400/40 flex items-start gap-2.5 text-xs">
+                <div className="p-3.5 rounded-2xl bg-red-500/15 border border-red-500/35 flex items-start gap-2.5 text-xs">
                   <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
                   <span className="text-[var(--fm-text)]">{backupError}</span>
                 </div>
               )}
 
               {backupSuccess && (
-                <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/40 flex items-start gap-2.5 text-xs">
+                <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 flex items-start gap-2.5 text-xs">
                   <CheckCircle2 className="w-4 h-4 text-[var(--fm-accent)] shrink-0 mt-0.5" />
                   <span className="text-[var(--fm-text)]">{backupSuccess}</span>
                 </div>
@@ -1044,25 +1107,27 @@ export function SettingsModal({
               {/* Export Backup */}
               <div className="liquid-glass rounded-2xl p-4 space-y-3">
                 <div>
-                  <h4 className="text-sm font-bold">Export Backup</h4>
+                  <h4 className="text-sm font-semibold">Export backup</h4>
                   <p className="text-xs text-[var(--fm-text-muted)] mt-0.5">
-                    Save your playlists, liked songs, offline collection, themes, and player settings as a portable JSON file.
+                    Save playlists, liked tracks, offline library, themes, and settings as JSON
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
+                    type="button"
                     onClick={handleExportDownload}
-                    className="min-h-11 px-4 py-2.5 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold text-xs sm:text-sm flex items-center gap-2 cursor-pointer shadow-sm hover:opacity-95 transition-opacity"
+                    className="min-h-11 px-4 py-2.5 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-semibold text-xs sm:text-sm flex items-center gap-2 cursor-pointer shadow-sm hover:opacity-95 transition-opacity"
                   >
                     <Download className="w-4 h-4" />
-                    <span>Export Backup (.json)</span>
+                    <span>Export (.json)</span>
                   </button>
                   <button
+                    type="button"
                     onClick={handleCopyBackup}
                     className="min-h-11 px-4 py-2.5 rounded-xl liquid-glass-button text-xs sm:text-sm font-semibold flex items-center gap-2 cursor-pointer"
                   >
                     {copiedJson ? <Check className="w-4 h-4 text-[var(--fm-accent)]" /> : <Copy className="w-4 h-4" />}
-                    <span>{copiedJson ? 'Copied!' : 'Copy JSON'}</span>
+                    <span>{copiedJson ? 'Copied' : 'Copy JSON'}</span>
                   </button>
                 </div>
               </div>
@@ -1070,19 +1135,20 @@ export function SettingsModal({
               {/* Import Backup */}
               <div className="liquid-glass rounded-2xl p-4 space-y-3">
                 <div>
-                  <h4 className="text-sm font-bold">Import & Restore Backup</h4>
+                  <h4 className="text-sm font-semibold">Import backup</h4>
                   <p className="text-xs text-[var(--fm-text-muted)] mt-0.5">
-                    Restore from a previously exported FM Music JSON file or pasted backup data.
+                    Restore from an exported JSON file or pasted backup data
                   </p>
                 </div>
 
                 {/* Merge vs Replace Mode */}
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-[var(--fm-text-muted)]">Restore mode:</span>
+                  <span className="text-xs font-medium text-[var(--fm-text-muted)]">Restore mode:</span>
                   <div className="p-1 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)] flex items-center gap-1">
                     <button
+                      type="button"
                       onClick={() => setRestoreMode('merge')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                         restoreMode === 'merge'
                           ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                           : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
@@ -1091,8 +1157,9 @@ export function SettingsModal({
                       Merge
                     </button>
                     <button
+                      type="button"
                       onClick={() => setRestoreMode('replace')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                         restoreMode === 'replace'
                           ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                           : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
@@ -1113,17 +1180,19 @@ export function SettingsModal({
 
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
+                    type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="min-h-11 px-4 py-2.5 rounded-xl liquid-glass-button font-bold text-xs sm:text-sm flex items-center gap-2 cursor-pointer"
+                    className="min-h-11 px-4 py-2.5 rounded-xl liquid-glass-button font-semibold text-xs sm:text-sm flex items-center gap-2 cursor-pointer"
                   >
                     <Upload className="w-4 h-4 text-[var(--fm-accent)]" />
-                    <span>Choose Backup File (.json)</span>
+                    <span>Choose file (.json)</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => setShowPasteArea((prev) => !prev)}
                     className="min-h-11 px-4 py-2.5 rounded-xl liquid-glass-button text-xs sm:text-sm font-semibold cursor-pointer"
                   >
-                    {showPasteArea ? 'Hide Paste Box' : 'Paste JSON'}
+                    {showPasteArea ? 'Hide paste box' : 'Paste JSON'}
                   </button>
                 </div>
 
@@ -1133,12 +1202,13 @@ export function SettingsModal({
                       value={pasteInput}
                       onChange={(e) => setPasteInput(e.target.value)}
                       rows={4}
-                      placeholder='Paste exported FM Music JSON here...'
+                      placeholder="Paste FM Music JSON backup"
                       className="w-full p-3 rounded-xl liquid-glass-input text-xs font-mono text-[var(--fm-text)] placeholder-[var(--fm-text-muted)]/60 focus:outline-none focus:border-[var(--fm-accent)]"
                     />
                     <button
+                      type="button"
                       onClick={handleParsePastedJson}
-                      className="min-h-10 px-4 py-2 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold text-xs cursor-pointer"
+                      className="min-h-10 px-4 py-2 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-semibold text-xs cursor-pointer"
                     >
                       Validate JSON
                     </button>
@@ -1148,27 +1218,29 @@ export function SettingsModal({
                 {pendingBackup && (
                   <div className="p-3.5 rounded-2xl bg-[var(--fm-input-bg)] border border-[var(--fm-accent)]/50 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[var(--fm-accent)]">
-                        Ready to {restoreMode === 'merge' ? 'Merge' : 'Replace'} ({pendingSourceLabel})
+                      <span className="text-xs font-semibold text-[var(--fm-accent)] truncate">
+                        Ready to {restoreMode === 'merge' ? 'merge' : 'replace'} ({pendingSourceLabel})
                       </span>
                       <button
+                        type="button"
                         onClick={() => setPendingBackup(null)}
-                        className="text-xs text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer"
+                        className="text-xs text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer shrink-0"
                       >
                         Cancel
                       </button>
                     </div>
-                    <p className="text-xs text-[var(--fm-text-muted)]">
+                    <p className="text-xs text-[var(--fm-text-muted)] tabular-nums">
                       Contains <strong className="text-[var(--fm-text)]">{pendingBackup.likedTracks.length}</strong> liked songs,{' '}
                       <strong className="text-[var(--fm-text)]">{pendingBackup.playlists.length}</strong> playlists, and{' '}
                       <strong className="text-[var(--fm-text)]">{pendingBackup.downloadedTracks.length}</strong> offline tracks
                       {pendingBackup.exportedAt ? ` (exported ${pendingBackup.exportedAt.slice(0, 10)})` : ''}.
                     </p>
                     <button
+                      type="button"
                       onClick={handleConfirmRestore}
-                      className="min-h-11 w-full rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold text-xs sm:text-sm cursor-pointer"
+                      className="min-h-11 w-full rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-semibold text-xs sm:text-sm cursor-pointer"
                     >
-                      {restoreMode === 'merge' ? 'Confirm Merge Backup' : 'Confirm Replace Library'}
+                      {restoreMode === 'merge' ? 'Confirm merge' : 'Confirm replace'}
                     </button>
                   </div>
                 )}
@@ -1181,16 +1253,16 @@ export function SettingsModal({
               {/* Direct Android APK Download */}
               <div className="liquid-glass rounded-2xl p-4 space-y-3">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0">
                     <Smartphone className="w-5 h-5 text-[var(--fm-accent)] shrink-0 mt-0.5" />
-                    <div>
-                      <h3 className="text-sm font-bold">FM Music for Android (.apk)</h3>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-semibold">FM Music for Android (.apk)</h3>
                       <p className="text-xs text-[var(--fm-text-muted)] mt-0.5 leading-relaxed">
-                        Install the Android app for offline downloads, lock-screen controls, and local folder playback.
+                        Offline playback, lock-screen controls, and local folder scanning.
                       </p>
                     </div>
                   </div>
-                  <span className="text-xs font-mono font-bold text-[var(--fm-accent)] shrink-0">
+                  <span className="text-xs font-mono font-semibold tabular-nums text-[var(--fm-accent)] shrink-0">
                     v{CURRENT_APP_VERSION}
                   </span>
                 </div>
@@ -1200,7 +1272,7 @@ export function SettingsModal({
                     href={apiUrl('/api/download-apk')}
                     download="FM-Music-Android.apk"
                     onClick={() => onNotify('Downloading FM-Music-Android.apk...')}
-                    className="min-h-11 px-4 py-2.5 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold text-xs sm:text-sm inline-flex items-center gap-2 shadow-sm hover:opacity-95 transition-opacity"
+                    className="min-h-11 px-4 py-2.5 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-semibold text-xs sm:text-sm inline-flex items-center gap-2 shadow-sm hover:opacity-95 transition-opacity"
                   >
                     <Download className="w-4 h-4 shrink-0" />
                     <span>Download Android APK</span>
@@ -1211,25 +1283,25 @@ export function SettingsModal({
               {/* Automatic Latest Version Checker */}
               <div className="liquid-glass rounded-2xl p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-bold">Automatic Updates</h4>
+                  <div className="min-w-0">
+                    <h4 className="text-sm font-semibold">App updates</h4>
                     <p className="text-xs text-[var(--fm-text-muted)] mt-0.5 leading-relaxed">
-                      Always checks and installs the newest release directly.
+                      Check GitHub releases for newer builds.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => onCheckForUpdates()}
                     disabled={isCheckingUpdate}
-                    className="min-h-10 px-4 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
+                    className="min-h-10 px-4 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
                   >
                     <RefreshCw className={`w-4 h-4 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
-                    <span>{isCheckingUpdate ? 'Checking...' : 'Check Latest'}</span>
+                    <span>{isCheckingUpdate ? 'Checking' : 'Check latest'}</span>
                   </button>
                 </div>
 
                 {updateCheckError && (
-                  <div className="p-3 rounded-xl bg-red-500/15 border border-red-400/40 flex items-start gap-2 text-xs">
+                  <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/35 flex items-start gap-2 text-xs">
                     <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
                     <span>{updateCheckError}</span>
                   </div>
@@ -1238,15 +1310,15 @@ export function SettingsModal({
                 {updateCheckResult && !updateCheckError && (
                   <div className="p-3.5 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)] space-y-2.5 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-[var(--fm-text)]">
+                      <span className="font-semibold text-[var(--fm-text)] tabular-nums">
                         {updateCheckResult.updateAvailable
-                          ? `Latest Update Available: v${updateCheckResult.latestVersion}`
+                          ? `Update available: v${updateCheckResult.latestVersion}`
                           : updateCheckResult.tagName
                           ? `Up to date (v${updateCheckResult.latestVersion})`
                           : `Installed: v${CURRENT_APP_VERSION}`}
                       </span>
                       {updateCheckResult.sizeBytes > 0 && (
-                        <span className="font-mono text-[var(--fm-text-muted)]">
+                        <span className="font-mono tabular-nums text-[var(--fm-text-muted)]">
                           {formatApkSize(updateCheckResult.sizeBytes)}
                         </span>
                       )}
@@ -1255,10 +1327,11 @@ export function SettingsModal({
                     {updateCheckResult.updateAvailable && (
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <button
+                          type="button"
                           onClick={onOpenUpdatePrompt}
-                          className="min-h-10 px-3.5 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-bold text-xs cursor-pointer"
+                          className="min-h-10 px-3.5 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-semibold text-xs cursor-pointer"
                         >
-                          Update to Latest
+                          Update to latest
                         </button>
                         {updateCheckResult.apkDownloadUrl && (
                           <a
@@ -1268,7 +1341,7 @@ export function SettingsModal({
                             className="min-h-10 px-3.5 rounded-xl liquid-glass-button font-semibold text-xs inline-flex items-center gap-1.5"
                           >
                             <Download className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
-                            <span>Latest Build</span>
+                            <span>Latest build</span>
                           </a>
                         )}
                       </div>

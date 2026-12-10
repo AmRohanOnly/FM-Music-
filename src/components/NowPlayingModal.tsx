@@ -176,6 +176,8 @@ export function NowPlayingModal({
   const [dragY, setDragY] = useState(0);
   const [isDraggingSheet, setIsDraggingSheet] = useState(false);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
+  const lyricsScrollRef = useRef<HTMLDivElement | null>(null);
+  const pointerScrubRef = useRef(false);
 
   const swipeRef = useRef<{
     active: boolean;
@@ -190,7 +192,7 @@ export function NowPlayingModal({
     if (!target) return;
     if (target.closest('input, select, textarea')) return;
     if (!allowInteractiveParent && target.closest('button, a')) return;
-    const scrollParent = target.closest('[data-lyrics-scroll="true"]') as HTMLElement | null;
+    const scrollParent = target.closest('[data-lyrics-scroll="true"], [data-sheet-scroll="true"]') as HTMLElement | null;
     if (scrollParent && scrollParent.scrollTop > 2) return;
     swipeRef.current = {
       active: true,
@@ -363,8 +365,11 @@ export function NowPlayingModal({
   }, [liveProgress.currentTime, lyricsOffsetMs, syncedLines]);
 
   useEffect(() => {
-    if (activeLineIdx >= 0 && activeLineRef.current) {
-      activeLineRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (activeLineIdx >= 0 && activeLineRef.current && lyricsScrollRef.current) {
+      const container = lyricsScrollRef.current;
+      const el = activeLineRef.current;
+      const targetTop = Math.max(0, el.offsetTop - container.clientHeight / 2 + el.clientHeight / 2);
+      container.scrollTo({ top: targetTop, behavior: 'smooth' });
     }
   }, [activeLineIdx, showSyncedLyrics]);
 
@@ -380,7 +385,7 @@ export function NowPlayingModal({
     <div
       className={`w-full ${
         desktopSidePane ? 'h-full min-h-[320px] max-h-[calc(100vh-140px)]' : 'h-full min-h-[240px] max-h-[380px]'
-      } rounded-[24px] p-4 md:p-5 flex flex-col gap-3 transition-all ${
+      } rounded-[24px] p-4 md:p-5 flex flex-col gap-3 transition-colors ${
         lyricsTheme === 'liquid-glass'
           ? 'fm-liquid-glass'
           : lyricsTheme === 'amoled'
@@ -388,29 +393,29 @@ export function NowPlayingModal({
           : lyricsTheme === 'editorial'
           ? 'bg-[#121014]/90 border border-white/10 font-serif'
           : lyricsTheme === 'karaoke'
-          ? 'bg-black/45 border border-[var(--fm-accent-border)] backdrop-blur-2xl'
-          : 'bg-black/30 border border-white/10 backdrop-blur-xl'
+          ? 'bg-black/45 border border-[var(--fm-accent-border)] backdrop-blur-xl'
+          : 'bg-black/30 border border-white/10 backdrop-blur-lg'
       }`}
       style={
         lyricsTheme === 'ambient-glow'
           ? {
               boxShadow:
-                'inset 0 0 60px rgba(var(--fm-accent-rgb), 0.16), 0 24px 60px rgba(0, 0, 0, 0.45)',
+                'inset 0 0 48px rgba(var(--fm-accent-rgb), 0.14), 0 20px 50px rgba(0, 0, 0, 0.45)',
             }
           : undefined
       }
     >
-      {/* Clean Header + Compact ... Options Toggle (Translation & Style tucked cleanly away) */}
+      {/* Header & Lyrics Options */}
       <div className="flex flex-col gap-2 shrink-0">
-        <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+        <div className="flex items-center justify-between gap-2 text-xs font-semibold">
           <div className="min-w-0 flex items-center gap-2">
             <span className="text-[var(--fm-accent)] truncate">
-              {isTrueSynced ? 'Synced Lyrics' : 'Lyrics'}
+              {isTrueSynced ? 'Synced lyrics' : 'Lyrics'}
             </span>
             {lyricsLoading ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--fm-accent)] shrink-0" />
             ) : lyricsData?.provider ? (
-              <span className="text-white/50 truncate">• {lyricsData.provider}</span>
+              <span className="text-white/50 font-normal truncate">· {lyricsData.provider}</span>
             ) : null}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -418,7 +423,8 @@ export function NowPlayingModal({
               type="button"
               onClick={() => setShowLyricsOptions((v) => !v)}
               title="Lyrics options & translation"
-              className={`w-7 h-7 rounded-full flex items-center justify-center border transition cursor-pointer ${
+              aria-label="Lyrics options and translation"
+              className={`w-7 h-7 rounded-full flex items-center justify-center border transition-colors cursor-pointer ${
                 showLyricsOptions || lyricsLang !== 'original'
                   ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] border-transparent'
                   : 'bg-white/10 text-white/75 border-white/15 hover:bg-white/20 hover:text-white'
@@ -433,7 +439,8 @@ export function NowPlayingModal({
                 setShowLyricsOptions(false);
               }}
               title="Hide lyrics"
-              className="w-7 h-7 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-white/75 hover:bg-white/20 hover:text-white transition cursor-pointer"
+              aria-label="Hide lyrics"
+              className="w-7 h-7 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-white/75 hover:bg-white/20 hover:text-white transition-colors cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -441,7 +448,7 @@ export function NowPlayingModal({
         </div>
 
         {showLyricsOptions && (
-          <div className="rounded-2xl bg-black/55 border border-white/15 p-3 space-y-2.5 animate-fade-in">
+          <div className="rounded-2xl bg-black/60 border border-white/15 p-3 space-y-2.5 animate-fade-in">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white/80">
                 <Languages className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
@@ -450,7 +457,7 @@ export function NowPlayingModal({
               <button
                 type="button"
                 onClick={() => setLyricsRefreshTick((n) => n + 1)}
-                className="px-2.5 py-1 rounded-full bg-white/10 text-[11px] font-semibold text-white/80 hover:bg-white/20 cursor-pointer"
+                className="px-2.5 py-1 rounded-full bg-white/10 text-[11px] font-semibold text-white/80 hover:bg-white/20 cursor-pointer transition-colors"
               >
                 Refetch
               </button>
@@ -463,9 +470,9 @@ export function NowPlayingModal({
                     key={lItem.id}
                     type="button"
                     onClick={() => handleSelectLyricsLang(lItem.id)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
                       active
-                        ? 'bg-white text-black border-white shadow-sm'
+                        ? 'bg-white text-black border-white'
                         : 'bg-white/8 text-white/75 border-white/15 hover:bg-white/15 hover:text-white'
                     }`}
                   >
@@ -474,7 +481,7 @@ export function NowPlayingModal({
                 );
               })}
             </div>
-            <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-white/10">
+            <div className="flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-white/10">
               {LYRICS_THEMES.map((themeItem) => {
                 const activeTheme = lyricsTheme === themeItem.id;
                 return (
@@ -482,9 +489,9 @@ export function NowPlayingModal({
                     key={themeItem.id}
                     type="button"
                     onClick={() => handleSelectLyricsTheme(themeItem.id)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
                       activeTheme
-                        ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] border-transparent shadow-sm'
+                        ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] border-transparent'
                         : 'bg-white/8 text-white/75 border-white/12 hover:bg-white/15 hover:text-white'
                     }`}
                   >
@@ -502,7 +509,7 @@ export function NowPlayingModal({
                         key={sz}
                         type="button"
                         onClick={() => onChangeLyricsPrefs({ lyricsFontScale: sz })}
-                        className={`px-2 py-0.5 rounded-full font-semibold capitalize cursor-pointer ${
+                        className={`px-2 py-0.5 rounded-full font-semibold capitalize cursor-pointer transition-colors ${
                           lyricsFontScale === sz
                             ? 'bg-white text-black'
                             : 'bg-white/10 text-white/75 hover:bg-white/20'
@@ -518,7 +525,7 @@ export function NowPlayingModal({
                         key={al}
                         type="button"
                         onClick={() => onChangeLyricsPrefs({ lyricsAlign: al })}
-                        className={`px-2 py-0.5 rounded-full font-semibold capitalize cursor-pointer ${
+                        className={`px-2 py-0.5 rounded-full font-semibold capitalize cursor-pointer transition-colors ${
                           lyricsAlign === al
                             ? 'bg-white text-black'
                             : 'bg-white/10 text-white/75 hover:bg-white/20'
@@ -529,15 +536,20 @@ export function NowPlayingModal({
                     ))}
                   </div>
                 </div>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-white/75">
-                    Sync Offset: <strong className="font-mono text-white">{lyricsOffsetMs > 0 ? `+${(lyricsOffsetMs / 1000).toFixed(2)}s` : `${(lyricsOffsetMs / 1000).toFixed(2)}s`}</strong>
+                    Sync offset:{' '}
+                    <strong className="font-mono tabular-nums text-white">
+                      {lyricsOffsetMs > 0
+                        ? `+${(lyricsOffsetMs / 1000).toFixed(2)}s`
+                        : `${(lyricsOffsetMs / 1000).toFixed(2)}s`}
+                    </strong>
                   </span>
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => onChangeLyricsPrefs({ lyricsOffsetMs: Math.max(-2000, lyricsOffsetMs - 250) })}
-                      className="px-2 py-0.5 rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+                      className="px-2 py-0.5 rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer tabular-nums"
                     >
                       -0.25s
                     </button>
@@ -551,7 +563,7 @@ export function NowPlayingModal({
                     <button
                       type="button"
                       onClick={() => onChangeLyricsPrefs({ lyricsOffsetMs: Math.min(2000, lyricsOffsetMs + 250) })}
-                      className="px-2 py-0.5 rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+                      className="px-2 py-0.5 rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer tabular-nums"
                     >
                       +0.25s
                     </button>
@@ -564,22 +576,26 @@ export function NowPlayingModal({
       </div>
 
       {/* Scrollable Synced Lines */}
-      <div data-lyrics-scroll="true" className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1">
+      <div
+        ref={lyricsScrollRef}
+        data-lyrics-scroll="true"
+        className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-1.5 pr-1"
+      >
         {syncedLines.length === 0 && (
           <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center px-4">
             <div className="text-sm font-semibold text-white">
-              {lyricsLoading ? 'Searching synced lyrics...' : 'Lyrics unavailable for this track'}
+              {lyricsLoading ? 'Searching lyrics' : 'Lyrics unavailable'}
             </div>
             <div className="text-xs text-white/55 mt-1">
               {lyricsLoading
-                ? 'Checking LRCLIB, Lyrics.ovh & translation providers'
-                : 'Try switching providers or tap retry above'}
+                ? 'Fetching synced lines'
+                : 'Open options above to refetch or switch language'}
             </div>
           </div>
         )}
         {activeLineIdx === -1 && syncedLines.length > 0 && (
-          <div className="px-3 py-1.5 text-xs font-medium tracking-widest text-[var(--fm-accent)]/85">
-            • • • Instrumental intro
+          <div className="px-3.5 py-1.5 text-xs font-medium text-[var(--fm-accent)]/85">
+            Instrumental intro
           </div>
         )}
 
@@ -601,25 +617,26 @@ export function NowPlayingModal({
 
           const activeTextClass =
             lyricsTheme === 'karaoke'
-              ? `${lyricsFontScale === 'compact' ? 'text-[16px]' : lyricsFontScale === 'xlarge' ? 'text-[22px]' : 'text-[19px]'} font-extrabold text-[var(--fm-accent-fg)]`
+              ? `${lyricsFontScale === 'compact' ? 'text-[16px]' : lyricsFontScale === 'xlarge' ? 'text-[22px]' : 'text-[19px]'} font-bold text-[var(--fm-accent-fg)]`
               : lyricsTheme === 'editorial'
-              ? `${lyricsFontScale === 'compact' ? 'text-[16px]' : lyricsFontScale === 'xlarge' ? 'text-[23px]' : 'text-[19px]'} font-bold text-white tracking-wide`
-              : `${lyricsFontScale === 'compact' ? 'text-[16px]' : lyricsFontScale === 'xlarge' ? 'text-[22px]' : 'text-[18px]'} font-bold text-white`;
+              ? `${lyricsFontScale === 'compact' ? 'text-[16px]' : lyricsFontScale === 'xlarge' ? 'text-[23px]' : 'text-[19px]'} font-semibold text-white`
+              : `${lyricsFontScale === 'compact' ? 'text-[16px]' : lyricsFontScale === 'xlarge' ? 'text-[22px]' : 'text-[18px]'} font-semibold text-white`;
           const inactiveTextSize =
             lyricsFontScale === 'compact' ? 'text-[13px]' : lyricsFontScale === 'xlarge' ? 'text-[17px]' : 'text-[15px]';
 
           return (
             <button
               key={`${line.timeSec}_${idx}`}
+              type="button"
               ref={isCurrent ? activeLineRef : undefined}
               onClick={() => onSeek(line.timeSec, true)}
-              className={`w-full ${lyricsAlign === 'center' ? 'text-center justify-center' : 'text-left justify-between'} flex items-center gap-3 px-3.5 py-2 rounded-[14px] transition-all cursor-pointer ${
+              className={`w-full ${lyricsAlign === 'center' ? 'text-center justify-center' : 'text-left justify-between'} flex items-center gap-3 px-3.5 py-2 rounded-[14px] transition-colors cursor-pointer ${
                 isCurrent ? activeContainerClass : 'hover:bg-white/5 border border-transparent'
               }`}
             >
               <span
                 style={{ opacity }}
-                className={`leading-snug transition-all ${lyricsAlign === 'center' ? 'flex-1 text-center' : ''} ${
+                className={`leading-snug transition-opacity ${lyricsAlign === 'center' ? 'flex-1 text-center' : ''} ${
                   isCurrent
                     ? activeTextClass
                     : lyricsTheme === 'editorial'
@@ -631,10 +648,10 @@ export function NowPlayingModal({
               </span>
               {lyricsAlign !== 'center' && (
                 <span
-                  className={`text-[11px] shrink-0 ${
+                  className={`text-[11px] font-mono tabular-nums shrink-0 ${
                     isCurrent
                       ? lyricsTheme === 'karaoke'
-                        ? 'text-[var(--fm-accent-fg)]/80 font-bold'
+                        ? 'text-[var(--fm-accent-fg)]/80 font-semibold'
                         : 'text-[var(--fm-accent)] font-semibold'
                       : 'text-white/40'
                   }`}
@@ -658,6 +675,9 @@ export function NowPlayingModal({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Now playing"
       onTouchStart={(e) => {
         if (e.touches.length === 1) {
           beginSheetDrag(e.touches[0].clientX, e.touches[0].clientY, e.target as HTMLElement | null, false);
@@ -676,7 +696,7 @@ export function NowPlayingModal({
         backgroundColor: '#050507',
         transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0) scale(${sheetScale})` : undefined,
         borderRadius: dragY > 4 ? '24px' : undefined,
-        transition: isDraggingSheet ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 220ms ease',
+        transition: isDraggingSheet ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
       }}
     >
       {/* Solid Ambient Gradient Backdrop Layer (never lets Search/Home bleed behind Back to Home) */}
@@ -685,7 +705,7 @@ export function NowPlayingModal({
         className="pointer-events-none absolute inset-0 z-0"
         style={{
           background:
-            'linear-gradient(160deg, rgba(var(--fm-accent-rgb, 245, 245, 247), 0.16) 0%, var(--fm-ambient-top, #0B0B0D) 30%, var(--fm-ambient-mid, #040405) 68%, #000000 100%)',
+            'linear-gradient(160deg, rgba(var(--fm-accent-rgb, 245, 245, 247), 0.14) 0%, var(--fm-ambient-top, #0B0B0D) 30%, var(--fm-ambient-mid, #040405) 68%, #000000 100%)',
         }}
       />
 
@@ -699,8 +719,8 @@ export function NowPlayingModal({
 
       <div
         className={`relative z-20 ${
-          isFramelessElectron ? 'pt-11' : 'pt-3 md:pt-4'
-        } px-4 md:px-8 max-w-6xl w-full mx-auto flex flex-col h-full pb-3 md:pb-5`}
+          isFramelessElectron ? 'pt-11' : 'pt-[max(0.75rem,env(safe-area-inset-top))] md:pt-4'
+        } px-4 md:px-8 max-w-6xl w-full mx-auto flex flex-col h-full pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pb-5`}
       >
         {/* Subtle Swipe-Down Drag Handle */}
         <div
@@ -710,76 +730,85 @@ export function NowPlayingModal({
           className="w-10 h-1 rounded-full bg-white/25 mx-auto mb-2 shrink-0 cursor-grab active:cursor-grabbing"
         />
 
-        {/* 1. Pinned Top Bar (Never pushed offscreen) */}
-        <div className="shrink-0 flex items-center justify-between gap-3 pb-3">
+        {/* 1. Pinned Top Bar */}
+        <div className="shrink-0 flex items-center justify-between gap-2 sm:gap-3 pb-3">
           <button
             type="button"
             onClick={onDismiss}
             title="Back to Home (Esc)"
+            aria-label="Minimize now playing"
             style={{ WebkitAppRegion: 'no-drag' } as any}
-            className="flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-white/12 border border-white/15 text-xs font-bold text-white hover:bg-white/20 transition cursor-pointer"
+            className="flex items-center gap-1.5 px-3 sm:px-3.5 h-9 rounded-full bg-white/12 border border-white/15 text-xs font-semibold text-white hover:bg-white/20 transition-colors cursor-pointer shrink-0"
           >
             <ChevronDown className="w-4 h-4" />
-            <span>Back to Home</span>
+            <span className="hidden sm:inline">Back to Home</span>
+            <span className="sm:hidden">Back</span>
           </button>
 
           {/* Audio / Video Mode Switcher Pill */}
           <div
-            className="flex items-center rounded-full bg-white/10 border border-white/10 p-1"
+            className="flex items-center rounded-full bg-white/10 border border-white/10 p-1 shrink-0"
             style={{ WebkitAppRegion: 'no-drag' } as any}
           >
             <button
+              type="button"
               onClick={() => setMediaMode('audio')}
-              className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                 mediaMode === 'audio'
                   ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                   : 'text-white/75 hover:text-white'
               }`}
             >
               <Headphones className="w-3.5 h-3.5" />
-              Audio
+              <span>Audio</span>
             </button>
             <button
+              type="button"
               onClick={() => {
                 setMediaMode('video');
                 setShowSyncedLyrics(false);
               }}
-              className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                 mediaMode === 'video'
                   ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
                   : 'text-white/75 hover:text-white'
               }`}
             >
               <Video className="w-3.5 h-3.5" />
-              Video
+              <span>Video</span>
             </button>
           </div>
 
           <button
+            type="button"
             onClick={() => onOpenOverflowMenu(track)}
+            aria-label="Track options"
             style={{ WebkitAppRegion: 'no-drag' } as any}
-            className="w-9 h-9 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 transition cursor-pointer"
+            className="w-9 h-9 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 transition-colors cursor-pointer shrink-0"
           >
             <MoreVertical className="w-4 h-4" />
           </button>
         </div>
 
-        {/* 2. Responsive Stage: Centered Single Column by Default, Expands to 2-Column Only When User Clicks Lyrics */}
+        {/* 2. Responsive Stage */}
         <div
-          className={`flex-1 min-h-0 overflow-y-auto md:overflow-hidden grid gap-5 md:gap-8 items-center ${
+          className={`flex-1 min-h-0 overflow-y-auto overscroll-contain grid gap-5 md:gap-8 items-center ${
             showSyncedLyrics
               ? 'grid-cols-1 md:grid-cols-[minmax(310px,430px)_1fr]'
               : 'grid-cols-1 max-w-xl w-full mx-auto'
           }`}
         >
           {/* Left Column: Bounded Artwork + Controls */}
-          <div className="flex flex-col items-center justify-center w-full max-w-md max-h-full overflow-y-auto no-scrollbar mx-auto py-1">
+          <div
+            data-sheet-scroll="true"
+            className="flex flex-col items-center justify-center w-full max-w-md max-h-full overflow-y-auto overscroll-contain no-scrollbar mx-auto py-1"
+          >
             <div className="w-full flex items-center justify-center my-1">
               {showSyncedLyrics ? (
                 <div className="w-full md:hidden">{renderLyricsCard(false)}</div>
               ) : null}
 
-              {(!showSyncedLyrics || typeof window === 'undefined') && mediaMode === 'video' ? (
+              {!showSyncedLyrics && mediaMode === 'video' ? (
                 <div className="w-full max-w-[420px] rounded-[22px] overflow-hidden bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] shadow-2xl">
                   <div className="relative aspect-video w-full">
                     <TrackArtwork src={track.thumbnail} alt={track.title} className="w-full h-full" />
@@ -790,22 +819,22 @@ export function NowPlayingModal({
                           'linear-gradient(180deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.78) 100%)',
                       }}
                     />
-                    <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-black/70 text-[10px] font-bold tracking-wider text-[var(--fm-accent)]">
-                      {state.isPlaying ? 'ARTWORK STAGE · AUDIO' : 'ARTWORK STAGE · PAUSED'}
+                    <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-black/70 text-[11px] font-medium text-white/90">
+                      {state.isPlaying ? 'Audio cover' : 'Paused'}
                     </span>
-                    <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between text-xs text-white/90">
-                      <span>{formatAudioQualityLabel(state.streamMimeType, state.streamBitrate)} · Static Artwork</span>
-                      <span className="text-white/60">{state.streamSource || 'Adaptive'}</span>
+                    <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between gap-2 text-xs text-white/90">
+                      <span className="truncate">{formatAudioQualityLabel(state.streamMimeType, state.streamBitrate)}</span>
+                      <span className="text-white/60 shrink-0">{state.streamSource || 'Adaptive'}</span>
                     </div>
                   </div>
                 </div>
               ) : !showSyncedLyrics ? (
                 <div
-                  className={`relative shrink-0 overflow-hidden transition-all ${
+                  className={`relative shrink-0 overflow-hidden transition-[border-radius,box-shadow] ${
                     artworkStyle === 'vinyl'
-                      ? 'rounded-full border-4 border-white/20 shadow-[0_18px_50px_rgba(0,0,0,0.65)] animate-spin'
+                      ? 'rounded-full border-4 border-white/20 shadow-[0_18px_50px_rgba(0,0,0,0.65)] animate-spin motion-reduce:animate-none'
                       : artworkStyle === 'glow'
-                      ? 'rounded-[24px] border border-white/20 shadow-[0_0_60px_rgba(var(--fm-accent-rgb),0.45)]'
+                      ? 'rounded-[24px] border border-white/20 shadow-[0_18px_44px_rgba(var(--fm-accent-rgb),0.26)]'
                       : 'rounded-[22px] shadow-2xl border border-white/15'
                   }`}
                   style={{
@@ -824,20 +853,23 @@ export function NowPlayingModal({
                     </div>
                   )}
                   {showVisualizer && state.isPlaying && artworkStyle !== 'vinyl' && (
-                    <div className="pointer-events-none absolute bottom-2.5 right-2.5 px-2 py-1 rounded-full bg-black/55 backdrop-blur-md flex items-end gap-0.5 h-6">
-                      <span className="w-0.5 h-3 bg-[var(--fm-accent)] animate-pulse rounded-full" />
-                      <span className="w-0.5 h-4 bg-[var(--fm-accent)] animate-pulse rounded-full [animation-delay:150ms]" />
-                      <span className="w-0.5 h-2.5 bg-[var(--fm-accent)] animate-pulse rounded-full [animation-delay:300ms]" />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute bottom-2.5 right-2.5 px-2 py-1 rounded-full bg-black/60 flex items-end gap-0.5 h-6"
+                    >
+                      <span className="w-0.5 bg-[var(--fm-accent)] anim-audio-bar-1 motion-reduce:animate-none rounded-full" />
+                      <span className="w-0.5 bg-[var(--fm-accent)] anim-audio-bar-2 motion-reduce:animate-none rounded-full" />
+                      <span className="w-0.5 bg-[var(--fm-accent)] anim-audio-bar-3 motion-reduce:animate-none rounded-full" />
                     </div>
                   )}
                 </div>
               ) : (
                 <div
-                  className={`hidden md:block relative shrink-0 overflow-hidden transition-all ${
+                  className={`hidden md:block relative shrink-0 overflow-hidden transition-[border-radius,box-shadow] ${
                     artworkStyle === 'vinyl'
-                      ? 'rounded-full border-4 border-white/20 shadow-[0_18px_50px_rgba(0,0,0,0.65)] animate-spin'
+                      ? 'rounded-full border-4 border-white/20 shadow-[0_18px_50px_rgba(0,0,0,0.65)] animate-spin motion-reduce:animate-none'
                       : artworkStyle === 'glow'
-                      ? 'rounded-[24px] border border-white/20 shadow-[0_0_60px_rgba(var(--fm-accent-rgb),0.45)]'
+                      ? 'rounded-[24px] border border-white/20 shadow-[0_18px_44px_rgba(var(--fm-accent-rgb),0.26)]'
                       : 'rounded-[22px] shadow-2xl border border-white/15'
                   }`}
                   style={{
@@ -863,8 +895,9 @@ export function NowPlayingModal({
               <div className="w-full my-2 rounded-[16px] bg-rose-500/20 border border-rose-500/40 px-4 py-2 flex items-center justify-between gap-3">
                 <span className="text-xs text-white truncate">{state.errorMessage}</span>
                 <button
+                  type="button"
                   onClick={onRetryTrack}
-                  className="shrink-0 px-3 py-1 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold"
+                  className="shrink-0 px-3 py-1 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-semibold cursor-pointer"
                 >
                   Retry
                 </button>
@@ -874,7 +907,7 @@ export function NowPlayingModal({
             {/* Track Info & Favorite / Share */}
             <div className="w-full flex items-center justify-between gap-3 my-2.5">
               <div className="min-w-0 flex-1">
-                <div className="text-xl font-bold text-white truncate">{track.title}</div>
+                <div className="text-xl font-semibold text-white truncate">{track.title}</div>
                 <button
                   type="button"
                   onClick={() => onOpenArtist?.(track.artist)}
@@ -885,20 +918,24 @@ export function NowPlayingModal({
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
+                  type="button"
                   onClick={() => onShareTrack(track)}
-                  className="px-3 py-2 rounded-full bg-white/10 border border-white/10 text-white hover:bg-white/20 transition cursor-pointer"
+                  className="w-10 h-10 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 transition-colors cursor-pointer"
                   title="Share"
+                  aria-label="Share track"
                 >
                   <Share2 className="w-4 h-4" />
                 </button>
                 <button
+                  type="button"
                   onClick={onToggleFavorite}
-                  className={`px-3.5 py-2 rounded-full border transition cursor-pointer ${
+                  className={`w-10 h-10 rounded-full border flex items-center justify-center transition-colors cursor-pointer ${
                     isFavorite
                       ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
                       : 'bg-white/10 border-white/10 text-white hover:bg-white/20'
                   }`}
-                  title="Favorite"
+                  title={isFavorite ? 'Remove from Liked' : 'Save to Liked'}
+                  aria-label={isFavorite ? 'Remove from Liked' : 'Save to Liked'}
                 >
                   <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
                 </button>
@@ -909,51 +946,69 @@ export function NowPlayingModal({
             <div className="w-full mb-2.5">
               <input
                 type="range"
+                aria-label="Seek position"
                 min={0}
                 max={effectiveDuration}
                 step={1}
                 value={displayTime}
-                onMouseDown={() => setIsScrubbing(true)}
-                onTouchStart={() => setIsScrubbing(true)}
+                onPointerDown={() => {
+                  pointerScrubRef.current = true;
+                  setIsScrubbing(true);
+                }}
                 onChange={(e) => {
                   const v = Number(e.target.value);
                   setScrubSec(v);
-                  setIsScrubbing(true);
-                  onSeek(v, false);
+                  if (pointerScrubRef.current) {
+                    onSeek(v, false);
+                  } else {
+                    onSeek(v, true);
+                  }
                 }}
-                onMouseUp={(e) => {
+                onPointerUp={(e) => {
+                  if (!pointerScrubRef.current) return;
+                  pointerScrubRef.current = false;
                   const v = Number((e.target as HTMLInputElement).value);
                   setIsScrubbing(false);
                   onSeek(v, true);
                 }}
-                onTouchEnd={(e) => {
-                  const v = Number((e.target as HTMLInputElement).value);
+                onPointerCancel={() => {
+                  pointerScrubRef.current = false;
                   setIsScrubbing(false);
-                  onSeek(v, true);
+                }}
+                onBlur={() => {
+                  if (pointerScrubRef.current) {
+                    pointerScrubRef.current = false;
+                    setIsScrubbing(false);
+                    onSeek(scrubSec, true);
+                  }
                 }}
                 className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-white/20 accent-[var(--fm-accent)]"
                 style={{
                   background: `linear-gradient(to right, var(--fm-accent) ${pct}%, rgba(255,255,255,0.2) ${pct}%)`,
                 }}
               />
-              <div className="flex items-center justify-between text-xs text-[var(--fm-text-muted)] mt-1">
+              <div className="flex items-center justify-between text-xs font-mono tabular-nums text-[var(--fm-text-muted)] mt-1.5">
                 <span>{formatTimeSec(displayTime)}</span>
                 <span>{formatTimeSec(effectiveDuration)}</span>
               </div>
             </div>
 
-            {/* Expressive Hero Playback Controls */}
+            {/* Playback Controls */}
             <div className="flex items-center justify-center gap-4 mb-2.5">
               <button
+                type="button"
                 onClick={onPrev}
-                className="w-12 h-12 rounded-[16px] bg-white/12 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 active:scale-95 transition cursor-pointer"
+                aria-label="Previous track"
+                className="w-12 h-12 rounded-[16px] bg-white/12 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 active:scale-95 transition-[transform,background-color] cursor-pointer"
               >
                 <SkipBack className="w-5 h-5 fill-current" />
               </button>
 
               <button
+                type="button"
                 onClick={onTogglePlay}
-                className="w-[84px] h-14 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-xl flex items-center justify-center hover:brightness-105 active:scale-95 transition cursor-pointer"
+                aria-label={state.isPlaying ? 'Pause' : 'Play'}
+                className="w-[84px] h-14 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-xl flex items-center justify-center hover:brightness-105 active:scale-95 transition-[transform,filter] cursor-pointer"
               >
                 {state.isBuffering ? (
                   <Loader2 className="w-5 h-5 animate-spin" />
@@ -965,8 +1020,10 @@ export function NowPlayingModal({
               </button>
 
               <button
+                type="button"
                 onClick={onNext}
-                className="w-12 h-12 rounded-[16px] bg-white/12 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 active:scale-95 transition cursor-pointer"
+                aria-label="Next track"
+                className="w-12 h-12 rounded-[16px] bg-white/12 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 active:scale-95 transition-[transform,background-color] cursor-pointer"
               >
                 <SkipForward className="w-5 h-5 fill-current" />
               </button>
@@ -978,7 +1035,8 @@ export function NowPlayingModal({
                 type="button"
                 onClick={onToggleMute}
                 title={state.isMuted ? 'Unmute' : 'Mute'}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-white/85 hover:bg-white/15 transition cursor-pointer shrink-0"
+                aria-label={state.isMuted ? 'Unmute' : 'Mute'}
+                className="w-7 h-7 rounded-full flex items-center justify-center text-white/85 hover:bg-white/15 transition-colors cursor-pointer shrink-0"
               >
                 {state.isMuted || state.volume === 0 ? (
                   <VolumeX className="w-4 h-4 text-[var(--fm-accent)]" />
@@ -1000,7 +1058,7 @@ export function NowPlayingModal({
                   background: `linear-gradient(to right, var(--fm-accent) ${state.isMuted ? 0 : state.volume}%, rgba(255,255,255,0.2) ${state.isMuted ? 0 : state.volume}%)`,
                 }}
               />
-              <span className="text-[11px] font-mono text-[var(--fm-text-muted)] w-9 text-right shrink-0">
+              <span className="text-[11px] font-mono tabular-nums text-[var(--fm-text-muted)] w-9 text-right shrink-0">
                 {state.isMuted ? 0 : state.volume}%
               </span>
             </div>
@@ -1008,9 +1066,11 @@ export function NowPlayingModal({
             {/* Utility Row + Queue Pill */}
             <div className="flex items-center justify-between w-full max-w-sm mx-auto mb-2">
               <button
+                type="button"
                 onClick={onOpenEqualizer}
                 title="Equalizer"
-                className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition cursor-pointer ${
+                aria-label="Equalizer"
+                className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition-colors cursor-pointer ${
                   eqActive
                     ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
                     : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
@@ -1020,9 +1080,11 @@ export function NowPlayingModal({
               </button>
 
               <button
+                type="button"
                 onClick={onStartRadio}
                 title="Start Radio (Similar songs)"
-                className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition cursor-pointer ${
+                aria-label="Start Radio"
+                className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition-colors cursor-pointer ${
                   state.isRadioActive
                     ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
                     : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
@@ -1032,9 +1094,11 @@ export function NowPlayingModal({
               </button>
 
               <button
+                type="button"
                 onClick={onToggleShuffle}
                 title="Shuffle"
-                className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition cursor-pointer ${
+                aria-label="Shuffle"
+                className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition-colors cursor-pointer ${
                   state.isShuffle
                     ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
                     : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
@@ -1044,9 +1108,14 @@ export function NowPlayingModal({
               </button>
 
               <button
-                onClick={() => setShowSyncedLyrics((v) => !v)}
+                type="button"
+                onClick={() => {
+                  setMediaMode('audio');
+                  setShowSyncedLyrics((v) => !v);
+                }}
                 title="Synced Lyrics"
-                className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition cursor-pointer ${
+                aria-label="Synced Lyrics"
+                className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition-colors cursor-pointer ${
                   showSyncedLyrics
                     ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
                     : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
@@ -1056,9 +1125,11 @@ export function NowPlayingModal({
               </button>
 
               <button
+                type="button"
                 onClick={onCycleRepeat}
                 title="Repeat"
-                className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition cursor-pointer ${
+                aria-label="Repeat mode"
+                className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition-colors cursor-pointer ${
                   state.repeatMode !== 'off'
                     ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
                     : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
@@ -1073,8 +1144,9 @@ export function NowPlayingModal({
             </div>
 
             <button
+              type="button"
               onClick={onOpenQueue}
-              className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 border border-white/10 text-xs font-medium text-[var(--fm-text)] hover:bg-white/15 transition cursor-pointer"
+              className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 border border-white/10 text-xs font-medium text-white hover:bg-white/15 transition-colors cursor-pointer tabular-nums"
             >
               <ListMusic className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
               <span>Queue ({nextCount})</span>

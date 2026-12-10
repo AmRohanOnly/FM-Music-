@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
@@ -103,7 +103,7 @@ const CAPABILITIES = [
     icon: Sliders,
     title: 'Cross-Platform Audio Engine',
     detail:
-      '10-band equalizer, ReplayGain loudness normalization, silence trim, configurable crossfade, and hardware-smooth WebAudio, Android, and iOS background playback.',
+      '3-band WebAudio equalizer, volume normalization, configurable crossfade, and background playback across Android, Windows, Mac, and iPhone.',
   },
   {
     icon: MessageSquareText,
@@ -137,6 +137,32 @@ const CAPABILITIES = [
   },
 ] as const;
 
+async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback
+  }
+  if (typeof document === 'undefined') return false;
+  try {
+    const el = document.createElement('textarea');
+    el.value = text;
+    el.setAttribute('readonly', '');
+    el.style.position = 'fixed';
+    el.style.opacity = '0';
+    document.body.appendChild(el);
+    el.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(el);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
   isDesktopShell = false,
   isInstalledPwa = false,
@@ -151,6 +177,15 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
   const [iosGuideTab, setIosGuideTab] = useState<'shortcut' | 'ipa'>('shortcut');
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedGatekeeperCmd, setCopiedGatekeeperCmd] = useState(false);
+  const linkTimerRef = useRef<number | null>(null);
+  const gatekeeperTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (linkTimerRef.current !== null) window.clearTimeout(linkTimerRef.current);
+      if (gatekeeperTimerRef.current !== null) window.clearTimeout(gatekeeperTimerRef.current);
+    };
+  }, []);
 
   const detectedPlatform = useMemo(() => detectVisitorPlatform(), []);
   const canUseWebPlayer = useMemo(
@@ -278,22 +313,18 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
       typeof window !== 'undefined'
         ? `${window.location.origin}${basePrefix || '/'}`
         : basePrefix || '/';
-    try {
-      await navigator.clipboard.writeText(shareUrl);
+    if (await copyTextSafe(shareUrl)) {
       setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2200);
-    } catch {
-      // Fallback ignored on restricted origins
+      if (linkTimerRef.current !== null) window.clearTimeout(linkTimerRef.current);
+      linkTimerRef.current = window.setTimeout(() => setCopiedLink(false), 2200);
     }
   };
 
   const handleCopyGatekeeperCommand = async () => {
-    try {
-      await navigator.clipboard.writeText('xattr -cr "/Applications/FM Music.app"');
+    if (await copyTextSafe('xattr -cr "/Applications/FM Music.app"')) {
       setCopiedGatekeeperCmd(true);
-      setTimeout(() => setCopiedGatekeeperCmd(false), 2200);
-    } catch {
-      // Fallback ignored
+      if (gatekeeperTimerRef.current !== null) window.clearTimeout(gatekeeperTimerRef.current);
+      gatekeeperTimerRef.current = window.setTimeout(() => setCopiedGatekeeperCmd(false), 2200);
     }
   };
 
@@ -337,11 +368,11 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
             </a>
           </nav>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={handleCopyShareLink}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#111114] px-3 py-2 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#111114] px-3 py-2 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white cursor-pointer whitespace-nowrap"
             >
               {copiedLink ? (
                 <>
@@ -361,7 +392,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
               <button
                 type="button"
                 onClick={onEnterPlayer}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 py-2 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 py-2 text-xs font-semibold text-[#070709] transition-colors hover:bg-white cursor-pointer whitespace-nowrap"
               >
                 <Play className="h-3.5 w-3.5 fill-current" />
                 <span>{isDesktopShell ? 'Back to Player' : 'Open Web Player'}</span>
@@ -371,7 +402,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                 href={catalog.platforms.android.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 py-2 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 py-2 text-xs font-semibold text-[#070709] transition-colors hover:bg-white whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>Download APK</span>
@@ -381,7 +412,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                 href={catalog.platforms.windows.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 py-2 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 py-2 text-xs font-semibold text-[#070709] transition-colors hover:bg-white whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>Download Windows App</span>
@@ -389,7 +420,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
             ) : (
               <a
                 href="#downloads"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 py-2 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 py-2 text-xs font-semibold text-[#070709] transition-colors hover:bg-white whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>Get FM Music</span>
@@ -425,13 +456,13 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
               </div>
 
               <h1 className="text-3xl font-semibold tracking-tight text-[#F5F5F7] sm:text-5xl sm:leading-[1.08]">
-                A high-craft music player built for every screen you listen on.
+                Listen across every device, keep your library local
               </h1>
 
               <p className="mt-5 max-w-xl text-base leading-relaxed text-[#A1A1AA]">
-                Download the native app on Android and Windows PC, or stream seamlessly on Mac &amp;
-                iPhone via Safari with one-tap Home Screen and Dock shortcuts—ad-free audio,
-                synced lyrics, 10-band EQ, and offline backups across every device.
+                Install the native app on Android and Windows, or stream on Mac and iPhone via
+                Safari with Home Screen and Dock shortcuts—ad-free audio, synced lyrics, 3-band EQ,
+                and portable JSON backups.
               </p>
 
               {!canUseWebPlayer && (
@@ -535,17 +566,17 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                 )}
               </div>
 
-              <div className="mt-8 grid grid-cols-3 gap-4 border-t border-white/[0.08] pt-6">
+              <div className="mt-8 grid grid-cols-3 gap-3 sm:gap-4 border-t border-white/[0.08] pt-6">
                 <div>
-                  <div className="text-lg font-semibold tabular-nums text-[#F5F5F7]">4 Platforms</div>
+                  <div className="text-base sm:text-lg font-semibold tabular-nums text-[#F5F5F7]">4 Platforms</div>
                   <div className="mt-0.5 text-xs text-[#8E8E98]">Android, Win, Mac, iOS</div>
                 </div>
                 <div>
-                  <div className="text-lg font-semibold tabular-nums text-[#F5F5F7]">10-Band EQ</div>
+                  <div className="text-base sm:text-lg font-semibold tabular-nums text-[#F5F5F7]">3-Band EQ</div>
                   <div className="mt-0.5 text-xs text-[#8E8E98]">Normalize, Crossfade</div>
                 </div>
                 <div>
-                  <div className="text-lg font-semibold tabular-nums text-[#F5F5F7]">Zero Lock-In</div>
+                  <div className="text-base sm:text-lg font-semibold tabular-nums text-[#F5F5F7]">Zero Lock-In</div>
                   <div className="mt-0.5 text-xs text-[#8E8E98]">Local JSON Backup</div>
                 </div>
               </div>
@@ -629,8 +660,8 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                     </div>
 
                     <div className="mt-5 border-t border-white/[0.06] pt-3">
-                      <div className="text-[10px] uppercase tracking-wider text-[#71717A]">
-                        Desktop Hotkeys
+                      <div className="text-[11px] font-medium text-[#71717A]">
+                        Desktop hotkeys
                       </div>
                       <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-[#A1A1AA]">
                         <kbd className="rounded border border-white/12 bg-[#16161B] px-1.5 py-0.5 font-mono text-[10px] text-[#F5F5F7]">
@@ -840,28 +871,28 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                   </div>
 
                   {/* Mode Switcher */}
-                  <div className="mt-4 inline-flex rounded-lg border border-white/10 bg-[#0B0B0E] p-1 text-xs">
+                  <div className="mt-4 flex flex-wrap sm:inline-flex gap-1 rounded-lg border border-white/10 bg-[#0B0B0E] p-1 text-xs">
                     <button
                       type="button"
                       onClick={() => setMacGuideTab('shortcut')}
-                      className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                      className={`rounded-md px-3 py-1.5 font-medium transition-colors cursor-pointer ${
                         macGuideTab === 'shortcut'
                           ? 'bg-white/12 text-[#F5F5F7]'
                           : 'text-[#8E8E98] hover:text-[#D4D4D8]'
                       }`}
                     >
-                      1. Dock Shortcut (Fastest)
+                      1. Dock Shortcut
                     </button>
                     <button
                       type="button"
                       onClick={() => setMacGuideTab('dmg')}
-                      className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                      className={`rounded-md px-3 py-1.5 font-medium transition-colors cursor-pointer ${
                         macGuideTab === 'dmg'
                           ? 'bg-white/12 text-[#F5F5F7]'
                           : 'text-[#8E8E98] hover:text-[#D4D4D8]'
                       }`}
                     >
-                      2. Native DMG App
+                      2. Native DMG
                     </button>
                   </div>
 
@@ -947,14 +978,14 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                           <strong>System Settings &rarr; Privacy &amp; Security &rarr; Open Anyway</strong>.
                         </p>
                         <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#070709] px-2.5 py-1.5">
-                          <code className="flex items-center gap-1.5 truncate font-mono text-[11px] text-[#D4D4D8]">
+                          <code className="flex min-w-0 flex-1 items-center gap-1.5 truncate font-mono text-[11px] text-[#D4D4D8]">
                             <Terminal className="h-3 w-3 shrink-0 text-[#8E8E98]" />
-                            xattr -cr &quot;/Applications/FM Music.app&quot;
+                            <span className="truncate">xattr -cr &quot;/Applications/FM Music.app&quot;</span>
                           </code>
                           <button
                             type="button"
                             onClick={handleCopyGatekeeperCommand}
-                            className="shrink-0 text-[11px] font-medium text-[#A1A1AA] hover:text-white"
+                            className="shrink-0 text-[11px] font-medium text-[#A1A1AA] hover:text-white cursor-pointer"
                           >
                             {copiedGatekeeperCmd ? 'Copied' : 'Copy'}
                           </button>
@@ -1044,22 +1075,22 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                   </div>
 
                   {/* Mode Switcher */}
-                  <div className="mt-4 inline-flex rounded-lg border border-white/10 bg-[#0B0B0E] p-1 text-xs">
+                  <div className="mt-4 flex flex-wrap sm:inline-flex gap-1 rounded-lg border border-white/10 bg-[#0B0B0E] p-1 text-xs">
                     <button
                       type="button"
                       onClick={() => setIosGuideTab('shortcut')}
-                      className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                      className={`rounded-md px-3 py-1.5 font-medium transition-colors cursor-pointer ${
                         iosGuideTab === 'shortcut'
                           ? 'bg-white/12 text-[#F5F5F7]'
                           : 'text-[#8E8E98] hover:text-[#D4D4D8]'
                       }`}
                     >
-                      1. Home Screen App (No PC)
+                      1. Home Screen App
                     </button>
                     <button
                       type="button"
                       onClick={() => setIosGuideTab('ipa')}
-                      className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                      className={`rounded-md px-3 py-1.5 font-medium transition-colors cursor-pointer ${
                         iosGuideTab === 'ipa'
                           ? 'bg-white/12 text-[#F5F5F7]'
                           : 'text-[#8E8E98] hover:text-[#D4D4D8]'
@@ -1113,11 +1144,11 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                     </div>
                   ) : (
                     <div className="mt-4 space-y-2.5 text-xs leading-relaxed text-[#A1A1AA]">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-[#D4D4D8]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-medium text-[#D4D4D8] truncate min-w-0">
                           {catalog.platforms.ios.fileName}
                         </span>
-                        <span className="tabular-nums text-[#8E8E98]">
+                        <span className="tabular-nums text-[#8E8E98] shrink-0">
                           {formatSizeLabel(catalog.platforms.ios.sizeBytes)}
                         </span>
                       </div>

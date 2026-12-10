@@ -205,6 +205,7 @@ class InAppPlayerManager {
   private pendingFallbackProxyUrl: string | null = null;
   private failedSourcesForTrack = new Set<string>();
   private streamRecoveryCount = 0;
+  private isRecoveringStream = false;
   private isSeeking = false;
   private seekDebounceTimeout: any = null;
   private seekGeneration = 0;
@@ -949,139 +950,145 @@ class InAppPlayerManager {
 
   private async recoverAudioPlayback(audio: HTMLAudioElement, track: Track): Promise<void> {
     if (this.audioFallback !== audio || this.state.currentTrack?.id !== track.id) return;
+    if (this.isRecoveringStream) return;
+    this.isRecoveringStream = true;
     const expectedReqId = this.activeExtractionRequestId;
     const resumeSec = Math.max(0, Math.floor(this.state.currentTime || audio.currentTime || 0));
-    const currentSource = String(this.state.streamSource || '').trim();
-    if (currentSource) {
-      this.failedSourcesForTrack.add(currentSource);
-    }
-
-    const playRecoveredUrl = async (
-      nextUrl: string,
-      sourceLabel: string,
-      mimeType: string,
-      bitrate?: number,
-      backupProxyUrl?: string | null
-    ): Promise<boolean> => {
-      if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
-        return true;
+    try {
+      const currentSource = String(this.state.streamSource || '').trim();
+      if (currentSource) {
+        this.failedSourcesForTrack.add(currentSource);
       }
-      this.pendingFallbackProxyUrl =
-        backupProxyUrl && backupProxyUrl !== nextUrl ? backupProxyUrl : null;
-      this.pendingInitialSeekSec = resumeSec > 2 ? resumeSec : 0;
-      this.state.streamSource = sourceLabel;
-      this.state.streamBitrate = bitrate || 160000;
-      this.state.streamMimeType = mimeType;
-      this.state.extractedStreamUrl = nextUrl;
-      this.state.errorMessage = null;
-      const prepared = this.prepareAudioElementForUrl(nextUrl);
-      prepared.src = nextUrl;
-      prepared.playbackRate = this.state.playbackRate;
-      this.publish();
-      try {
-        await prepared.play();
-        return true;
-      } catch (err: any) {
-        if (err?.name === 'AbortError') return true;
-        if (err?.name === 'NotAllowedError') {
-          this.state.isPlaying = false;
-          this.state.isBuffering = false;
-          this.state.errorMessage = 'Tap Play to start audio.';
-          this.publish();
+
+      const playRecoveredUrl = async (
+        nextUrl: string,
+        sourceLabel: string,
+        mimeType: string,
+        bitrate?: number,
+        backupProxyUrl?: string | null
+      ): Promise<boolean> => {
+        if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
           return true;
         }
-        return false;
+        this.pendingFallbackProxyUrl =
+          backupProxyUrl && backupProxyUrl !== nextUrl ? backupProxyUrl : null;
+        this.pendingInitialSeekSec = resumeSec > 2 ? resumeSec : 0;
+        this.state.streamSource = sourceLabel;
+        this.state.streamBitrate = bitrate || 160000;
+        this.state.streamMimeType = mimeType;
+        this.state.extractedStreamUrl = nextUrl;
+        this.state.errorMessage = null;
+        const prepared = this.prepareAudioElementForUrl(nextUrl);
+        prepared.src = nextUrl;
+        prepared.playbackRate = this.state.playbackRate;
+        this.publish();
+        try {
+          await prepared.play();
+          return true;
+        } catch (err: any) {
+          if (err?.name === 'AbortError') return true;
+          if (err?.name === 'NotAllowedError') {
+            this.state.isPlaying = false;
+            this.state.isBuffering = false;
+            this.state.errorMessage = 'Tap Play to start audio.';
+            this.publish();
+            return true;
+          }
+          return false;
+        }
+      };
+
+      if (this.pendingFallbackProxyUrl) {
+        const nextProxy = this.pendingFallbackProxyUrl;
+        this.pendingFallbackProxyUrl = null;
+        const ok = await playRecoveredUrl(
+          nextProxy,
+          currentSource || 'Stream Proxy',
+          this.state.streamMimeType || 'audio/mp4',
+          this.state.streamBitrate
+        );
+        if (ok) return;
       }
-    };
 
-    if (this.pendingFallbackProxyUrl) {
-      const nextProxy = this.pendingFallbackProxyUrl;
-      this.pendingFallbackProxyUrl = null;
-      const ok = await playRecoveredUrl(
-        nextProxy,
-        currentSource || 'Stream Proxy',
-        this.state.streamMimeType || 'audio/mp4',
-        this.state.streamBitrate
-      );
-      if (ok) return;
-    }
+      while (this.streamRecoveryCount < 3) {
+        if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
+          return;
+        }
+        this.streamRecoveryCount += 1;
+        const excludedList = [...this.failedSourcesForTrack];
 
-    while (this.streamRecoveryCount < 3) {
-      if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
-        return;
-      }
-      this.streamRecoveryCount += 1;
-      const excludedList = [...this.failedSourcesForTrack];
+        if (track.youtubeId) {
+          const refreshed = await musicNetworkClient
+            .extractPlayerStreamUrl(track.youtubeId, {
+              title: track.title,
+              artist: track.artist,
+              duration: track.duration,
+              refresh: true,
+              excludeSources: excludedList,
+            })
+            .catch(() => null);
+          if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
+            return;
+          }
+          if (refreshed) {
+            const { primaryUrl, backupProxyUrl } = this.resolveDirectAudioChoice(refreshed);
+            const sourceFresh = !this.failedSourcesForTrack.has(refreshed.source);
+            if (primaryUrl && (sourceFresh || primaryUrl !== audio.src)) {
+              const ok = await playRecoveredUrl(
+                primaryUrl,
+                refreshed.source,
+                refreshed.mimeType || 'audio/mp4',
+                refreshed.bitrate,
+                backupProxyUrl
+              );
+              if (ok) return;
+            }
+            if (refreshed.source) {
+              this.failedSourcesForTrack.add(refreshed.source);
+            }
+          }
+        }
 
-      if (track.youtubeId) {
-        const refreshed = await musicNetworkClient
-          .extractPlayerStreamUrl(track.youtubeId, {
-            title: track.title,
-            artist: track.artist,
-            duration: track.duration,
-            refresh: true,
-            excludeSources: excludedList,
-          })
+        const altId = await musicNetworkClient
+          .resolveAlternateVideoId(track.title, track.artist, track.youtubeId)
           .catch(() => null);
         if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
           return;
         }
-        if (refreshed) {
-          const { primaryUrl, backupProxyUrl } = this.resolveDirectAudioChoice(refreshed);
-          const sourceFresh = !this.failedSourcesForTrack.has(refreshed.source);
-          if (primaryUrl && (sourceFresh || primaryUrl !== audio.src)) {
-            const ok = await playRecoveredUrl(
-              primaryUrl,
-              refreshed.source,
-              refreshed.mimeType || 'audio/mp4',
-              refreshed.bitrate,
-              backupProxyUrl
-            );
-            if (ok) return;
+        if (altId && altId !== track.youtubeId) {
+          const altStream = await musicNetworkClient
+            .extractPlayerStreamUrl(altId, {
+              title: track.title,
+              artist: track.artist,
+              duration: track.duration,
+              refresh: true,
+              excludeSources: [...this.failedSourcesForTrack],
+            })
+            .catch(() => null);
+          if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
+            return;
           }
-          if (refreshed.source) {
-            this.failedSourcesForTrack.add(refreshed.source);
+          if (altStream) {
+            const { primaryUrl, backupProxyUrl } = this.resolveDirectAudioChoice(altStream);
+            if (primaryUrl) {
+              const ok = await playRecoveredUrl(
+                primaryUrl,
+                altStream.source,
+                altStream.mimeType || 'audio/mp4',
+                altStream.bitrate,
+                backupProxyUrl
+              );
+              if (ok) return;
+            }
           }
         }
       }
 
-      const altId = await musicNetworkClient
-        .resolveAlternateVideoId(track.title, track.artist, track.youtubeId)
-        .catch(() => null);
-      if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
-        return;
+      if (this.activeExtractionRequestId === expectedReqId && this.state.currentTrack?.id === track.id) {
+        this.handleAdFreeStreamUnavailable(track, resumeSec);
       }
-      if (altId && altId !== track.youtubeId) {
-        const altStream = await musicNetworkClient
-          .extractPlayerStreamUrl(altId, {
-            title: track.title,
-            artist: track.artist,
-            duration: track.duration,
-            refresh: true,
-            excludeSources: [...this.failedSourcesForTrack],
-          })
-          .catch(() => null);
-        if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
-          return;
-        }
-        if (altStream) {
-          const { primaryUrl, backupProxyUrl } = this.resolveDirectAudioChoice(altStream);
-          if (primaryUrl) {
-            const ok = await playRecoveredUrl(
-              primaryUrl,
-              altStream.source,
-              altStream.mimeType || 'audio/mp4',
-              altStream.bitrate,
-              backupProxyUrl
-            );
-            if (ok) return;
-          }
-        }
-      }
-    }
-
-    if (this.activeExtractionRequestId === expectedReqId && this.state.currentTrack?.id === track.id) {
-      this.handleAdFreeStreamUnavailable(track, resumeSec);
+    } finally {
+      this.isRecoveringStream = false;
     }
   }
 
@@ -1150,6 +1157,7 @@ class InAppPlayerManager {
     this.pendingFallbackProxyUrl = null;
     this.failedSourcesForTrack = new Set<string>();
     this.streamRecoveryCount = 0;
+    this.isRecoveringStream = false;
     this.recentHistory.push(track.id);
     if (this.recentHistory.length > 12) {
       this.recentHistory.shift();
@@ -1220,11 +1228,11 @@ class InAppPlayerManager {
               this.publish();
               return;
             }
-            this.handleAdFreeStreamUnavailable(track, 0);
+            void this.recoverAudioPlayback(prepared, track);
           });
           return;
         }
-        this.handleAdFreeStreamUnavailable(track, 0);
+        void this.recoverAudioPlayback(audio, track);
       });
       this.publish();
     };

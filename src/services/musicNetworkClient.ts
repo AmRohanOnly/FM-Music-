@@ -678,7 +678,7 @@ export class MusicNetworkClient {
         const res = await fetch(
           apiUrl(`/api/stream/${encodeURIComponent(cleanId)}${qs ? `?${qs}` : ''}`),
           {
-            signal: this.createAbortSignal(9000),
+            signal: this.createAbortSignal(18000),
           }
         );
         if (res.ok) {

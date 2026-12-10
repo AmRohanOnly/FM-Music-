@@ -30,6 +30,19 @@ import {
   USER_AGENT,
 } from './src/services/musicBackendCore.ts';
 
+// Dual-stack ISPs frequently exceed Node's 250-500ms default Happy Eyeballs attempt timeout
+// on IPv6 while IPv4 TLS stalls; giving autoSelectFamily 2500ms prevents fetch/stream timeouts on PC.
+try {
+  if (typeof (net as any).setDefaultAutoSelectFamily === 'function') {
+    (net as any).setDefaultAutoSelectFamily(true);
+  }
+  if (typeof (net as any).setDefaultAutoSelectFamilyAttemptTimeout === 'function') {
+    (net as any).setDefaultAutoSelectFamilyAttemptTimeout(2500);
+  }
+} catch {
+  // ignore on older Node runtimes
+}
+
 const currentDir =
   typeof __dirname !== 'undefined' && __dirname
     ? __dirname

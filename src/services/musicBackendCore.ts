@@ -1181,15 +1181,21 @@ export async function extractBestAudioStream(
 
   const runExtraction = async (): Promise<ExtractedStreamEntry | null> => {
     // Stage 0: When track metadata is available, prefer high-confidence 320kbps ad-free CDN stream
-    // (direct CORS-safe, zero 1 MiB YouTube cutoffs, full-length seekable & downloadable)
+    // with a 5.2s cap so a warm Saavn+CDN verify never gets aborted mid-flight into slow fallbacks.
     if (options.title && !excluded.has('saavn_adfree_320')) {
-      const strongSaavn = await resolveAdFreeSaavnStream({
-        videoId: cleanId,
-        title: options.title,
-        artist: options.artist,
-        durationSec: options.durationSec,
-        minScore: 68,
-      }).catch(() => null);
+      const strongSaavn = await Promise.race([
+        resolveAdFreeSaavnStream({
+          videoId: cleanId,
+          title: options.title,
+          artist: options.artist,
+          durationSec: options.durationSec,
+          minScore: 68,
+        }).catch(() => null),
+        new Promise<null>((resolve) => {
+          const t = setTimeout(() => resolve(null), 5200);
+          if (typeof (t as any)?.unref === 'function') (t as any).unref();
+        }),
+      ]);
       if (strongSaavn) {
         const entry = buildSaavnEntry(strongSaavn);
         serverStreamCache.set(cleanId, entry);
@@ -1200,7 +1206,13 @@ export async function extractBestAudioStream(
     if (!cipherDeobfuscator.getPreloadStatus().isPreloaded) {
       await cipherDeobfuscator.preloadPlayerCode().catch(() => {});
     }
-    const visitorToken = await ensureVisitorToken();
+    const visitorToken = await Promise.race([
+      ensureVisitorToken(),
+      new Promise<null>((resolve) => {
+        const t = setTimeout(() => resolve(null), 2200);
+        if (typeof (t as any)?.unref === 'function') (t as any).unref();
+      }),
+    ]);
 
     const innerTubeProfiles = [
       {
@@ -1236,51 +1248,54 @@ export async function extractBestAudioStream(
           deviceModel: 'RealityDevice17,1',
         },
       },
-    ];
+    ].filter((profile) => !excluded.has(profile.label));
 
-    for (const profile of innerTubeProfiles) {
-      if (excluded.has(profile.label)) continue;
+    if (innerTubeProfiles.length > 0) {
       try {
-        const response = await fetch(profile.endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'User-Agent': profile.userAgent,
-            'X-Goog-Api-Format-Version': '1',
-            'X-YouTube-Client-Name': profile.clientId,
-            'X-YouTube-Client-Version': profile.clientVersion,
-            Origin: profile.origin,
-            Referer: `${profile.origin}/`,
-            ...(visitorToken ? { 'X-Goog-Visitor-Id': visitorToken } : {}),
-          },
-          body: JSON.stringify({
-            context: {
-              client: {
-                clientName: profile.clientName,
-                clientVersion: profile.clientVersion,
-                hl: 'en',
-                gl: 'US',
-                ...profile.extra,
-                ...(visitorToken ? { visitorData: visitorToken } : {}),
+        const fastEntry = await Promise.any(
+          innerTubeProfiles.map(async (profile) => {
+            const response = await fetch(profile.endpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'User-Agent': profile.userAgent,
+                'X-Goog-Api-Format-Version': '1',
+                'X-YouTube-Client-Name': profile.clientId,
+                'X-YouTube-Client-Version': profile.clientVersion,
+                Origin: profile.origin,
+                Referer: `${profile.origin}/`,
+                ...(visitorToken ? { 'X-Goog-Visitor-Id': visitorToken } : {}),
               },
-            },
-            videoId: cleanId,
-            contentCheckOk: true,
-            racyCheckOk: true,
-          }),
-          signal: AbortSignal.timeout(4000),
-        });
-
-        if (response.ok) {
-          const data = (await response.json()) as any;
-          const entry = buildStreamEntryFromAdaptive(cleanId, data, profile.label, profile.userAgent, true);
-          if (entry) {
-            serverStreamCache.set(cleanId, entry);
+              body: JSON.stringify({
+                context: {
+                  client: {
+                    clientName: profile.clientName,
+                    clientVersion: profile.clientVersion,
+                    hl: 'en',
+                    gl: 'US',
+                    ...profile.extra,
+                    ...(visitorToken ? { visitorData: visitorToken } : {}),
+                  },
+                },
+                videoId: cleanId,
+                contentCheckOk: true,
+                racyCheckOk: true,
+              }),
+              signal: AbortSignal.timeout(4000),
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = (await response.json()) as any;
+            const entry = buildStreamEntryFromAdaptive(cleanId, data, profile.label, profile.userAgent, true);
+            if (!entry) throw new Error('no_entry');
             return entry;
-          }
+          })
+        );
+        if (fastEntry) {
+          serverStreamCache.set(cleanId, fastEntry);
+          return fastEntry;
         }
       } catch {
-        // Try next profile
+        // Fall through to WEB_REMIX / Saavn / Piped
       }
     }
 

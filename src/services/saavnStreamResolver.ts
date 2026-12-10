@@ -327,134 +327,134 @@ async function verifyStreamCandidateUrl(
   candidateUrls: Array<{ url: string; bitrate: number; quality: string }>,
   browserOnly = false
 ): Promise<{ url: string; bitrate: number; quality: string; contentLength?: string } | null> {
+  if (candidateUrls.length === 0) return null;
   const baseHeaders = !browserOnly ? { 'User-Agent': SAAVN_UA } : undefined;
-  for (const option of candidateUrls) {
-    try {
-      const head = await fetch(option.url, {
-        method: 'HEAD',
-        ...(baseHeaders ? { headers: baseHeaders } : {}),
-        signal: createTimeoutSignal(2500),
-      });
-      if (head.ok) {
-        const len = head.headers.get('content-length') || undefined;
-        return { ...option, contentLength: len };
+  const checks = await Promise.all(
+    candidateUrls.map(async (option) => {
+      try {
+        const probe = await fetch(option.url, {
+          method: 'GET',
+          headers: { ...(baseHeaders || {}), Range: 'bytes=0-1' },
+          signal: createTimeoutSignal(2200),
+        });
+        if (probe.ok || probe.status === 206) {
+          const cr = probe.headers.get('content-range') || '';
+          const total = cr.includes('/') ? cr.split('/').pop()?.trim() : undefined;
+          const len =
+            total && /^\d+$/.test(total) ? total : probe.headers.get('content-length') || undefined;
+          try {
+            await probe.body?.cancel();
+          } catch {}
+          return { ...option, contentLength: len };
+        }
+      } catch {
+        // Ignore failed variant
       }
-    } catch {
-      // Fall through to tiny range probe
+      return null;
+    })
+  );
+  // Prefer highest bitrate option that succeeded
+  return checks.find((x) => x !== null) || null;
+}
+
+async function fetchOfficialSaavnCandidates(searchQuery: string): Promise<NormalizedCandidate[]> {
+  const candidates: NormalizedCandidate[] = [];
+  const apiUrl = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=6&p=1&q=${encodeURIComponent(
+    searchQuery
+  )}`;
+  const res = await fetch(apiUrl, {
+    headers: { 'User-Agent': SAAVN_UA, Accept: 'application/json' },
+    signal: createTimeoutSignal(3200),
+  });
+  if (!res.ok) return candidates;
+  const json = (await res.json()) as any;
+  const results = Array.isArray(json?.results) ? json.results : [];
+  for (const item of results) {
+    const enc = String(item?.more_info?.encrypted_media_url || '').trim();
+    if (!enc) continue;
+    const can320 = item?.more_info?.['320kbps'] === 'true' || item?.more_info?.['320kbps'] === true;
+    const urls: Array<{ url: string; bitrate: number; quality: string }> = [];
+    if (can320) {
+      const u320 = decryptSaavnMediaUrl(enc, true);
+      if (u320) urls.push({ url: u320, bitrate: 320000, quality: 'AUDIO_QUALITY_HIGH' });
     }
-    try {
-      const probe = await fetch(option.url, {
-        method: 'GET',
-        headers: { ...(baseHeaders || {}), Range: 'bytes=0-1' },
-        signal: createTimeoutSignal(2500),
-      });
-      if (probe.ok || probe.status === 206) {
-        const cr = probe.headers.get('content-range') || '';
-        const total = cr.includes('/') ? cr.split('/').pop()?.trim() : undefined;
-        const len = total && /^\d+$/.test(total) ? total : probe.headers.get('content-length') || undefined;
-        try {
-          await probe.body?.cancel();
-        } catch {}
-        return { ...option, contentLength: len };
-      }
-    } catch {
-      // Try lower bitrate variant
+    const u160 = decryptSaavnMediaUrl(enc, false);
+    if (u160 && !urls.some((x) => x.url === u160)) {
+      urls.push({ url: u160, bitrate: 160000, quality: 'AUDIO_QUALITY_MEDIUM' });
     }
+    if (urls.length === 0) continue;
+
+    const artistList = Array.isArray(item?.more_info?.artistMap?.primary_artists)
+      ? item.more_info.artistMap.primary_artists.map((a: any) => a?.name || '').filter(Boolean).join(', ')
+      : String(item?.subtitle || '');
+
+    candidates.push({
+      title: String(item?.title || item?.song || ''),
+      artists: artistList,
+      durationSec: Number(item?.more_info?.duration || 0),
+      candidateUrls: urls,
+    });
   }
-  return null;
+  return candidates;
+}
+
+async function fetchMirrorSaavnCandidates(searchQuery: string): Promise<NormalizedCandidate[]> {
+  const candidates: NormalizedCandidate[] = [];
+  const mirrorUrl = `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(
+    searchQuery
+  )}&limit=6`;
+  const res = await fetch(mirrorUrl, { signal: createTimeoutSignal(3200) });
+  if (!res.ok) return candidates;
+  const json = (await res.json()) as any;
+  const results = Array.isArray(json?.data?.results) ? json.data.results : [];
+  for (const item of results) {
+    const dls = Array.isArray(item?.downloadUrl) ? item.downloadUrl : [];
+    const urls = [...dls]
+      .reverse()
+      .filter((d: any) => typeof d?.link === 'string' && d.link.startsWith('http'))
+      .slice(0, 2)
+      .map((d: any) => {
+        const q = String(d.quality || '');
+        const kbps = parseInt(q, 10) || 160;
+        return {
+          url: String(d.link).replace(/^http:\/\//i, 'https://'),
+          bitrate: kbps * 1000,
+          quality: kbps >= 320 ? 'AUDIO_QUALITY_HIGH' : 'AUDIO_QUALITY_MEDIUM',
+        };
+      });
+    if (urls.length === 0) continue;
+    candidates.push({
+      title: String(item?.name || ''),
+      artists: String(item?.primaryArtists || ''),
+      durationSec: Number(item?.duration || 0),
+      candidateUrls: urls,
+    });
+  }
+  return candidates;
 }
 
 async function querySaavnCandidates(
   searchQuery: string,
   browserOnly: boolean
 ): Promise<NormalizedCandidate[]> {
-  const candidates: NormalizedCandidate[] = [];
-
-  // 1. Official JioSaavn v4 search API + pure-TS DES decryption (server/Worker only)
-  if (!browserOnly) {
-    try {
-      const apiUrl = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=6&p=1&q=${encodeURIComponent(
-        searchQuery
-      )}`;
-      const res = await fetch(apiUrl, {
-        headers: { 'User-Agent': SAAVN_UA, Accept: 'application/json' },
-        signal: createTimeoutSignal(3500),
-      });
-      if (res.ok) {
-        const json = (await res.json()) as any;
-        const results = Array.isArray(json?.results) ? json.results : [];
-        for (const item of results) {
-          const enc = String(item?.more_info?.encrypted_media_url || '').trim();
-          if (!enc) continue;
-          const can320 = item?.more_info?.['320kbps'] === 'true' || item?.more_info?.['320kbps'] === true;
-          const urls: Array<{ url: string; bitrate: number; quality: string }> = [];
-          if (can320) {
-            const u320 = decryptSaavnMediaUrl(enc, true);
-            if (u320) urls.push({ url: u320, bitrate: 320000, quality: 'AUDIO_QUALITY_HIGH' });
-          }
-          const u160 = decryptSaavnMediaUrl(enc, false);
-          if (u160 && !urls.some((x) => x.url === u160)) {
-            urls.push({ url: u160, bitrate: 160000, quality: 'AUDIO_QUALITY_MEDIUM' });
-          }
-          if (urls.length === 0) continue;
-
-          const artistList = Array.isArray(item?.more_info?.artistMap?.primary_artists)
-            ? item.more_info.artistMap.primary_artists.map((a: any) => a?.name || '').filter(Boolean).join(', ')
-            : String(item?.subtitle || '');
-
-          candidates.push({
-            title: String(item?.title || item?.song || ''),
-            artists: artistList,
-            durationSec: Number(item?.more_info?.duration || 0),
-            candidateUrls: urls,
-          });
-        }
-      }
-    } catch {
-      // Fall through to mirror
-    }
+  if (browserOnly) {
+    return fetchMirrorSaavnCandidates(searchQuery).catch(() => []);
   }
-
-  // 2. Fallback public JioSaavn JSON mirror if official search yielded nothing or in browser
-  if (candidates.length === 0) {
-    try {
-      const mirrorUrl = `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(
-        searchQuery
-      )}&limit=6`;
-      const res = await fetch(mirrorUrl, { signal: createTimeoutSignal(3500) });
-      if (res.ok) {
-        const json = (await res.json()) as any;
-        const results = Array.isArray(json?.data?.results) ? json.data.results : [];
-        for (const item of results) {
-          const dls = Array.isArray(item?.downloadUrl) ? item.downloadUrl : [];
-          const urls = [...dls]
-            .reverse()
-            .filter((d: any) => typeof d?.link === 'string' && d.link.startsWith('http'))
-            .slice(0, 2)
-            .map((d: any) => {
-              const q = String(d.quality || '');
-              const kbps = parseInt(q, 10) || 160;
-              return {
-                url: String(d.link).replace(/^http:\/\//i, 'https://'),
-                bitrate: kbps * 1000,
-                quality: kbps >= 320 ? 'AUDIO_QUALITY_HIGH' : 'AUDIO_QUALITY_MEDIUM',
-              };
-            });
-          if (urls.length === 0) continue;
-          candidates.push({
-            title: String(item?.name || ''),
-            artists: String(item?.primaryArtists || ''),
-            durationSec: Number(item?.duration || 0),
-            candidateUrls: urls,
-          });
-        }
-      }
-    } catch {
-      // Ignore
-    }
+  // Race official JioSaavn API + JSON mirror in parallel so one slow endpoint never blocks playback
+  try {
+    return await Promise.any([
+      fetchOfficialSaavnCandidates(searchQuery).then((c) => {
+        if (c.length === 0) throw new Error('empty');
+        return c;
+      }),
+      fetchMirrorSaavnCandidates(searchQuery).then((c) => {
+        if (c.length === 0) throw new Error('empty');
+        return c;
+      }),
+    ]);
+  } catch {
+    return [];
   }
-
-  return candidates;
 }
 
 /**

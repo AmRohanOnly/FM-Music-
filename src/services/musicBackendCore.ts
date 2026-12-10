@@ -152,87 +152,98 @@ export function parseDurationToSeconds(durationText: string): number {
     .trim()
     .split(':')
     .map((p) => parseInt(p, 10));
-  if (parts.some((n) => Number.isNaN(n))) return 210;
+  if (parts.some((n) => Number.isNaN(n) || n < 0)) return 210;
   if (parts.length === 2) return parts[0] * 60 + parts[1];
   if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
   return 210;
 }
 
 export function upgradeThumbnailUrl(url: string, videoId: string): string {
-  if (!url) return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  if (!url) return videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '';
   return url
     .replace(/w\d+-h\d+-l\d+-rj/, 'w544-h544-l90-rj')
     .replace(/=w\d+-h\d+/, '=w544-h544')
     .replace(/=s\d+/, '=s544');
 }
 
-const SEARCH_SUGGESTION_CACHE = new Map<string, { suggestions: string[]; cachedAt: number }>();
+const searchSuggestionCache = new BoundedLruCache<string, string[]>(150, 10 * 60_000);
+const searchSuggestionInFlight = new Map<string, Promise<string[]>>();
 
 export async function fetchYouTubeMusicSearchSuggestions(query: string): Promise<string[]> {
   const clean = query.trim();
   if (!clean) return [];
   const cacheKey = clean.toLowerCase();
-  const cached = SEARCH_SUGGESTION_CACHE.get(cacheKey);
-  if (cached && Date.now() - cached.cachedAt < 10 * 60 * 1000) {
-    return cached.suggestions;
+  const cached = searchSuggestionCache.get(cacheKey);
+  if (cached) {
+    return cached;
   }
 
-  try {
-    const res = await fetch(
-      'https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': USER_AGENT,
-        },
-        body: JSON.stringify({
-          context: {
-            client: {
-              clientName: 'WEB_REMIX',
-              clientVersion: '1.20240101.01.00',
-              hl: 'en',
-              gl: 'US',
-            },
-          },
-          input: clean,
-        }),
-        signal: AbortSignal.timeout(3000),
-      }
-    );
+  const existing = searchSuggestionInFlight.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
 
-    if (res.ok) {
-      const data = (await res.json()) as any;
-      const contents = data?.contents || [];
-      const suggestions: string[] = [];
-      const seen = new Set<string>();
-      for (const sec of contents) {
-        const items = sec?.searchSuggestionsSectionRenderer?.contents || [];
-        for (const entry of items) {
-          const runs =
-            entry?.searchSuggestionRenderer?.suggestion?.runs ||
-            entry?.historySuggestionRenderer?.suggestion?.runs ||
-            [];
-          const text = runs.map((r: { text?: string }) => r.text || '').join('').trim();
-          if (text && !seen.has(text.toLowerCase())) {
-            seen.add(text.toLowerCase());
-            suggestions.push(text);
+  const task = (async (): Promise<string[]> => {
+    try {
+      const res = await fetch(
+        'https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': USER_AGENT,
+          },
+          body: JSON.stringify({
+            context: {
+              client: {
+                clientName: 'WEB_REMIX',
+                clientVersion: '1.20240101.01.00',
+                hl: 'en',
+                gl: 'US',
+              },
+            },
+            input: clean,
+          }),
+          signal: AbortSignal.timeout(3000),
+        }
+      );
+
+      if (res.ok) {
+        const data = (await res.json()) as any;
+        const contents = data?.contents || [];
+        const suggestions: string[] = [];
+        const seen = new Set<string>();
+        for (const sec of contents) {
+          const items = sec?.searchSuggestionsSectionRenderer?.contents || [];
+          for (const entry of items) {
+            const runs =
+              entry?.searchSuggestionRenderer?.suggestion?.runs ||
+              entry?.historySuggestionRenderer?.suggestion?.runs ||
+              [];
+            const text = runs.map((r: { text?: string }) => r.text || '').join('').trim();
+            if (text && !seen.has(text.toLowerCase())) {
+              seen.add(text.toLowerCase());
+              suggestions.push(text);
+            }
+            if (suggestions.length >= 8) break;
           }
           if (suggestions.length >= 8) break;
         }
-        if (suggestions.length >= 8) break;
+        searchSuggestionCache.set(cacheKey, suggestions);
+        return suggestions;
       }
-      if (SEARCH_SUGGESTION_CACHE.size > 150) {
-        const firstKey = SEARCH_SUGGESTION_CACHE.keys().next().value;
-        if (firstKey) SEARCH_SUGGESTION_CACHE.delete(firstKey);
-      }
-      SEARCH_SUGGESTION_CACHE.set(cacheKey, { suggestions, cachedAt: Date.now() });
-      return suggestions;
+    } catch {
+      // ignore suggestion error
     }
-  } catch {
-    // ignore suggestion error
+    return [];
+  })();
+
+  searchSuggestionInFlight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    searchSuggestionInFlight.delete(cacheKey);
   }
-  return [];
 }
 
 function collectInnerTubeNodes(root: any, targetKey: string, out: any[]): void {
@@ -598,6 +609,7 @@ export async function fetchYouTubeMusicAlbumPage(
 }
 
 const chartsCache = new BoundedLruCache<string, ParsedMusicTrack[]>(12, 20 * 60_000);
+const chartsInFlight = new Map<string, Promise<{ region: string; label: string; tracks: ParsedMusicTrack[] }>>();
 
 const REGION_CHARTS_LABELS: Record<string, { label: string; fallbackQuery: string }> = {
   ZZ: { label: 'Global', fallbackQuery: 'global top 50 songs hits charts' },
@@ -617,102 +629,116 @@ export async function fetchRegionalCharts(
     return { region, label: info.label, tracks: cached };
   }
 
-  const tracks: ParsedMusicTrack[] = [];
-  const seen = new Set<string>();
-  const glCode = region === 'ZZ' ? 'US' : region;
+  const existing = chartsInFlight.get(region);
+  if (existing) {
+    return existing;
+  }
 
-  try {
-    const visitorToken = await ensureVisitorToken();
-    const res = await fetch('https://music.youtube.com/youtubei/v1/browse?prettyPrint=false', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': USER_AGENT,
-        'X-YouTube-Client-Name': '67',
-        'X-YouTube-Client-Version': '1.20260707.12.00',
-        Origin: 'https://music.youtube.com',
-        Referer: 'https://music.youtube.com/',
-        ...(visitorToken ? { 'X-Goog-Visitor-Id': visitorToken } : {}),
-      },
-      body: JSON.stringify({
-        context: {
-          client: {
-            clientName: 'WEB_REMIX',
-            clientVersion: '1.20260707.12.00',
-            hl: 'en',
-            gl: glCode,
-            ...(visitorToken ? { visitorData: visitorToken } : {}),
-          },
+  const task = (async (): Promise<{ region: string; label: string; tracks: ParsedMusicTrack[] }> => {
+    const tracks: ParsedMusicTrack[] = [];
+    const seen = new Set<string>();
+    const glCode = region === 'ZZ' ? 'US' : region;
+
+    try {
+      const visitorToken = await ensureVisitorToken();
+      const res = await fetch('https://music.youtube.com/youtubei/v1/browse?prettyPrint=false', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': USER_AGENT,
+          'X-YouTube-Client-Name': '67',
+          'X-YouTube-Client-Version': '1.20260707.12.00',
+          Origin: 'https://music.youtube.com',
+          Referer: 'https://music.youtube.com/',
+          ...(visitorToken ? { 'X-Goog-Visitor-Id': visitorToken } : {}),
         },
-        browseId: 'FEmusic_charts',
-      }),
-      signal: AbortSignal.timeout(7000),
-    });
+        body: JSON.stringify({
+          context: {
+            client: {
+              clientName: 'WEB_REMIX',
+              clientVersion: '1.20260707.12.00',
+              hl: 'en',
+              gl: glCode,
+              ...(visitorToken ? { visitorData: visitorToken } : {}),
+            },
+          },
+          browseId: 'FEmusic_charts',
+        }),
+        signal: AbortSignal.timeout(7000),
+      });
 
-    if (res.ok) {
-      const data = (await res.json()) as any;
-      const nodes: any[] = [];
-      collectInnerTubeNodes(data, 'musicResponsiveListItemRenderer', nodes);
-      for (const node of nodes) {
-        const parsed = parseInnerTubeTrackItem(node, 'Charts', `${info.label} Charts`);
-        if (parsed && !seen.has(parsed.youtubeId)) {
-          seen.add(parsed.youtubeId);
-          tracks.push(parsed);
-          if (tracks.length >= 24) break;
+      if (res.ok) {
+        const data = (await res.json()) as any;
+        const nodes: any[] = [];
+        collectInnerTubeNodes(data, 'musicResponsiveListItemRenderer', nodes);
+        for (const node of nodes) {
+          const parsed = parseInnerTubeTrackItem(node, 'Charts', `${info.label} Charts`);
+          if (parsed && !seen.has(parsed.youtubeId)) {
+            seen.add(parsed.youtubeId);
+            tracks.push(parsed);
+            if (tracks.length >= 24) break;
+          }
+        }
+        if (tracks.length < 8) {
+          const twoRowNodes: any[] = [];
+          collectInnerTubeNodes(data, 'musicTwoRowItemRenderer', twoRowNodes);
+          for (const card of twoRowNodes) {
+            const vid = String(card?.navigationEndpoint?.watchEndpoint?.videoId || '').trim();
+            const title = (card?.title?.runs || []).map((r: any) => r.text || '').join('').trim();
+            if (!vid || !title || seen.has(vid)) continue;
+            const subtitle = (card?.subtitle?.runs || [])
+              .map((r: any) => r.text || '')
+              .join('')
+              .trim();
+            const thumbs =
+              card?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
+            const rawThumb = String(thumbs[thumbs.length - 1]?.url || '');
+            seen.add(vid);
+            tracks.push({
+              id: `ytm_${vid}`,
+              youtubeId: vid,
+              title,
+              artist: subtitle || 'Top Charts',
+              album: `${info.label} Charts`,
+              duration: '3:30',
+              durationSeconds: 210,
+              thumbnailUrl: upgradeThumbnailUrl(rawThumb, vid),
+              source: 'youtube_music',
+            });
+            if (tracks.length >= 24) break;
+          }
         }
       }
-      if (tracks.length < 8) {
-        const twoRowNodes: any[] = [];
-        collectInnerTubeNodes(data, 'musicTwoRowItemRenderer', twoRowNodes);
-        for (const card of twoRowNodes) {
-          const vid = String(card?.navigationEndpoint?.watchEndpoint?.videoId || '').trim();
-          const title = (card?.title?.runs || []).map((r: any) => r.text || '').join('').trim();
-          if (!vid || !title || seen.has(vid)) continue;
-          const subtitle = (card?.subtitle?.runs || [])
-            .map((r: any) => r.text || '')
-            .join('')
-            .trim();
-          const thumbs =
-            card?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
-          const rawThumb = String(thumbs[thumbs.length - 1]?.url || '');
-          seen.add(vid);
+    } catch {
+      // Fallback below
+    }
+
+    if (tracks.length < 6) {
+      const fallback = await searchYouTubeMusic(info.fallbackQuery, 20);
+      for (const item of fallback) {
+        if (!seen.has(item.youtubeId)) {
+          seen.add(item.youtubeId);
           tracks.push({
-            id: `ytm_${vid}`,
-            youtubeId: vid,
-            title,
-            artist: subtitle || 'Top Charts',
-            album: `${info.label} Charts`,
-            duration: '3:30',
-            durationSeconds: 210,
-            thumbnailUrl: upgradeThumbnailUrl(rawThumb, vid),
-            source: 'youtube_music',
+            ...item,
+            album: item.album === 'Single' ? `${info.label} Charts` : item.album,
           });
           if (tracks.length >= 24) break;
         }
       }
     }
-  } catch {
-    // Fallback below
-  }
 
-  if (tracks.length < 6) {
-    const fallback = await searchYouTubeMusic(info.fallbackQuery, 20);
-    for (const item of fallback) {
-      if (!seen.has(item.youtubeId)) {
-        seen.add(item.youtubeId);
-        tracks.push({
-          ...item,
-          album: item.album === 'Single' ? `${info.label} Charts` : item.album,
-        });
-        if (tracks.length >= 24) break;
-      }
+    if (tracks.length > 0) {
+      chartsCache.set(region, tracks);
     }
-  }
+    return { region, label: info.label, tracks };
+  })();
 
-  if (tracks.length > 0) {
-    chartsCache.set(region, tracks);
+  chartsInFlight.set(region, task);
+  try {
+    return await task;
+  } finally {
+    chartsInFlight.delete(region);
   }
-  return { region, label: info.label, tracks };
 }
 
 export async function searchYouTubeMusic(
@@ -787,46 +813,59 @@ export async function searchYouTubeMusic(
 
 let cachedVisitorToken: string | null = null;
 let visitorTokenFetchedAt = 0;
+let visitorTokenInFlight: Promise<string | null> | null = null;
 
 export async function ensureVisitorToken(): Promise<string | null> {
   if (cachedVisitorToken && Date.now() - visitorTokenFetchedAt < 30 * 60_000) {
     return cachedVisitorToken;
   }
-  try {
-    const res = await fetch('https://music.youtube.com/youtubei/v1/visitor_id?prettyPrint=false', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': USER_AGENT,
-        'X-YouTube-Client-Name': '67',
-        'X-YouTube-Client-Version': '1.20260707.12.00',
-        Origin: 'https://music.youtube.com',
-      },
-      body: JSON.stringify({
-        context: {
-          client: {
-            clientName: 'WEB_REMIX',
-            clientVersion: '1.20260707.12.00',
-            hl: 'en',
-            gl: 'US',
-          },
-        },
-      }),
-      signal: AbortSignal.timeout(4500),
-    });
-    if (res.ok) {
-      const json = (await res.json()) as { responseContext?: { visitorData?: string } };
-      const vd = json?.responseContext?.visitorData?.trim();
-      if (vd) {
-        cachedVisitorToken = vd;
-        visitorTokenFetchedAt = Date.now();
-        return vd;
-      }
-    }
-  } catch {
-    // ignore
+  if (visitorTokenInFlight) {
+    return visitorTokenInFlight;
   }
-  return cachedVisitorToken;
+
+  visitorTokenInFlight = (async () => {
+    try {
+      const res = await fetch('https://music.youtube.com/youtubei/v1/visitor_id?prettyPrint=false', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': USER_AGENT,
+          'X-YouTube-Client-Name': '67',
+          'X-YouTube-Client-Version': '1.20260707.12.00',
+          Origin: 'https://music.youtube.com',
+        },
+        body: JSON.stringify({
+          context: {
+            client: {
+              clientName: 'WEB_REMIX',
+              clientVersion: '1.20260707.12.00',
+              hl: 'en',
+              gl: 'US',
+            },
+          },
+        }),
+        signal: AbortSignal.timeout(4500),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { responseContext?: { visitorData?: string } };
+        const vd = json?.responseContext?.visitorData?.trim();
+        if (vd) {
+          cachedVisitorToken = vd;
+          visitorTokenFetchedAt = Date.now();
+          return vd;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return cachedVisitorToken;
+  })();
+
+  try {
+    return await visitorTokenInFlight;
+  } finally {
+    visitorTokenInFlight = null;
+  }
 }
 
 function collectPanelVideoRenderers(
@@ -876,6 +915,7 @@ function collectPanelVideoRenderers(
 }
 
 const suggestionsCache = new BoundedLruCache<string, ParsedMusicTrack[]>(100, 15 * 60_000);
+const suggestionsInFlight = new Map<string, Promise<ParsedMusicTrack[]>>();
 
 export async function fetchUpNextSuggestions(
   videoId: string,
@@ -891,128 +931,204 @@ export async function fetchUpNextSuggestions(
     if (cached && cached.length > 0) return cached;
   }
 
-  const tracks: ParsedMusicTrack[] = [];
-  const seen = new Set<string>(cleanId ? [cleanId] : []);
-  const seenSignatures = new Set<string>();
-  const seedArtistLower = String(options.artist || '').trim().toLowerCase();
-  const pushUnique = (candidate: ParsedMusicTrack) => {
-    const vid = String(candidate.youtubeId || '').trim();
-    const sig = `${candidate.title.toLowerCase().trim()}|${candidate.artist.toLowerCase().trim()}`;
-    if (!candidate.title || (vid && seen.has(vid)) || seenSignatures.has(sig)) return;
-    if (
-      tuner === 'discover' &&
-      seedArtistLower &&
-      candidate.artist.toLowerCase().includes(seedArtistLower)
-    ) {
-      return;
-    }
-    if (vid) seen.add(vid);
-    seenSignatures.add(sig);
-    tracks.push(candidate);
-  };
+  const inFlightKey = `${cacheKey}::${(fallbackQuery || '').trim().toLowerCase()}::${(options.artist || '').trim().toLowerCase()}::${(options.title || '').trim().toLowerCase()}`;
+  const existing = cleanId ? suggestionsInFlight.get(inFlightKey) : undefined;
+  if (existing) return existing;
 
-  if (
-    tuner !== 'chill' &&
-    tuner !== 'upbeat' &&
-    tuner !== 'deep_cuts' &&
-    cleanId &&
-    !cleanId.startsWith('local_') &&
-    !cleanId.startsWith('uploaded_')
-  ) {
-    const visitorToken = await ensureVisitorToken();
-    try {
-      const res = await fetch('https://music.youtube.com/youtubei/v1/next?prettyPrint=false', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': USER_AGENT,
-          'X-YouTube-Client-Name': '67',
-          'X-YouTube-Client-Version': '1.20260707.12.00',
-          Origin: 'https://music.youtube.com',
-          Referer: 'https://music.youtube.com/',
-          ...(visitorToken ? { 'X-Goog-Visitor-Id': visitorToken } : {}),
-        },
-        body: JSON.stringify({
-          context: {
-            client: {
-              clientName: 'WEB_REMIX',
-              clientVersion: '1.20260707.12.00',
-              hl: 'en',
-              gl: 'US',
-              ...(visitorToken ? { visitorData: visitorToken } : {}),
-            },
-          },
-          videoId: cleanId,
-          playlistId: `RDAMVM${cleanId}`,
-          isAudioOnly: true,
-          enablePersistentPlaylistPanel: true,
-        }),
-        signal: AbortSignal.timeout(6000),
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        const rawPanelTracks: ParsedMusicTrack[] = [];
-        collectPanelVideoRenderers(data, rawPanelTracks, new Set(cleanId ? [cleanId] : []));
-        for (const item of rawPanelTracks) {
-          pushUnique(item);
-        }
+  const run = async (): Promise<ParsedMusicTrack[]> => {
+    const tracks: ParsedMusicTrack[] = [];
+    const seen = new Set<string>(cleanId ? [cleanId] : []);
+    const seenSignatures = new Set<string>();
+    const seedArtistLower = String(options.artist || '').trim().toLowerCase();
+    const pushUnique = (candidate: ParsedMusicTrack) => {
+      const vid = String(candidate.youtubeId || '').trim();
+      const sig = `${candidate.title.toLowerCase().trim()}|${candidate.artist.toLowerCase().trim()}`;
+      if (!candidate.title || (vid && seen.has(vid)) || seenSignatures.has(sig)) return;
+      if (
+        tuner === 'discover' &&
+        seedArtistLower &&
+        candidate.artist.toLowerCase().includes(seedArtistLower)
+      ) {
+        return;
       }
-    } catch {
-      // Fall through to enrichment
-    }
-  }
+      if (vid) seen.add(vid);
+      seenSignatures.add(sig);
+      tracks.push(candidate);
+    };
 
-  if (tracks.length < Math.min(tuner === 'all' ? 12 : targetCount, targetCount)) {
-    const tunerQueries =
-      tuner === 'familiar'
-        ? [options.artist ? `${options.artist} top hits best songs` : '']
-        : tuner === 'discover'
-          ? [
-              options.artist ? `artists similar to ${options.artist} songs` : '',
-              options.title ? `${options.title} indie mix` : '',
-            ]
-          : tuner === 'deep_cuts'
-            ? [options.artist ? `${options.artist} unplugged acoustic b-side live` : '']
-            : tuner === 'chill'
-              ? [options.artist ? `${options.artist} chill acoustic lofi mix` : 'chill acoustic lofi beats']
-              : tuner === 'upbeat'
-                ? [
-                    options.artist
-                      ? `${options.artist} upbeat dance party remix`
-                      : 'upbeat high energy pop dance hits',
-                  ]
-                : [];
-    const queryCandidates = [
-      ...tunerQueries,
-      options.artist && options.title ? `${options.artist} ${options.title} similar songs` : '',
-      options.artist ? `${options.artist} mix songs` : '',
-      fallbackQuery ? fallbackQuery.trim() : '',
-      options.vibe && options.vibe !== 'Top hits' ? `${options.vibe} music mix` : '',
-    ].filter((q, idx, arr) => q.length >= 2 && arr.indexOf(q) === idx);
-
-    for (const q of queryCandidates) {
-      if (tracks.length >= targetCount) break;
+    if (
+      tuner !== 'chill' &&
+      tuner !== 'upbeat' &&
+      tuner !== 'deep_cuts' &&
+      cleanId &&
+      !cleanId.startsWith('local_') &&
+      !cleanId.startsWith('uploaded_')
+    ) {
+      const visitorToken = await ensureVisitorToken();
       try {
-        const found = await searchYouTubeMusic(q, 16);
-        for (const item of found) {
-          pushUnique(item);
-          if (tracks.length >= targetCount) break;
+        const res = await fetch('https://music.youtube.com/youtubei/v1/next?prettyPrint=false', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': USER_AGENT,
+            'X-YouTube-Client-Name': '67',
+            'X-YouTube-Client-Version': '1.20260707.12.00',
+            Origin: 'https://music.youtube.com',
+            Referer: 'https://music.youtube.com/',
+            ...(visitorToken ? { 'X-Goog-Visitor-Id': visitorToken } : {}),
+          },
+          body: JSON.stringify({
+            context: {
+              client: {
+                clientName: 'WEB_REMIX',
+                clientVersion: '1.20260707.12.00',
+                hl: 'en',
+                gl: 'US',
+                ...(visitorToken ? { visitorData: visitorToken } : {}),
+              },
+            },
+            videoId: cleanId,
+            playlistId: `RDAMVM${cleanId}`,
+            isAudioOnly: true,
+            enablePersistentPlaylistPanel: true,
+          }),
+          signal: AbortSignal.timeout(6000),
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          const rawPanelTracks: ParsedMusicTrack[] = [];
+          collectPanelVideoRenderers(data, rawPanelTracks, new Set(cleanId ? [cleanId] : []));
+          for (const item of rawPanelTracks) {
+            pushUnique(item);
+          }
         }
       } catch {
-        // Ignore
+        // Fall through to enrichment
       }
     }
-  }
 
-  const sliced = tracks.slice(0, targetCount);
-  if (sliced.length > 0 && cleanId) {
-    suggestionsCache.set(cacheKey, sliced);
+    if (tracks.length < Math.min(tuner === 'all' ? 12 : targetCount, targetCount)) {
+      const tunerQueries =
+        tuner === 'familiar'
+          ? [options.artist ? `${options.artist} top hits best songs` : '']
+          : tuner === 'discover'
+            ? [
+                options.artist ? `artists similar to ${options.artist} songs` : '',
+                options.title ? `${options.title} indie mix` : '',
+              ]
+            : tuner === 'deep_cuts'
+              ? [options.artist ? `${options.artist} unplugged acoustic b-side live` : '']
+              : tuner === 'chill'
+                ? [options.artist ? `${options.artist} chill acoustic lofi mix` : 'chill acoustic lofi beats']
+                : tuner === 'upbeat'
+                  ? [
+                      options.artist
+                        ? `${options.artist} upbeat dance party remix`
+                        : 'upbeat high energy pop dance hits',
+                    ]
+                  : [];
+      const queryCandidates = [
+        ...tunerQueries,
+        options.artist && options.title ? `${options.artist} ${options.title} similar songs` : '',
+        options.artist ? `${options.artist} mix songs` : '',
+        fallbackQuery ? fallbackQuery.trim() : '',
+        options.vibe && options.vibe !== 'Top hits' ? `${options.vibe} music mix` : '',
+      ].filter((q, idx, arr) => q.length >= 2 && arr.indexOf(q) === idx);
+
+      for (const q of queryCandidates) {
+        if (tracks.length >= targetCount) break;
+        try {
+          const found = await searchYouTubeMusic(q, 16);
+          for (const item of found) {
+            pushUnique(item);
+            if (tracks.length >= targetCount) break;
+          }
+        } catch {
+          // Ignore
+        }
+      }
+    }
+
+    const sliced = tracks.slice(0, targetCount);
+    if (sliced.length > 0 && cleanId) {
+      suggestionsCache.set(cacheKey, sliced);
+    }
+    return sliced;
+  };
+
+  if (!cleanId) return run();
+  const task = run();
+  suggestionsInFlight.set(inFlightKey, task);
+  try {
+    return await task;
+  } finally {
+    suggestionsInFlight.delete(inFlightKey);
   }
-  return sliced;
 }
 
 const serverStreamCache = new BoundedLruCache<string, ExtractedStreamEntry>(200, 0);
+const streamExtractionInFlight = new Map<string, Promise<ExtractedStreamEntry | null>>();
+
+function buildStreamEntryFromAdaptive(
+  cleanId: string,
+  data: any,
+  source: string,
+  userAgent: string,
+  preferMp4: boolean
+): ExtractedStreamEntry | null {
+  const adaptive = Array.isArray(data?.streamingData?.adaptiveFormats)
+    ? data.streamingData.adaptiveFormats
+    : [];
+  const audioFormats = adaptive
+    .filter((f: any) => typeof f?.mimeType === 'string' && f.mimeType.startsWith('audio/'))
+    .sort((a: any, b: any) => {
+      if (preferMp4) {
+        const aMp4 = String(a.mimeType).includes('audio/mp4') ? 1 : 0;
+        const bMp4 = String(b.mimeType).includes('audio/mp4') ? 1 : 0;
+        if (aMp4 !== bMp4) return bMp4 - aMp4;
+      }
+      return (b.bitrate || 0) - (a.bitrate || 0);
+    });
+
+  for (const format of audioFormats) {
+    let resolvedUrl: string | null = null;
+    let cipherDeobfuscated = false;
+    if (typeof format.url === 'string' && format.url.length > 0) {
+      resolvedUrl = cipherDeobfuscator.deobfuscateNParameter(format.url);
+    } else if (format.signatureCipher || format.cipher) {
+      resolvedUrl = cipherDeobfuscator.deobfuscateCipherUrl(
+        format.signatureCipher || format.cipher
+      );
+      cipherDeobfuscated = true;
+    }
+    if (resolvedUrl) {
+      const parsedExpires = parseInt(data.streamingData?.expiresInSeconds || '21600', 10);
+      const expiresIn = Number.isFinite(parsedExpires) && parsedExpires > 0 ? parsedExpires : 21600;
+      const parsedDuration = parseInt(data.videoDetails?.lengthSeconds || '210', 10);
+      const durationSec = Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : 210;
+      const parsedApprox = format.approxDurationMs ? parseInt(format.approxDurationMs, 10) : NaN;
+      const approxDurationMs =
+        Number.isFinite(parsedApprox) && parsedApprox > 0 ? parsedApprox : durationSec * 1000;
+      return {
+        videoId: cleanId,
+        url: resolvedUrl,
+        mimeType: format.mimeType || 'audio/mp4; codecs="mp4a.40.2"',
+        bitrate: format.bitrate || 128000,
+        audioQuality: format.audioQuality || 'AUDIO_QUALITY_MEDIUM',
+        itag: format.itag,
+        contentLength: format.contentLength ? String(format.contentLength) : undefined,
+        approxDurationMs,
+        source,
+        isSigned: true,
+        cipherDeobfuscated,
+        userAgent,
+        expiresAt: Date.now() + expiresIn * 1000,
+      };
+    }
+  }
+  return null;
+}
 
 export async function extractBestAudioStream(
   cleanId: string,
@@ -1024,301 +1140,237 @@ export async function extractBestAudioStream(
     if (cached && cached.url && Date.now() < cached.expiresAt - 60_000) {
       return cached;
     }
+  } else {
+    serverStreamCache.delete(cleanId);
   }
-  serverStreamCache.delete(cleanId);
 
-  if (!cipherDeobfuscator.getPreloadStatus().isPreloaded) {
-    await cipherDeobfuscator.preloadPlayerCode().catch(() => {});
+  const inFlightKey = `${cleanId}::${(options.title || '').trim().toLowerCase()}::${(options.artist || '').trim().toLowerCase()}`;
+  if (!forceRefresh) {
+    const existing = streamExtractionInFlight.get(inFlightKey);
+    if (existing) return existing;
   }
-  const visitorToken = await ensureVisitorToken();
 
-  const innerTubeProfiles = [
-    {
-      label: 'innertube_visionos_01',
-      endpoint: 'https://music.youtube.com/youtubei/v1/player?prettyPrint=false',
-      origin: 'https://music.youtube.com',
-      clientName: 'VISIONOS',
-      clientVersion: '0.1',
-      clientId: '101',
-      userAgent:
-        'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15',
-      extra: {
-        osName: 'VISION_OS',
-        osVersion: '1.3',
-        deviceMake: 'Apple',
-        deviceModel: 'RealityDevice14,1',
-        platform: 'MOBILE',
-      },
-    },
-    {
-      label: 'innertube_visionos_102',
-      endpoint: 'https://music.youtube.com/youtubei/v1/player?prettyPrint=false',
-      origin: 'https://music.youtube.com',
-      clientName: 'VISIONOS',
-      clientVersion: '1.02',
-      clientId: '101',
-      userAgent:
-        'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
-      extra: {
-        osName: 'visionOS',
-        osVersion: '26.5.23O471',
-        deviceMake: 'Apple',
-        deviceModel: 'RealityDevice17,1',
-      },
-    },
-    {
-      label: 'innertube_ios',
-      endpoint: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
-      origin: 'https://www.youtube.com',
-      clientName: 'IOS',
-      clientVersion: '20.10.4',
-      clientId: '5',
-      userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)',
-      extra: {
-        deviceMake: 'Apple',
-        deviceModel: 'iPhone16,2',
-        osName: 'iPhone',
-        osVersion: '18.3.2.22D82',
-      },
-    },
-  ];
+  const runExtraction = async (): Promise<ExtractedStreamEntry | null> => {
+    if (!cipherDeobfuscator.getPreloadStatus().isPreloaded) {
+      await cipherDeobfuscator.preloadPlayerCode().catch(() => {});
+    }
+    const visitorToken = await ensureVisitorToken();
 
-  for (const profile of innerTubeProfiles) {
+    const innerTubeProfiles = [
+      {
+        label: 'innertube_visionos_01',
+        endpoint: 'https://music.youtube.com/youtubei/v1/player?prettyPrint=false',
+        origin: 'https://music.youtube.com',
+        clientName: 'VISIONOS',
+        clientVersion: '0.1',
+        clientId: '101',
+        userAgent:
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15',
+        extra: {
+          osName: 'VISION_OS',
+          osVersion: '1.3',
+          deviceMake: 'Apple',
+          deviceModel: 'RealityDevice14,1',
+          platform: 'MOBILE',
+        },
+      },
+      {
+        label: 'innertube_visionos_102',
+        endpoint: 'https://music.youtube.com/youtubei/v1/player?prettyPrint=false',
+        origin: 'https://music.youtube.com',
+        clientName: 'VISIONOS',
+        clientVersion: '1.02',
+        clientId: '101',
+        userAgent:
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+        extra: {
+          osName: 'visionOS',
+          osVersion: '26.5.23O471',
+          deviceMake: 'Apple',
+          deviceModel: 'RealityDevice17,1',
+        },
+      },
+      {
+        label: 'innertube_ios',
+        endpoint: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+        origin: 'https://www.youtube.com',
+        clientName: 'IOS',
+        clientVersion: '20.10.4',
+        clientId: '5',
+        userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)',
+        extra: {
+          deviceMake: 'Apple',
+          deviceModel: 'iPhone16,2',
+          osName: 'iPhone',
+          osVersion: '18.3.2.22D82',
+        },
+      },
+    ];
+
+    for (const profile of innerTubeProfiles) {
+      try {
+        const response = await fetch(profile.endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': profile.userAgent,
+            'X-Goog-Api-Format-Version': '1',
+            'X-YouTube-Client-Name': profile.clientId,
+            'X-YouTube-Client-Version': profile.clientVersion,
+            Origin: profile.origin,
+            Referer: `${profile.origin}/`,
+            ...(visitorToken ? { 'X-Goog-Visitor-Id': visitorToken } : {}),
+          },
+          body: JSON.stringify({
+            context: {
+              client: {
+                clientName: profile.clientName,
+                clientVersion: profile.clientVersion,
+                hl: 'en',
+                gl: 'US',
+                ...profile.extra,
+                ...(visitorToken ? { visitorData: visitorToken } : {}),
+              },
+            },
+            videoId: cleanId,
+            contentCheckOk: true,
+            racyCheckOk: true,
+          }),
+          signal: AbortSignal.timeout(4000),
+        });
+
+        if (response.ok) {
+          const data = (await response.json()) as any;
+          const entry = buildStreamEntryFromAdaptive(cleanId, data, profile.label, profile.userAgent, true);
+          if (entry) {
+            serverStreamCache.set(cleanId, entry);
+            return entry;
+          }
+        }
+      } catch {
+        // Try next profile
+      }
+    }
+
+    // Fallback: WEB_REMIX
     try {
-      const response = await fetch(profile.endpoint, {
+      const response = await fetch('https://music.youtube.com/youtubei/v1/player?prettyPrint=false', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'User-Agent': profile.userAgent,
-          'X-Goog-Api-Format-Version': '1',
-          'X-YouTube-Client-Name': profile.clientId,
-          'X-YouTube-Client-Version': profile.clientVersion,
-          Origin: profile.origin,
-          Referer: `${profile.origin}/`,
-          ...(visitorToken ? { 'X-Goog-Visitor-Id': visitorToken } : {}),
+          'User-Agent': USER_AGENT,
         },
         body: JSON.stringify({
           context: {
             client: {
-              clientName: profile.clientName,
-              clientVersion: profile.clientVersion,
+              clientName: 'WEB_REMIX',
+              clientVersion: '1.20240101.01.00',
               hl: 'en',
               gl: 'US',
-              ...profile.extra,
-              ...(visitorToken ? { visitorData: visitorToken } : {}),
             },
           },
           videoId: cleanId,
-          contentCheckOk: true,
-          racyCheckOk: true,
         }),
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(4500),
       });
 
       if (response.ok) {
         const data = (await response.json()) as any;
-        const adaptive = Array.isArray(data?.streamingData?.adaptiveFormats)
-          ? data.streamingData.adaptiveFormats
-          : [];
-        const audioFormats = adaptive
-          .filter((f: any) => typeof f?.mimeType === 'string' && f.mimeType.startsWith('audio/'))
-          .sort((a: any, b: any) => {
-            const aMp4 = String(a.mimeType).includes('audio/mp4') ? 1 : 0;
-            const bMp4 = String(b.mimeType).includes('audio/mp4') ? 1 : 0;
-            if (aMp4 !== bMp4) return bMp4 - aMp4;
-            return (b.bitrate || 0) - (a.bitrate || 0);
-          });
-
-        for (const format of audioFormats) {
-          let resolvedUrl: string | null = null;
-          let cipherDeobfuscated = false;
-          if (typeof format.url === 'string' && format.url.length > 0) {
-            resolvedUrl = cipherDeobfuscator.deobfuscateNParameter(format.url);
-          } else if (format.signatureCipher || format.cipher) {
-            resolvedUrl = cipherDeobfuscator.deobfuscateCipherUrl(
-              format.signatureCipher || format.cipher
-            );
-            cipherDeobfuscated = true;
-          }
-          if (resolvedUrl) {
-            const expiresIn = parseInt(data.streamingData?.expiresInSeconds || '21600', 10);
-            const durationSec = parseInt(data.videoDetails?.lengthSeconds || '210', 10);
-            const approxDurationMs = format.approxDurationMs
-              ? parseInt(format.approxDurationMs, 10)
-              : durationSec * 1000;
-            const entry: ExtractedStreamEntry = {
-              videoId: cleanId,
-              url: resolvedUrl,
-              mimeType: format.mimeType || 'audio/mp4; codecs="mp4a.40.2"',
-              bitrate: format.bitrate || 128000,
-              audioQuality: format.audioQuality || 'AUDIO_QUALITY_MEDIUM',
-              itag: format.itag,
-              contentLength: format.contentLength ? String(format.contentLength) : undefined,
-              approxDurationMs,
-              source: profile.label,
-              isSigned: true,
-              cipherDeobfuscated,
-              userAgent: profile.userAgent,
-              expiresAt: Date.now() + expiresIn * 1000,
-            };
-            serverStreamCache.set(cleanId, entry);
-            return entry;
-          }
-        }
-      }
-    } catch {
-      // Try next profile
-    }
-  }
-
-  // Fallback: WEB_REMIX
-  try {
-    const response = await fetch('https://music.youtube.com/youtubei/v1/player?prettyPrint=false', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': USER_AGENT,
-      },
-      body: JSON.stringify({
-        context: {
-          client: {
-            clientName: 'WEB_REMIX',
-            clientVersion: '1.20240101.01.00',
-            hl: 'en',
-            gl: 'US',
-          },
-        },
-        videoId: cleanId,
-      }),
-      signal: AbortSignal.timeout(4500),
-    });
-
-    if (response.ok) {
-      const data = (await response.json()) as any;
-      const adaptiveFormats = data?.streamingData?.adaptiveFormats || [];
-      const audioFormats = adaptiveFormats
-        .filter(
-          (f: { mimeType?: string }) =>
-            typeof f.mimeType === 'string' && f.mimeType.startsWith('audio/')
-        )
-        .sort(
-          (a: { bitrate?: number }, b: { bitrate?: number }) => (b.bitrate || 0) - (a.bitrate || 0)
-        );
-
-      for (const format of audioFormats) {
-        let resolvedAudioUrl: string | null = null;
-        let cipherDeobfuscated = false;
-
-        if (typeof format.url === 'string' && format.url.length > 0) {
-          resolvedAudioUrl = cipherDeobfuscator.deobfuscateNParameter(format.url);
-        } else if (format.signatureCipher || format.cipher) {
-          const cipherStr = format.signatureCipher || format.cipher;
-          resolvedAudioUrl = cipherDeobfuscator.deobfuscateCipherUrl(cipherStr);
-          cipherDeobfuscated = true;
-        }
-
-        if (resolvedAudioUrl) {
-          const expiresIn = parseInt(data.streamingData?.expiresInSeconds || '21600', 10);
-          const durationSec = parseInt(data.videoDetails?.lengthSeconds || '210', 10);
-          const approxDurationMs = format.approxDurationMs
-            ? parseInt(format.approxDurationMs, 10)
-            : durationSec * 1000;
-          const entry: ExtractedStreamEntry = {
-            videoId: cleanId,
-            url: resolvedAudioUrl,
-            mimeType: format.mimeType || 'audio/mp4; codecs="mp4a.40.2"',
-            bitrate: format.bitrate || 128000,
-            audioQuality: format.audioQuality || 'AUDIO_QUALITY_MEDIUM',
-            itag: format.itag,
-            contentLength: format.contentLength ? String(format.contentLength) : undefined,
-            approxDurationMs,
-            source: 'innertube_player',
-            isSigned: true,
-            cipherDeobfuscated,
-            userAgent: USER_AGENT,
-            expiresAt: Date.now() + expiresIn * 1000,
-          };
+        const entry = buildStreamEntryFromAdaptive(cleanId, data, 'innertube_player', USER_AGENT, false);
+        if (entry) {
           serverStreamCache.set(cleanId, entry);
           return entry;
         }
       }
+    } catch {
+      // Fall through to Saavn / Piped
     }
-  } catch {
-    // Fall through to Piped
-  }
 
-  // Fallback: Ad-free 320kbps full-length audio CDN lookup (works cleanly on edge/Worker IPs)
-  const saavnMatch = await resolveAdFreeSaavnStream({
-    videoId: cleanId,
-    title: options.title,
-    artist: options.artist,
-    durationSec: options.durationSec,
-  }).catch(() => null);
-  if (saavnMatch) {
-    const entry: ExtractedStreamEntry = {
+    // Fallback: Ad-free 320kbps full-length audio CDN lookup (works cleanly on edge/Worker IPs)
+    const saavnMatch = await resolveAdFreeSaavnStream({
       videoId: cleanId,
-      url: saavnMatch.url,
-      mimeType: saavnMatch.mimeType,
-      bitrate: saavnMatch.bitrate,
-      audioQuality: saavnMatch.audioQuality,
-      contentLength: saavnMatch.contentLength,
-      approxDurationMs: saavnMatch.approxDurationMs,
-      source: saavnMatch.source,
-      isSigned: true,
-      cipherDeobfuscated: true,
-      directCorsSafe: true,
-      userAgent: USER_AGENT,
-      expiresAt: Date.now() + 21600 * 1000,
-    };
-    serverStreamCache.set(cleanId, entry);
-    return entry;
-  }
+      title: options.title,
+      artist: options.artist,
+      durationSec: options.durationSec,
+    }).catch(() => null);
+    if (saavnMatch) {
+      const entry: ExtractedStreamEntry = {
+        videoId: cleanId,
+        url: saavnMatch.url,
+        mimeType: saavnMatch.mimeType,
+        bitrate: saavnMatch.bitrate,
+        audioQuality: saavnMatch.audioQuality,
+        contentLength: saavnMatch.contentLength,
+        approxDurationMs: saavnMatch.approxDurationMs,
+        source: saavnMatch.source,
+        isSigned: true,
+        cipherDeobfuscated: true,
+        directCorsSafe: true,
+        userAgent: USER_AGENT,
+        expiresAt: Date.now() + 21600 * 1000,
+      };
+      serverStreamCache.set(cleanId, entry);
+      return entry;
+    }
 
-  const pipedEndpoints = [
-    `https://pipedapi.kavin.rocks/streams/${encodeURIComponent(cleanId)}`,
-    `https://api.piped.video/streams/${encodeURIComponent(cleanId)}`,
-  ];
+    const pipedEndpoints = [
+      `https://pipedapi.kavin.rocks/streams/${encodeURIComponent(cleanId)}`,
+      `https://api.piped.video/streams/${encodeURIComponent(cleanId)}`,
+    ];
 
-  for (const endpoint of pipedEndpoints) {
-    try {
-      const r = await fetch(endpoint, { signal: AbortSignal.timeout(2000) });
-      if (r.ok) {
-        const json = (await r.json()) as any;
-        const audioStreams = json?.audioStreams;
-        if (Array.isArray(audioStreams) && audioStreams.length > 0) {
-          const bestStream = [...audioStreams].sort(
-            (a, b) => (b.bitrate || 0) - (a.bitrate || 0)
-          )[0];
-          if (bestStream?.url) {
-            const durationSec = typeof json.duration === 'number' ? json.duration : 210;
-            const entry: ExtractedStreamEntry = {
-              videoId: cleanId,
-              url: bestStream.url,
-              mimeType: bestStream.mimeType || 'audio/mp4',
-              bitrate: bestStream.bitrate || 128000,
-              audioQuality: bestStream.quality || 'HIGH',
-              itag: bestStream.itag,
-              contentLength: bestStream.contentLength
-                ? String(bestStream.contentLength)
-                : undefined,
-              approxDurationMs: durationSec * 1000,
-              source: 'piped_api',
-              isSigned: true,
-              cipherDeobfuscated: true,
-              userAgent: USER_AGENT,
-              expiresAt: Date.now() + 21600 * 1000,
-            };
-            serverStreamCache.set(cleanId, entry);
-            return entry;
+    for (const endpoint of pipedEndpoints) {
+      try {
+        const r = await fetch(endpoint, { signal: AbortSignal.timeout(2000) });
+        if (r.ok) {
+          const json = (await r.json()) as any;
+          const audioStreams = json?.audioStreams;
+          if (Array.isArray(audioStreams) && audioStreams.length > 0) {
+            const bestStream = [...audioStreams].sort(
+              (a, b) => (b.bitrate || 0) - (a.bitrate || 0)
+            )[0];
+            if (bestStream?.url) {
+              const durationSec = typeof json.duration === 'number' && json.duration > 0 ? json.duration : 210;
+              const entry: ExtractedStreamEntry = {
+                videoId: cleanId,
+                url: bestStream.url,
+                mimeType: bestStream.mimeType || 'audio/mp4',
+                bitrate: bestStream.bitrate || 128000,
+                audioQuality: bestStream.quality || 'HIGH',
+                itag: bestStream.itag,
+                contentLength: bestStream.contentLength
+                  ? String(bestStream.contentLength)
+                  : undefined,
+                approxDurationMs: durationSec * 1000,
+                source: 'piped_api',
+                isSigned: true,
+                cipherDeobfuscated: true,
+                userAgent: USER_AGENT,
+                expiresAt: Date.now() + 21600 * 1000,
+              };
+              serverStreamCache.set(cleanId, entry);
+              return entry;
+            }
           }
         }
+      } catch {
+        // Try next
       }
-    } catch {
-      // Try next
     }
+
+    return null;
+  };
+
+  if (forceRefresh) {
+    return runExtraction();
   }
 
-  return null;
+  const task = runExtraction();
+  streamExtractionInFlight.set(inFlightKey, task);
+  try {
+    return await task;
+  } finally {
+    streamExtractionInFlight.delete(inFlightKey);
+  }
 }
 
 export function buildBoundedForwardRangeHeader(
@@ -1593,27 +1645,23 @@ export async function fetchLyricsBundle(params: {
       });
       if (!browseRes.ok) return null;
       const browseData = (await browseRes.json()) as any;
-      const strBrowse = JSON.stringify(browseData);
-      const timedMatch = strBrowse.match(/"timedLyricsData":\s*(\[[\s\S]*?\])\s*(?:,|})/);
-      if (timedMatch) {
-        try {
-          const items = JSON.parse(timedMatch[1]);
-          const syncedLines = items
-            .map((item: any) => ({
-              time: Number(item?.cueRange?.startTimeMilliseconds || 0) / 1000,
-              text: String(item?.lyricLine || '').trim(),
-            }))
-            .filter((l: any) => l.text && Number.isFinite(l.time));
-          if (syncedLines.length > 0) {
-            return {
-              found: true,
-              provider: 'YouTube Music (Synced)',
-              syncedLines,
-              plainLines: syncedLines.map((l: any) => l.text),
-            };
-          }
-        } catch {
-          // ignore
+      const timedArrays: any[][] = [];
+      collectInnerTubeNodes(browseData, 'timedLyricsData', timedArrays);
+      for (const items of timedArrays) {
+        if (!Array.isArray(items)) continue;
+        const syncedLines = items
+          .map((item: any) => ({
+            time: Number(item?.cueRange?.startTimeMilliseconds || 0) / 1000,
+            text: String(item?.lyricLine || '').trim(),
+          }))
+          .filter((l: any) => l.text && Number.isFinite(l.time));
+        if (syncedLines.length > 0) {
+          return {
+            found: true,
+            provider: 'YouTube Music (Synced)',
+            syncedLines,
+            plainLines: syncedLines.map((l: any) => l.text),
+          };
         }
       }
 
@@ -1890,6 +1938,7 @@ export function isAllowedArtworkUrl(rawUrl: string): { ok: true; url: URL } | { 
 }
 
 const releaseCatalogCache = new BoundedLruCache<string, ReleaseCatalogPayload>(4, 5 * 60 * 1000);
+const releaseCatalogInFlight = new Map<string, Promise<ReleaseCatalogPayload>>();
 
 export async function fetchReleaseCatalog(
   repo = OFFICIAL_GITHUB_REPO,
@@ -1898,153 +1947,165 @@ export async function fetchReleaseCatalog(
   const cached = releaseCatalogCache.get(repo);
   if (cached) return cached;
 
-  const fallbackReleasePage = `https://github.com/${repo}/releases/latest`;
-  const buildFallbackPayload = (
-    tagName = '',
-    version = fallbackVersion,
-    publishedAt = ''
-  ): ReleaseCatalogPayload => ({
-    repo,
-    tagName: tagName || `v${version}`,
-    version,
-    publishedAt,
-    releasePageUrl: tagName
-      ? `https://github.com/${repo}/releases/tag/${tagName}`
-      : fallbackReleasePage,
-    platforms: {
-      android: {
-        url: `https://github.com/${repo}/releases/latest/download/FM-Music-latest.apk`,
-        fileName: 'FM-Music-latest.apk',
-        sizeBytes: 0,
-      },
-      windows: {
-        url: `https://github.com/${repo}/releases/latest/download/FM-Music-Setup-latest.exe`,
-        fileName: 'FM-Music-Setup-latest.exe',
-        sizeBytes: 0,
-      },
-      macArm64: {
-        dmgUrl: fallbackReleasePage,
-        zipUrl: fallbackReleasePage,
-        dmgFileName: 'FM-Music-macOS-arm64.dmg',
-        sizeBytes: 0,
-      },
-      macX64: {
-        dmgUrl: fallbackReleasePage,
-        zipUrl: fallbackReleasePage,
-        dmgFileName: 'FM-Music-macOS-x64.dmg',
-        sizeBytes: 0,
-      },
-      ios: {
-        url: `https://github.com/${repo}/releases/latest/download/FM-Music-iOS-latest.ipa`,
-        fileName: 'FM-Music-iOS-latest.ipa',
-        sizeBytes: 0,
-      },
-    },
-  });
+  const existing = releaseCatalogInFlight.get(repo);
+  if (existing) return existing;
 
-  try {
-    const ghRes = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        'User-Agent': 'FM-Music-Website/1.0',
+  const task = (async (): Promise<ReleaseCatalogPayload> => {
+    const fallbackReleasePage = `https://github.com/${repo}/releases/latest`;
+    const buildFallbackPayload = (
+      tagName = '',
+      version = fallbackVersion,
+      publishedAt = ''
+    ): ReleaseCatalogPayload => ({
+      repo,
+      tagName: tagName || `v${version}`,
+      version,
+      publishedAt,
+      releasePageUrl: tagName
+        ? `https://github.com/${repo}/releases/tag/${tagName}`
+        : fallbackReleasePage,
+      platforms: {
+        android: {
+          url: `https://github.com/${repo}/releases/latest/download/FM-Music-latest.apk`,
+          fileName: 'FM-Music-latest.apk',
+          sizeBytes: 0,
+        },
+        windows: {
+          url: `https://github.com/${repo}/releases/latest/download/FM-Music-Setup-latest.exe`,
+          fileName: 'FM-Music-Setup-latest.exe',
+          sizeBytes: 0,
+        },
+        macArm64: {
+          dmgUrl: fallbackReleasePage,
+          zipUrl: fallbackReleasePage,
+          dmgFileName: 'FM-Music-macOS-arm64.dmg',
+          sizeBytes: 0,
+        },
+        macX64: {
+          dmgUrl: fallbackReleasePage,
+          zipUrl: fallbackReleasePage,
+          dmgFileName: 'FM-Music-macOS-x64.dmg',
+          sizeBytes: 0,
+        },
+        ios: {
+          url: `https://github.com/${repo}/releases/latest/download/FM-Music-iOS-latest.ipa`,
+          fileName: 'FM-Music-iOS-latest.ipa',
+          sizeBytes: 0,
+        },
       },
-      signal: AbortSignal.timeout(5500),
     });
 
-    if (ghRes.ok) {
-      const rel: any = await ghRes.json();
-      const tag = String(rel?.tag_name || '');
-      const version = tag.replace(/^v/i, '').trim() || fallbackVersion;
-      const assets: Array<{ name?: string; browser_download_url?: string; size?: number }> =
-        Array.isArray(rel?.assets) ? rel.assets : [];
-
-      const findAsset = (pred: (name: string) => boolean) =>
-        assets.find((a) => typeof a.name === 'string' && pred(a.name.toLowerCase())) || null;
-
-      const apk =
-        findAsset((n) => n === 'fm-music-latest.apk') || findAsset((n) => n.endsWith('.apk'));
-      const win =
-        findAsset((n) => n === 'fm-music-setup-latest.exe') ||
-        findAsset((n) => n.includes('setup') && n.endsWith('.exe'));
-      const macArmDmg = findAsset((n) => n.includes('arm64') && n.endsWith('.dmg'));
-      const macArmZip = findAsset((n) => n.includes('arm64') && n.endsWith('.zip'));
-      const macX64Dmg = findAsset((n) => n.includes('x64') && n.endsWith('.dmg'));
-      const macX64Zip = findAsset((n) => n.includes('x64') && n.endsWith('.zip'));
-      const ipa =
-        findAsset((n) => n === 'fm-music-ios-latest.ipa') || findAsset((n) => n.endsWith('.ipa'));
-
-      const payload: ReleaseCatalogPayload = {
-        repo,
-        tagName: tag || `v${version}`,
-        version,
-        publishedAt: String(rel?.published_at || ''),
-        releasePageUrl: String(rel?.html_url || fallbackReleasePage),
-        platforms: {
-          android: {
-            url:
-              apk?.browser_download_url ||
-              `https://github.com/${repo}/releases/latest/download/FM-Music-latest.apk`,
-            fileName: apk?.name || 'FM-Music-latest.apk',
-            sizeBytes: Number(apk?.size || 0),
-          },
-          windows: {
-            url:
-              win?.browser_download_url ||
-              `https://github.com/${repo}/releases/latest/download/FM-Music-Setup-latest.exe`,
-            fileName: win?.name || 'FM-Music-Setup-latest.exe',
-            sizeBytes: Number(win?.size || 0),
-          },
-          macArm64: {
-            dmgUrl:
-              macArmDmg?.browser_download_url || String(rel?.html_url || fallbackReleasePage),
-            zipUrl:
-              macArmZip?.browser_download_url ||
-              macArmDmg?.browser_download_url ||
-              String(rel?.html_url || fallbackReleasePage),
-            dmgFileName: macArmDmg?.name || `FM-Music-macOS-${version}-arm64.dmg`,
-            sizeBytes: Number(macArmDmg?.size || macArmZip?.size || 0),
-          },
-          macX64: {
-            dmgUrl: macX64Dmg?.browser_download_url || String(rel?.html_url || fallbackReleasePage),
-            zipUrl:
-              macX64Zip?.browser_download_url ||
-              macX64Dmg?.browser_download_url ||
-              String(rel?.html_url || fallbackReleasePage),
-            dmgFileName: macX64Dmg?.name || `FM-Music-macOS-${version}-x64.dmg`,
-            sizeBytes: Number(macX64Dmg?.size || macX64Zip?.size || 0),
-          },
-          ios: {
-            url:
-              ipa?.browser_download_url ||
-              `https://github.com/${repo}/releases/latest/download/FM-Music-iOS-latest.ipa`,
-            fileName: ipa?.name || 'FM-Music-iOS-latest.ipa',
-            sizeBytes: Number(ipa?.size || 0),
-          },
+    try {
+      const ghRes = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'FM-Music-Website/1.0',
         },
-      };
-      releaseCatalogCache.set(repo, payload);
-      return payload;
-    }
-  } catch {
-    // fallback
-  }
+        signal: AbortSignal.timeout(5500),
+      });
 
+      if (ghRes.ok) {
+        const rel: any = await ghRes.json();
+        const tag = String(rel?.tag_name || '');
+        const version = tag.replace(/^v/i, '').trim() || fallbackVersion;
+        const assets: Array<{ name?: string; browser_download_url?: string; size?: number }> =
+          Array.isArray(rel?.assets) ? rel.assets : [];
+
+        const findAsset = (pred: (name: string) => boolean) =>
+          assets.find((a) => typeof a.name === 'string' && pred(a.name.toLowerCase())) || null;
+
+        const apk =
+          findAsset((n) => n === 'fm-music-latest.apk') || findAsset((n) => n.endsWith('.apk'));
+        const win =
+          findAsset((n) => n === 'fm-music-setup-latest.exe') ||
+          findAsset((n) => n.includes('setup') && n.endsWith('.exe'));
+        const macArmDmg = findAsset((n) => n.includes('arm64') && n.endsWith('.dmg'));
+        const macArmZip = findAsset((n) => n.includes('arm64') && n.endsWith('.zip'));
+        const macX64Dmg = findAsset((n) => n.includes('x64') && n.endsWith('.dmg'));
+        const macX64Zip = findAsset((n) => n.includes('x64') && n.endsWith('.zip'));
+        const ipa =
+          findAsset((n) => n === 'fm-music-ios-latest.ipa') || findAsset((n) => n.endsWith('.ipa'));
+
+        const payload: ReleaseCatalogPayload = {
+          repo,
+          tagName: tag || `v${version}`,
+          version,
+          publishedAt: String(rel?.published_at || ''),
+          releasePageUrl: String(rel?.html_url || fallbackReleasePage),
+          platforms: {
+            android: {
+              url:
+                apk?.browser_download_url ||
+                `https://github.com/${repo}/releases/latest/download/FM-Music-latest.apk`,
+              fileName: apk?.name || 'FM-Music-latest.apk',
+              sizeBytes: Number(apk?.size || 0),
+            },
+            windows: {
+              url:
+                win?.browser_download_url ||
+                `https://github.com/${repo}/releases/latest/download/FM-Music-Setup-latest.exe`,
+              fileName: win?.name || 'FM-Music-Setup-latest.exe',
+              sizeBytes: Number(win?.size || 0),
+            },
+            macArm64: {
+              dmgUrl:
+                macArmDmg?.browser_download_url || String(rel?.html_url || fallbackReleasePage),
+              zipUrl:
+                macArmZip?.browser_download_url ||
+                macArmDmg?.browser_download_url ||
+                String(rel?.html_url || fallbackReleasePage),
+              dmgFileName: macArmDmg?.name || `FM-Music-macOS-${version}-arm64.dmg`,
+              sizeBytes: Number(macArmDmg?.size || macArmZip?.size || 0),
+            },
+            macX64: {
+              dmgUrl: macX64Dmg?.browser_download_url || String(rel?.html_url || fallbackReleasePage),
+              zipUrl:
+                macX64Zip?.browser_download_url ||
+                macX64Dmg?.browser_download_url ||
+                String(rel?.html_url || fallbackReleasePage),
+              dmgFileName: macX64Dmg?.name || `FM-Music-macOS-${version}-x64.dmg`,
+              sizeBytes: Number(macX64Dmg?.size || macX64Zip?.size || 0),
+            },
+            ios: {
+              url:
+                ipa?.browser_download_url ||
+                `https://github.com/${repo}/releases/latest/download/FM-Music-iOS-latest.ipa`,
+              fileName: ipa?.name || 'FM-Music-iOS-latest.ipa',
+              sizeBytes: Number(ipa?.size || 0),
+            },
+          },
+        };
+        releaseCatalogCache.set(repo, payload);
+        return payload;
+      }
+    } catch {
+      // fallback
+    }
+
+    try {
+      const mRes = await fetch(
+        `https://github.com/${repo}/releases/latest/download/update-manifest.json`,
+        { signal: AbortSignal.timeout(4500) }
+      );
+      if (mRes.ok) {
+        const mJson: any = await mRes.json();
+        const ver = String(mJson?.versionName || fallbackVersion).replace(/^v/i, '').trim();
+        const tag = String(mJson?.tagName || `v${ver}`);
+        const payload = buildFallbackPayload(tag, ver, String(mJson?.publishedAt || ''));
+        releaseCatalogCache.set(repo, payload);
+        return payload;
+      }
+    } catch {}
+
+    return buildFallbackPayload();
+  })();
+
+  releaseCatalogInFlight.set(repo, task);
   try {
-    const mRes = await fetch(
-      `https://github.com/${repo}/releases/latest/download/update-manifest.json`,
-      { signal: AbortSignal.timeout(4500) }
-    );
-    if (mRes.ok) {
-      const mJson: any = await mRes.json();
-      const ver = String(mJson?.versionName || fallbackVersion).replace(/^v/i, '').trim();
-      const tag = String(mJson?.tagName || `v${ver}`);
-      const payload = buildFallbackPayload(tag, ver, String(mJson?.publishedAt || ''));
-      releaseCatalogCache.set(repo, payload);
-      return payload;
-    }
-  } catch {}
-
-  return buildFallbackPayload();
+    return await task;
+  } finally {
+    releaseCatalogInFlight.delete(repo);
+  }
 }
 
 export async function checkGitHubAppUpdate(options: {

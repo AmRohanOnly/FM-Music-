@@ -61,18 +61,115 @@ export function parseYouTubeVideoId(input: string): string | null {
   return null;
 }
 
+class BoundedTtlCache<K, V> {
+  private map = new Map<K, { value: V; insertedAt: number }>();
+
+  constructor(private readonly maxEntries: number, private readonly ttlMs: number) {}
+
+  get(key: K): V | undefined {
+    const entry = this.map.get(key);
+    if (!entry) return undefined;
+    if (this.ttlMs > 0 && Date.now() - entry.insertedAt > this.ttlMs) {
+      this.map.delete(key);
+      return undefined;
+    }
+    this.map.delete(key);
+    this.map.set(key, entry);
+    return entry.value;
+  }
+
+  set(key: K, value: V): void {
+    if (this.map.has(key)) {
+      this.map.delete(key);
+    } else if (this.map.size >= this.maxEntries) {
+      const oldest = this.map.keys().next().value;
+      if (oldest !== undefined) this.map.delete(oldest);
+    }
+    this.map.set(key, { value, insertedAt: Date.now() });
+  }
+
+  delete(key: K): void {
+    this.map.delete(key);
+  }
+
+  clear(): void {
+    this.map.clear();
+  }
+}
+
+function mapApiTrackItem(item: any, defaultAlbum: string) {
+  return {
+    id: String(item.id || `ytm_${item.youtubeId}`),
+    youtubeId: String(item.youtubeId || ''),
+    title: String(item.title || 'Unknown Title'),
+    artist: String(item.artist || 'YouTube Music'),
+    album: String(item.album || defaultAlbum),
+    vibe: 'Top hits' as const,
+    duration: Number(item.durationSeconds) || 210,
+    durationFormatted: String(item.duration || '3:30'),
+    thumbnail: String(item.thumbnailUrl || ''),
+  };
+}
+
+function mapCatalogTrackItem(
+  item: any,
+  fallbackArtist: string,
+  fallbackAlbum: string
+): CatalogSearchItem {
+  return {
+    id: String(item.id || `ytm_${item.youtubeId}`),
+    youtubeId: String(item.youtubeId || ''),
+    title: String(item.title || 'Unknown Title'),
+    artist: String(item.artist || fallbackArtist),
+    album: String(item.album || fallbackAlbum),
+    type: 'song' as const,
+    duration: String(item.duration || '3:30'),
+    durationSeconds: Number(item.durationSeconds) || 210,
+    thumbnailUrl: String(item.thumbnailUrl || ''),
+    source: 'youtube_music' as const,
+  };
+}
+
 /**
  * Port of com.fmmusic.client.network.InnerTubeCatalogClient.
  * Provides live online music search across online catalogs and YouTube.
  */
 export class InnerTubeCatalogClient {
+  private searchCache = new BoundedTtlCache<string, SearchResponse>(50, 2 * 60_000);
+  private inFlightSearches = new Map<string, Promise<SearchResponse>>();
+
+  clearCache(): void {
+    this.searchCache.clear();
+    this.inFlightSearches.clear();
+  }
+
   async search(query: string): Promise<SearchResponse> {
     if (!query || !query.trim()) {
       throw new Error('Search query must not be blank.');
     }
 
     const trimmed = query.trim();
+    const cacheKey = trimmed.toLowerCase();
+    const cached = this.searchCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
 
+    const existing = this.inFlightSearches.get(cacheKey);
+    if (existing) {
+      return existing;
+    }
+
+    const task = this.executeSearch(trimmed, cacheKey);
+    this.inFlightSearches.set(cacheKey, task);
+    try {
+      return await task;
+    } finally {
+      this.inFlightSearches.delete(cacheKey);
+    }
+  }
+
+  private async executeSearch(trimmed: string, cacheKey: string): Promise<SearchResponse> {
     // 1. Check if the query is a direct YouTube URL or Video ID
     const directVideoId = parseYouTubeVideoId(trimmed);
     if (directVideoId) {
@@ -83,7 +180,7 @@ export class InnerTubeCatalogClient {
         );
         if (oembedRes.ok) {
           const oembedData = await oembedRes.json();
-          return {
+          const resPayload: SearchResponse = {
             query: trimmed,
             totalResults: 1,
             items: [
@@ -103,6 +200,8 @@ export class InnerTubeCatalogClient {
               },
             ],
           };
+          this.searchCache.set(cacheKey, resPayload);
+          return resPayload;
         }
       } catch {
         // Fall through
@@ -151,11 +250,13 @@ export class InnerTubeCatalogClient {
                 item.thumbnailUrl || `https://i.ytimg.com/vi/${item.youtubeId}/hqdefault.jpg`,
               source: 'youtube_music',
             }));
-            return {
+            const resPayload: SearchResponse = {
               query: trimmed,
               items,
               totalResults: items.length,
             };
+            this.searchCache.set(cacheKey, resPayload);
+            return resPayload;
           }
         }
       } catch {
@@ -194,11 +295,13 @@ export class InnerTubeCatalogClient {
             };
           });
 
-          return {
+          const resPayload: SearchResponse = {
             query: trimmed,
             items,
             totalResults: items.length,
           };
+          this.searchCache.set(cacheKey, resPayload);
+          return resPayload;
         }
       }
     } catch {
@@ -291,7 +394,21 @@ export class MusicNetworkClient {
   readonly catalog: InnerTubeCatalogClient;
   private session: SessionSnapshot;
   private visitorSession: VisitorSessionState;
-  private streamCache = new Map<string, StreamFormatInfo>();
+  private streamCache = new BoundedTtlCache<string, StreamFormatInfo>(150, 0);
+  private streamInFlight = new Map<string, Promise<StreamFormatInfo>>();
+  private upNextInFlight = new Map<string, Promise<any[]>>();
+  private radioInFlight = new Map<string, Promise<any[]>>();
+  private suggestionsCache = new BoundedTtlCache<string, string[]>(80, 3 * 60_000);
+  private suggestionsInFlight = new Map<string, Promise<string[]>>();
+  private artistCache = new BoundedTtlCache<string, ArtistDetailResult>(30, 5 * 60_000);
+  private artistInFlight = new Map<string, Promise<ArtistDetailResult>>();
+  private albumCache = new BoundedTtlCache<string, AlbumDetailResult>(30, 5 * 60_000);
+  private albumInFlight = new Map<string, Promise<AlbumDetailResult>>();
+  private chartsCache = new BoundedTtlCache<string, { region: string; label: string; tracks: any[] }>(
+    8,
+    5 * 60_000
+  );
+  private chartsInFlight = new Map<string, Promise<{ region: string; label: string; tracks: any[] }>>();
 
   constructor() {
     this.catalog = new InnerTubeCatalogClient();
@@ -379,8 +496,12 @@ export class MusicNetworkClient {
   getCachedStream(videoId: string): StreamFormatInfo | null {
     const cleanId = videoId.trim();
     const cached = this.streamCache.get(cleanId);
-    if (cached && cached.url && Date.now() < cached.expiresAt - 60_000) {
+    if (!cached) return null;
+    if (cached.url && Number.isFinite(cached.expiresAt) && Date.now() < cached.expiresAt - 60_000) {
       return cached;
+    }
+    if (Date.now() >= cached.expiresAt - 60_000) {
+      this.streamCache.delete(cleanId);
     }
     return null;
   }
@@ -426,11 +547,41 @@ export class MusicNetworkClient {
     }
 
     // 1. Check in-memory cache
-    const cached = !options?.refresh ? this.streamCache.get(cleanId) : undefined;
-    if (cached && !cached.requiresYouTubeEngine && Date.now() < cached.expiresAt - 60_000) {
-      return cached;
+    if (options?.refresh) {
+      this.streamCache.delete(cleanId);
+    } else {
+      const cached = this.streamCache.get(cleanId);
+      if (
+        cached &&
+        !cached.requiresYouTubeEngine &&
+        Number.isFinite(cached.expiresAt) &&
+        Date.now() < cached.expiresAt - 60_000
+      ) {
+        return cached;
+      }
+      const existing = this.streamInFlight.get(cleanId);
+      if (existing) {
+        return existing;
+      }
     }
 
+    const task = this.executeExtractPlayerStreamUrl(cleanId, options);
+    if (!options?.refresh) {
+      this.streamInFlight.set(cleanId, task);
+    }
+    try {
+      return await task;
+    } finally {
+      if (!options?.refresh) {
+        this.streamInFlight.delete(cleanId);
+      }
+    }
+  }
+
+  private async executeExtractPlayerStreamUrl(
+    cleanId: string,
+    options?: { title?: string; artist?: string; duration?: number; refresh?: boolean }
+  ): Promise<StreamFormatInfo> {
     // Ensure player code is preloaded
     if (!this.isPlayerCodePreloaded()) {
       await this.preloadPlayerCode().catch(() => {});
@@ -555,11 +706,15 @@ export class MusicNetworkClient {
         }
 
         if (resolvedAudioUrl && chosenAudioFormat) {
-          const expiresIn = parseInt(data.streamingData?.expiresInSeconds || '21600', 10);
-          const durationSec = parseInt(data.videoDetails?.lengthSeconds || '210', 10);
-          const approxMs = chosenAudioFormat.approxDurationMs
+          const parsedExpires = parseInt(data.streamingData?.expiresInSeconds || '21600', 10);
+          const expiresIn = Number.isFinite(parsedExpires) && parsedExpires > 0 ? parsedExpires : 21600;
+          const parsedDuration = parseInt(data.videoDetails?.lengthSeconds || '210', 10);
+          const durationSec = Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : 210;
+          const parsedApprox = chosenAudioFormat.approxDurationMs
             ? parseInt(chosenAudioFormat.approxDurationMs, 10)
-            : durationSec * 1000;
+            : NaN;
+          const approxMs =
+            Number.isFinite(parsedApprox) && parsedApprox > 0 ? parsedApprox : durationSec * 1000;
 
           const result: StreamFormatInfo = {
             videoId: cleanId,
@@ -674,17 +829,22 @@ export class MusicNetworkClient {
     options: { mode?: 'upnext' | 'radio'; artist?: string; title?: string; vibe?: string; tuner?: string } = {}
   ): Promise<any[]> {
     const cleanId = videoId.trim();
-    if (!cleanId) return [];
-    if (typeof window !== 'undefined') {
-      try {
-        const params = new URLSearchParams();
-        if (fallbackQuery) params.set('q', fallbackQuery);
-        if (options.mode) params.set('mode', options.mode);
-        if (options.artist) params.set('artist', options.artist);
-        if (options.title) params.set('title', options.title);
-        if (options.vibe) params.set('vibe', options.vibe);
-        if (options.tuner && options.tuner !== 'all') params.set('tuner', options.tuner);
+    if (!cleanId || typeof window === 'undefined') return [];
 
+    const params = new URLSearchParams();
+    if (fallbackQuery) params.set('q', fallbackQuery);
+    if (options.mode) params.set('mode', options.mode);
+    if (options.artist) params.set('artist', options.artist);
+    if (options.title) params.set('title', options.title);
+    if (options.vibe) params.set('vibe', options.vibe);
+    if (options.tuner && options.tuner !== 'all') params.set('tuner', options.tuner);
+
+    const requestKey = `${cleanId}::${params.toString()}`;
+    const existing = this.upNextInFlight.get(requestKey);
+    if (existing) return existing;
+
+    const task = (async () => {
+      try {
         const res = await fetch(
           apiUrl(`/api/suggestions/${encodeURIComponent(cleanId)}?${params.toString()}`),
           { signal: AbortSignal.timeout(8000) }
@@ -692,23 +852,20 @@ export class MusicNetworkClient {
         if (res.ok) {
           const data = await res.json();
           const tracks = Array.isArray(data?.tracks) ? data.tracks : [];
-          return tracks.map((item: any) => ({
-            id: String(item.id || `ytm_${item.youtubeId}`),
-            youtubeId: String(item.youtubeId || ''),
-            title: String(item.title || 'Unknown Title'),
-            artist: String(item.artist || 'YouTube Music'),
-            album: String(item.album || 'Up Next'),
-            vibe: 'Top hits' as const,
-            duration: Number(item.durationSeconds) || 210,
-            durationFormatted: String(item.duration || '3:30'),
-            thumbnail: String(item.thumbnailUrl || ''),
-          }));
+          return tracks.map((item: any) => mapApiTrackItem(item, 'Up Next'));
         }
       } catch {
         // Ignore network timeout
       }
+      return [];
+    })();
+
+    this.upNextInFlight.set(requestKey, task);
+    try {
+      return await task;
+    } finally {
+      this.upNextInFlight.delete(requestKey);
     }
-    return [];
   }
 
   async fetchRadioTracks(
@@ -722,66 +879,84 @@ export class MusicNetworkClient {
     tuner = 'all'
   ): Promise<any[]> {
     if (typeof window === 'undefined') return [];
-    try {
-      const params = new URLSearchParams();
-      if (seedTrack.youtubeId) params.set('videoId', seedTrack.youtubeId);
-      if (seedTrack.title) params.set('title', seedTrack.title);
-      if (seedTrack.artist) params.set('artist', seedTrack.artist);
-      if (seedTrack.vibe) params.set('vibe', seedTrack.vibe);
-      if (tuner && tuner !== 'all') params.set('tuner', tuner);
-      params.set('q', `${seedTrack.artist || ''} ${seedTrack.title || ''}`.trim());
+    const params = new URLSearchParams();
+    if (seedTrack.youtubeId) params.set('videoId', seedTrack.youtubeId);
+    if (seedTrack.title) params.set('title', seedTrack.title);
+    if (seedTrack.artist) params.set('artist', seedTrack.artist);
+    if (seedTrack.vibe) params.set('vibe', seedTrack.vibe);
+    if (tuner && tuner !== 'all') params.set('tuner', tuner);
+    params.set('q', `${seedTrack.artist || ''} ${seedTrack.title || ''}`.trim());
 
-      const res = await fetch(apiUrl(`/api/radio?${params.toString()}`), {
-        signal: AbortSignal.timeout(9000),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const tracks = Array.isArray(data?.tracks) ? data.tracks : [];
-        return tracks.map((item: any) => ({
-          id: String(item.id || `ytm_${item.youtubeId}`),
-          youtubeId: String(item.youtubeId || ''),
-          title: String(item.title || 'Unknown Title'),
-          artist: String(item.artist || 'YouTube Music'),
-          album: String(item.album || 'Radio'),
-          vibe: 'Top hits' as const,
-          duration: Number(item.durationSeconds) || 210,
-          durationFormatted: String(item.duration || '3:30'),
-          thumbnail: String(item.thumbnailUrl || ''),
-        }));
+    const requestKey = params.toString();
+    const existing = this.radioInFlight.get(requestKey);
+    if (existing) return existing;
+
+    const task = (async () => {
+      try {
+        const res = await fetch(apiUrl(`/api/radio?${requestKey}`), {
+          signal: AbortSignal.timeout(9000),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const tracks = Array.isArray(data?.tracks) ? data.tracks : [];
+          return tracks.map((item: any) => mapApiTrackItem(item, 'Radio'));
+        }
+      } catch {
+        // Fallback to search if radio endpoint is busy
       }
-    } catch {
-      // Fallback to search if radio endpoint is busy
+      const q = `${seedTrack.artist || ''} ${seedTrack.title || ''} mix`.trim();
+      if (q) {
+        return this.searchOnlineTracks(q);
+      }
+      return [];
+    })();
+
+    this.radioInFlight.set(requestKey, task);
+    try {
+      return await task;
+    } finally {
+      this.radioInFlight.delete(requestKey);
     }
-    const q = `${seedTrack.artist || ''} ${seedTrack.title || ''} mix`.trim();
-    if (q) {
-      return this.searchOnlineTracks(q);
-    }
-    return [];
   }
 
   async fetchSearchSuggestions(query: string): Promise<string[]> {
     const clean = query.trim();
     if (!clean || typeof window === 'undefined') return [];
-    try {
-      const res = await fetch(apiUrl(`/api/search-suggestions?q=${encodeURIComponent(clean)}`), {
-        signal: AbortSignal.timeout(3000),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data?.suggestions)) {
-          return data.suggestions.map((s: any) => String(s)).filter(Boolean);
+    const cacheKey = clean.toLowerCase();
+    const cached = this.suggestionsCache.get(cacheKey);
+    if (cached) return cached;
+
+    const existing = this.suggestionsInFlight.get(cacheKey);
+    if (existing) return existing;
+
+    const task = (async () => {
+      try {
+        const res = await fetch(apiUrl(`/api/search-suggestions?q=${encodeURIComponent(clean)}`), {
+          signal: AbortSignal.timeout(3000),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.suggestions)) {
+            const suggestions = data.suggestions.map((s: any) => String(s)).filter(Boolean);
+            this.suggestionsCache.set(cacheKey, suggestions);
+            return suggestions;
+          }
         }
+      } catch {
+        // Ignore autocomplete timeout
       }
-    } catch {
-      // Ignore autocomplete timeout
+      return [];
+    })();
+
+    this.suggestionsInFlight.set(cacheKey, task);
+    try {
+      return await task;
+    } finally {
+      this.suggestionsInFlight.delete(cacheKey);
     }
-    return [];
   }
 
   async browseArtist(name: string, browseId?: string): Promise<ArtistDetailResult> {
-    const params = new URLSearchParams();
-    if (name) params.set('name', name);
-    if (browseId) params.set('id', browseId);
     const fallbackResult: ArtistDetailResult = {
       browseId: browseId || '',
       name: name || 'Artist',
@@ -791,61 +966,70 @@ export class MusicNetworkClient {
       albums: [],
     };
     if (typeof window === 'undefined') return fallbackResult;
-    try {
-      const res = await fetch(apiUrl(`/api/browse/artist?${params.toString()}`), {
-        signal: AbortSignal.timeout(9000),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const topSongs: CatalogSearchItem[] = Array.isArray(data?.topSongs)
-          ? data.topSongs.map((item: any) => ({
-              id: String(item.id || `ytm_${item.youtubeId}`),
-              youtubeId: String(item.youtubeId || ''),
-              title: String(item.title || 'Unknown Title'),
-              artist: String(item.artist || name || 'Artist'),
-              album: String(item.album || 'Top Song'),
-              type: 'song' as const,
-              duration: String(item.duration || '3:30'),
-              durationSeconds: Number(item.durationSeconds) || 210,
-              thumbnailUrl: String(item.thumbnailUrl || ''),
-              source: 'youtube_music' as const,
-            }))
-          : [];
-        return {
-          browseId: String(data?.browseId || browseId || ''),
-          name: String(data?.name || name || 'Artist'),
-          description: String(data?.description || ''),
-          thumbnailUrl: String(data?.thumbnailUrl || topSongs[0]?.thumbnailUrl || ''),
-          topSongs,
-          albums: Array.isArray(data?.albums) ? data.albums : [],
-        };
+
+    const params = new URLSearchParams();
+    if (name) params.set('name', name);
+    if (browseId) params.set('id', browseId);
+    const cacheKey = `${(browseId || '').trim()}::${name.trim().toLowerCase()}`;
+    const cached = this.artistCache.get(cacheKey);
+    if (cached) return cached;
+
+    const existing = this.artistInFlight.get(cacheKey);
+    if (existing) return existing;
+
+    const task = (async (): Promise<ArtistDetailResult> => {
+      try {
+        const res = await fetch(apiUrl(`/api/browse/artist?${params.toString()}`), {
+          signal: AbortSignal.timeout(9000),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const topSongs: CatalogSearchItem[] = Array.isArray(data?.topSongs)
+            ? data.topSongs.map((item: any) => mapCatalogTrackItem(item, name || 'Artist', 'Top Song'))
+            : [];
+          const result: ArtistDetailResult = {
+            browseId: String(data?.browseId || browseId || ''),
+            name: String(data?.name || name || 'Artist'),
+            description: String(data?.description || ''),
+            thumbnailUrl: String(data?.thumbnailUrl || topSongs[0]?.thumbnailUrl || ''),
+            topSongs,
+            albums: Array.isArray(data?.albums) ? data.albums : [],
+          };
+          if (result.topSongs.length > 0 || result.albums.length > 0) {
+            this.artistCache.set(cacheKey, result);
+          }
+          return result;
+        }
+      } catch {
+        // Fallback via searchOnlineTracks
       }
-    } catch {
-      // Fallback via searchOnlineTracks
+      const searchRes = await this.searchOnlineTracks(name);
+      return {
+        ...fallbackResult,
+        topSongs: searchRes.map((t) => ({
+          id: t.id,
+          youtubeId: t.youtubeId,
+          title: t.title,
+          artist: t.artist,
+          album: t.album,
+          type: 'song',
+          duration: t.durationFormatted,
+          durationSeconds: t.duration,
+          thumbnailUrl: t.thumbnail,
+          source: 'youtube_music',
+        })),
+      };
+    })();
+
+    this.artistInFlight.set(cacheKey, task);
+    try {
+      return await task;
+    } finally {
+      this.artistInFlight.delete(cacheKey);
     }
-    const searchRes = await this.searchOnlineTracks(name);
-    return {
-      ...fallbackResult,
-      topSongs: searchRes.map((t) => ({
-        id: t.id,
-        youtubeId: t.youtubeId,
-        title: t.title,
-        artist: t.artist,
-        album: t.album,
-        type: 'song',
-        duration: t.durationFormatted,
-        durationSeconds: t.duration,
-        thumbnailUrl: t.thumbnail,
-        source: 'youtube_music',
-      })),
-    };
   }
 
   async browseAlbum(title: string, artist: string, browseId?: string): Promise<AlbumDetailResult> {
-    const params = new URLSearchParams();
-    if (title) params.set('title', title);
-    if (artist) params.set('artist', artist);
-    if (browseId) params.set('id', browseId);
     const fallbackResult: AlbumDetailResult = {
       browseId: browseId || '',
       title: title || 'Album',
@@ -855,54 +1039,70 @@ export class MusicNetworkClient {
       tracks: [],
     };
     if (typeof window === 'undefined') return fallbackResult;
-    try {
-      const res = await fetch(apiUrl(`/api/browse/album?${params.toString()}`), {
-        signal: AbortSignal.timeout(9000),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const tracks: CatalogSearchItem[] = Array.isArray(data?.tracks)
-          ? data.tracks.map((item: any) => ({
-              id: String(item.id || `ytm_${item.youtubeId}`),
-              youtubeId: String(item.youtubeId || ''),
-              title: String(item.title || 'Unknown Title'),
-              artist: String(item.artist || artist || 'Artist'),
-              album: String(item.album || title || 'Album'),
-              type: 'song' as const,
-              duration: String(item.duration || '3:30'),
-              durationSeconds: Number(item.durationSeconds) || 210,
-              thumbnailUrl: String(item.thumbnailUrl || ''),
-              source: 'youtube_music' as const,
-            }))
-          : [];
-        return {
-          browseId: String(data?.browseId || browseId || ''),
-          title: String(data?.title || title || 'Album'),
-          artist: String(data?.artist || artist || 'Artist'),
-          subtitle: String(data?.subtitle || ''),
-          thumbnailUrl: String(data?.thumbnailUrl || tracks[0]?.thumbnailUrl || ''),
-          tracks,
-        };
+
+    const params = new URLSearchParams();
+    if (title) params.set('title', title);
+    if (artist) params.set('artist', artist);
+    if (browseId) params.set('id', browseId);
+    const cacheKey = `${(browseId || '').trim()}::${title.trim().toLowerCase()}::${artist.trim().toLowerCase()}`;
+    const cached = this.albumCache.get(cacheKey);
+    if (cached) return cached;
+
+    const existing = this.albumInFlight.get(cacheKey);
+    if (existing) return existing;
+
+    const task = (async (): Promise<AlbumDetailResult> => {
+      try {
+        const res = await fetch(apiUrl(`/api/browse/album?${params.toString()}`), {
+          signal: AbortSignal.timeout(9000),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const tracks: CatalogSearchItem[] = Array.isArray(data?.tracks)
+            ? data.tracks.map((item: any) =>
+                mapCatalogTrackItem(item, artist || 'Artist', title || 'Album')
+              )
+            : [];
+          const result: AlbumDetailResult = {
+            browseId: String(data?.browseId || browseId || ''),
+            title: String(data?.title || title || 'Album'),
+            artist: String(data?.artist || artist || 'Artist'),
+            subtitle: String(data?.subtitle || ''),
+            thumbnailUrl: String(data?.thumbnailUrl || tracks[0]?.thumbnailUrl || ''),
+            tracks,
+          };
+          if (result.tracks.length > 0) {
+            this.albumCache.set(cacheKey, result);
+          }
+          return result;
+        }
+      } catch {
+        // Fallback below
       }
-    } catch {
-      // Fallback below
+      const searchRes = await this.searchOnlineTracks(`${title} ${artist}`.trim());
+      return {
+        ...fallbackResult,
+        tracks: searchRes.map((t) => ({
+          id: t.id,
+          youtubeId: t.youtubeId,
+          title: t.title,
+          artist: t.artist,
+          album: t.album,
+          type: 'song',
+          duration: t.durationFormatted,
+          durationSeconds: t.duration,
+          thumbnailUrl: t.thumbnail,
+          source: 'youtube_music',
+        })),
+      };
+    })();
+
+    this.albumInFlight.set(cacheKey, task);
+    try {
+      return await task;
+    } finally {
+      this.albumInFlight.delete(cacheKey);
     }
-    const searchRes = await this.searchOnlineTracks(`${title} ${artist}`.trim());
-    return {
-      ...fallbackResult,
-      tracks: searchRes.map((t) => ({
-        id: t.id,
-        youtubeId: t.youtubeId,
-        title: t.title,
-        artist: t.artist,
-        album: t.album,
-        type: 'song',
-        duration: t.durationFormatted,
-        durationSeconds: t.duration,
-        thumbnailUrl: t.thumbnail,
-        source: 'youtube_music',
-      })),
-    };
   }
 
   async fetchRegionalCharts(region: string = 'ZZ'): Promise<{ region: string; label: string; tracks: any[] }> {
@@ -912,46 +1112,63 @@ export class MusicNetworkClient {
     if (typeof window === 'undefined') {
       return { region: cleanRegion, label: 'Global', tracks: [] };
     }
-    try {
-      const res = await fetch(apiUrl(`/api/charts?region=${encodeURIComponent(cleanRegion)}`), {
-        signal: AbortSignal.timeout(9000),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const tracks = Array.isArray(data?.tracks)
-          ? data.tracks.map((item: any) => ({
-              id: String(item.id || `ytm_${item.youtubeId}`),
-              youtubeId: String(item.youtubeId || ''),
-              title: String(item.title || 'Unknown Title'),
-              artist: String(item.artist || 'Charts'),
-              album: String(item.album || 'Charts'),
-              vibe: 'Top hits' as const,
-              duration: Number(item.durationSeconds) || 210,
-              durationFormatted: String(item.duration || '3:30'),
-              thumbnail: String(item.thumbnailUrl || ''),
-              source: 'youtube_music',
-              isOnlineTrack: true,
-            }))
-          : [];
-        return {
-          region: String(data?.region || cleanRegion),
-          label: String(data?.label || 'Global'),
-          tracks,
-        };
+
+    const cached = this.chartsCache.get(cleanRegion);
+    if (cached) return cached;
+
+    const existing = this.chartsInFlight.get(cleanRegion);
+    if (existing) return existing;
+
+    const task = (async () => {
+      try {
+        const res = await fetch(apiUrl(`/api/charts?region=${encodeURIComponent(cleanRegion)}`), {
+          signal: AbortSignal.timeout(9000),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const tracks = Array.isArray(data?.tracks)
+            ? data.tracks.map((item: any) => ({
+                ...mapApiTrackItem(item, 'Charts'),
+                artist: String(item.artist || 'Charts'),
+                source: 'youtube_music',
+                isOnlineTrack: true,
+              }))
+            : [];
+          const result = {
+            region: String(data?.region || cleanRegion),
+            label: String(data?.label || 'Global'),
+            tracks,
+          };
+          if (tracks.length > 0) {
+            this.chartsCache.set(cleanRegion, result);
+          }
+          return result;
+        }
+      } catch {
+        // Fallback below
       }
-    } catch {
-      // Fallback below
+      const query =
+        cleanRegion === 'IN'
+          ? 'top 50 india hindi punjabi charts'
+          : cleanRegion === 'US'
+          ? 'us top 50 hits billboard'
+          : cleanRegion === 'GB'
+          ? 'uk top 40 official charts'
+          : 'global top 50 music hits';
+      const fallback = await this.searchOnlineTracks(query);
+      const result = { region: cleanRegion, label: cleanRegion, tracks: fallback };
+      if (fallback.length > 0) {
+        this.chartsCache.set(cleanRegion, result);
+      }
+      return result;
+    })();
+
+    this.chartsInFlight.set(cleanRegion, task);
+    try {
+      return await task;
+    } finally {
+      this.chartsInFlight.delete(cleanRegion);
     }
-    const query =
-      cleanRegion === 'IN'
-        ? 'top 50 india hindi punjabi charts'
-        : cleanRegion === 'US'
-        ? 'us top 50 hits billboard'
-        : cleanRegion === 'GB'
-        ? 'uk top 40 official charts'
-        : 'global top 50 music hits';
-    const fallback = await this.searchOnlineTracks(query);
-    return { region: cleanRegion, label: cleanRegion, tracks: fallback };
   }
 
   close(): void {
@@ -959,6 +1176,18 @@ export class MusicNetworkClient {
     this.visitorSession.isPublicBrowsingActive = false;
     this.visitorSession.statusMessage = 'Closed';
     this.streamCache.clear();
+    this.streamInFlight.clear();
+    this.upNextInFlight.clear();
+    this.radioInFlight.clear();
+    this.suggestionsCache.clear();
+    this.suggestionsInFlight.clear();
+    this.artistCache.clear();
+    this.artistInFlight.clear();
+    this.albumCache.clear();
+    this.albumInFlight.clear();
+    this.chartsCache.clear();
+    this.chartsInFlight.clear();
+    this.catalog.clearCache();
   }
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Heart,
   Home,
@@ -67,25 +67,53 @@ import { TrackArtwork } from './components/TrackArtwork';
 import { HomeView } from './components/HomeView';
 import { DiscoveredLocalFolder, LibraryView } from './components/LibraryView';
 import { SearchView } from './components/SearchView';
-import { NowPlayingModal } from './components/NowPlayingModal';
+import type { RestoreMode } from './components/SettingsModal';
 import {
-  ArtistAlbumModal,
-  CommunityModal,
-  CreatePlaylistModal,
-  EqualizerModal,
-  ImportPlaylistModal,
-  InstallShortcutModal,
-  ListeningHistoryModal,
-  ProfileSettingsModal,
-  SleepTimerModal,
-  SoundCapsuleModal,
-  ThemeStudioModal,
-  TrackOptionsModal,
-  UpNextQueueModal,
-  WifiHandoffModal,
-} from './components/OverlayModals';
-import { WebsiteLandingPage } from './components/WebsiteLandingPage';
-import { getBasePathPrefix, isNativeAppShell, isWebPlayerAllowedForDevice } from './services/apiBase';
+  getBasePathPrefix,
+  isNativeAppShell,
+  isWebPlayerAllowedForDevice,
+  publicAssetUrl,
+} from './services/apiBase';
+
+type OverlayModalsModule = typeof import('./components/OverlayModals');
+const loadOverlayModals = () => import('./components/OverlayModals');
+function lazyOverlay<K extends keyof OverlayModalsModule>(key: K) {
+  return lazy(async () => {
+    const mod = await loadOverlayModals();
+    return { default: mod[key] as OverlayModalsModule[K] };
+  });
+}
+
+const WebsiteLandingPage = lazy(() =>
+  import('./components/WebsiteLandingPage').then((m) => ({ default: m.WebsiteLandingPage }))
+);
+const NowPlayingModal = lazy(() =>
+  import('./components/NowPlayingModal').then((m) => ({ default: m.NowPlayingModal }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const PlaylistPickerModal = lazy(() =>
+  import('./components/PlaylistPickerModal').then((m) => ({ default: m.PlaylistPickerModal }))
+);
+const PlaylistRenameModal = lazy(() =>
+  import('./components/PlaylistRenameModal').then((m) => ({ default: m.PlaylistRenameModal }))
+);
+
+const ArtistAlbumModal = lazyOverlay('ArtistAlbumModal');
+const CommunityModal = lazyOverlay('CommunityModal');
+const CreatePlaylistModal = lazyOverlay('CreatePlaylistModal');
+const EqualizerModal = lazyOverlay('EqualizerModal');
+const ImportPlaylistModal = lazyOverlay('ImportPlaylistModal');
+const InstallShortcutModal = lazyOverlay('InstallShortcutModal');
+const ListeningHistoryModal = lazyOverlay('ListeningHistoryModal');
+const ProfileSettingsModal = lazyOverlay('ProfileSettingsModal');
+const SleepTimerModal = lazyOverlay('SleepTimerModal');
+const SoundCapsuleModal = lazyOverlay('SoundCapsuleModal');
+const ThemeStudioModal = lazyOverlay('ThemeStudioModal');
+const TrackOptionsModal = lazyOverlay('TrackOptionsModal');
+const UpNextQueueModal = lazyOverlay('UpNextQueueModal');
+const WifiHandoffModal = lazyOverlay('WifiHandoffModal');
 
 const WEBSITE_PATHS = new Set(['/', '/welcome', '/download', '/downloads', '/site']);
 const PLAYER_PATHS = new Set(['/player', '/app', '/listen']);
@@ -122,11 +150,24 @@ const isWebsiteLocation = (): boolean => {
   }
   return true;
 };
-import { PlaylistPickerModal } from './components/PlaylistPickerModal';
-import { PlaylistRenameModal } from './components/PlaylistRenameModal';
-import { RestoreMode, SettingsModal } from './components/SettingsModal';
 
 type NavTab = 'home' | 'search' | 'library';
+
+function RouteLoadingFallback() {
+  return (
+    <div className="min-h-screen w-screen bg-[var(--fm-bg)] flex items-center justify-center">
+      <Loader2 className="w-6 h-6 animate-spin text-[var(--fm-text-muted)]" />
+    </div>
+  );
+}
+
+function ModalLoadingFallback() {
+  return (
+    <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-center justify-center pointer-events-none">
+      <Loader2 className="w-6 h-6 animate-spin text-white/75" />
+    </div>
+  );
+}
 
 function MiniPlayerProgressBar() {
   const [progress, setProgress] = useState<{ currentTime: number; duration: number }>(() => {
@@ -250,6 +291,11 @@ export function App() {
     lastX: 0,
   });
   const didSwipeMiniRef = useRef(false);
+  const miniSwipeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const playerBootstrappedRef = useRef(false);
+  const homeLoadedRef = useRef(false);
+  const handoffUnsupportedRef = useRef(false);
+  const lastUpdateCheckAtRef = useRef(0);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // Updates
@@ -261,9 +307,9 @@ export function App() {
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
   const [dynamicAccentHex, setDynamicAccentHex] = useState<string | null>(null);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
-  };
+  }, []);
 
   useEffect(() => {
     if (!toastMsg) return;
@@ -271,13 +317,21 @@ export function App() {
     return () => clearTimeout(t);
   }, [toastMsg]);
 
-  const applyLocalScanPayload = (data: any) => {
+  useEffect(() => {
+    return () => {
+      if (miniSwipeTimerRef.current) {
+        clearTimeout(miniSwipeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const applyLocalScanPayload = useCallback((data: any) => {
     if (Array.isArray(data?.selectedFolders)) setSelectedLocalFolders(data.selectedFolders);
     if (Array.isArray(data?.discoveredFolders)) setDiscoveredLocalFolders(data.discoveredFolders);
     if (Array.isArray(data?.tracks)) setLocalTracks(data.tracks);
-  };
+  }, []);
 
-  const refreshLocalSongs = async () => {
+  const refreshLocalSongs = useCallback(async () => {
     setIsScanningLocal(true);
     setLocalScanError(null);
     try {
@@ -290,9 +344,11 @@ export function App() {
     } finally {
       setIsScanningLocal(false);
     }
-  };
+  }, [applyLocalScanPayload]);
 
   useEffect(() => {
+    if (isWebsiteRoute || playerBootstrappedRef.current) return;
+    playerBootstrappedRef.current = true;
     refreshLocalSongs();
     fetch('/api/downloads/list', { signal: AbortSignal.timeout(6000) })
       .then(async (res) => {
@@ -307,7 +363,7 @@ export function App() {
         }
       })
       .catch(() => {});
-  }, []);
+  }, [isWebsiteRoute, refreshLocalSongs]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -327,7 +383,7 @@ export function App() {
     };
   }, []);
 
-  const handleTriggerNativeInstall = async () => {
+  const handleTriggerNativeInstall = useCallback(async () => {
     if (!deferredInstallPrompt?.prompt) {
       setShowInstallShortcut(true);
       return;
@@ -340,7 +396,7 @@ export function App() {
         setDeferredInstallPrompt(null);
       }
     } catch {}
-  };
+  }, [deferredInstallPrompt]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -349,7 +405,11 @@ export function App() {
     if (basePrefix && rawPath.startsWith(basePrefix)) {
       rawPath = rawPath.slice(basePrefix.length) || '/';
     }
-    if ((PLAYER_PATHS.has(rawPath) || window.location.hash.toLowerCase().startsWith('#/player')) && !isWebPlayerAllowedForDevice()) {
+    const hash = window.location.hash.toLowerCase();
+    if (
+      (PLAYER_PATHS.has(rawPath) || hash.startsWith('#/player') || hash.startsWith('#/app')) &&
+      !isWebPlayerAllowedForDevice()
+    ) {
       try {
         window.history.replaceState({}, '', getBasePathPrefix() || '/');
       } catch {}
@@ -363,7 +423,7 @@ export function App() {
     };
   }, []);
 
-  const navigateToWebsite = (open: boolean) => {
+  const navigateToWebsite = useCallback((open: boolean) => {
     if (!open && !isWebPlayerAllowedForDevice()) {
       setToastMsg('Web Player is only available on Mac & iPhone/iPad. Download the native app below.');
       return;
@@ -379,7 +439,7 @@ export function App() {
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
     setIsWebsiteRoute(open);
-  };
+  }, []);
 
   // Subscribe to player engine + history
   useEffect(() => {
@@ -400,8 +460,9 @@ export function App() {
 
   const shortcutActionRef = useRef<((key: string, shiftKey: boolean) => void) | null>(null);
 
-  // Desktop keyboard shortcuts (read live player state on keypress without re-binding)
+  // Desktop keyboard shortcuts (active in player only so website scrolling stays natural)
   useEffect(() => {
+    if (isWebsiteRoute) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isTyping =
@@ -454,7 +515,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [isWebsiteRoute]);
 
   // Apply base theme & glass customization variables
   useEffect(() => {
@@ -495,8 +556,9 @@ export function App() {
     inAppPlayer.setFavoriteTrackIds(new Set(likedTracks.map((t) => t.id)));
   }, [likedTracks]);
 
-  // Live Home & Discovery feed on initial mount
+  // Live Home & Discovery feed on player mount
   useEffect(() => {
+    if (isWebsiteRoute || homeLoadedRef.current) return;
     let cancelled = false;
     setIsLoadingHomeDiscovery(true);
     musicNetworkClient
@@ -504,6 +566,7 @@ export function App() {
       .then((tracks) => {
         if (cancelled) return;
         const clean = tracks.filter((t) => Boolean(t.youtubeId || t.fallbackAudio));
+        homeLoadedRef.current = true;
         setHomeDiscoveryTracks(clean);
       })
       .catch(() => {})
@@ -513,10 +576,11 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isWebsiteRoute]);
 
   // Live Regional Charts fetch when region selector changes
   useEffect(() => {
+    if (isWebsiteRoute) return;
     let cancelled = false;
     setIsLoadingCharts(true);
     musicNetworkClient
@@ -533,12 +597,14 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [customization.chartsRegion]);
+  }, [isWebsiteRoute, customization.chartsRegion]);
 
   // Publish playback state + listen for incoming Wi-Fi Handoff commands from phone
   const lastHandoffSeqRef = useRef(0);
   useEffect(() => {
+    if (isWebsiteRoute || handoffUnsupportedRef.current) return;
     const syncState = () => {
+      if (handoffUnsupportedRef.current) return;
       fetch('/api/handoff/state', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -549,44 +615,92 @@ export function App() {
           isPlaying: playerState.isPlaying,
           playlists,
         }),
-      }).catch(() => {});
-    };
-    const t = setTimeout(syncState, 500);
-    return () => clearTimeout(t);
-  }, [playerState.currentTrack, playerState.queue, playerState.isPlaying, playlists]);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      fetch(`/api/handoff/poll?after=${lastHandoffSeqRef.current}`, { signal: AbortSignal.timeout(2500) })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (!data || !Array.isArray(data.commands) || data.commands.length === 0) return;
-          for (const cmd of data.commands) {
-            if (typeof cmd.seq === 'number' && cmd.seq > lastHandoffSeqRef.current) {
-              lastHandoffSeqRef.current = cmd.seq;
-            }
-            if (cmd.kind === 'play' && cmd.track) {
-              const incomingQ = Array.isArray(cmd.queue) && cmd.queue.length > 0 ? cmd.queue : [cmd.track];
-              inAppPlayer.playTrack(cmd.track, incomingQ, false, Number(cmd.positionSec) || 0);
-              showToast(`Playing handoff from ${cmd.sourceDevice || 'Phone'}`);
-            } else if (cmd.kind === 'playlists' && Array.isArray(cmd.playlists)) {
-              setPlaylists((prev) => {
-                const merged = mergePlaylists(prev, cmd.playlists);
-                savePlaylists(merged);
-                return merged;
-              });
-              showToast(`Synced playlists from ${cmd.sourceDevice || 'Phone'}`);
-            }
+      })
+        .then((r) => {
+          if (r.status === 404 || r.status === 501) {
+            handoffUnsupportedRef.current = true;
           }
         })
         .catch(() => {});
-    }, 2600);
-    return () => clearInterval(interval);
-  }, []);
+    };
+    const t = setTimeout(syncState, 500);
+    return () => clearTimeout(t);
+  }, [isWebsiteRoute, playerState.currentTrack, playerState.queue, playerState.isPlaying, playlists]);
+
+  useEffect(() => {
+    if (isWebsiteRoute || handoffUnsupportedRef.current) return;
+    let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleNext = (delayMs: number) => {
+      if (cancelled || handoffUnsupportedRef.current) return;
+      if (timerId) clearTimeout(timerId);
+      timerId = setTimeout(pollOnce, delayMs);
+    };
+
+    const pollOnce = async () => {
+      if (cancelled || handoffUnsupportedRef.current) return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        scheduleNext(8000);
+        return;
+      }
+      try {
+        const res = await fetch(`/api/handoff/poll?after=${lastHandoffSeqRef.current}`, {
+          signal: AbortSignal.timeout(2500),
+        });
+        if (res.status === 404 || res.status === 501) {
+          handoffUnsupportedRef.current = true;
+          return;
+        }
+        if (res.ok) {
+          const data = await res.json();
+          if (data && Array.isArray(data.commands) && data.commands.length > 0) {
+            for (const cmd of data.commands) {
+              if (typeof cmd.seq === 'number' && cmd.seq > lastHandoffSeqRef.current) {
+                lastHandoffSeqRef.current = cmd.seq;
+              }
+              if (cmd.kind === 'play' && cmd.track) {
+                const incomingQ =
+                  Array.isArray(cmd.queue) && cmd.queue.length > 0 ? cmd.queue : [cmd.track];
+                inAppPlayer.playTrack(cmd.track, incomingQ, false, Number(cmd.positionSec) || 0);
+                showToast(`Playing handoff from ${cmd.sourceDevice || 'Phone'}`);
+              } else if (cmd.kind === 'playlists' && Array.isArray(cmd.playlists)) {
+                setPlaylists((prev) => {
+                  const merged = mergePlaylists(prev, cmd.playlists);
+                  savePlaylists(merged);
+                  return merged;
+                });
+                showToast(`Synced playlists from ${cmd.sourceDevice || 'Phone'}`);
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+      scheduleNext(2600);
+    };
+
+    const onVisibilityChange = () => {
+      if (!document.hidden && !cancelled && !handoffUnsupportedRef.current) {
+        scheduleNext(150);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    scheduleNext(2600);
+
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [isWebsiteRoute, showToast]);
 
   // Silent background check directly against latest release
   useEffect(() => {
+    if (isWebsiteRoute || lastUpdateCheckAtRef.current > 0) return;
     let mounted = true;
+    lastUpdateCheckAtRef.current = Date.now();
     checkAppUpdate(OFFICIAL_GITHUB_REPO, CURRENT_APP_VERSION)
       .then((res) => {
         if (mounted) setUpdateResult(res);
@@ -595,18 +709,33 @@ export function App() {
     return () => {
       mounted = false;
     };
+  }, [isWebsiteRoute]);
+
+  const handleCheckUpdates = useCallback((repoOverride?: string) => {
+    const target = repoOverride || OFFICIAL_GITHUB_REPO;
+    lastUpdateCheckAtRef.current = Date.now();
+    setIsCheckingUpdate(true);
+    setUpdateError(null);
+    checkAppUpdate(target, CURRENT_APP_VERSION)
+      .then((res) => setUpdateResult(res))
+      .catch((e) => setUpdateError(e instanceof Error ? e.message : 'Update check failed'))
+      .finally(() => setIsCheckingUpdate(false));
   }, []);
 
-  // Refresh latest version automatically whenever Profile & Updates opens
+  // Refresh latest version when Profile & Updates opens (throttled to 60s)
   useEffect(() => {
-    if (showProfile && !isCheckingUpdate) {
+    if (
+      showProfile &&
+      !isCheckingUpdate &&
+      Date.now() - lastUpdateCheckAtRef.current > 60_000
+    ) {
       handleCheckUpdates();
     }
-  }, [showProfile]);
+  }, [showProfile, isCheckingUpdate, handleCheckUpdates]);
 
   // Home Mood filter live InnerTube fetch
   useEffect(() => {
-    if (!selectedMood) {
+    if (isWebsiteRoute || !selectedMood) {
       setMoodTracks([]);
       setIsLoadingMood(false);
       return;
@@ -642,17 +771,22 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedMood]);
+  }, [isWebsiteRoute, selectedMood]);
 
-  // Search query live InnerTube fetch
+  // Sync empty search view with home discovery without disturbing active queries
   useEffect(() => {
-    const trimmed = searchQuery.trim();
-    if (!trimmed) {
+    if (!searchQuery.trim()) {
       setSearchResults(homeDiscoveryTracks);
       setIsSearching(false);
       setSearchError(null);
-      return;
     }
+  }, [searchQuery, homeDiscoveryTracks]);
+
+  // Search query live InnerTube fetch
+  useEffect(() => {
+    if (isWebsiteRoute) return;
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return;
 
     let cancelled = false;
     setIsSearching(true);
@@ -681,7 +815,7 @@ export function App() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [searchQuery, homeDiscoveryTracks]);
+  }, [isWebsiteRoute, searchQuery]);
 
   const favoriteIds = useMemo(() => new Set(likedTracks.map((t) => t.id)), [likedTracks]);
   const downloadedIds = useMemo(
@@ -704,17 +838,17 @@ export function App() {
     return Array.from(map.values());
   }, [downloadedTracks, likedTracks, listeningHistory, localTracks, playlists]);
 
-  const handleToggleFavorite = (track: Track) => {
+  const handleToggleFavorite = useCallback((track: Track) => {
     setLikedTracks((prev) => {
       const exists = prev.some((t) => t.id === track.id);
       const next = exists ? prev.filter((t) => t.id !== track.id) : [track, ...prev];
       saveLikedTracks(next);
       return next;
     });
-  };
+  }, []);
 
-  const handleToggleDownload = async (track: Track) => {
-    const exists = downloadedTracks.some((t) => t.id === track.id);
+  const handleToggleDownload = useCallback(async (track: Track) => {
+    const exists = downloadedIds.has(track.id);
     if (exists) {
       setDownloadedTracks((prev) => {
         const next = prev.filter((t) => t.id !== track.id);
@@ -756,9 +890,9 @@ export function App() {
     } catch {
       showToast('Download server unavailable');
     }
-  };
+  }, [downloadedIds, downloadsDirectory, showToast]);
 
-  const handleDownloadAllTracks = async (tracks: Track[]) => {
+  const handleDownloadAllTracks = useCallback(async (tracks: Track[]) => {
     if (isDownloadingPlaylist) return;
     const missing = tracks.filter(
       (t) =>
@@ -802,9 +936,9 @@ export function App() {
     } finally {
       setIsDownloadingPlaylist(false);
     }
-  };
+  }, [downloadedIds, isDownloadingPlaylist, showToast]);
 
-  const updateLocalFoldersOnServer = async (body: Record<string, any>) => {
+  const updateLocalFoldersOnServer = useCallback(async (body: Record<string, any>) => {
     setIsScanningLocal(true);
     setLocalScanError(null);
     try {
@@ -824,9 +958,9 @@ export function App() {
     } finally {
       setIsScanningLocal(false);
     }
-  };
+  }, [applyLocalScanPayload]);
 
-  const handleAddLocalFolderNative = async () => {
+  const handleAddLocalFolderNative = useCallback(async () => {
     setIsScanningLocal(true);
     setLocalScanError(null);
     try {
@@ -843,17 +977,17 @@ export function App() {
     } finally {
       setIsScanningLocal(false);
     }
-  };
+  }, [applyLocalScanPayload, showToast]);
 
-  const handleStartRadio = async (seedTrack?: Track) => {
-    const seed = seedTrack || playerState.currentTrack;
+  const handleStartRadio = useCallback(async (seedTrack?: Track) => {
+    const seed = seedTrack || inAppPlayer.getState().currentTrack;
     if (!seed) return;
     showToast(`Starting radio based on "${seed.title}"...`);
     const count = await inAppPlayer.startRadio(seed);
     showToast(count > 0 ? `Radio ready • ${count} related songs queued` : 'Could not load related songs');
-  };
+  }, [showToast]);
 
-  const handleCreatePlaylist = (name: string, initialTrack?: Track) => {
+  const handleCreatePlaylist = useCallback((name: string, initialTrack?: Track) => {
     const now = Date.now();
     const pl: UserPlaylist = {
       id: `pl_${now}_${Math.random().toString(36).slice(2, 6)}`,
@@ -868,9 +1002,9 @@ export function App() {
       return next;
     });
     showToast(`Created "${name}"`);
-  };
+  }, [showToast]);
 
-  const handleImportPlaylistComplete = (
+  const handleImportPlaylistComplete = useCallback((
     playlistName: string,
     importedTracks: Track[],
     sourcePlatform: string
@@ -890,15 +1024,15 @@ export function App() {
     });
     setCurrentTab('library');
     showToast(`Imported "${playlistName}" (${importedTracks.length} from ${sourcePlatform})`);
-  };
+  }, [showToast]);
 
-  const handleInstallWindowsUpdate = (downloadUrl: string, version: string) => {
+  const handleInstallWindowsUpdate = useCallback((downloadUrl: string, version: string) => {
     installWindowsUpdateInApp(downloadUrl, version, setUpdateInstallProgress).catch((e) => {
       showToast(e instanceof Error ? e.message : 'Update installation failed');
     });
-  };
+  }, [showToast]);
 
-  const handleToggleTrackInPlaylist = (playlistId: string, track: Track) => {
+  const handleToggleTrackInPlaylist = useCallback((playlistId: string, track: Track) => {
     setPlaylists((prev) => {
       const next = prev.map((pl) => {
         if (pl.id !== playlistId) return pl;
@@ -912,9 +1046,9 @@ export function App() {
       savePlaylists(next);
       return next;
     });
-  };
+  }, []);
 
-  const handleUpdateCustomization = (patch: Partial<PlayerCustomization>) => {
+  const handleUpdateCustomization = useCallback((patch: Partial<PlayerCustomization>) => {
     setCustomization((prev) => {
       const next = { ...prev, ...patch };
       savePlayerCustomization(next);
@@ -938,9 +1072,9 @@ export function App() {
       }
       return next;
     });
-  };
+  }, []);
 
-  const handleShareTrack = async (track: Track) => {
+  const handleShareTrack = useCallback(async (track: Track) => {
     const extTrack = track as Track & { source?: string };
     const isLocalTrack =
       extTrack.source === 'local_device' ||
@@ -960,9 +1094,9 @@ export function App() {
     } catch {
       showToast(track.title);
     }
-  };
+  }, [showToast]);
 
-  const handleOpenExternal = (url: string) => {
+  const handleOpenExternal = useCallback((url: string) => {
     if (!url) return;
     const desktop = (window as any)?.fmDesktop;
     if (desktop?.openExternal) {
@@ -970,17 +1104,49 @@ export function App() {
     } else {
       window.open(url, '_blank', 'noopener,noreferrer');
     }
-  };
+  }, []);
 
-  const handleCheckUpdates = (repoOverride?: string) => {
-    const target = repoOverride || OFFICIAL_GITHUB_REPO;
-    setIsCheckingUpdate(true);
-    setUpdateError(null);
-    checkAppUpdate(target, CURRENT_APP_VERSION)
-      .then((res) => setUpdateResult(res))
-      .catch((e) => setUpdateError(e instanceof Error ? e.message : 'Update check failed'))
-      .finally(() => setIsCheckingUpdate(false));
-  };
+  const handleSelectTheme = useCallback((id: BaseThemeId) => {
+    setThemeId(id);
+    saveStoredTheme(id);
+  }, []);
+
+  const handlePlayTrack = useCallback((track: Track, queue?: Track[]) => {
+    inAppPlayer.playTrack(track, queue);
+  }, []);
+
+  const handleEnqueueTrack = useCallback((track: Track) => {
+    inAppPlayer.enqueueTrack(track);
+  }, []);
+
+  const handleResumeTrack = useCallback((entry: ResumeProgressEntry) => {
+    inAppPlayer.playTrack(entry.track, [entry.track], false, entry.positionSec);
+  }, []);
+
+  const handleDismissContinue = useCallback((trackId: string) => {
+    clearResumePosition(trackId);
+    setContinueListening(listContinueListening());
+  }, []);
+
+  const handleShuffleMix = useCallback((pool: Track[]) => {
+    const source = pool.length > 0 ? pool : homeDiscoveryTracks;
+    const mix = [...source].sort(() => Math.random() - 0.5);
+    if (mix.length > 0) {
+      inAppPlayer.setShuffleMode('smart');
+      inAppPlayer.playTrack(mix[0], mix);
+    } else {
+      setCurrentTab('search');
+    }
+  }, [homeDiscoveryTracks]);
+
+  const handleDeletePlaylist = useCallback((pl: UserPlaylist) => {
+    setPlaylists((prev) => {
+      const next = prev.filter((x) => x.id !== pl.id);
+      savePlaylists(next);
+      return next;
+    });
+    showToast(`Deleted "${pl.name}"`);
+  }, [showToast]);
 
   const personalMixes = useMemo(
     () => buildPersonalMixes(listeningHistory, playCounts, likedTracks),
@@ -990,19 +1156,35 @@ export function App() {
     () => computeSoundCapsule(listeningHistory, playCounts, likedTracks),
     [likedTracks, listeningHistory, playCounts]
   );
+  const totalPlays = useMemo(
+    () => Object.values(playCounts).reduce((a, b) => a + b, 0),
+    [playCounts]
+  );
+  const communityTracks = useMemo(
+    () => [...playerState.suggestedTracks, ...homeDiscoveryTracks, ...listeningHistory],
+    [playerState.suggestedTracks, homeDiscoveryTracks, listeningHistory]
+  );
 
-  const activeThemeSpec = THEMES.find((t) => t.id === themeId) || THEMES[0];
+  const activeThemeSpec = useMemo(
+    () => THEMES.find((t) => t.id === themeId) || THEMES[0],
+    [themeId]
+  );
   const eqConfig = customization.equalizer;
-  const allEqProfiles = [...BUILTIN_EQ_PROFILES, ...(eqConfig.customProfiles || [])];
-  const activeEqName = !eqConfig.enabled
-    ? 'Off'
-    : allEqProfiles.find((p) => p.id === eqConfig.activeProfileId)?.name || 'Custom';
-  const eqActive =
-    eqConfig.enabled &&
-    (eqConfig.activeProfileId !== 'flat' ||
-      Math.abs(eqConfig.bands.bass) > 0.05 ||
-      Math.abs(eqConfig.bands.mids) > 0.05 ||
-      Math.abs(eqConfig.bands.treble) > 0.05);
+  const activeEqName = useMemo(() => {
+    if (!eqConfig.enabled) return 'Off';
+    const allEqProfiles = [...BUILTIN_EQ_PROFILES, ...(eqConfig.customProfiles || [])];
+    return allEqProfiles.find((p) => p.id === eqConfig.activeProfileId)?.name || 'Custom';
+  }, [eqConfig.enabled, eqConfig.activeProfileId, eqConfig.customProfiles]);
+
+  const eqActive = useMemo(
+    () =>
+      eqConfig.enabled &&
+      (eqConfig.activeProfileId !== 'flat' ||
+        Math.abs(eqConfig.bands.bass) > 0.05 ||
+        Math.abs(eqConfig.bands.mids) > 0.05 ||
+        Math.abs(eqConfig.bands.treble) > 0.05),
+    [eqConfig.enabled, eqConfig.activeProfileId, eqConfig.bands.bass, eqConfig.bands.mids, eqConfig.bands.treble]
+  );
 
   shortcutActionRef.current = (key: string) => {
     if (key === 'l' && playerState.currentTrack) {
@@ -1020,22 +1202,26 @@ export function App() {
   if (isWebsiteRoute) {
     return (
       <>
-        <WebsiteLandingPage
-          isDesktopShell={isElectron}
-          isInstalledPwa={isInstalledPwa}
-          hasNativeInstallPrompt={Boolean(deferredInstallPrompt)}
-          onTriggerInstallShortcut={handleTriggerNativeInstall}
-          onEnterPlayer={() => navigateToWebsite(false)}
-        />
-        {showInstallShortcut && (
-          <InstallShortcutModal
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <WebsiteLandingPage
+            isDesktopShell={isElectron}
+            isInstalledPwa={isInstalledPwa}
             hasNativeInstallPrompt={Boolean(deferredInstallPrompt)}
-            onTriggerNativeInstall={handleTriggerNativeInstall}
-            onClose={() => setShowInstallShortcut(false)}
+            onTriggerInstallShortcut={handleTriggerNativeInstall}
+            onEnterPlayer={() => navigateToWebsite(false)}
           />
+        </Suspense>
+        {showInstallShortcut && (
+          <Suspense fallback={<ModalLoadingFallback />}>
+            <InstallShortcutModal
+              hasNativeInstallPrompt={Boolean(deferredInstallPrompt)}
+              onTriggerNativeInstall={handleTriggerNativeInstall}
+              onClose={() => setShowInstallShortcut(false)}
+            />
+          </Suspense>
         )}
         {toastMsg && (
-          <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full bg-[var(--fm-surface-hover)] border border-[var(--fm-glass-border)] text-xs font-semibold text-[var(--fm-text)] shadow-xl">
+          <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[60] max-w-[calc(100vw-2rem)] text-center px-4 py-2 rounded-full bg-[var(--fm-surface-hover)] border border-[var(--fm-glass-border)] text-xs font-semibold text-[var(--fm-text)] shadow-lg">
             {toastMsg}
           </div>
         )}
@@ -1050,10 +1236,10 @@ export function App() {
         playerState.currentTrack && dynamicAccentHex ? (
           <div
             aria-hidden="true"
-            className="pointer-events-none fixed inset-x-0 top-0 h-[44vh] z-0 transition-opacity duration-500"
+            className="pointer-events-none fixed inset-x-0 top-0 h-[40vh] z-0 transition-opacity duration-500"
             style={{
               background:
-                'linear-gradient(180deg, rgba(var(--fm-accent-rgb), 0.16) 0%, rgba(var(--fm-accent-rgb), 0.04) 52%, transparent 100%)',
+                'linear-gradient(180deg, rgba(var(--fm-accent-rgb), 0.14) 0%, rgba(var(--fm-accent-rgb), 0.03) 50%, transparent 100%)',
             }}
           />
         ) : null
@@ -1064,11 +1250,11 @@ export function App() {
           style={{ opacity: 'var(--fm-orb-opacity, 0)' }}
         >
           <div
-            className="fm-orb-animate absolute -top-28 -left-24 w-[480px] h-[480px] rounded-full"
+            className="fm-orb-animate absolute -top-24 -left-20 w-[380px] h-[380px] rounded-full"
             style={{ background: 'radial-gradient(circle, var(--fm-orb-1) 0%, transparent 68%)' }}
           />
           <div
-            className="fm-orb-animate absolute -bottom-32 -right-24 w-[520px] h-[520px] rounded-full"
+            className="fm-orb-animate absolute -bottom-28 -right-20 w-[400px] h-[400px] rounded-full"
             style={{
               background: 'radial-gradient(circle, var(--fm-orb-2) 0%, transparent 68%)',
               animationDelay: '-7s',
@@ -1085,7 +1271,7 @@ export function App() {
           } flex items-center gap-2 border-b border-[var(--fm-glass-border)] bg-black/80 backdrop-blur-md`}
           style={{ WebkitAppRegion: 'drag' } as any}
         >
-          <img src="/app-icon.svg" alt="" className="w-4 h-4 rounded" />
+          <img src={publicAssetUrl('app-icon.svg')} alt="" className="w-4 h-4 rounded" />
           <span className="text-[11px] font-bold tracking-wide text-[var(--fm-text-muted)]">
             FM Music
           </span>
@@ -1114,13 +1300,8 @@ export function App() {
             onSelectChartsRegion={(region: ChartsRegionCode) =>
               handleUpdateCustomization({ chartsRegion: region })
             }
-            onResumeTrack={(entry) =>
-              inAppPlayer.playTrack(entry.track, [entry.track], false, entry.positionSec)
-            }
-            onDismissContinue={(trackId) => {
-              clearResumePosition(trackId);
-              setContinueListening(listContinueListening());
-            }}
+            onResumeTrack={handleResumeTrack}
+            onDismissContinue={handleDismissContinue}
             currentTrack={playerState.currentTrack}
             isPlaying={playerState.isPlaying}
             autoplayEnabled={playerState.autoplayEnabled}
@@ -1129,19 +1310,10 @@ export function App() {
             isLoadingMood={isLoadingMood}
             updateAvailable={Boolean(updateResult?.updateAvailable)}
             onSelectMood={setSelectedMood}
-            onPlayTrack={(track, queue) => inAppPlayer.playTrack(track, queue)}
-            onEnqueueTrack={(track) => inAppPlayer.enqueueTrack(track)}
+            onPlayTrack={handlePlayTrack}
+            onEnqueueTrack={handleEnqueueTrack}
             onToggleAutoplay={() => inAppPlayer.toggleAutoplay()}
-            onShuffleMix={(pool) => {
-              const source = pool.length > 0 ? pool : homeDiscoveryTracks;
-              const mix = [...source].sort(() => Math.random() - 0.5);
-              if (mix.length > 0) {
-                inAppPlayer.setShuffleMode('smart');
-                inAppPlayer.playTrack(mix[0], mix);
-              } else {
-                setCurrentTab('search');
-              }
-            }}
+            onShuffleMix={handleShuffleMix}
             onOpenNowPlaying={() => setShowNowPlaying(true)}
             onOpenImportPlaylist={() => setShowImportPlaylist(true)}
             onFocusSearch={() => setCurrentTab('search')}
@@ -1168,7 +1340,7 @@ export function App() {
             onQueryChange={setSearchQuery}
             onSubmitSearch={setSearchQuery}
             onClearQuery={() => setSearchQuery('')}
-            onPlayTrack={(track, queue) => inAppPlayer.playTrack(track, queue)}
+            onPlayTrack={handlePlayTrack}
             onToggleFavorite={handleToggleFavorite}
             onOpenTrackOptions={setOptionsTrack}
           />
@@ -1190,19 +1362,12 @@ export function App() {
             playCounts={playCounts}
             userPlaylists={playlists}
             activeTrackId={playerState.currentTrack?.id}
-            onPlayTrack={(track, queue) => inAppPlayer.playTrack(track, queue)}
+            onPlayTrack={handlePlayTrack}
             onOpenTrackOptions={setOptionsTrack}
             onCreatePlaylistClick={() => setShowCreatePlaylist(true)}
             onImportPlaylistClick={() => setShowImportPlaylist(true)}
             onRenamePlaylistClick={setRenameTarget}
-            onDeletePlaylistClick={(pl) => {
-              setPlaylists((prev) => {
-                const next = prev.filter((x) => x.id !== pl.id);
-                savePlaylists(next);
-                return next;
-              });
-              showToast(`Deleted "${pl.name}"`);
-            }}
+            onDeletePlaylistClick={handleDeletePlaylist}
             onOpenProfileClick={() => setShowProfile(true)}
             onRescanLocalMusic={refreshLocalSongs}
             onToggleLocalFolder={(folderPath) => updateLocalFoldersOnServer({ toggleFolder: folderPath })}
@@ -1280,7 +1445,8 @@ export function App() {
                   inAppPlayer.prev();
                 }
                 if (wasDragging) {
-                  setTimeout(() => {
+                  if (miniSwipeTimerRef.current) clearTimeout(miniSwipeTimerRef.current);
+                  miniSwipeTimerRef.current = setTimeout(() => {
                     didSwipeMiniRef.current = false;
                   }, 120);
                 }
@@ -1290,7 +1456,7 @@ export function App() {
                   setShowNowPlaying(true);
                 }
               }}
-              className={`rounded-[24px] shadow-2xl overflow-hidden cursor-pointer transition ${
+              className={`rounded-[22px] shadow-lg overflow-hidden cursor-pointer transition ${
                 themeId === 'apple-liquid-glass'
                   ? 'fm-liquid-capsule'
                   : 'glass-surface border border-[var(--fm-glass-border)]'
@@ -1469,381 +1635,416 @@ export function App() {
 
       {/* Full-Screen Now Playing Sheet */}
       {showNowPlaying && playerState.currentTrack && (
-        <NowPlayingModal
-          state={playerState}
-          isFavorite={favoriteIds.has(playerState.currentTrack.id)}
-          eqActive={eqActive}
-          artworkStyle={customization.artworkStyle}
-          showVisualizer={customization.showVisualizer}
-          lyricsFontScale={customization.lyricsFontScale}
-          lyricsAlign={customization.lyricsAlign}
-          lyricsOffsetMs={customization.lyricsOffsetMs}
-          toggleLyricsSignal={lyricsShortcutTick}
-          onChangeLyricsPrefs={(patch) => handleUpdateCustomization(patch)}
-          onDismiss={() => setShowNowPlaying(false)}
-          onTogglePlay={() => inAppPlayer.togglePlayPause()}
-          onSeek={(sec, isFinal = true) => inAppPlayer.seekTo(sec, isFinal)}
-          onNext={() => inAppPlayer.next()}
-          onPrev={() => inAppPlayer.prev()}
-          onToggleShuffle={() => inAppPlayer.toggleShuffle()}
-          onCycleRepeat={() => inAppPlayer.cycleRepeatMode()}
-          onStartRadio={() => handleStartRadio(playerState.currentTrack!)}
-          onVolumeChange={(vol) => inAppPlayer.setVolume(vol)}
-          onToggleMute={() => inAppPlayer.toggleMute()}
-          onOpenEqualizer={() => setShowEqualizer(true)}
-          onOpenQueue={() => setShowQueue(true)}
-          onToggleFavorite={() => handleToggleFavorite(playerState.currentTrack!)}
-          onShareTrack={handleShareTrack}
-          onOpenOverflowMenu={setOptionsTrack}
-          onRetryTrack={() => inAppPlayer.retryCurrentTrack()}
-          onOpenArtist={(artistName) => setBrowseTarget({ type: 'artist', name: artistName })}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <NowPlayingModal
+            state={playerState}
+            isFavorite={favoriteIds.has(playerState.currentTrack.id)}
+            eqActive={eqActive}
+            artworkStyle={customization.artworkStyle}
+            showVisualizer={customization.showVisualizer}
+            lyricsFontScale={customization.lyricsFontScale}
+            lyricsAlign={customization.lyricsAlign}
+            lyricsOffsetMs={customization.lyricsOffsetMs}
+            toggleLyricsSignal={lyricsShortcutTick}
+            onChangeLyricsPrefs={handleUpdateCustomization}
+            onDismiss={() => setShowNowPlaying(false)}
+            onTogglePlay={() => inAppPlayer.togglePlayPause()}
+            onSeek={(sec, isFinal = true) => inAppPlayer.seekTo(sec, isFinal)}
+            onNext={() => inAppPlayer.next()}
+            onPrev={() => inAppPlayer.prev()}
+            onToggleShuffle={() => inAppPlayer.toggleShuffle()}
+            onCycleRepeat={() => inAppPlayer.cycleRepeatMode()}
+            onStartRadio={() => handleStartRadio(playerState.currentTrack!)}
+            onVolumeChange={(vol) => inAppPlayer.setVolume(vol)}
+            onToggleMute={() => inAppPlayer.toggleMute()}
+            onOpenEqualizer={() => setShowEqualizer(true)}
+            onOpenQueue={() => setShowQueue(true)}
+            onToggleFavorite={() => handleToggleFavorite(playerState.currentTrack!)}
+            onShareTrack={handleShareTrack}
+            onOpenOverflowMenu={setOptionsTrack}
+            onRetryTrack={() => inAppPlayer.retryCurrentTrack()}
+            onOpenArtist={(artistName) => setBrowseTarget({ type: 'artist', name: artistName })}
+          />
+        </Suspense>
       )}
 
       {showQueue && (
-        <UpNextQueueModal
-          state={playerState}
-          onPlayQueueIndex={(idx) => {
-            const target = playerState.queue[idx];
-            if (target) inAppPlayer.playTrack(target, playerState.queue);
-          }}
-          onRemoveQueueIndex={(idx) => inAppPlayer.removeFromQueue(idx)}
-          onMoveQueueItem={(fromIdx, toIdx) => inAppPlayer.moveQueueItem(fromIdx, toIdx)}
-          onSelectRadioTuner={(tuner) => inAppPlayer.setRadioTuner(tuner)}
-          onClearUpcoming={() => {
-            inAppPlayer.clearUpcomingQueue();
-            showToast('Cleared upcoming queue');
-          }}
-          onPlaySuggestion={(t) => inAppPlayer.playSuggestedTrack(t)}
-          onEnqueueSuggestion={(t) => inAppPlayer.enqueueTrack(t)}
-          onToggleAutoplay={() => inAppPlayer.toggleAutoplay()}
-          onClose={() => setShowQueue(false)}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <UpNextQueueModal
+            state={playerState}
+            onPlayQueueIndex={(idx) => {
+              const target = playerState.queue[idx];
+              if (target) inAppPlayer.playTrack(target, playerState.queue);
+            }}
+            onRemoveQueueIndex={(idx) => inAppPlayer.removeFromQueue(idx)}
+            onMoveQueueItem={(fromIdx, toIdx) => inAppPlayer.moveQueueItem(fromIdx, toIdx)}
+            onSelectRadioTuner={(tuner) => inAppPlayer.setRadioTuner(tuner)}
+            onClearUpcoming={() => {
+              inAppPlayer.clearUpcomingQueue();
+              showToast('Cleared upcoming queue');
+            }}
+            onPlaySuggestion={(t) => inAppPlayer.playSuggestedTrack(t)}
+            onEnqueueSuggestion={handleEnqueueTrack}
+            onToggleAutoplay={() => inAppPlayer.toggleAutoplay()}
+            onClose={() => setShowQueue(false)}
+          />
+        </Suspense>
       )}
 
       {showHistory && (
-        <ListeningHistoryModal
-          historyTracks={listeningHistory}
-          playCounts={playCounts}
-          onPlayTrack={(t, q) => inAppPlayer.playTrack(t, q)}
-          onOpenTrackOptions={setOptionsTrack}
-          onOpenSoundCapsule={() => setShowSoundCapsule(true)}
-          onClose={() => setShowHistory(false)}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <ListeningHistoryModal
+            historyTracks={listeningHistory}
+            playCounts={playCounts}
+            onPlayTrack={handlePlayTrack}
+            onOpenTrackOptions={setOptionsTrack}
+            onOpenSoundCapsule={() => setShowSoundCapsule(true)}
+            onClose={() => setShowHistory(false)}
+          />
+        </Suspense>
       )}
 
       {showCommunity && (
-        <CommunityModal
-          tracks={[...playerState.suggestedTracks, ...homeDiscoveryTracks, ...listeningHistory]}
-          currentTrack={playerState.currentTrack}
-          sessionState={sessionState}
-          onPlayTrack={(t, q) => inAppPlayer.playTrack(t, q)}
-          onShareTrack={handleShareTrack}
-          onClose={() => setShowCommunity(false)}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <CommunityModal
+            tracks={communityTracks}
+            currentTrack={playerState.currentTrack}
+            sessionState={sessionState}
+            onPlayTrack={handlePlayTrack}
+            onShareTrack={handleShareTrack}
+            onClose={() => setShowCommunity(false)}
+          />
+        </Suspense>
       )}
 
       {showProfile && (
-        <ProfileSettingsModal
-          sessionState={sessionState}
-          historyCount={listeningHistory.length}
-          totalPlays={Object.values(playCounts).reduce((a, b) => a + b, 0)}
-          favoriteCount={likedTracks.length}
-          downloadCount={downloadedTracks.length}
-          downloadsDirectory={downloadsDirectory}
-          localTrackCount={localTracks.length}
-          localFolderCount={selectedLocalFolders.length}
-          dynamicColorEnabled={customization.dynamicColorEnabled}
-          loudnessNormalization={customization.loudnessNormalization}
-          themeName={activeThemeSpec.name}
-          eqProfileName={activeEqName}
-          appVersion={CURRENT_APP_VERSION}
-          isDesktopShell={isElectron}
-          isInstalledPwa={isInstalledPwa}
-          hasNativeInstallPrompt={Boolean(deferredInstallPrompt)}
-          updateResult={updateResult}
-          updateInstallProgress={updateInstallProgress}
-          isCheckingUpdate={isCheckingUpdate}
-          onCheckUpdates={() => handleCheckUpdates()}
-          onInstallWindowsUpdate={handleInstallWindowsUpdate}
-          onOpenReleaseDownload={handleOpenExternal}
-          onOpenInstallShortcut={() => setShowInstallShortcut(true)}
-          onOpenWebsite={() => {
-            setShowProfile(false);
-            navigateToWebsite(true);
-          }}
-          onOpenLocalSongs={() => {
-            setShowProfile(false);
-            setCurrentTab('library');
-            setOpenLocalTrigger((n) => n + 1);
-          }}
-          onToggleDynamicColor={(enabled) =>
-            handleUpdateCustomization({ dynamicColorEnabled: enabled })
-          }
-          onToggleLoudnessNormalization={(enabled) =>
-            handleUpdateCustomization({ loudnessNormalization: enabled })
-          }
-          onOpenSoundCapsule={() => setShowSoundCapsule(true)}
-          onOpenHandoff={() => setShowHandoff(true)}
-          onOpenThemeStudio={() => setShowThemeStudio(true)}
-          onOpenEqualizer={() => setShowEqualizer(true)}
-          onOpenFullBackupSettings={() => setShowBackupSettings(true)}
-          onClose={() => setShowProfile(false)}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <ProfileSettingsModal
+            sessionState={sessionState}
+            historyCount={listeningHistory.length}
+            totalPlays={totalPlays}
+            favoriteCount={likedTracks.length}
+            downloadCount={downloadedTracks.length}
+            downloadsDirectory={downloadsDirectory}
+            localTrackCount={localTracks.length}
+            localFolderCount={selectedLocalFolders.length}
+            dynamicColorEnabled={customization.dynamicColorEnabled}
+            loudnessNormalization={customization.loudnessNormalization}
+            themeName={activeThemeSpec.name}
+            eqProfileName={activeEqName}
+            appVersion={CURRENT_APP_VERSION}
+            isDesktopShell={isElectron}
+            isInstalledPwa={isInstalledPwa}
+            hasNativeInstallPrompt={Boolean(deferredInstallPrompt)}
+            updateResult={updateResult}
+            updateInstallProgress={updateInstallProgress}
+            isCheckingUpdate={isCheckingUpdate}
+            onCheckUpdates={() => handleCheckUpdates()}
+            onInstallWindowsUpdate={handleInstallWindowsUpdate}
+            onOpenReleaseDownload={handleOpenExternal}
+            onOpenInstallShortcut={() => setShowInstallShortcut(true)}
+            onOpenWebsite={() => {
+              setShowProfile(false);
+              navigateToWebsite(true);
+            }}
+            onOpenLocalSongs={() => {
+              setShowProfile(false);
+              setCurrentTab('library');
+              setOpenLocalTrigger((n) => n + 1);
+            }}
+            onToggleDynamicColor={(enabled) =>
+              handleUpdateCustomization({ dynamicColorEnabled: enabled })
+            }
+            onToggleLoudnessNormalization={(enabled) =>
+              handleUpdateCustomization({ loudnessNormalization: enabled })
+            }
+            onOpenSoundCapsule={() => setShowSoundCapsule(true)}
+            onOpenHandoff={() => setShowHandoff(true)}
+            onOpenThemeStudio={() => setShowThemeStudio(true)}
+            onOpenEqualizer={() => setShowEqualizer(true)}
+            onOpenFullBackupSettings={() => setShowBackupSettings(true)}
+            onClose={() => setShowProfile(false)}
+          />
+        </Suspense>
       )}
 
       {showEqualizer && (
-        <EqualizerModal
-          config={customization.equalizer}
-          onChangeConfig={(eq) => handleUpdateCustomization({ equalizer: eq })}
-          onClose={() => setShowEqualizer(false)}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <EqualizerModal
+            config={customization.equalizer}
+            onChangeConfig={(eq) => handleUpdateCustomization({ equalizer: eq })}
+            onClose={() => setShowEqualizer(false)}
+          />
+        </Suspense>
       )}
 
       {showInstallShortcut && (
-        <InstallShortcutModal
-          hasNativeInstallPrompt={Boolean(deferredInstallPrompt)}
-          onTriggerNativeInstall={handleTriggerNativeInstall}
-          onClose={() => setShowInstallShortcut(false)}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <InstallShortcutModal
+            hasNativeInstallPrompt={Boolean(deferredInstallPrompt)}
+            onTriggerNativeInstall={handleTriggerNativeInstall}
+            onClose={() => setShowInstallShortcut(false)}
+          />
+        </Suspense>
       )}
 
       {optionsTrack && (
-        <TrackOptionsModal
-          track={optionsTrack}
-          isFavorite={favoriteIds.has(optionsTrack.id)}
-          isDownloaded={downloadedIds.has(optionsTrack.id)}
-          sleepTimerRemainingSec={playerState.sleepTimerRemainingSec}
-          onPlayNow={() => inAppPlayer.playTrack(optionsTrack, [optionsTrack])}
-          onPlayNext={() => {
-            inAppPlayer.playNext(optionsTrack);
-            showToast(`"${optionsTrack.title}" will play next`);
-          }}
-          onAddToQueue={() => {
-            inAppPlayer.enqueueTrack(optionsTrack);
-            showToast(`Added "${optionsTrack.title}" to queue`);
-          }}
-          onStartRadio={() => handleStartRadio(optionsTrack)}
-          onOpenQueue={() => setShowQueue(true)}
-          onOpenSleepTimer={() => setShowSleepTimer(true)}
-          onToggleFavorite={() => handleToggleFavorite(optionsTrack)}
-          onToggleDownload={() => handleToggleDownload(optionsTrack)}
-          onAddToPlaylist={() => setPlaylistPickerTrack(optionsTrack)}
-          onOpenArtist={(artistName) => setBrowseTarget({ type: 'artist', name: artistName })}
-          onOpenAlbum={(albumTitle, artistName) =>
-            setBrowseTarget({ type: 'album', title: albumTitle, artist: artistName })
-          }
-          onShare={() => handleShareTrack(optionsTrack)}
-          onClose={() => setOptionsTrack(null)}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <TrackOptionsModal
+            track={optionsTrack}
+            isFavorite={favoriteIds.has(optionsTrack.id)}
+            isDownloaded={downloadedIds.has(optionsTrack.id)}
+            sleepTimerRemainingSec={playerState.sleepTimerRemainingSec}
+            onPlayNow={() => inAppPlayer.playTrack(optionsTrack, [optionsTrack])}
+            onPlayNext={() => {
+              inAppPlayer.playNext(optionsTrack);
+              showToast(`"${optionsTrack.title}" will play next`);
+            }}
+            onAddToQueue={() => {
+              inAppPlayer.enqueueTrack(optionsTrack);
+              showToast(`Added "${optionsTrack.title}" to queue`);
+            }}
+            onStartRadio={() => handleStartRadio(optionsTrack)}
+            onOpenQueue={() => setShowQueue(true)}
+            onOpenSleepTimer={() => setShowSleepTimer(true)}
+            onToggleFavorite={() => handleToggleFavorite(optionsTrack)}
+            onToggleDownload={() => handleToggleDownload(optionsTrack)}
+            onAddToPlaylist={() => setPlaylistPickerTrack(optionsTrack)}
+            onOpenArtist={(artistName) => setBrowseTarget({ type: 'artist', name: artistName })}
+            onOpenAlbum={(albumTitle, artistName) =>
+              setBrowseTarget({ type: 'album', title: albumTitle, artist: artistName })
+            }
+            onShare={() => handleShareTrack(optionsTrack)}
+            onClose={() => setOptionsTrack(null)}
+          />
+        </Suspense>
       )}
 
       {browseTarget && (
-        <ArtistAlbumModal
-          target={browseTarget}
-          activeTrackId={playerState.currentTrack?.id}
-          onPlayTrack={(t, q) => inAppPlayer.playTrack(t, q)}
-          onOpenTrackOptions={setOptionsTrack}
-          onClose={() => setBrowseTarget(null)}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <ArtistAlbumModal
+            target={browseTarget}
+            activeTrackId={playerState.currentTrack?.id}
+            onPlayTrack={handlePlayTrack}
+            onOpenTrackOptions={setOptionsTrack}
+            onClose={() => setBrowseTarget(null)}
+          />
+        </Suspense>
       )}
 
       {showThemeStudio && (
-        <ThemeStudioModal
-          currentThemeId={themeId}
-          accentConfig={accentConfig}
-          dynamicColorEnabled={customization.dynamicColorEnabled}
-          onToggleDynamicColor={(enabled) =>
-            handleUpdateCustomization({ dynamicColorEnabled: enabled })
-          }
-          onSelectTheme={(id) => {
-            setThemeId(id);
-            saveStoredTheme(id);
-            applyThemeToDocument(id);
-          }}
-          onSelectAccent={(presetId) => {
-            const nextAcc: AccentConfig = { mode: 'preset', presetId };
-            setAccentConfig(nextAcc);
-            setStoredAccent(nextAcc);
-            handleUpdateCustomization({ dynamicColorEnabled: false });
-          }}
-          onClose={() => setShowThemeStudio(false)}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <ThemeStudioModal
+            currentThemeId={themeId}
+            accentConfig={accentConfig}
+            dynamicColorEnabled={customization.dynamicColorEnabled}
+            onToggleDynamicColor={(enabled) =>
+              handleUpdateCustomization({ dynamicColorEnabled: enabled })
+            }
+            onSelectTheme={handleSelectTheme}
+            onSelectAccent={(presetId) => {
+              const nextAcc: AccentConfig = { mode: 'preset', presetId };
+              setAccentConfig(nextAcc);
+              setStoredAccent(nextAcc);
+              handleUpdateCustomization({ dynamicColorEnabled: false });
+            }}
+            onClose={() => setShowThemeStudio(false)}
+          />
+        </Suspense>
       )}
 
       {showSleepTimer && (
-        <SleepTimerModal
-          remainingSec={playerState.sleepTimerRemainingSec}
-          onSetMinutes={(mins) => {
-            inAppPlayer.setSleepTimer(mins);
-            showToast(`Sleep timer set for ${mins} minutes`);
-          }}
-          onCancel={() => inAppPlayer.setSleepTimer(null)}
-          onClose={() => setShowSleepTimer(false)}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <SleepTimerModal
+            remainingSec={playerState.sleepTimerRemainingSec}
+            onSetMinutes={(mins) => {
+              inAppPlayer.setSleepTimer(mins);
+              showToast(`Sleep timer set for ${mins} minutes`);
+            }}
+            onCancel={() => inAppPlayer.setSleepTimer(null)}
+            onClose={() => setShowSleepTimer(false)}
+          />
+        </Suspense>
       )}
 
       {showCreatePlaylist && (
-        <CreatePlaylistModal
-          onCreate={(name) => handleCreatePlaylist(name)}
-          onClose={() => setShowCreatePlaylist(false)}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <CreatePlaylistModal
+            onCreate={(name) => handleCreatePlaylist(name)}
+            onClose={() => setShowCreatePlaylist(false)}
+          />
+        </Suspense>
       )}
 
       {showImportPlaylist && (
-        <ImportPlaylistModal
-          onImportComplete={handleImportPlaylistComplete}
-          onClose={() => setShowImportPlaylist(false)}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <ImportPlaylistModal
+            onImportComplete={handleImportPlaylistComplete}
+            onClose={() => setShowImportPlaylist(false)}
+          />
+        </Suspense>
       )}
 
-      <PlaylistPickerModal
-        track={playlistPickerTrack}
-        playlists={playlists}
-        onClose={() => setPlaylistPickerTrack(null)}
-        onToggleTrackInPlaylist={handleToggleTrackInPlaylist}
-        onCreatePlaylistWithTrack={(name, track) => {
-          handleCreatePlaylist(name, track);
-          setPlaylistPickerTrack(null);
-        }}
-      />
+      {playlistPickerTrack && (
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <PlaylistPickerModal
+            track={playlistPickerTrack}
+            playlists={playlists}
+            onClose={() => setPlaylistPickerTrack(null)}
+            onToggleTrackInPlaylist={handleToggleTrackInPlaylist}
+            onCreatePlaylistWithTrack={(name, track) => {
+              handleCreatePlaylist(name, track);
+              setPlaylistPickerTrack(null);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <PlaylistRenameModal
-        isOpen={Boolean(renameTarget)}
-        onClose={() => setRenameTarget(null)}
-        playlistId={renameTarget?.id || ''}
-        currentName={renameTarget?.name || ''}
-        onRename={(id, newName) => {
-          setPlaylists(renamePlaylist(id, newName));
-        }}
-      />
+      {renameTarget && (
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <PlaylistRenameModal
+            isOpen={Boolean(renameTarget)}
+            onClose={() => setRenameTarget(null)}
+            playlistId={renameTarget.id}
+            currentName={renameTarget.name}
+            onRename={(id, newName) => {
+              setPlaylists(renamePlaylist(id, newName));
+            }}
+          />
+        </Suspense>
+      )}
 
       {showSoundCapsule && (
-        <SoundCapsuleModal
-          capsule={soundCapsule}
-          onPlayTrack={(t, q) => inAppPlayer.playTrack(t, q)}
-          onOpenArtist={(artistName) => setBrowseTarget({ type: 'artist', name: artistName })}
-          onClose={() => setShowSoundCapsule(false)}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <SoundCapsuleModal
+            capsule={soundCapsule}
+            onPlayTrack={handlePlayTrack}
+            onOpenArtist={(artistName) => setBrowseTarget({ type: 'artist', name: artistName })}
+            onClose={() => setShowSoundCapsule(false)}
+          />
+        </Suspense>
       )}
 
       {showHandoff && (
-        <WifiHandoffModal
-          currentTrack={playerState.currentTrack}
-          queue={playerState.queue}
-          playlists={playlists}
-          onPullPlay={(t, q, pos) => inAppPlayer.playTrack(t, q, false, pos)}
-          onMergePlaylists={(incoming) => {
-            setPlaylists((prev) => {
-              const merged = mergePlaylists(prev, incoming);
-              savePlaylists(merged);
-              return merged;
-            });
-          }}
-          onNotify={showToast}
-          onClose={() => setShowHandoff(false)}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <WifiHandoffModal
+            currentTrack={playerState.currentTrack}
+            queue={playerState.queue}
+            playlists={playlists}
+            onPullPlay={(t, q, pos) => inAppPlayer.playTrack(t, q, false, pos)}
+            onMergePlaylists={(incoming) => {
+              setPlaylists((prev) => {
+                const merged = mergePlaylists(prev, incoming);
+                savePlaylists(merged);
+                return merged;
+              });
+            }}
+            onNotify={showToast}
+            onClose={() => setShowHandoff(false)}
+          />
+        </Suspense>
       )}
 
-      <SettingsModal
-        isOpen={showBackupSettings}
-        onClose={() => setShowBackupSettings(false)}
-        currentTheme={themeId}
-        onSelectTheme={(id) => {
-          setThemeId(id);
-          saveStoredTheme(id);
-          applyThemeToDocument(id);
-        }}
-        customization={customization}
-        onUpdateCustomization={handleUpdateCustomization}
-        sleepTimerRemainingSec={playerState.sleepTimerRemainingSec}
-        sleepAtTrackEnd={playerState.sleepAtTrackEnd}
-        onSetSleepTimer={(mins) => inAppPlayer.setSleepTimer(mins)}
-        onSetSleepAtTrackEnd={(en) => inAppPlayer.setSleepAtTrackEnd(en)}
-        skippedTrackCount={playerState.skippedTrackCount}
-        onResetSkipHistory={() => inAppPlayer.resetSkipHistory()}
-        dynamicAccentHex={dynamicAccentHex}
-        likedTracks={likedTracks}
-        playlists={playlists}
-        downloadedTracks={downloadedTracks}
-        onRestoreBackup={(backup: FmMusicBackup, mode: RestoreMode) => {
-          if (mode === 'replace') {
-            setLikedTracks(backup.likedTracks);
-            setPlaylists(backup.playlists);
-            setDownloadedTracks(backup.downloadedTracks);
-            saveLikedTracks(backup.likedTracks);
-            savePlaylists(backup.playlists);
-            saveDownloadedTracks(backup.downloadedTracks);
-          } else {
-            const mLiked = mergeUniqueTracks(likedTracks, backup.likedTracks);
-            const mPlaylists = mergePlaylists(playlists, backup.playlists);
-            const mDownloads = mergeUniqueTracks(downloadedTracks, backup.downloadedTracks);
-            setLikedTracks(mLiked);
-            setPlaylists(mPlaylists);
-            setDownloadedTracks(mDownloads);
-            saveLikedTracks(mLiked);
-            savePlaylists(mPlaylists);
-            saveDownloadedTracks(mDownloads);
-          }
+      {showBackupSettings && (
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <SettingsModal
+            isOpen={showBackupSettings}
+            onClose={() => setShowBackupSettings(false)}
+            currentTheme={themeId}
+            onSelectTheme={handleSelectTheme}
+            customization={customization}
+            onUpdateCustomization={handleUpdateCustomization}
+            sleepTimerRemainingSec={playerState.sleepTimerRemainingSec}
+            sleepAtTrackEnd={playerState.sleepAtTrackEnd}
+            onSetSleepTimer={(mins) => inAppPlayer.setSleepTimer(mins)}
+            onSetSleepAtTrackEnd={(en) => inAppPlayer.setSleepAtTrackEnd(en)}
+            skippedTrackCount={playerState.skippedTrackCount}
+            onResetSkipHistory={() => inAppPlayer.resetSkipHistory()}
+            dynamicAccentHex={dynamicAccentHex}
+            likedTracks={likedTracks}
+            playlists={playlists}
+            downloadedTracks={downloadedTracks}
+            onRestoreBackup={(backup: FmMusicBackup, mode: RestoreMode) => {
+              if (mode === 'replace') {
+                setLikedTracks(backup.likedTracks);
+                setPlaylists(backup.playlists);
+                setDownloadedTracks(backup.downloadedTracks);
+                saveLikedTracks(backup.likedTracks);
+                savePlaylists(backup.playlists);
+                saveDownloadedTracks(backup.downloadedTracks);
+              } else {
+                const mLiked = mergeUniqueTracks(likedTracks, backup.likedTracks);
+                const mPlaylists = mergePlaylists(playlists, backup.playlists);
+                const mDownloads = mergeUniqueTracks(downloadedTracks, backup.downloadedTracks);
+                setLikedTracks(mLiked);
+                setPlaylists(mPlaylists);
+                setDownloadedTracks(mDownloads);
+                saveLikedTracks(mLiked);
+                savePlaylists(mPlaylists);
+                saveDownloadedTracks(mDownloads);
+              }
 
-          if (backup.settings) {
-            if (backup.settings.theme && THEMES.some((t) => t.id === backup.settings.theme)) {
-              setThemeId(backup.settings.theme);
-              saveStoredTheme(backup.settings.theme);
-              applyThemeToDocument(backup.settings.theme);
-            }
-            if (backup.settings.accent) {
-              const rawAcc = backup.settings.accent;
-              const safeMode: AccentConfig['mode'] =
-                rawAcc.mode === 'preset' || rawAcc.mode === 'custom' || rawAcc.mode === 'dynamic'
-                  ? rawAcc.mode
-                  : 'dynamic';
-              const nextAcc: AccentConfig = {
-                mode: safeMode,
-                presetId: typeof rawAcc.presetId === 'string' ? rawAcc.presetId : undefined,
-                customHex: typeof rawAcc.customHex === 'string' ? rawAcc.customHex : undefined,
-              };
-              setAccentConfig(nextAcc);
-              setStoredAccent(nextAcc);
-            }
-            if (backup.settings.customization) {
-              const normalized = normalizeCustomization(backup.settings.customization);
-              setCustomization(normalized);
-              savePlayerCustomization(normalized);
-              inAppPlayer.setEqualizerConfig(normalized.equalizer);
-              inAppPlayer.setPlaybackRate(normalized.playbackRate);
-              inAppPlayer.setCrossfadeSeconds(normalized.crossfadeSeconds);
-              inAppPlayer.setSmartShufflePreferred(normalized.smartShuffleEnabled);
-            }
-          }
-          showToast('Backup restored');
-        }}
-        onOpenDiagnostics={() => setShowDiagnostics(true)}
-        onNotify={showToast}
-        updateCheckResult={updateResult}
-        updateCheckError={updateError}
-        isCheckingUpdate={isCheckingUpdate}
-        onCheckForUpdates={handleCheckUpdates}
-        onOpenUpdatePrompt={() => {
-          if (updateResult?.apkDownloadUrl) {
-            if (canUseNativeWindowsUpdater()) {
-              handleInstallWindowsUpdate(updateResult.apkDownloadUrl, updateResult.latestVersion);
-            } else {
-              handleOpenExternal(updateResult.apkDownloadUrl);
-            }
-          }
-        }}
-      />
+              if (backup.settings) {
+                if (backup.settings.theme && THEMES.some((t) => t.id === backup.settings.theme)) {
+                  setThemeId(backup.settings.theme);
+                  saveStoredTheme(backup.settings.theme);
+                }
+                if (backup.settings.accent) {
+                  const rawAcc = backup.settings.accent;
+                  const safeMode: AccentConfig['mode'] =
+                    rawAcc.mode === 'preset' || rawAcc.mode === 'custom' || rawAcc.mode === 'dynamic'
+                      ? rawAcc.mode
+                      : 'dynamic';
+                  const nextAcc: AccentConfig = {
+                    mode: safeMode,
+                    presetId: typeof rawAcc.presetId === 'string' ? rawAcc.presetId : undefined,
+                    customHex: typeof rawAcc.customHex === 'string' ? rawAcc.customHex : undefined,
+                  };
+                  setAccentConfig(nextAcc);
+                  setStoredAccent(nextAcc);
+                }
+                if (backup.settings.customization) {
+                  const normalized = normalizeCustomization(backup.settings.customization);
+                  setCustomization(normalized);
+                  savePlayerCustomization(normalized);
+                  inAppPlayer.setEqualizerConfig(normalized.equalizer);
+                  inAppPlayer.setPlaybackRate(normalized.playbackRate);
+                  inAppPlayer.setCrossfadeSeconds(normalized.crossfadeSeconds);
+                  inAppPlayer.setSmartShufflePreferred(normalized.smartShuffleEnabled);
+                  inAppPlayer.setLoudnessNormalization(normalized.loudnessNormalization);
+                  inAppPlayer.setAdFreeOnly(normalized.adFreeOnly);
+                }
+              }
+              showToast('Backup restored');
+            }}
+            onOpenDiagnostics={() => setShowDiagnostics(true)}
+            onNotify={showToast}
+            updateCheckResult={updateResult}
+            updateCheckError={updateError}
+            isCheckingUpdate={isCheckingUpdate}
+            onCheckForUpdates={handleCheckUpdates}
+            onOpenUpdatePrompt={() => {
+              if (updateResult?.apkDownloadUrl) {
+                if (canUseNativeWindowsUpdater()) {
+                  handleInstallWindowsUpdate(updateResult.apkDownloadUrl, updateResult.latestVersion);
+                } else {
+                  handleOpenExternal(updateResult.apkDownloadUrl);
+                }
+              }
+            }}
+          />
+        </Suspense>
+      )}
 
       {updateResult?.updateAvailable && !dismissedUpdateBanner && canUseNativeWindowsUpdater() && (
-        <div className="fixed top-4 right-4 z-[55] max-w-xs rounded-[18px] fm-liquid-glass border border-[var(--fm-accent-border)] p-3.5 shadow-2xl space-y-2">
+        <div className="fixed top-4 right-4 z-[55] max-w-xs rounded-[18px] fm-liquid-glass border border-[var(--fm-accent-border)] p-3.5 shadow-xl space-y-2">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="text-xs font-bold text-[var(--fm-accent)]">
-                FM Music v{updateResult.latestVersion} Ready
+                FM Music v{updateResult.latestVersion}
               </div>
               <div className="text-[11px] text-[var(--fm-text-muted)]">
-                1-click silent update without browser downloads
+                Update available for desktop
               </div>
             </div>
             <button
@@ -1884,7 +2085,7 @@ export function App() {
                 }
                 className="w-full py-1.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold hover:brightness-105 transition cursor-pointer"
               >
-                Update & Restart Now
+                Update & Restart
               </button>
             )
           )}
@@ -1896,12 +2097,18 @@ export function App() {
         const preload = musicNetworkClient.getPlayerCodePreloadStatus();
         const eqStat = webAudioEqualizer.getStatus();
         return (
-          <div className="fixed inset-0 z-[58] bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
-            <div className="w-full max-w-md rounded-3xl liquid-glass-elevated border border-[var(--fm-glass-border)] p-5 space-y-4 shadow-2xl">
+          <div
+            onClick={() => setShowDiagnostics(false)}
+            className="fixed inset-0 z-[58] bg-black/75 backdrop-blur-md flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-3xl liquid-glass-elevated border border-[var(--fm-glass-border)] p-5 space-y-4 shadow-xl"
+            >
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-base font-bold text-[var(--fm-text)]">Streaming &amp; Session Diagnostics</h3>
-                  <p className="text-xs text-[var(--fm-text-muted)]">Live engine, InnerTube session &amp; EQ status</p>
+                  <p className="text-xs text-[var(--fm-text-muted)]">Audio engine, session, and equalizer status</p>
                 </div>
                 <button
                   onClick={() => setShowDiagnostics(false)}
@@ -1952,7 +2159,7 @@ export function App() {
       })()}
 
       {toastMsg && (
-        <div className="fixed top-12 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full bg-[var(--fm-surface-hover)] border border-[var(--fm-glass-border)] text-xs font-semibold text-[var(--fm-text)] shadow-xl">
+        <div className="fixed top-12 left-1/2 -translate-x-1/2 z-[60] max-w-[calc(100vw-2rem)] text-center px-4 py-2 rounded-full bg-[var(--fm-surface-hover)] border border-[var(--fm-glass-border)] text-xs font-semibold text-[var(--fm-text)] shadow-lg">
           {toastMsg}
         </div>
       )}

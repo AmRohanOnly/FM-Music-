@@ -74,6 +74,28 @@ function multiHostSpaPlugin(base: string): Plugin {
 export default defineConfig({
   base: basePath,
   plugins: [react(), tailwindcss(), multiHostSpaPlugin(basePath)],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normId = id.replace(/\\/g, '/');
+          if (
+            normId.includes('/node_modules/react/') ||
+            normId.includes('/node_modules/react-dom/') ||
+            normId.includes('/node_modules/scheduler/')
+          ) {
+            return 'vendor-react';
+          }
+          if (normId.includes('/node_modules/lucide-react/')) {
+            return 'vendor-icons';
+          }
+          if (normId.includes('/node_modules/')) {
+            return 'vendor';
+          }
+        },
+      },
+    },
+  },
   server: {
     host: '0.0.0.0',
     port: 3000,

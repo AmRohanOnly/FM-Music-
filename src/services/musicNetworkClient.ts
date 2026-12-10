@@ -539,21 +539,35 @@ export class MusicNetworkClient {
    */
   async extractPlayerStreamUrl(
     videoId: string,
-    options?: { title?: string; artist?: string; duration?: number; refresh?: boolean }
+    options?: {
+      title?: string;
+      artist?: string;
+      duration?: number;
+      refresh?: boolean;
+      excludeSources?: string[];
+    }
   ): Promise<StreamFormatInfo> {
     const cleanId = videoId.trim();
     if (!cleanId) {
       throw new Error('Video ID is required for stream extraction.');
     }
 
+    const excluded = new Set(
+      (options?.excludeSources || []).map((s) => String(s || '').trim()).filter(Boolean)
+    );
+
     // 1. Check in-memory cache
-    if (options?.refresh) {
-      this.streamCache.delete(cleanId);
+    if (options?.refresh || excluded.size > 0) {
+      const existingCached = this.streamCache.get(cleanId);
+      if (options?.refresh || (existingCached && excluded.has(existingCached.source))) {
+        this.streamCache.delete(cleanId);
+      }
     } else {
       const cached = this.streamCache.get(cleanId);
       if (
         cached &&
         !cached.requiresYouTubeEngine &&
+        !excluded.has(cached.source) &&
         Number.isFinite(cached.expiresAt) &&
         Date.now() < cached.expiresAt - 60_000
       ) {
@@ -566,29 +580,88 @@ export class MusicNetworkClient {
     }
 
     const task = this.executeExtractPlayerStreamUrl(cleanId, options);
-    if (!options?.refresh) {
+    if (!options?.refresh && excluded.size === 0) {
       this.streamInFlight.set(cleanId, task);
     }
     try {
       return await task;
     } finally {
-      if (!options?.refresh) {
+      if (!options?.refresh && excluded.size === 0) {
         this.streamInFlight.delete(cleanId);
       }
     }
   }
 
+  private createAbortSignal(ms: number): AbortSignal {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    if (typeof (timer as any)?.unref === 'function') {
+      (timer as any).unref();
+    }
+    return controller.signal;
+  }
+
   private async executeExtractPlayerStreamUrl(
     cleanId: string,
-    options?: { title?: string; artist?: string; duration?: number; refresh?: boolean }
+    options?: {
+      title?: string;
+      artist?: string;
+      duration?: number;
+      refresh?: boolean;
+      excludeSources?: string[];
+    }
   ): Promise<StreamFormatInfo> {
+    const excluded = new Set(
+      (options?.excludeSources || []).map((s) => String(s || '').trim()).filter(Boolean)
+    );
+
     // Ensure player code is preloaded
     if (!this.isPlayerCodePreloaded()) {
       await this.preloadPlayerCode().catch(() => {});
     }
 
+    const tryBrowserSaavnFallback = async (minScore = 42): Promise<StreamFormatInfo | null> => {
+      if (excluded.has('saavn_adfree_320')) return null;
+      const browserSaavn = await resolveAdFreeSaavnStream({
+        videoId: cleanId,
+        title: options?.title,
+        artist: options?.artist,
+        durationSec: options?.duration,
+        browserOnly: true,
+        minScore,
+      }).catch(() => null);
+      if (!browserSaavn) return null;
+      const result: StreamFormatInfo = {
+        videoId: cleanId,
+        url: browserSaavn.url,
+        proxyUrl: '',
+        mimeType: browserSaavn.mimeType,
+        bitrate: browserSaavn.bitrate,
+        audioQuality: browserSaavn.audioQuality,
+        contentLength: browserSaavn.contentLength,
+        expiresInSeconds: 21600,
+        approxDurationMs: browserSaavn.approxDurationMs,
+        source: 'saavn_adfree_320',
+        isSigned: true,
+        cipherDeobfuscated: true,
+        directCorsSafe: true,
+        expiresAt: Date.now() + 21600 * 1000,
+      };
+      this.streamCache.set(cleanId, result);
+      return result;
+    };
+
     // 2. Query server-side /api/stream/:videoId proxy (bypasses browser CORS)
     if (typeof window !== 'undefined') {
+      // On mid-stream recovery / excluded retry, check CORS-safe Saavn 320kbps first so we
+      // recover instantaneously even if a remote Worker only has failing googlevideo edges.
+      if ((options?.refresh || excluded.size > 0) && !excluded.has('saavn_adfree_320')) {
+        const directRecovery = await tryBrowserSaavnFallback(42);
+        if (directRecovery) {
+          return directRecovery;
+        }
+      }
+
       let serverFallback: StreamFormatInfo | null = null;
       try {
         const params = new URLSearchParams();
@@ -598,52 +671,34 @@ export class MusicNetworkClient {
         if (options?.duration && options.duration > 0) {
           params.set('duration', String(Math.round(options.duration)));
         }
+        if (excluded.size > 0) {
+          params.set('exclude', [...excluded].join(','));
+        }
         const qs = params.toString();
         const res = await fetch(
           apiUrl(`/api/stream/${encodeURIComponent(cleanId)}${qs ? `?${qs}` : ''}`),
           {
-            signal: AbortSignal.timeout(9000),
+            signal: this.createAbortSignal(9000),
           }
         );
         if (res.ok) {
           const data: StreamFormatInfo = await res.json();
-          if (!data.requiresYouTubeEngine) {
+          if (!data.requiresYouTubeEngine && !excluded.has(data.source)) {
             this.streamCache.set(cleanId, data);
             return data;
           }
-          serverFallback = data;
+          if (!excluded.has(data.source)) {
+            serverFallback = data;
+          }
         }
       } catch {
         // Fall through
       }
 
       // 2b. Browser CORS-friendly ad-free 320kbps fallback when edge/server stream extraction returns no direct audio
-      const browserSaavn = await resolveAdFreeSaavnStream({
-        videoId: cleanId,
-        title: options?.title,
-        artist: options?.artist,
-        durationSec: options?.duration,
-        browserOnly: true,
-      }).catch(() => null);
+      const browserSaavn = await tryBrowserSaavnFallback(42);
       if (browserSaavn) {
-        const result: StreamFormatInfo = {
-          videoId: cleanId,
-          url: browserSaavn.url,
-          proxyUrl: '',
-          mimeType: browserSaavn.mimeType,
-          bitrate: browserSaavn.bitrate,
-          audioQuality: browserSaavn.audioQuality,
-          contentLength: browserSaavn.contentLength,
-          expiresInSeconds: 21600,
-          approxDurationMs: browserSaavn.approxDurationMs,
-          source: 'saavn_adfree_320',
-          isSigned: true,
-          cipherDeobfuscated: true,
-          directCorsSafe: true,
-          expiresAt: Date.now() + 21600 * 1000,
-        };
-        this.streamCache.set(cleanId, result);
-        return result;
+        return browserSaavn;
       }
 
       if (serverFallback) {

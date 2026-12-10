@@ -1197,11 +1197,32 @@ class MusicApplication : Application() {
         mutableDownloading.update { it + trackId }
         val stagingFile = File(getStagingDir(), "${trackId}_${System.currentTimeMillis()}.tmp")
         try {
-                val streamInfo = innerTubeService.extractPlayerStream(
-                    track.youtubeId.ifBlank { track.id },
-                    allowFallback = false
-                )
+            val excludedSources = mutableSetOf<String>()
+            var resolvedExt = "m4a"
+            var resolvedMime = "audio/mp4"
+            var downloadCompleted = false
+
+            for (attempt in 0 until 3) {
+                if (stagingFile.exists()) {
+                    runCatching { stagingFile.delete() }
+                }
+                val streamInfo = runCatching {
+                    innerTubeService.extractPlayerStream(
+                        videoId = track.youtubeId.ifBlank { track.id },
+                        allowFallback = true,
+                        forceAlternative = attempt > 0,
+                        excludedSources = excludedSources.toSet()
+                    )
+                }.getOrNull() ?: break
+
                 val streamUrl = streamInfo.streamUrl
+                if (!streamUrl.startsWith("http")) {
+                    if (streamInfo.source.isNotBlank()) {
+                        excludedSources.add(streamInfo.source)
+                    }
+                    continue
+                }
+
                 val isGoogleVideo = streamUrl.contains("googlevideo.com")
                 val userAgent = streamInfo.headers.entries
                     .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
@@ -1209,169 +1230,183 @@ class MusicApplication : Application() {
                     ?: "com.google.android.youtube/20.01.35 (Linux; U; Android 11) gzip"
 
                 val mimeLower = streamInfo.mimeType.lowercase()
-                val ext = when {
+                resolvedExt = when {
                     mimeLower.contains("webm") -> "webm"
                     mimeLower.contains("mpeg") || mimeLower.contains("mp3") -> "mp3"
                     else -> "m4a"
                 }
-                val resolvedMime = when (ext) {
+                resolvedMime = when (resolvedExt) {
                     "mp3" -> "audio/mpeg"
                     "webm" -> "audio/webm"
                     else -> "audio/mp4"
                 }
 
-                if (!isGoogleVideo) {
-                    val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 15000
-                        readTimeout = 20000
-                        instanceFollowRedirects = true
-                        setRequestProperty("User-Agent", userAgent)
-                        connect()
-                    }
-                    try {
-                        val code = conn.responseCode
-                        if (code !in 200..299) {
-                            throw IllegalStateException("Download failed (HTTP $code)")
+                val attemptOk = runCatching {
+                    if (!isGoogleVideo) {
+                        val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 15000
+                            readTimeout = 20000
+                            instanceFollowRedirects = true
+                            setRequestProperty("User-Agent", userAgent)
+                            connect()
                         }
-                        val expectedLen = conn.contentLengthLong
-                        val copied = conn.inputStream.use { input ->
-                            FileOutputStream(stagingFile).use { output ->
-                                input.copyTo(output)
+                        try {
+                            val code = conn.responseCode
+                            if (code !in 200..299) {
+                                throw IllegalStateException("Download failed (HTTP $code)")
                             }
-                        }
-                        if (expectedLen > 0L && copied < expectedLen) {
-                            throw IllegalStateException("Incomplete download ($copied / $expectedLen bytes)")
-                        }
-                    } finally {
-                        conn.disconnect()
-                    }
-                } else {
-                    val chunkSize = 512 * 1024L
-                    var startByte = 0L
-                    var totalLength = streamInfo.contentLength
-
-                    FileOutputStream(stagingFile).use { output ->
-                        var hasMore = true
-                        while (hasMore) {
-                            val endByte = if (totalLength > 0L) {
-                                minOf(startByte + chunkSize - 1, totalLength - 1)
-                            } else {
-                                startByte + chunkSize - 1
-                            }
-
-                            val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
-                                connectTimeout = 15000
-                                readTimeout = 20000
-                                instanceFollowRedirects = true
-                                setRequestProperty("User-Agent", userAgent)
-                                setRequestProperty("Range", "bytes=$startByte-$endByte")
-                                connect()
-                            }
-
-                            try {
-                                val code = conn.responseCode
-                                if (code !in 200..299) {
-                                    throw IllegalStateException("Download chunk failed (HTTP $code)")
-                                }
-                                if (totalLength <= 0L) {
-                                    val cr = conn.getHeaderField("Content-Range")
-                                    if (!cr.isNullOrBlank() && cr.contains("/")) {
-                                        totalLength = cr.substringAfter("/").trim().toLongOrNull() ?: 0L
-                                    }
-                                }
-                                val bytesCopied = conn.inputStream.use { input ->
+                            val expectedLen = conn.contentLengthLong
+                            val copied = conn.inputStream.use { input ->
+                                FileOutputStream(stagingFile).use { output ->
                                     input.copyTo(output)
                                 }
-                                if (bytesCopied <= 0) {
-                                    hasMore = false
+                            }
+                            if (expectedLen > 0L && copied < expectedLen) {
+                                throw IllegalStateException("Incomplete download ($copied / $expectedLen bytes)")
+                            }
+                        } finally {
+                            conn.disconnect()
+                        }
+                    } else {
+                        val chunkSize = 512 * 1024L
+                        var startByte = 0L
+                        var totalLength = streamInfo.contentLength
+
+                        FileOutputStream(stagingFile).use { output ->
+                            var hasMore = true
+                            while (hasMore) {
+                                val endByte = if (totalLength > 0L) {
+                                    minOf(startByte + chunkSize - 1, totalLength - 1)
                                 } else {
-                                    startByte += bytesCopied
-                                    if (totalLength > 0L && startByte >= totalLength) {
-                                        hasMore = false
+                                    startByte + chunkSize - 1
+                                }
+
+                                val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
+                                    connectTimeout = 15000
+                                    readTimeout = 20000
+                                    instanceFollowRedirects = true
+                                    setRequestProperty("User-Agent", userAgent)
+                                    setRequestProperty("Range", "bytes=$startByte-$endByte")
+                                    connect()
+                                }
+
+                                try {
+                                    val code = conn.responseCode
+                                    if (code !in 200..299) {
+                                        throw IllegalStateException("Download chunk failed (HTTP $code)")
                                     }
+                                    if (totalLength <= 0L) {
+                                        val cr = conn.getHeaderField("Content-Range")
+                                        if (!cr.isNullOrBlank() && cr.contains("/")) {
+                                            totalLength = cr.substringAfter("/").trim().toLongOrNull() ?: 0L
+                                        }
+                                    }
+                                    val bytesCopied = conn.inputStream.use { input ->
+                                        input.copyTo(output)
+                                    }
+                                    if (bytesCopied <= 0) {
+                                        hasMore = false
+                                    } else {
+                                        startByte += bytesCopied
+                                        if (totalLength > 0L && startByte >= totalLength) {
+                                            hasMore = false
+                                        }
+                                    }
+                                } finally {
+                                    conn.disconnect()
                                 }
-                            } finally {
-                                conn.disconnect()
                             }
                         }
+                        if (totalLength > 0L && startByte < totalLength) {
+                            throw IllegalStateException("Incomplete chunked download ($startByte / $totalLength bytes)")
+                        }
                     }
-                    if (totalLength > 0L && startByte < totalLength) {
-                        throw IllegalStateException("Incomplete chunked download ($startByte / $totalLength bytes)")
-                    }
+                    stagingFile.exists() && stagingFile.length() > 4096L
+                }.getOrDefault(false)
+
+                if (attemptOk) {
+                    downloadCompleted = true
+                    break
                 }
-
-                if (stagingFile.exists() && stagingFile.length() > 0L) {
-                    val safeTitle = sanitizeFileComponent(track.title, trackId)
-                    val safeArtist = sanitizeFileComponent(track.artist, "FM Music")
-                    val fileName = "$safeTitle - $safeArtist.$ext"
-
-                    var savedLocation: String? = null
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        val values = ContentValues().apply {
-                            put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
-                            put(MediaStore.Audio.Media.MIME_TYPE, resolvedMime)
-                            put(MediaStore.Audio.Media.TITLE, track.title)
-                            put(MediaStore.Audio.Media.ARTIST, track.artist)
-                            put(MediaStore.Audio.Media.ALBUM, track.album.ifBlank { "FM Music" })
-                            put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/FM Music")
-                            put(MediaStore.Audio.Media.IS_MUSIC, 1)
-                            put(MediaStore.Audio.Media.IS_PENDING, 1)
-                        }
-                        val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                        val itemUri = runCatching { contentResolver.insert(collection, values) }.getOrNull()
-                        if (itemUri != null) {
-                            val wrote = runCatching {
-                                contentResolver.openOutputStream(itemUri)?.use { out ->
-                                    stagingFile.inputStream().use { input -> input.copyTo(out) }
-                                }
-                                true
-                            }.getOrDefault(false)
-                            if (wrote) {
-                                val doneValues = ContentValues().apply {
-                                    put(MediaStore.Audio.Media.IS_PENDING, 0)
-                                }
-                                runCatching { contentResolver.update(itemUri, doneValues, null, null) }
-                                savedLocation = itemUri.toString()
-                            } else {
-                                runCatching { contentResolver.delete(itemUri, null, null) }
-                            }
-                        }
-                    }
-
-                    if (savedLocation == null) {
-                        val destDir = getPublicMusicDownloadFolder()
-                        val destFile = File(destDir, fileName)
-                        stagingFile.inputStream().use { input ->
-                            FileOutputStream(destFile).use { output -> input.copyTo(output) }
-                        }
-                        if (destFile.exists() && destFile.length() > 0L) {
-                            MediaScannerConnection.scanFile(
-                                this@MusicApplication,
-                                arrayOf(destFile.absolutePath),
-                                arrayOf(resolvedMime),
-                                null
-                            )
-                            savedLocation = destFile.absolutePath
-                        }
-                    }
-
-                    if (!savedLocation.isNullOrBlank()) {
-                        savedDownloadUris[trackId] = savedLocation
-                        mutableDownloads.update { it + trackId }
-                        mutableDownloadedTracksMap.update { cur ->
-                            cur + (trackId to track.copy(isDownloaded = true))
-                        }
-                        saveDownloadMetadata()
-                    }
+                if (streamInfo.source.isNotBlank()) {
+                    excludedSources.add(streamInfo.source)
+                } else {
+                    break
                 }
-            } catch (_: Exception) {
-            } finally {
-                if (stagingFile.exists()) {
-                    runCatching { stagingFile.delete() }
-                }
-                mutableDownloading.update { it - trackId }
             }
+
+            if (downloadCompleted && stagingFile.exists() && stagingFile.length() > 4096L) {
+                val safeTitle = sanitizeFileComponent(track.title, trackId)
+                val safeArtist = sanitizeFileComponent(track.artist, "FM Music")
+                val fileName = "$safeTitle - $safeArtist.$resolvedExt"
+
+                var savedLocation: String? = null
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
+                        put(MediaStore.Audio.Media.MIME_TYPE, resolvedMime)
+                        put(MediaStore.Audio.Media.TITLE, track.title)
+                        put(MediaStore.Audio.Media.ARTIST, track.artist)
+                        put(MediaStore.Audio.Media.ALBUM, track.album.ifBlank { "FM Music" })
+                        put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/FM Music")
+                        put(MediaStore.Audio.Media.IS_MUSIC, 1)
+                        put(MediaStore.Audio.Media.IS_PENDING, 1)
+                    }
+                    val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    val itemUri = runCatching { contentResolver.insert(collection, values) }.getOrNull()
+                    if (itemUri != null) {
+                        val wrote = runCatching {
+                            contentResolver.openOutputStream(itemUri)?.use { out ->
+                                stagingFile.inputStream().use { input -> input.copyTo(out) }
+                            }
+                            true
+                        }.getOrDefault(false)
+                        if (wrote) {
+                            val doneValues = ContentValues().apply {
+                                put(MediaStore.Audio.Media.IS_PENDING, 0)
+                            }
+                            runCatching { contentResolver.update(itemUri, doneValues, null, null) }
+                            savedLocation = itemUri.toString()
+                        } else {
+                            runCatching { contentResolver.delete(itemUri, null, null) }
+                        }
+                    }
+                }
+
+                if (savedLocation == null) {
+                    val destDir = getPublicMusicDownloadFolder()
+                    val destFile = File(destDir, fileName)
+                    stagingFile.inputStream().use { input ->
+                        FileOutputStream(destFile).use { output -> input.copyTo(output) }
+                    }
+                    if (destFile.exists() && destFile.length() > 0L) {
+                        MediaScannerConnection.scanFile(
+                            this@MusicApplication,
+                            arrayOf(destFile.absolutePath),
+                            arrayOf(resolvedMime),
+                            null
+                        )
+                        savedLocation = destFile.absolutePath
+                    }
+                }
+
+                if (!savedLocation.isNullOrBlank()) {
+                    savedDownloadUris[trackId] = savedLocation
+                    mutableDownloads.update { it + trackId }
+                    mutableDownloadedTracksMap.update { cur ->
+                        cur + (trackId to track.copy(isDownloaded = true))
+                    }
+                    saveDownloadMetadata()
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            if (stagingFile.exists()) {
+                runCatching { stagingFile.delete() }
+            }
+            mutableDownloading.update { it - trackId }
         }
+    }
 
     fun getNotificationPromptCount(): Int {
         return prefs.getInt(PREF_NOTIF_PROMPT_COUNT, 0)

@@ -1134,31 +1134,34 @@ export async function startServer(
       });
     }
 
-    const ytId = String(track.youtubeId || track.id || '')
+    const isLocalTrackId =
+      String(track.id).startsWith('local_') || String(track.id).startsWith('uploaded_');
+    let ytId = String(track.youtubeId || track.id || '')
       .replace(/^ytm_/, '')
       .trim();
-    let streamUrl = '';
-    let streamUserAgent = USER_AGENT;
-    let streamMime = 'audio/mp4';
-    let totalExpectedBytes = 0;
+    const trackMetaOpts = {
+      title: typeof track.title === 'string' ? track.title : undefined,
+      artist: typeof track.artist === 'string' ? track.artist : undefined,
+      durationSec: Number(track.duration) || undefined,
+    };
 
-    if (ytId && !String(track.id).startsWith('local_') && !String(track.id).startsWith('uploaded_')) {
-      const entry = await extractBestAudioStream(ytId, true);
-      if (entry?.url) {
-        streamUrl = entry.url;
-        streamUserAgent = entry.userAgent || USER_AGENT;
-        streamMime = entry.mimeType || 'audio/mp4';
-        totalExpectedBytes = parseInt(entry.contentLength || '0', 10) || 0;
+    if (!ytId && !isLocalTrackId && trackMetaOpts.title) {
+      const searched = await searchYouTubeMusic(
+        `${trackMetaOpts.title} ${trackMetaOpts.artist || ''}`.trim(),
+        3
+      ).catch(() => []);
+      if (searched[0]?.youtubeId) {
+        ytId = searched[0].youtubeId;
       }
     }
-    let usedFallbackUrl = false;
-    if (!streamUrl && typeof track.fallbackAudio === 'string' && track.fallbackAudio.trim()) {
+
+    let validatedFallbackUrl = '';
+    if (typeof track.fallbackAudio === 'string' && track.fallbackAudio.trim()) {
       const candidateFallback = track.fallbackAudio.trim();
       if (/^https?:\/\//i.test(candidateFallback)) {
         try {
           const validated = await validatePublicHttpUrl(candidateFallback);
-          streamUrl = validated.toString();
-          usedFallbackUrl = true;
+          validatedFallbackUrl = validated.toString();
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : 'Blocked unsafe fallback audio URL';
           return res.status(403).json({ error: message });
@@ -1166,90 +1169,229 @@ export async function startServer(
       }
     }
 
-    if (!streamUrl) {
-      return res.status(422).json({ error: 'No downloadable audio stream found for this track' });
+    interface DownloadCandidate {
+      url: string;
+      userAgent: string;
+      mimeType: string;
+      totalExpectedBytes: number;
+      isFallbackUrl: boolean;
+      sourceLabel: string;
+      refreshFn?: () => Promise<ExtractedStreamEntry | null>;
     }
 
-    const cleanMime = streamMime.split(';')[0].trim().toLowerCase();
-    const ext = cleanMime.includes('webm')
+    const downloadStreamToTempFile = async (
+      candidate: DownloadCandidate,
+      tempPartPath: string
+    ): Promise<{ sizeBytes: number; resolvedMime: string }> => {
+      const cleanMime = candidate.mimeType.split(';')[0].trim().toLowerCase();
+      let resolvedMime =
+        cleanMime ||
+        getMimeForExt(
+          cleanMime.includes('webm')
+            ? '.webm'
+            : cleanMime.includes('mpeg') || cleanMime.includes('mp3')
+            ? '.mp3'
+            : cleanMime.includes('ogg')
+            ? '.ogg'
+            : '.m4a'
+        );
+
+      const fetchDownload = (url: string, init: RequestInit) =>
+        candidate.isFallbackUrl ? safeExternalFetch(url, init) : fetch(url, init);
+
+      if (fs.existsSync(tempPartPath)) {
+        try {
+          fs.unlinkSync(tempPartPath);
+        } catch {}
+      }
+
+      const out = fs.createWriteStream(tempPartPath);
+      const chunkSize = 1_500_000;
+      let streamUrl = candidate.url;
+      let streamUserAgent = candidate.userAgent || USER_AGENT;
+
+      try {
+        if (candidate.totalExpectedBytes > 0) {
+          let offset = 0;
+          while (offset < candidate.totalExpectedBytes) {
+            const end = Math.min(offset + chunkSize - 1, candidate.totalExpectedBytes - 1);
+            let up: globalThis.Response | null = null;
+            for (let chunkTry = 0; chunkTry < 2; chunkTry++) {
+              try {
+                const attemptRes = await fetchDownload(streamUrl, {
+                  headers: { 'User-Agent': streamUserAgent, Range: `bytes=${offset}-${end}` },
+                  signal: AbortSignal.timeout(15000),
+                });
+                if (attemptRes.ok || attemptRes.status === 206) {
+                  up = attemptRes;
+                  break;
+                }
+                if ((attemptRes.status === 403 || attemptRes.status === 410) && candidate.refreshFn && chunkTry === 0) {
+                  const refreshed = await candidate.refreshFn();
+                  if (refreshed?.url && refreshed.source === candidate.sourceLabel) {
+                    streamUrl = refreshed.url;
+                    streamUserAgent = refreshed.userAgent || USER_AGENT;
+                    continue;
+                  }
+                }
+                if (attemptRes.status >= 500 && chunkTry === 0) continue;
+                throw new Error(`Audio download failed (${attemptRes.status})`);
+              } catch (err) {
+                if (chunkTry === 1) throw err;
+              }
+            }
+            if (!up || (!up.ok && up.status !== 206)) {
+              throw new Error(`Audio download failed (${up?.status || 502})`);
+            }
+            const buf = Buffer.from(await up.arrayBuffer());
+            if (buf.length === 0) break;
+            await new Promise<void>((resolve, reject) => {
+              out.write(buf, (err) => (err ? reject(err) : resolve()));
+            });
+            offset += buf.length;
+            if (up.status === 200) break;
+          }
+        } else {
+          const up = await fetchDownload(streamUrl, {
+            headers: { 'User-Agent': streamUserAgent },
+            signal: AbortSignal.timeout(45000),
+          });
+          if (!up.ok && up.status !== 206) {
+            throw new Error(`Audio download failed (${up.status})`);
+          }
+          const upType = up.headers.get('content-type');
+          if (upType) resolvedMime = upType.split(';')[0].trim();
+          const buf = Buffer.from(await up.arrayBuffer());
+          await new Promise<void>((resolve, reject) => {
+            out.write(buf, (err) => (err ? reject(err) : resolve()));
+          });
+        }
+
+        await new Promise<void>((resolve) => out.end(resolve));
+        const stat = fs.statSync(tempPartPath);
+        if (stat.size < 4096) {
+          throw new Error('Downloaded audio file was empty');
+        }
+        return { sizeBytes: stat.size, resolvedMime };
+      } catch (err) {
+        try {
+          out.destroy();
+        } catch {}
+        if (fs.existsSync(tempPartPath)) {
+          try {
+            fs.unlinkSync(tempPartPath);
+          } catch {}
+        }
+        throw err;
+      }
+    };
+
+    const tempPartPath = path.join(FM_DOWNLOADS_DIR, `.downloading_${sanitizeFileName(track.id)}.part`);
+    const videoIdCandidates: string[] = ytId && !isLocalTrackId ? [ytId] : [];
+    const excludedSources: string[] = [];
+    let completedDownload: { sizeBytes: number; resolvedMime: string; usedYtId: string } | null = null;
+    let lastDownloadErr: unknown = null;
+
+    if (videoIdCandidates.length > 0 && trackMetaOpts.title) {
+      const altSearch = await searchYouTubeMusic(
+        `${trackMetaOpts.title} ${trackMetaOpts.artist || ''}`.trim(),
+        4
+      ).catch(() => []);
+      for (const alt of altSearch) {
+        if (alt.youtubeId && !videoIdCandidates.includes(alt.youtubeId)) {
+          videoIdCandidates.push(alt.youtubeId);
+          break;
+        }
+      }
+    }
+
+    for (const candidateYtId of videoIdCandidates) {
+      const localExcluded = [...excludedSources];
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const entry = await extractBestAudioStream(candidateYtId, true, {
+          ...trackMetaOpts,
+          excludeSources: localExcluded,
+        });
+        if (!entry?.url) break;
+        try {
+          const downloaded = await downloadStreamToTempFile(
+            {
+              url: entry.url,
+              userAgent: entry.userAgent || USER_AGENT,
+              mimeType: entry.mimeType || 'audio/mp4',
+              totalExpectedBytes: parseInt(entry.contentLength || '0', 10) || 0,
+              isFallbackUrl: false,
+              sourceLabel: entry.source,
+              refreshFn: () =>
+                extractBestAudioStream(candidateYtId, true, {
+                  ...trackMetaOpts,
+                  excludeSources: localExcluded,
+                }),
+            },
+            tempPartPath
+          );
+          completedDownload = { ...downloaded, usedYtId: candidateYtId };
+          break;
+        } catch (err) {
+          lastDownloadErr = err;
+          if (entry.source && !localExcluded.includes(entry.source)) {
+            localExcluded.push(entry.source);
+          } else {
+            break;
+          }
+        }
+      }
+      if (completedDownload) break;
+    }
+
+    if (!completedDownload && validatedFallbackUrl) {
+      try {
+        const downloaded = await downloadStreamToTempFile(
+          {
+            url: validatedFallbackUrl,
+            userAgent: USER_AGENT,
+            mimeType: 'audio/mp4',
+            totalExpectedBytes: 0,
+            isFallbackUrl: true,
+            sourceLabel: 'fallback_url',
+          },
+          tempPartPath
+        );
+        completedDownload = { ...downloaded, usedYtId: ytId };
+      } catch (err) {
+        lastDownloadErr = err;
+      }
+    }
+
+    if (!completedDownload) {
+      const errMsg =
+        lastDownloadErr instanceof Error && lastDownloadErr.message
+          ? lastDownloadErr.message
+          : 'No downloadable ad-free audio stream found for this track';
+      return res.status(lastDownloadErr ? 502 : 422).json({ error: errMsg });
+    }
+
+    const cleanFinalMime = completedDownload.resolvedMime.toLowerCase();
+    const ext = cleanFinalMime.includes('webm')
       ? 'webm'
-      : cleanMime.includes('mpeg') || cleanMime.includes('mp3')
+      : cleanFinalMime.includes('mpeg') || cleanFinalMime.includes('mp3')
       ? 'mp3'
-      : cleanMime.includes('ogg')
+      : cleanFinalMime.includes('ogg')
       ? 'ogg'
       : 'm4a';
 
     const baseFileName = `${sanitizeFileName(track.artist || 'Artist')} - ${sanitizeFileName(
       track.title || 'Song'
-    )} [${sanitizeFileName(ytId || track.id, 'track')}].${ext}`;
+    )} [${sanitizeFileName(completedDownload.usedYtId || track.id, 'track')}].${ext}`;
     const targetPath = path.join(FM_DOWNLOADS_DIR, baseFileName);
-    const tempPartPath = path.join(FM_DOWNLOADS_DIR, `.downloading_${sanitizeFileName(track.id)}.part`);
 
     try {
-      const out = fs.createWriteStream(tempPartPath);
-      const chunkSize = 1_500_000;
-      let offset = 0;
-      let resolvedMime = cleanMime || getMimeForExt(`.${ext}`);
-
-      const fetchDownload = (url: string, init: RequestInit) =>
-        usedFallbackUrl ? safeExternalFetch(url, init) : fetch(url, init);
-
-      if (totalExpectedBytes > 0) {
-        while (offset < totalExpectedBytes) {
-          const end = Math.min(offset + chunkSize - 1, totalExpectedBytes - 1);
-          let up = await fetchDownload(streamUrl, {
-            headers: { 'User-Agent': streamUserAgent, Range: `bytes=${offset}-${end}` },
-            signal: AbortSignal.timeout(20000),
-          });
-          if ((up.status === 403 || up.status === 410) && ytId) {
-            const refreshed = await extractBestAudioStream(ytId, true);
-            if (refreshed?.url) {
-              streamUrl = refreshed.url;
-              streamUserAgent = refreshed.userAgent || USER_AGENT;
-              up = await fetchDownload(streamUrl, {
-                headers: { 'User-Agent': streamUserAgent, Range: `bytes=${offset}-${end}` },
-                signal: AbortSignal.timeout(20000),
-              });
-            }
-          }
-          if (!up.ok && up.status !== 206) {
-            throw new Error(`Audio download failed (${up.status})`);
-          }
-          const buf = Buffer.from(await up.arrayBuffer());
-          if (buf.length === 0) break;
-          await new Promise<void>((resolve, reject) => {
-            out.write(buf, (err) => (err ? reject(err) : resolve()));
-          });
-          offset += buf.length;
-          if (up.status === 200) break;
-        }
-      } else {
-        const up = await fetchDownload(streamUrl, {
-          headers: { 'User-Agent': streamUserAgent },
-          signal: AbortSignal.timeout(45000),
-        });
-        if (!up.ok && up.status !== 206) {
-          throw new Error(`Audio download failed (${up.status})`);
-        }
-        const upType = up.headers.get('content-type');
-        if (upType) resolvedMime = upType.split(';')[0].trim();
-        const buf = Buffer.from(await up.arrayBuffer());
-        await new Promise<void>((resolve, reject) => {
-          out.write(buf, (err) => (err ? reject(err) : resolve()));
-        });
-      }
-
-      await new Promise<void>((resolve) => out.end(resolve));
-      const stat = fs.statSync(tempPartPath);
-      if (stat.size < 4096) {
-        fs.unlinkSync(tempPartPath);
-        return res.status(502).json({ error: 'Downloaded audio file was empty' });
-      }
       if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
       fs.renameSync(tempPartPath, targetPath);
 
       const savedTrack = {
         ...track,
+        youtubeId: track.youtubeId || completedDownload.usedYtId || undefined,
         fallbackAudio: `/api/downloads/audio/${encodeURIComponent(String(track.id))}`,
         localFilePath: targetPath,
       };
@@ -1257,8 +1399,8 @@ export async function startServer(
         {
           track: savedTrack,
           filePath: targetPath,
-          mimeType: resolvedMime,
-          sizeBytes: stat.size,
+          mimeType: completedDownload.resolvedMime,
+          sizeBytes: completedDownload.sizeBytes,
           savedAt: new Date().toISOString(),
         },
         ...records.filter((r) => r.track?.id !== track.id),
@@ -1270,7 +1412,7 @@ export async function startServer(
         saved: true,
         directory: FM_DOWNLOADS_DIR,
         filePath: targetPath,
-        sizeBytes: stat.size,
+        sizeBytes: completedDownload.sizeBytes,
         track: savedTrack,
       });
     } catch (err: unknown) {
@@ -1552,10 +1694,15 @@ export async function startServer(
     }
 
     const forceRefresh = req.query.refresh === '1';
+    const rawExclude = typeof req.query.exclude === 'string' ? req.query.exclude : '';
+    const excludeSources = rawExclude
+      ? rawExclude.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
     const streamOpts = {
       title: typeof req.query.title === 'string' ? req.query.title : undefined,
       artist: typeof req.query.artist === 'string' ? req.query.artist : undefined,
       durationSec: Number(req.query.duration || 0) || undefined,
+      excludeSources,
     };
     const entry = await extractBestAudioStream(cleanId, forceRefresh, streamOpts);
     if (entry) {
@@ -1563,6 +1710,7 @@ export async function startServer(
       if (streamOpts.title) proxyParams.set('title', streamOpts.title);
       if (streamOpts.artist) proxyParams.set('artist', streamOpts.artist);
       if (streamOpts.durationSec) proxyParams.set('duration', String(streamOpts.durationSec));
+      if (excludeSources.length > 0) proxyParams.set('exclude', excludeSources.join(','));
       const proxyQs = proxyParams.toString();
       return res.json({
         videoId: entry.videoId,
@@ -1606,84 +1754,96 @@ export async function startServer(
       return res.status(400).end();
     }
 
+    const rawExclude = typeof req.query.exclude === 'string' ? req.query.exclude : '';
+    const excludeSources = rawExclude
+      ? rawExclude.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
     const streamOpts = {
       title: typeof req.query.title === 'string' ? req.query.title : undefined,
       artist: typeof req.query.artist === 'string' ? req.query.artist : undefined,
       durationSec: Number(req.query.duration || 0) || undefined,
     };
 
-    let entry = await extractBestAudioStream(cleanId, false, streamOpts);
-    if (!entry) {
-      return res.status(404).json({ error: 'Stream unavailable' });
-    }
-
-    const forwardRangeHeader = buildBoundedForwardRangeHeader(
-      typeof req.headers.range === 'string' ? req.headers.range : undefined,
-      entry.contentLength
-    );
-
+    const rawReqRange = typeof req.headers.range === 'string' ? req.headers.range : undefined;
     const performUpstreamFetch = async (target: ExtractedStreamEntry) => {
+      const forwardRangeHeader = buildBoundedForwardRangeHeader(rawReqRange, target.contentLength);
       const headers: Record<string, string> = {
         'User-Agent': target.userAgent,
       };
       if (forwardRangeHeader) {
         headers.Range = forwardRangeHeader;
       }
-      return fetch(target.url, { headers, signal: AbortSignal.timeout(12000) });
+      return fetch(target.url, { headers, signal: AbortSignal.timeout(10000) });
     };
 
-    try {
-      let upstream = await performUpstreamFetch(entry);
-      if (upstream.status === 403 || upstream.status === 410) {
-        const refreshed = await extractBestAudioStream(cleanId, true, streamOpts);
-        if (refreshed) {
-          entry = refreshed;
-          upstream = await performUpstreamFetch(entry);
-        }
-      }
-
-      if (!upstream.ok && upstream.status !== 206) {
-        return res.status(upstream.status).end();
-      }
-
-      res.status(upstream.status);
-      const contentType = upstream.headers.get('content-type') || entry.mimeType.split(';')[0] || 'audio/mp4';
-      res.setHeader('Content-Type', contentType);
-      res.setHeader('Accept-Ranges', 'bytes');
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Access-Control-Allow-Origin', '*');
-
-      const contentRange = upstream.headers.get('content-range');
-      if (contentRange) res.setHeader('Content-Range', contentRange);
-
-      const contentLength = upstream.headers.get('content-length');
-      if (contentLength) res.setHeader('Content-Length', contentLength);
-
-      if (!upstream.body) {
-        return res.end();
-      }
-
-      const nodeStream = Readable.fromWeb(upstream.body as any);
-      nodeStream.on('error', () => {
-        if (!nodeStream.destroyed) {
-          nodeStream.destroy();
-        }
-        if (!res.headersSent) {
-          res.status(502).end();
-        } else if (!res.writableEnded) {
-          res.end();
-        }
+    let lastStatus = 502;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const entry = await extractBestAudioStream(cleanId, attempt > 0 || excludeSources.length > 0, {
+        ...streamOpts,
+        excludeSources,
       });
-      res.on('close', () => {
-        if (!nodeStream.destroyed) {
-          nodeStream.destroy();
+      if (!entry) {
+        if (attempt === 0) {
+          return res.status(404).json({ error: 'Stream unavailable' });
         }
-      });
-      nodeStream.pipe(res);
-      return;
-    } catch {
-      return res.status(502).end();
+        break;
+      }
+
+      try {
+        const upstream = await performUpstreamFetch(entry);
+        if (upstream.ok || upstream.status === 206) {
+          res.status(upstream.status);
+          const contentType = upstream.headers.get('content-type') || entry.mimeType.split(';')[0] || 'audio/mp4';
+          res.setHeader('Content-Type', contentType);
+          res.setHeader('Accept-Ranges', 'bytes');
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('Access-Control-Allow-Origin', '*');
+
+          const contentRange = upstream.headers.get('content-range');
+          if (contentRange) res.setHeader('Content-Range', contentRange);
+
+          const contentLength = upstream.headers.get('content-length');
+          if (contentLength) res.setHeader('Content-Length', contentLength);
+
+          if (!upstream.body) {
+            return res.end();
+          }
+
+          const nodeStream = Readable.fromWeb(upstream.body as any);
+          nodeStream.on('error', () => {
+            if (!nodeStream.destroyed) {
+              nodeStream.destroy();
+            }
+            if (!res.headersSent) {
+              res.status(502).end();
+            } else if (!res.writableEnded) {
+              res.end();
+            }
+          });
+          res.on('close', () => {
+            if (!nodeStream.destroyed) {
+              nodeStream.destroy();
+            }
+          });
+          nodeStream.pipe(res);
+          return;
+        }
+        lastStatus = upstream.status;
+      } catch {
+        lastStatus = 502;
+      }
+
+      if (entry.source && !excludeSources.includes(entry.source)) {
+        excludeSources.push(entry.source);
+      } else {
+        break;
+      }
     }
+
+    if (!res.headersSent) {
+      return res.status(lastStatus).end();
+    }
+    return;
   });
 
   // 4. Lyrics Provider Endpoint (LRCLIB synced + plain, Lyrics.ovh fallback, optional Genius)

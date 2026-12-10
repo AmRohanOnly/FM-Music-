@@ -16,6 +16,10 @@ import { Track } from './data/musicCatalog';
 import { inAppPlayer, InAppPlayerState } from './services/inAppPlayerManager';
 import { musicNetworkClient, VisitorSessionState } from './services/musicNetworkClient';
 import {
+  deleteOfflineAudioBlob,
+  downloadTrackOfflineInBrowser,
+} from './services/offlineAudioStore';
+import {
   AccentConfig,
   BaseThemeId,
   ChartsRegionCode,
@@ -69,6 +73,7 @@ import { DiscoveredLocalFolder, LibraryView } from './components/LibraryView';
 import { SearchView } from './components/SearchView';
 import type { RestoreMode } from './components/SettingsModal';
 import {
+  apiUrl,
   getBasePathPrefix,
   isNativeAppShell,
   isWebPlayerAllowedForDevice,
@@ -220,7 +225,18 @@ export function App() {
   const [downloadedTracks, setDownloadedTracks] = useState<Track[]>(() =>
     loadDownloadedTracks([])
   );
-  const [downloadsDirectory, setDownloadsDirectory] = useState<string>('Music\\FM Music');
+  const isLocalBackendHost = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    const host = window.location.hostname.toLowerCase();
+    return isNativeAppShell() || host === '127.0.0.1' || host === 'localhost';
+  }, []);
+
+  const [downloadsDirectory, setDownloadsDirectory] = useState<string>(() =>
+    typeof window !== 'undefined' &&
+    !(isNativeAppShell() || ['127.0.0.1', 'localhost'].includes(window.location.hostname.toLowerCase()))
+      ? 'Offline Browser Storage'
+      : 'Music\\FM Music'
+  );
   const [localTracks, setLocalTracks] = useState<Track[]>([]);
   const [discoveredLocalFolders, setDiscoveredLocalFolders] = useState<DiscoveredLocalFolder[]>([]);
   const [selectedLocalFolders, setSelectedLocalFolders] = useState<string[]>([]);
@@ -350,20 +366,22 @@ export function App() {
     if (isWebsiteRoute || playerBootstrappedRef.current) return;
     playerBootstrappedRef.current = true;
     refreshLocalSongs();
-    fetch('/api/downloads/list', { signal: AbortSignal.timeout(6000) })
-      .then(async (res) => {
-        if (!res.ok) return;
-        const data = await res.json();
-        if (typeof data?.directory === 'string' && data.directory) {
-          setDownloadsDirectory(data.directory);
-        }
-        if (Array.isArray(data?.tracks)) {
-          setDownloadedTracks(data.tracks);
-          saveDownloadedTracks(data.tracks);
-        }
-      })
-      .catch(() => {});
-  }, [isWebsiteRoute, refreshLocalSongs]);
+    if (isLocalBackendHost) {
+      fetch(apiUrl('/api/downloads/list'), { signal: AbortSignal.timeout(6000) })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const data = await res.json();
+          if (typeof data?.directory === 'string' && data.directory) {
+            setDownloadsDirectory(data.directory);
+          }
+          if (Array.isArray(data?.tracks)) {
+            setDownloadedTracks(data.tracks);
+            saveDownloadedTracks(data.tracks);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [isLocalBackendHost, isWebsiteRoute, refreshLocalSongs]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -855,42 +873,64 @@ export function App() {
         saveDownloadedTracks(next);
         return next;
       });
-      showToast('Removed from Music\\FM Music');
-      fetch('/api/downloads/remove', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trackId: track.id }),
-      }).catch(() => {});
+      void deleteOfflineAudioBlob(track.id);
+      if (isLocalBackendHost) {
+        showToast('Removed from Music\\FM Music');
+        fetch(apiUrl('/api/downloads/remove'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ trackId: track.id }),
+        }).catch(() => {});
+      } else {
+        showToast('Removed from offline library');
+      }
       return;
     }
 
     showToast(`Downloading "${track.title}"...`);
-    try {
-      const res = await fetch('/api/downloads/save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ track }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (typeof data?.directory === 'string' && data.directory) {
-          setDownloadsDirectory(data.directory);
-        }
-        const savedTrack: Track = data?.track || track;
-        setDownloadedTracks((prev) => {
-          const next = [savedTrack, ...prev.filter((t) => t.id !== savedTrack.id)];
-          saveDownloadedTracks(next);
-          return next;
+    if (isLocalBackendHost) {
+      try {
+        const res = await fetch(apiUrl('/api/downloads/save'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ track }),
         });
-        showToast(`Saved in ${data?.directory || downloadsDirectory}`);
-        return;
+        if (res.ok) {
+          const data = await res.json();
+          if (typeof data?.directory === 'string' && data.directory) {
+            setDownloadsDirectory(data.directory);
+          }
+          const savedTrack: Track = data?.track || track;
+          setDownloadedTracks((prev) => {
+            const next = [savedTrack, ...prev.filter((t) => t.id !== savedTrack.id)];
+            saveDownloadedTracks(next);
+            return next;
+          });
+          showToast(`Saved in ${data?.directory || downloadsDirectory}`);
+          return;
+        }
+        if (res.status !== 403 && res.status !== 404 && res.status !== 405 && res.status !== 501) {
+          const errJson = await res.json().catch(() => null);
+          showToast(errJson?.error || 'Could not download audio file');
+          return;
+        }
+      } catch {
+        // Fall through to browser offline download below
       }
-      const errJson = await res.json().catch(() => null);
-      showToast(errJson?.error || 'Could not download audio file');
-    } catch {
-      showToast('Download server unavailable');
     }
-  }, [downloadedIds, downloadsDirectory, showToast]);
+
+    const offlineResult = await downloadTrackOfflineInBrowser(track);
+    if (offlineResult.ok) {
+      setDownloadedTracks((prev) => {
+        const next = [track, ...prev.filter((t) => t.id !== track.id)];
+        saveDownloadedTracks(next);
+        return next;
+      });
+      showToast('Saved for offline playback');
+    } else {
+      showToast(offlineResult.error || 'Could not download ad-free audio');
+    }
+  }, [downloadedIds, downloadsDirectory, isLocalBackendHost, showToast]);
 
   const handleDownloadAllTracks = useCallback(async (tracks: Track[]) => {
     if (isDownloadingPlaylist) return;
@@ -908,24 +948,41 @@ export function App() {
     let savedCount = 0;
     try {
       for (const track of missing) {
-        try {
-          const res = await fetch('/api/downloads/save', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ track }),
-          });
-          if (res.ok) {
-            const data = await res.json();
-            const savedTrack: Track = data?.track || track;
+        let trackSaved = false;
+        if (isLocalBackendHost) {
+          try {
+            const res = await fetch(apiUrl('/api/downloads/save'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ track }),
+            });
+            if (res.ok) {
+              const data = await res.json();
+              const savedTrack: Track = data?.track || track;
+              setDownloadedTracks((prev) => {
+                const next = [savedTrack, ...prev.filter((x) => x.id !== savedTrack.id)];
+                saveDownloadedTracks(next);
+                return next;
+              });
+              trackSaved = true;
+            }
+          } catch {
+            // Fall through to browser offline download
+          }
+        }
+        if (!trackSaved) {
+          const offlineRes = await downloadTrackOfflineInBrowser(track);
+          if (offlineRes.ok) {
             setDownloadedTracks((prev) => {
-              const next = [savedTrack, ...prev.filter((x) => x.id !== savedTrack.id)];
+              const next = [track, ...prev.filter((x) => x.id !== track.id)];
               saveDownloadedTracks(next);
               return next;
             });
-            savedCount++;
+            trackSaved = true;
           }
-        } catch {
-          // continue remaining tracks
+        }
+        if (trackSaved) {
+          savedCount++;
         }
       }
       showToast(
@@ -936,7 +993,7 @@ export function App() {
     } finally {
       setIsDownloadingPlaylist(false);
     }
-  }, [downloadedIds, isDownloadingPlaylist, showToast]);
+  }, [downloadedIds, isDownloadingPlaylist, isLocalBackendHost, showToast]);
 
   const updateLocalFoldersOnServer = useCallback(async (body: Record<string, any>) => {
     setIsScanningLocal(true);

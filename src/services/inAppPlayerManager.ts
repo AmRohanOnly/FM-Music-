@@ -1,6 +1,7 @@
 import { apiUrl, isApiOriginUrl } from './apiBase';
 import { Track } from '../data/musicCatalog';
 import { musicNetworkClient, StreamFormatInfo } from './musicNetworkClient';
+import { getOfflineAudioPlaybackUrl } from './offlineAudioStore';
 import {
   loadPlayerCustomization,
   loadLikedTracks,
@@ -202,7 +203,8 @@ class InAppPlayerManager {
   private smartShufflePreferred = true;
   private adFreeOnly = true;
   private pendingFallbackProxyUrl: string | null = null;
-  private retriedStreamForTrackId: string | null = null;
+  private failedSourcesForTrack = new Set<string>();
+  private streamRecoveryCount = 0;
   private isSeeking = false;
   private seekDebounceTimeout: any = null;
   private seekGeneration = 0;
@@ -457,60 +459,7 @@ class InAppPlayerManager {
     audio.addEventListener('error', () => {
       if (this.audioFallback !== audio) return;
       if (this.currentMode === 'audio' && this.state.currentTrack) {
-        const track = this.state.currentTrack;
-        if (this.pendingFallbackProxyUrl) {
-          const nextProxy = this.pendingFallbackProxyUrl;
-          this.pendingFallbackProxyUrl = null;
-          this.state.extractedStreamUrl = nextProxy;
-          const prepared = this.prepareAudioElementForUrl(nextProxy);
-          prepared.src = nextProxy;
-          prepared.play().catch((err) => {
-            if (err?.name === 'AbortError') return;
-            if (this.audioFallback === prepared && this.state.currentTrack?.id === track.id) {
-              this.handleAdFreeStreamUnavailable(track, Math.floor(this.state.currentTime || 0));
-            }
-          });
-          return;
-        }
-        if (track.youtubeId && this.retriedStreamForTrackId !== track.id) {
-          this.retriedStreamForTrackId = track.id;
-          musicNetworkClient
-            .extractPlayerStreamUrl(track.youtubeId, {
-              title: track.title,
-              artist: track.artist,
-              duration: track.duration,
-              refresh: true,
-            })
-            .then((refreshed) => {
-              if (this.audioFallback !== audio || this.state.currentTrack?.id !== track.id) return;
-              const nextUrl =
-                refreshed.url && refreshed.directCorsSafe
-                  ? refreshed.url
-                  : refreshed.proxyUrl && !refreshed.requiresYouTubeEngine
-                  ? apiUrl(refreshed.proxyUrl)
-                  : '';
-              if (nextUrl && nextUrl !== audio.src) {
-                this.state.streamSource = refreshed.source;
-                this.state.extractedStreamUrl = nextUrl;
-                const prepared = this.prepareAudioElementForUrl(nextUrl);
-                prepared.src = nextUrl;
-                prepared.play().catch((err) => {
-                  if (err?.name === 'AbortError') return;
-                  if (this.audioFallback === prepared && this.state.currentTrack?.id === track.id) {
-                    this.handleAdFreeStreamUnavailable(track, Math.floor(this.state.currentTime || 0));
-                  }
-                });
-                return;
-              }
-              this.handleAdFreeStreamUnavailable(track, Math.floor(this.state.currentTime || 0));
-            })
-            .catch(() => {
-              if (this.audioFallback !== audio || this.state.currentTrack?.id !== track.id) return;
-              this.handleAdFreeStreamUnavailable(track, Math.floor(this.state.currentTime || 0));
-            });
-          return;
-        }
-        this.handleAdFreeStreamUnavailable(track, Math.floor(this.state.currentTime || 0));
+        void this.recoverAudioPlayback(audio, this.state.currentTrack);
       }
     });
     audio.addEventListener('ended', () => {
@@ -979,6 +928,163 @@ class InAppPlayerManager {
     }
   }
 
+  private resolveDirectAudioChoice(streamInfo: StreamFormatInfo): {
+    primaryUrl: string;
+    backupProxyUrl: string | null;
+  } {
+    if (streamInfo.url && streamInfo.directCorsSafe && !streamInfo.requiresYouTubeEngine) {
+      return {
+        primaryUrl: streamInfo.url,
+        backupProxyUrl: streamInfo.proxyUrl ? apiUrl(streamInfo.proxyUrl) : null,
+      };
+    }
+    if (streamInfo.proxyUrl && !streamInfo.requiresYouTubeEngine) {
+      return {
+        primaryUrl: apiUrl(streamInfo.proxyUrl),
+        backupProxyUrl: null,
+      };
+    }
+    return { primaryUrl: '', backupProxyUrl: null };
+  }
+
+  private async recoverAudioPlayback(audio: HTMLAudioElement, track: Track): Promise<void> {
+    if (this.audioFallback !== audio || this.state.currentTrack?.id !== track.id) return;
+    const expectedReqId = this.activeExtractionRequestId;
+    const resumeSec = Math.max(0, Math.floor(this.state.currentTime || audio.currentTime || 0));
+    const currentSource = String(this.state.streamSource || '').trim();
+    if (currentSource) {
+      this.failedSourcesForTrack.add(currentSource);
+    }
+
+    const playRecoveredUrl = async (
+      nextUrl: string,
+      sourceLabel: string,
+      mimeType: string,
+      bitrate?: number,
+      backupProxyUrl?: string | null
+    ): Promise<boolean> => {
+      if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
+        return true;
+      }
+      this.pendingFallbackProxyUrl =
+        backupProxyUrl && backupProxyUrl !== nextUrl ? backupProxyUrl : null;
+      this.pendingInitialSeekSec = resumeSec > 2 ? resumeSec : 0;
+      this.state.streamSource = sourceLabel;
+      this.state.streamBitrate = bitrate || 160000;
+      this.state.streamMimeType = mimeType;
+      this.state.extractedStreamUrl = nextUrl;
+      this.state.errorMessage = null;
+      const prepared = this.prepareAudioElementForUrl(nextUrl);
+      prepared.src = nextUrl;
+      prepared.playbackRate = this.state.playbackRate;
+      this.publish();
+      try {
+        await prepared.play();
+        return true;
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return true;
+        if (err?.name === 'NotAllowedError') {
+          this.state.isPlaying = false;
+          this.state.isBuffering = false;
+          this.state.errorMessage = 'Tap Play to start audio.';
+          this.publish();
+          return true;
+        }
+        return false;
+      }
+    };
+
+    if (this.pendingFallbackProxyUrl) {
+      const nextProxy = this.pendingFallbackProxyUrl;
+      this.pendingFallbackProxyUrl = null;
+      const ok = await playRecoveredUrl(
+        nextProxy,
+        currentSource || 'Stream Proxy',
+        this.state.streamMimeType || 'audio/mp4',
+        this.state.streamBitrate
+      );
+      if (ok) return;
+    }
+
+    while (this.streamRecoveryCount < 3) {
+      if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
+        return;
+      }
+      this.streamRecoveryCount += 1;
+      const excludedList = [...this.failedSourcesForTrack];
+
+      if (track.youtubeId) {
+        const refreshed = await musicNetworkClient
+          .extractPlayerStreamUrl(track.youtubeId, {
+            title: track.title,
+            artist: track.artist,
+            duration: track.duration,
+            refresh: true,
+            excludeSources: excludedList,
+          })
+          .catch(() => null);
+        if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
+          return;
+        }
+        if (refreshed) {
+          const { primaryUrl, backupProxyUrl } = this.resolveDirectAudioChoice(refreshed);
+          const sourceFresh = !this.failedSourcesForTrack.has(refreshed.source);
+          if (primaryUrl && (sourceFresh || primaryUrl !== audio.src)) {
+            const ok = await playRecoveredUrl(
+              primaryUrl,
+              refreshed.source,
+              refreshed.mimeType || 'audio/mp4',
+              refreshed.bitrate,
+              backupProxyUrl
+            );
+            if (ok) return;
+          }
+          if (refreshed.source) {
+            this.failedSourcesForTrack.add(refreshed.source);
+          }
+        }
+      }
+
+      const altId = await musicNetworkClient
+        .resolveAlternateVideoId(track.title, track.artist, track.youtubeId)
+        .catch(() => null);
+      if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
+        return;
+      }
+      if (altId && altId !== track.youtubeId) {
+        const altStream = await musicNetworkClient
+          .extractPlayerStreamUrl(altId, {
+            title: track.title,
+            artist: track.artist,
+            duration: track.duration,
+            refresh: true,
+            excludeSources: [...this.failedSourcesForTrack],
+          })
+          .catch(() => null);
+        if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
+          return;
+        }
+        if (altStream) {
+          const { primaryUrl, backupProxyUrl } = this.resolveDirectAudioChoice(altStream);
+          if (primaryUrl) {
+            const ok = await playRecoveredUrl(
+              primaryUrl,
+              altStream.source,
+              altStream.mimeType || 'audio/mp4',
+              altStream.bitrate,
+              backupProxyUrl
+            );
+            if (ok) return;
+          }
+        }
+      }
+    }
+
+    if (this.activeExtractionRequestId === expectedReqId && this.state.currentTrack?.id === track.id) {
+      this.handleAdFreeStreamUnavailable(track, resumeSec);
+    }
+  }
+
   private handleAdFreeStreamUnavailable(track: Track, startSec = 0) {
     if (!this.adFreeOnly && track.youtubeId) {
       this.playViaYouTubeIframe(track, startSec);
@@ -1042,7 +1148,8 @@ class InAppPlayerManager {
     this.state.streamMimeType = undefined;
     this.state.extractedStreamUrl = undefined;
     this.pendingFallbackProxyUrl = null;
-    this.retriedStreamForTrackId = null;
+    this.failedSourcesForTrack = new Set<string>();
+    this.streamRecoveryCount = 0;
     this.recentHistory.push(track.id);
     if (this.recentHistory.length > 12) {
       this.recentHistory.shift();
@@ -1132,144 +1239,152 @@ class InAppPlayerManager {
       return;
     }
 
-    if (track.youtubeId) {
-      musicNetworkClient
-        .extractPlayerStreamUrl(track.youtubeId, {
-          title: track.title,
-          artist: track.artist,
-          duration: track.duration,
-        })
-        .then(async (streamInfo: StreamFormatInfo) => {
-          if (this.activeExtractionRequestId !== currentRequestId) return;
-          if (streamInfo.approxDurationMs && streamInfo.approxDurationMs > 30000) {
-            const streamSec = Math.round(streamInfo.approxDurationMs / 1000);
-            if (streamSec > this.state.duration) {
-              this.state.duration = streamSec;
-            }
-          }
-
-          if (streamInfo.url && streamInfo.directCorsSafe && !streamInfo.requiresYouTubeEngine) {
-            playDirectAudioUrl(
-              streamInfo.url,
-              streamInfo.source,
-              streamInfo.mimeType || 'audio/mp4',
-              streamInfo.bitrate,
-              streamInfo.proxyUrl ? apiUrl(streamInfo.proxyUrl) : null
-            );
-          } else if (streamInfo.proxyUrl && !streamInfo.requiresYouTubeEngine) {
-            playDirectAudioUrl(
-              apiUrl(streamInfo.proxyUrl),
-              streamInfo.source,
-              streamInfo.mimeType || 'audio/mp4',
-              streamInfo.bitrate
-            );
-          } else if (!this.adFreeOnly) {
-            this.state.streamBitrate = streamInfo.bitrate;
-            this.state.streamMimeType = streamInfo.mimeType;
-            this.state.isSignedStream = streamInfo.isSigned;
-            this.state.extractedStreamUrl = streamInfo.url || `youtube://watch?v=${track.youtubeId}`;
-            this.playViaYouTubeIframe(track, startSec);
-          } else {
-            const altId = await musicNetworkClient
-              .resolveAlternateVideoId(track.title, track.artist, track.youtubeId)
-              .catch(() => null);
+    const startRemoteExtraction = () => {
+      if (track.youtubeId) {
+        musicNetworkClient
+          .extractPlayerStreamUrl(track.youtubeId, {
+            title: track.title,
+            artist: track.artist,
+            duration: track.duration,
+          })
+          .then(async (streamInfo: StreamFormatInfo) => {
             if (this.activeExtractionRequestId !== currentRequestId) return;
-            if (altId && altId !== track.youtubeId) {
-              const altStream = await musicNetworkClient
-                .extractPlayerStreamUrl(altId, {
-                  title: track.title,
-                  artist: track.artist,
-                  duration: track.duration,
-                })
-                .catch(() => null);
-              if (this.activeExtractionRequestId !== currentRequestId) return;
-              if (altStream && !altStream.requiresYouTubeEngine && (altStream.url || altStream.proxyUrl)) {
-                const chosenUrl =
-                  altStream.url && altStream.directCorsSafe
-                    ? altStream.url
-                    : altStream.proxyUrl
-                    ? apiUrl(altStream.proxyUrl)
-                    : altStream.url;
-                playDirectAudioUrl(
-                  chosenUrl,
-                  altStream.source,
-                  altStream.mimeType || 'audio/mp4',
-                  altStream.bitrate,
-                  altStream.proxyUrl ? apiUrl(altStream.proxyUrl) : null
-                );
-                return;
+            if (streamInfo.approxDurationMs && streamInfo.approxDurationMs > 30000) {
+              const streamSec = Math.round(streamInfo.approxDurationMs / 1000);
+              if (streamSec > this.state.duration) {
+                this.state.duration = streamSec;
               }
             }
-            this.handleAdFreeStreamUnavailable(track, startSec);
+
+            const { primaryUrl, backupProxyUrl } = this.resolveDirectAudioChoice(streamInfo);
+            if (primaryUrl) {
+              playDirectAudioUrl(
+                primaryUrl,
+                streamInfo.source,
+                streamInfo.mimeType || 'audio/mp4',
+                streamInfo.bitrate,
+                backupProxyUrl
+              );
+            } else if (!this.adFreeOnly) {
+              this.state.streamBitrate = streamInfo.bitrate;
+              this.state.streamMimeType = streamInfo.mimeType;
+              this.state.isSignedStream = streamInfo.isSigned;
+              this.state.extractedStreamUrl = streamInfo.url || `youtube://watch?v=${track.youtubeId}`;
+              this.playViaYouTubeIframe(track, startSec);
+            } else {
+              const altId = await musicNetworkClient
+                .resolveAlternateVideoId(track.title, track.artist, track.youtubeId)
+                .catch(() => null);
+              if (this.activeExtractionRequestId !== currentRequestId) return;
+              if (altId && altId !== track.youtubeId) {
+                const altStream = await musicNetworkClient
+                  .extractPlayerStreamUrl(altId, {
+                    title: track.title,
+                    artist: track.artist,
+                    duration: track.duration,
+                  })
+                  .catch(() => null);
+                if (this.activeExtractionRequestId !== currentRequestId) return;
+                if (altStream) {
+                  const altChoice = this.resolveDirectAudioChoice(altStream);
+                  if (altChoice.primaryUrl) {
+                    playDirectAudioUrl(
+                      altChoice.primaryUrl,
+                      altStream.source,
+                      altStream.mimeType || 'audio/mp4',
+                      altStream.bitrate,
+                      altChoice.backupProxyUrl
+                    );
+                    return;
+                  }
+                }
+              }
+              this.handleAdFreeStreamUnavailable(track, startSec);
+            }
+          })
+          .catch(() => {
+            if (this.activeExtractionRequestId === currentRequestId) {
+              this.handleAdFreeStreamUnavailable(track, startSec);
+            }
+          });
+        return;
+      }
+
+      // Track arrived without a youtubeId: resolve full YouTube Music track
+      musicNetworkClient
+        .resolveAlternateVideoId(track.title, track.artist)
+        .then((resolvedId) => {
+          if (this.activeExtractionRequestId !== currentRequestId) return;
+          if (resolvedId) {
+            const updatedTrack = { ...track, youtubeId: resolvedId };
+            this.state.currentTrack = updatedTrack;
+            this.state.queue = this.state.queue.map((t) => (t.id === track.id ? updatedTrack : t));
+            if (this.unshuffledQueue) {
+              this.unshuffledQueue = this.unshuffledQueue.map((t) => (t.id === track.id ? updatedTrack : t));
+            }
+            musicNetworkClient
+              .extractPlayerStreamUrl(resolvedId, {
+                title: updatedTrack.title,
+                artist: updatedTrack.artist,
+                duration: updatedTrack.duration,
+              })
+              .then((streamInfo: StreamFormatInfo) => {
+                if (this.activeExtractionRequestId !== currentRequestId) return;
+                const { primaryUrl, backupProxyUrl } = this.resolveDirectAudioChoice(streamInfo);
+                if (primaryUrl) {
+                  playDirectAudioUrl(
+                    primaryUrl,
+                    streamInfo.source,
+                    streamInfo.mimeType || 'audio/mp4',
+                    streamInfo.bitrate,
+                    backupProxyUrl
+                  );
+                } else if (!this.adFreeOnly) {
+                  this.playViaYouTubeIframe(updatedTrack, startSec);
+                } else {
+                  this.handleAdFreeStreamUnavailable(updatedTrack, startSec);
+                }
+              })
+              .catch(() => {
+                if (this.activeExtractionRequestId === currentRequestId) {
+                  this.handleAdFreeStreamUnavailable(updatedTrack, startSec);
+                }
+              });
+          } else {
+            this.state.isBuffering = false;
+            this.state.isPlaying = false;
+            this.state.errorMessage = 'No playable source found for this track.';
+            this.publish();
           }
         })
         .catch(() => {
-          if (this.activeExtractionRequestId === currentRequestId) {
-            this.handleAdFreeStreamUnavailable(track, startSec);
-          }
-        });
-      return;
-    }
-
-    // Track arrived without a youtubeId: resolve full YouTube Music track
-    musicNetworkClient
-      .resolveAlternateVideoId(track.title, track.artist)
-      .then((resolvedId) => {
-        if (this.activeExtractionRequestId !== currentRequestId) return;
-        if (resolvedId) {
-          const updatedTrack = { ...track, youtubeId: resolvedId };
-          this.state.currentTrack = updatedTrack;
-          this.state.queue = this.state.queue.map((t) => (t.id === track.id ? updatedTrack : t));
-          if (this.unshuffledQueue) {
-            this.unshuffledQueue = this.unshuffledQueue.map((t) => (t.id === track.id ? updatedTrack : t));
-          }
-          musicNetworkClient
-            .extractPlayerStreamUrl(resolvedId, {
-              title: updatedTrack.title,
-              artist: updatedTrack.artist,
-              duration: updatedTrack.duration,
-            })
-            .then((streamInfo: StreamFormatInfo) => {
-              if (this.activeExtractionRequestId !== currentRequestId) return;
-              if (streamInfo.url && streamInfo.directCorsSafe && !streamInfo.requiresYouTubeEngine) {
-                playDirectAudioUrl(
-                  streamInfo.url,
-                  streamInfo.source,
-                  streamInfo.mimeType || 'audio/mp4',
-                  streamInfo.bitrate,
-                  streamInfo.proxyUrl ? apiUrl(streamInfo.proxyUrl) : null
-                );
-              } else if (streamInfo.proxyUrl && !streamInfo.requiresYouTubeEngine) {
-                playDirectAudioUrl(
-                  apiUrl(streamInfo.proxyUrl),
-                  streamInfo.source,
-                  streamInfo.mimeType || 'audio/mp4',
-                  streamInfo.bitrate
-                );
-              } else if (!this.adFreeOnly) {
-                this.playViaYouTubeIframe(updatedTrack, startSec);
-              } else {
-                this.handleAdFreeStreamUnavailable(updatedTrack, startSec);
-              }
-            })
-            .catch(() => {
-              if (this.activeExtractionRequestId === currentRequestId) {
-                this.handleAdFreeStreamUnavailable(updatedTrack, startSec);
-              }
-            });
-        } else {
+          if (this.activeExtractionRequestId !== currentRequestId) return;
           this.state.isBuffering = false;
           this.state.isPlaying = false;
           this.state.errorMessage = 'No playable source found for this track.';
           this.publish();
+        });
+    };
+
+    // Check IndexedDB offline storage (for Web / macOS / iOS downloaded songs) before streaming online
+    void getOfflineAudioPlaybackUrl(track.id)
+      .then((offlineEntry) => {
+        if (this.activeExtractionRequestId !== currentRequestId) return;
+        if (offlineEntry?.url) {
+          playDirectAudioUrl(
+            offlineEntry.url,
+            'Saved Offline',
+            offlineEntry.mimeType || 'audio/mp4',
+            320000
+          );
+          return;
         }
+        startRemoteExtraction();
       })
       .catch(() => {
-        if (this.activeExtractionRequestId !== currentRequestId) return;
-        this.state.isBuffering = false;
-        this.state.isPlaying = false;
-        this.state.errorMessage = 'No playable source found for this track.';
-        this.publish();
+        if (this.activeExtractionRequestId === currentRequestId) {
+          startRemoteExtraction();
+        }
       });
   }
 

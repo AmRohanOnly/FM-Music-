@@ -194,12 +194,22 @@ function decodeHtmlEntities(raw: string): string {
     .replace(/&gt;/g, '>');
 }
 
+function createTimeoutSignal(ms: number): AbortSignal {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  // Node timers expose unref; browsers ignore
+  if (typeof (timer as any)?.unref === 'function') {
+    (timer as any).unref();
+  }
+  return controller.signal;
+}
+
 function normalizeMatchText(raw: string): string {
   return decodeHtmlEntities(raw)
     .toLowerCase()
-    .replace(/\((?:feat|ft)\.?[^)]*\)/gi, ' ')
-    .replace(/\((?:from|official|lyric|lyrics|audio|video|full song|slowed|reverb)[^)]*\)/gi, ' ')
-    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\((?:feat|ft)\.?[^)]*\)?/gi, ' ')
+    .replace(/\((?:from|official|lyric|lyrics|audio|video|full song|slowed|reverb)[^)]*\)?/gi, ' ')
+    .replace(/\[[^\]]*\]?/g, ' ')
     .replace(/\b-\s*topic\b/gi, ' ')
     .replace(/\b(?:official\s+(?:music\s+)?video|lyric\s+video|full\s+audio|audio\s+song)\b/gi, ' ')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
@@ -221,11 +231,13 @@ function scoreCandidate(
   expectedTitle: string,
   expectedArtist: string,
   expectedDurationSec: number,
-  cand: NormalizedCandidate
+  cand: NormalizedCandidate,
+  minScore = 42
 ): number {
   const candDur = cand.durationSec;
-  if (candDur > 0 && candDur < 40) return -1;
-  if (expectedDurationSec > 40 && candDur > 0 && Math.abs(candDur - expectedDurationSec) > 55) {
+  if (candDur > 0 && candDur < 35) return -1;
+  const maxDurationDelta = expectedDurationSec > 40 ? Math.max(95, Math.round(expectedDurationSec * 0.45)) : 0;
+  if (expectedDurationSec > 40 && candDur > 0 && Math.abs(candDur - expectedDurationSec) > maxDurationDelta) {
     return -1;
   }
 
@@ -274,12 +286,13 @@ function scoreCandidate(
 
   if (expectedDurationSec > 30 && candDur > 0) {
     const diff = Math.abs(candDur - expectedDurationSec);
-    if (diff <= 6) score += 20;
-    else if (diff <= 15) score += 12;
-    else if (diff <= 30) score += 4;
+    if (diff <= 10) score += 20;
+    else if (diff <= 25) score += 12;
+    else if (diff <= 50) score += 4;
+    else if (diff > 65) score -= 10;
   }
 
-  return score >= 42 ? score : -1;
+  return score >= minScore ? score : -1;
 }
 
 async function resolveVideoMetadataOembed(videoId: string): Promise<{ title: string; artist: string } | null> {
@@ -314,16 +327,34 @@ async function verifyStreamCandidateUrl(
   candidateUrls: Array<{ url: string; bitrate: number; quality: string }>,
   browserOnly = false
 ): Promise<{ url: string; bitrate: number; quality: string; contentLength?: string } | null> {
-  const headers = !browserOnly ? { 'User-Agent': SAAVN_UA } : undefined;
+  const baseHeaders = !browserOnly ? { 'User-Agent': SAAVN_UA } : undefined;
   for (const option of candidateUrls) {
     try {
       const head = await fetch(option.url, {
         method: 'HEAD',
-        ...(headers ? { headers } : {}),
-        signal: AbortSignal.timeout(2500),
+        ...(baseHeaders ? { headers: baseHeaders } : {}),
+        signal: createTimeoutSignal(2500),
       });
       if (head.ok) {
         const len = head.headers.get('content-length') || undefined;
+        return { ...option, contentLength: len };
+      }
+    } catch {
+      // Fall through to tiny range probe
+    }
+    try {
+      const probe = await fetch(option.url, {
+        method: 'GET',
+        headers: { ...(baseHeaders || {}), Range: 'bytes=0-1' },
+        signal: createTimeoutSignal(2500),
+      });
+      if (probe.ok || probe.status === 206) {
+        const cr = probe.headers.get('content-range') || '';
+        const total = cr.includes('/') ? cr.split('/').pop()?.trim() : undefined;
+        const len = total && /^\d+$/.test(total) ? total : probe.headers.get('content-length') || undefined;
+        try {
+          await probe.body?.cancel();
+        } catch {}
         return { ...option, contentLength: len };
       }
     } catch {
@@ -333,47 +364,21 @@ async function verifyStreamCandidateUrl(
   return null;
 }
 
-/**
- * Resolves an ad-free 320kbps full-length audio stream matching a track's title/artist.
- */
-export async function resolveAdFreeSaavnStream(params: {
-  videoId: string;
-  title?: string;
-  artist?: string;
-  durationSec?: number;
-  browserOnly?: boolean;
-}): Promise<SaavnResolvedStream | null> {
-  let title = String(params.title || '').trim();
-  let artist = String(params.artist || '').trim();
-
-  if (!title && params.videoId) {
-    const meta = await resolveVideoMetadataOembed(params.videoId);
-    if (meta) {
-      title = meta.title;
-      artist = artist || meta.artist;
-    }
-  }
-
-  const cleanTitle = normalizeMatchText(title);
-  if (!cleanTitle) return null;
-
-  const cleanArtist = normalizeMatchText(artist);
-  const query = cleanArtist && !cleanTitle.includes(cleanArtist)
-    ? `${cleanTitle} ${cleanArtist.split(' ').slice(0, 2).join(' ')}`
-    : cleanTitle;
-  const expectedDur = Number(params.durationSec || 0);
-
+async function querySaavnCandidates(
+  searchQuery: string,
+  browserOnly: boolean
+): Promise<NormalizedCandidate[]> {
   const candidates: NormalizedCandidate[] = [];
 
   // 1. Official JioSaavn v4 search API + pure-TS DES decryption (server/Worker only)
-  if (!params.browserOnly) {
+  if (!browserOnly) {
     try {
       const apiUrl = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=6&p=1&q=${encodeURIComponent(
-        query
+        searchQuery
       )}`;
       const res = await fetch(apiUrl, {
         headers: { 'User-Agent': SAAVN_UA, Accept: 'application/json' },
-        signal: AbortSignal.timeout(3500),
+        signal: createTimeoutSignal(3500),
       });
       if (res.ok) {
         const json = (await res.json()) as any;
@@ -410,13 +415,13 @@ export async function resolveAdFreeSaavnStream(params: {
     }
   }
 
-  // 2. Fallback public JioSaavn JSON mirror if official search yielded nothing
+  // 2. Fallback public JioSaavn JSON mirror if official search yielded nothing or in browser
   if (candidates.length === 0) {
     try {
       const mirrorUrl = `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(
-        query
+        searchQuery
       )}&limit=6`;
-      const res = await fetch(mirrorUrl, { signal: AbortSignal.timeout(3500) });
+      const res = await fetch(mirrorUrl, { signal: createTimeoutSignal(3500) });
       if (res.ok) {
         const json = (await res.json()) as any;
         const results = Array.isArray(json?.data?.results) ? json.data.results : [];
@@ -449,15 +454,62 @@ export async function resolveAdFreeSaavnStream(params: {
     }
   }
 
-  if (candidates.length === 0) return null;
+  return candidates;
+}
 
-  const ranked = candidates
-    .map((c) => ({ cand: c, score: scoreCandidate(title, artist, expectedDur, c) }))
+/**
+ * Resolves an ad-free 320kbps full-length audio stream matching a track's title/artist.
+ */
+export async function resolveAdFreeSaavnStream(params: {
+  videoId: string;
+  title?: string;
+  artist?: string;
+  durationSec?: number;
+  browserOnly?: boolean;
+  minScore?: number;
+}): Promise<SaavnResolvedStream | null> {
+  let title = String(params.title || '').trim();
+  let artist = String(params.artist || '').trim();
+  const minScore = typeof params.minScore === 'number' ? params.minScore : 42;
+
+  if (!title && params.videoId) {
+    const meta = await resolveVideoMetadataOembed(params.videoId);
+    if (meta) {
+      title = meta.title;
+      artist = artist || meta.artist;
+    }
+  }
+
+  const cleanTitle = normalizeMatchText(title);
+  if (!cleanTitle) return null;
+
+  const cleanArtist = normalizeMatchText(artist);
+  const query = cleanArtist && !cleanTitle.includes(cleanArtist)
+    ? `${cleanTitle} ${cleanArtist.split(' ').slice(0, 2).join(' ')}`
+    : cleanTitle;
+  const expectedDur = Number(params.durationSec || 0);
+  const browserOnly = Boolean(params.browserOnly);
+
+  let candidates = await querySaavnCandidates(query, browserOnly);
+  let ranked = candidates
+    .map((c) => ({ cand: c, score: scoreCandidate(title, artist, expectedDur, c, minScore) }))
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score);
 
+  // If title+artist query missed, retry title-only query cleanly (trimmed to top 6 words)
+  if (ranked.length === 0 && query !== cleanTitle) {
+    const titleQuery = cleanTitle.split(' ').slice(0, 6).join(' ');
+    candidates = await querySaavnCandidates(titleQuery, browserOnly);
+    ranked = candidates
+      .map((c) => ({ cand: c, score: scoreCandidate(title, artist, expectedDur, c, minScore) }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score);
+  }
+
+  if (ranked.length === 0) return null;
+
   for (const best of ranked.slice(0, 2)) {
-    const verified = await verifyStreamCandidateUrl(best.cand.candidateUrls, Boolean(params.browserOnly));
+    const verified = await verifyStreamCandidateUrl(best.cand.candidateUrls, browserOnly);
     if (verified) {
       return {
         videoId: params.videoId,

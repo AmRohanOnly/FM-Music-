@@ -219,10 +219,15 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
       return jsonResponse({ error: 'videoId is required' }, 400);
     }
     const forceRefresh = getParam(url, 'refresh') === '1';
+    const rawExclude = getParam(url, 'exclude');
+    const excludeSources = rawExclude
+      ? rawExclude.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
     const streamOpts = {
       title: getParam(url, 'title') || undefined,
       artist: getParam(url, 'artist') || undefined,
       durationSec: Number(getParam(url, 'duration', '0')) || undefined,
+      excludeSources,
     };
     const entry = await extractBestAudioStream(cleanId, forceRefresh, streamOpts);
     if (entry) {
@@ -230,6 +235,7 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
       if (streamOpts.title) proxyParams.set('title', streamOpts.title);
       if (streamOpts.artist) proxyParams.set('artist', streamOpts.artist);
       if (streamOpts.durationSec) proxyParams.set('duration', String(streamOpts.durationSec));
+      if (excludeSources.length > 0) proxyParams.set('exclude', excludeSources.join(','));
       const proxyQs = proxyParams.toString();
       return jsonResponse({
         videoId: entry.videoId,
@@ -271,65 +277,74 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
     if (!cleanId) {
       return new Response(null, { status: 400, headers: CORS_HEADERS });
     }
+    const rawExclude = getParam(url, 'exclude');
+    const excludeSources = rawExclude
+      ? rawExclude.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
     const streamOpts = {
       title: getParam(url, 'title') || undefined,
       artist: getParam(url, 'artist') || undefined,
       durationSec: Number(getParam(url, 'duration', '0')) || undefined,
     };
 
-    let entry = await extractBestAudioStream(cleanId, false, streamOpts);
-    if (!entry) {
-      return jsonResponse({ error: 'Stream unavailable' }, 404);
-    }
-
-    const forwardRangeHeader = buildBoundedForwardRangeHeader(
-      request.headers.get('range') || undefined,
-      entry.contentLength
-    );
-
-    const performUpstreamFetch = (target: typeof entry) => {
+    const rawReqRange = request.headers.get('range') || undefined;
+    const performUpstreamFetch = (target: NonNullable<Awaited<ReturnType<typeof extractBestAudioStream>>>) => {
+      const forwardRangeHeader = buildBoundedForwardRangeHeader(rawReqRange, target.contentLength);
       const headers: Record<string, string> = {
-        'User-Agent': target!.userAgent,
+        'User-Agent': target.userAgent,
       };
       if (forwardRangeHeader) {
         headers.Range = forwardRangeHeader;
       }
-      return fetch(target!.url, { headers, signal: AbortSignal.timeout(12000) });
+      return fetch(target.url, { headers, signal: AbortSignal.timeout(10000) });
     };
 
-    try {
-      let upstream = await performUpstreamFetch(entry);
-      if (upstream.status === 403 || upstream.status === 410) {
-        const refreshed = await extractBestAudioStream(cleanId, true, streamOpts);
-        if (refreshed) {
-          entry = refreshed;
-          upstream = await performUpstreamFetch(entry);
-        }
-      }
-
-      if (!upstream.ok && upstream.status !== 206) {
-        return new Response(null, { status: upstream.status, headers: CORS_HEADERS });
-      }
-
-      const headers = new Headers(CORS_HEADERS);
-      headers.set(
-        'Content-Type',
-        upstream.headers.get('content-type') || entry.mimeType.split(';')[0] || 'audio/mp4'
-      );
-      headers.set('Accept-Ranges', 'bytes');
-      headers.set('Cache-Control', 'no-store');
-      const contentRange = upstream.headers.get('content-range');
-      if (contentRange) headers.set('Content-Range', contentRange);
-      const contentLength = upstream.headers.get('content-length');
-      if (contentLength) headers.set('Content-Length', contentLength);
-
-      return new Response(upstream.body, {
-        status: upstream.status,
-        headers,
+    let lastStatus = 502;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const entry = await extractBestAudioStream(cleanId, attempt > 0 || excludeSources.length > 0, {
+        ...streamOpts,
+        excludeSources,
       });
-    } catch {
-      return new Response(null, { status: 502, headers: CORS_HEADERS });
+      if (!entry) {
+        if (attempt === 0) {
+          return jsonResponse({ error: 'Stream unavailable' }, 404);
+        }
+        break;
+      }
+
+      try {
+        const upstream = await performUpstreamFetch(entry);
+        if (upstream.ok || upstream.status === 206) {
+          const headers = new Headers(CORS_HEADERS);
+          headers.set(
+            'Content-Type',
+            upstream.headers.get('content-type') || entry.mimeType.split(';')[0] || 'audio/mp4'
+          );
+          headers.set('Accept-Ranges', 'bytes');
+          headers.set('Cache-Control', 'no-store');
+          const contentRange = upstream.headers.get('content-range');
+          if (contentRange) headers.set('Content-Range', contentRange);
+          const contentLength = upstream.headers.get('content-length');
+          if (contentLength) headers.set('Content-Length', contentLength);
+
+          return new Response(upstream.body, {
+            status: upstream.status,
+            headers,
+          });
+        }
+        lastStatus = upstream.status;
+      } catch {
+        lastStatus = 502;
+      }
+
+      if (entry.source && !excludeSources.includes(entry.source)) {
+        excludeSources.push(entry.source);
+      } else {
+        break;
+      }
     }
+
+    return new Response(null, { status: lastStatus, headers: CORS_HEADERS });
   }
 
   if (path === '/api/lyrics') {

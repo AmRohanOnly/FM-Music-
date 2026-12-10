@@ -22,14 +22,18 @@ export function TrackArtwork({
     setHasError(false);
   }, [src]);
 
-  const hasExplicitSize = /\b(?:w|h|size)-(?:\d+|\[|auto|px|screen|fit|min|max)\b/.test(className);
-  const sizeClass = imgClassName || (hasExplicitSize ? '' : 'w-full h-full');
+  const trimmedSrc = src?.trim() || '';
+  const hasWidth = /\b(?:w|size)-(?:\d+|\[|auto|px|screen|fit|min|max|full)\b/.test(className);
+  const hasHeight = /\b(?:h|size)-(?:\d+|\[|auto|px|screen|fit|min|max|full)\b|\baspect-/.test(className);
+  const defaultSize = `${hasWidth ? '' : 'w-full'} ${hasHeight ? '' : 'h-full'}`.trim();
+  const sizeClass = imgClassName || defaultSize;
 
-  if (!src || hasError) {
+  if (!trimmedSrc || hasError) {
     return (
       <div
-        className={`flex items-center justify-center bg-[var(--fm-glass)] text-[var(--fm-accent)] ${hasExplicitSize ? '' : 'w-full h-full'} ${className}`}
+        role="img"
         aria-label={alt}
+        className={`flex items-center justify-center bg-[var(--fm-bg-elevated)] text-[var(--fm-text-muted)] ${defaultSize} ${className}`}
       >
         <Disc3 className={iconClassName} />
       </div>
@@ -38,13 +42,14 @@ export function TrackArtwork({
 
   return (
     <img
-      src={src}
+      src={trimmedSrc}
       alt={alt}
       loading="lazy"
       decoding="async"
+      draggable={false}
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}
-      className={`object-cover block bg-white/[0.06] ${sizeClass} ${className}`}
+      className={`object-cover block bg-[var(--fm-surface-card)] ${sizeClass} ${className}`}
     />
   );
 }

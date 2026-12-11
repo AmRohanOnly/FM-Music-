@@ -1316,6 +1316,8 @@ export function loadDownloadedTracks(fallbackCatalog: Track[]): Track[] {
         return dedupeTracksById(parsed.filter(isValidTrack).map(normalizeTrack));
       }
     }
+  } catch {}
+  try {
     const rawIds = localStorage.getItem(STORAGE_KEYS.DOWNLOADED_IDS);
     if (rawIds) {
       const parsedIds = JSON.parse(rawIds);
@@ -1326,6 +1328,14 @@ export function loadDownloadedTracks(fallbackCatalog: Track[]): Track[] {
     }
   } catch {}
   return fallbackCatalog.filter((t) => ['hindi-1', 'chill-1', 'new-1'].includes(t.id));
+}
+
+export function formatStorageBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 export function saveDownloadedTracks(tracks: Track[]): void {
@@ -1672,10 +1682,13 @@ export function loadSearchHistory(): string[] {
 }
 
 export function saveSearchHistory(items: string[]): void {
-  safeSetStorageItem(
-    STORAGE_KEYS.SEARCH_HISTORY,
-    JSON.stringify(items.slice(0, MAX_SEARCH_HISTORY))
-  );
+  const sliced = items.slice(0, MAX_SEARCH_HISTORY);
+  safeSetStorageItem(STORAGE_KEYS.SEARCH_HISTORY, JSON.stringify(sliced));
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    try {
+      window.dispatchEvent(new CustomEvent('fm:search-history-updated', { detail: sliced }));
+    } catch {}
+  }
 }
 
 export function loadListeningHistory(): Track[] {
@@ -1713,6 +1726,84 @@ export function loadPlayCounts(): Record<string, number> {
     }
   } catch {}
   return {};
+}
+
+export function clearListeningHistory(): void {
+  safeSetStorageItem(STORAGE_KEYS.LISTENING_HISTORY, JSON.stringify([]));
+}
+
+export function restoreBackupProgressAndHistory(
+  backup: FmMusicBackup,
+  mode: 'merge' | 'replace'
+): {
+  listeningHistory: Track[];
+  playCounts: Record<string, number>;
+  resumePositions: Record<string, ResumeProgressEntry>;
+  searchHistory: string[];
+} {
+  let nextHistory = loadListeningHistory();
+  if (mode === 'replace') {
+    nextHistory = Array.isArray(backup.listeningHistory)
+      ? dedupeTracksById(backup.listeningHistory).slice(0, 80)
+      : [];
+    safeSetStorageItem(STORAGE_KEYS.LISTENING_HISTORY, JSON.stringify(nextHistory.map(compactTrackForStorage)));
+  } else if (Array.isArray(backup.listeningHistory) && backup.listeningHistory.length > 0) {
+    nextHistory = mergeUniqueTracks(nextHistory, backup.listeningHistory).slice(0, 80);
+    safeSetStorageItem(STORAGE_KEYS.LISTENING_HISTORY, JSON.stringify(nextHistory.map(compactTrackForStorage)));
+  }
+
+  let nextPlayCounts = loadPlayCounts();
+  if (mode === 'replace') {
+    nextPlayCounts = backup.playCounts ? sanitizePlayCounts(backup.playCounts) : {};
+    safeSetStorageItem(STORAGE_KEYS.PLAY_COUNTS, JSON.stringify(nextPlayCounts));
+  } else if (backup.playCounts) {
+    const incomingCounts = sanitizePlayCounts(backup.playCounts);
+    for (const [id, count] of Object.entries(incomingCounts)) {
+      nextPlayCounts[id] = Math.max(nextPlayCounts[id] || 0, count);
+    }
+    safeSetStorageItem(STORAGE_KEYS.PLAY_COUNTS, JSON.stringify(nextPlayCounts));
+  }
+
+  let nextResumeMap = loadResumePositions();
+  if (mode === 'replace') {
+    nextResumeMap = backup.resumePositions ? sanitizeResumePositionsMap(backup.resumePositions) : {};
+    safeSetStorageItem(RESUME_POSITIONS_KEY, JSON.stringify(nextResumeMap));
+  } else if (backup.resumePositions) {
+    const incomingResume = sanitizeResumePositionsMap(backup.resumePositions);
+    for (const [id, entry] of Object.entries(incomingResume)) {
+      const prev = nextResumeMap[id];
+      if (!prev || entry.updatedAt > prev.updatedAt) {
+        nextResumeMap[id] = entry;
+      }
+    }
+    const trimmed = Object.fromEntries(
+      Object.entries(nextResumeMap)
+        .sort(([, a], [, b]) => b.updatedAt - a.updatedAt)
+        .slice(0, 20)
+    );
+    nextResumeMap = trimmed;
+    safeSetStorageItem(RESUME_POSITIONS_KEY, JSON.stringify(trimmed));
+  }
+
+  let nextSearchHistory = loadSearchHistory();
+  if (mode === 'replace') {
+    nextSearchHistory = Array.isArray(backup.searchHistory)
+      ? backup.searchHistory.slice(0, MAX_SEARCH_HISTORY)
+      : [];
+    saveSearchHistory(nextSearchHistory);
+  } else if (Array.isArray(backup.searchHistory) && backup.searchHistory.length > 0) {
+    for (const item of [...backup.searchHistory].reverse()) {
+      nextSearchHistory = addSearchHistoryItem(nextSearchHistory, item);
+    }
+    saveSearchHistory(nextSearchHistory);
+  }
+
+  return {
+    listeningHistory: nextHistory,
+    playCounts: nextPlayCounts,
+    resumePositions: nextResumeMap,
+    searchHistory: nextSearchHistory,
+  };
 }
 
 export function recordTrackPlayInStore(track: Track): {

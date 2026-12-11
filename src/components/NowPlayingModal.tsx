@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   ChevronDown,
+  Copy,
   Headphones,
   Heart,
   Languages,
@@ -133,6 +135,44 @@ interface NowPlayingModalProps {
   onOpenArtist?: (artistName: string) => void;
 }
 
+type RecoveryAwarePlayerState = InAppPlayerState & {
+  isReconnecting?: boolean;
+  interruptedPositionSec?: number;
+  reconnectAttempt?: number;
+};
+
+function isTopmostDialog(el: HTMLElement | null): boolean {
+  if (!el || typeof document === 'undefined') return true;
+  const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+  if (dialogs.length === 0) return true;
+  return dialogs[dialogs.length - 1] === el;
+}
+
+async function copyTextWithFallback(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back to execCommand below on restricted origins
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body?.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    if (area.parentNode) area.parentNode.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function NowPlayingModal({
   state,
   isFavorite,
@@ -162,6 +202,7 @@ export function NowPlayingModal({
   onRetryTrack,
   onOpenArtist,
 }: NowPlayingModalProps) {
+  const recoveryState = state as RecoveryAwarePlayerState;
   const track = state.currentTrack;
   const [mediaMode, setMediaMode] = useState<'audio' | 'video'>('audio');
   const [showSyncedLyrics, setShowSyncedLyrics] = useState(false);
@@ -171,13 +212,18 @@ export function NowPlayingModal({
   const [lyricsLang, setLyricsLang] = useState<LyricsLanguageMode>(() => loadLyricsLang());
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricsData, setLyricsData] = useState<LyricsResult | null>(null);
+  const [copiedLyrics, setCopiedLyrics] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubSec, setScrubSec] = useState(0);
   const [dragY, setDragY] = useState(0);
   const [isDraggingSheet, setIsDraggingSheet] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
   const lyricsScrollRef = useRef<HTMLDivElement | null>(null);
   const pointerScrubRef = useRef(false);
+  const copiedTimerRef = useRef<number | null>(null);
+  const prevTrackIdRef = useRef<string | undefined>(track?.id);
+  const lastPublishedTimeRef = useRef<number>(state.currentTime);
 
   const swipeRef = useRef<{
     active: boolean;
@@ -263,15 +309,52 @@ export function NowPlayingModal({
   };
 
   useEffect(() => {
+    const prevFocused = document.activeElement as HTMLElement | null;
+    const container = dialogRef.current;
+    if (container && !container.contains(prevFocused)) {
+      container.focus({ preventScroll: true });
+    }
     const onKey = (e: KeyboardEvent) => {
+      if (!isTopmostDialog(dialogRef.current)) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onDismiss();
+        return;
+      }
+      if (e.key === 'Tab' && container) {
+        const focusables = Array.from(
+          container.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === container)) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (prevFocused && prevFocused.isConnected && typeof prevFocused.focus === 'function') {
+        prevFocused.focus({ preventScroll: true });
+      }
+    };
   }, [onDismiss]);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (toggleLyricsSignal > 0) {
@@ -295,19 +378,76 @@ export function NowPlayingModal({
   };
 
   const [liveProgress, setLiveProgress] = useState<{ currentTime: number; duration: number }>({
-    currentTime: state.currentTime,
+    currentTime: Math.max(state.currentTime || 0, recoveryState.interruptedPositionSec || 0),
     duration: state.duration,
   });
 
   useEffect(() => {
-    setLiveProgress({ currentTime: state.currentTime, duration: state.duration });
+    const initialPos = Math.max(state.currentTime || 0, recoveryState.interruptedPositionSec || 0);
+    prevTrackIdRef.current = track?.id;
+    lastPublishedTimeRef.current = state.currentTime;
+    setLiveProgress({ currentTime: initialPos, duration: state.duration });
     return inAppPlayer.subscribeProgress((currentTime, duration) => {
-      setLiveProgress({ currentTime, duration });
+      setLiveProgress((prev) => {
+        const curState = inAppPlayer.getState() as RecoveryAwarePlayerState;
+        const recovering = Boolean(curState.errorMessage || curState.isReconnecting);
+        const preserved = Math.max(curState.currentTime || 0, curState.interruptedPositionSec || 0);
+        if (recovering && currentTime <= 1 && (preserved > 2 || prev.currentTime > 2)) {
+          return {
+            currentTime: Math.max(preserved, prev.currentTime),
+            duration: duration || prev.duration,
+          };
+        }
+        return { currentTime, duration };
+      });
     });
   }, [track?.id]);
 
+  useEffect(() => {
+    if (isScrubbing) return;
+    const recovering = Boolean(state.errorMessage || recoveryState.isReconnecting);
+    const preserved = Math.max(state.currentTime || 0, recoveryState.interruptedPositionSec || 0);
+    const stateTimeChanged = state.currentTime !== lastPublishedTimeRef.current;
+    lastPublishedTimeRef.current = state.currentTime;
+
+    setLiveProgress((prev) => {
+      if (track?.id !== prevTrackIdRef.current) {
+        return { currentTime: preserved, duration: state.duration };
+      }
+      if (recovering && preserved > 2) {
+        return {
+          currentTime: Math.max(preserved, prev.currentTime),
+          duration: state.duration || prev.duration,
+        };
+      }
+      if (stateTimeChanged) {
+        return {
+          currentTime: state.currentTime,
+          duration: state.duration || prev.duration,
+        };
+      }
+      if (state.duration && state.duration !== prev.duration) {
+        return { ...prev, duration: state.duration };
+      }
+      return prev;
+    });
+  }, [
+    isScrubbing,
+    recoveryState.interruptedPositionSec,
+    recoveryState.isReconnecting,
+    state.currentTime,
+    state.duration,
+    state.errorMessage,
+    track?.id,
+  ]);
+
   const effectiveDuration = Math.max(liveProgress.duration || state.duration || track?.duration || 210, 1);
   const displayTime = isScrubbing ? scrubSec : Math.min(liveProgress.currentTime, effectiveDuration);
+
+  useEffect(() => {
+    setLyricsData(null);
+    setCopiedLyrics(false);
+  }, [track?.id]);
 
   useEffect(() => {
     if (!track || !showSyncedLyrics) return;
@@ -381,6 +521,25 @@ export function NowPlayingModal({
   const nextCount = state.queue.length + uniqueSugCount;
   const pct = Math.max(0, Math.min(100, (displayTime / effectiveDuration) * 100));
 
+  const handleCopyLyrics = async () => {
+    if (syncedLines.length === 0) return;
+    const text = syncedLines.map((l) => l.text).join('\n');
+    const ok = await copyTextWithFallback(text);
+    if (ok) {
+      setCopiedLyrics(true);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => setCopiedLyrics(false), 1800);
+    }
+  };
+
+  const handlePlayOrRetry = () => {
+    if (!state.isPlaying && state.errorMessage && state.errorMessage !== 'Tap Play to start audio.') {
+      onRetryTrack();
+      return;
+    }
+    onTogglePlay();
+  };
+
   const renderLyricsCard = (desktopSidePane: boolean) => (
     <div
       className={`w-full ${
@@ -409,16 +568,32 @@ export function NowPlayingModal({
       <div className="flex flex-col gap-2 shrink-0">
         <div className="flex items-center justify-between gap-2 text-xs font-semibold">
           <div className="min-w-0 flex items-center gap-2">
-            <span className="text-[var(--fm-accent)] truncate">
+            <span className="text-[var(--fm-np-accent)] truncate">
               {isTrueSynced ? 'Synced lyrics' : 'Lyrics'}
             </span>
             {lyricsLoading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--fm-accent)] shrink-0" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--fm-np-accent)] shrink-0" />
             ) : lyricsData?.provider ? (
-              <span className="text-white/50 font-normal truncate">· {lyricsData.provider}</span>
+              <span className="text-white/55 font-normal truncate">· {lyricsData.provider}</span>
             ) : null}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            {syncedLines.length > 0 && (
+              <button
+                type="button"
+                onClick={handleCopyLyrics}
+                title={copiedLyrics ? 'Copied lyrics' : 'Copy lyrics'}
+                aria-label="Copy lyrics"
+                className={`h-7 px-2.5 rounded-full flex items-center gap-1 border text-[11px] font-medium transition-colors cursor-pointer ${
+                  copiedLyrics
+                    ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] border-transparent'
+                    : 'bg-white/10 text-white/80 border-white/15 hover:bg-white/20 hover:text-white'
+                }`}
+              >
+                {copiedLyrics ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                <span>{copiedLyrics ? 'Copied' : 'Copy'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowLyricsOptions((v) => !v)}
@@ -594,8 +769,8 @@ export function NowPlayingModal({
           </div>
         )}
         {activeLineIdx === -1 && syncedLines.length > 0 && (
-          <div className="px-3.5 py-1.5 text-xs font-medium text-[var(--fm-accent)]/85">
-            Instrumental intro
+          <div className="px-3.5 py-1.5 text-xs font-medium text-[var(--fm-np-accent)]/85">
+            {isTrueSynced ? 'Instrumental intro · Tap any line to jump' : 'Tap any line to jump'}
           </div>
         )}
 
@@ -612,7 +787,7 @@ export function NowPlayingModal({
               : lyricsTheme === 'amoled'
               ? 'bg-white/12 border border-white/20'
               : lyricsTheme === 'editorial'
-              ? 'border-l-2 border-[var(--fm-accent)] pl-3.5 bg-white/5'
+              ? 'border-l-2 border-[var(--fm-np-accent)] pl-3.5 bg-white/5'
               : 'bg-[var(--fm-accent-subtle)] border border-[var(--fm-accent-border)]';
 
           const activeTextClass =
@@ -623,15 +798,18 @@ export function NowPlayingModal({
               : `${lyricsFontScale === 'compact' ? 'text-[16px]' : lyricsFontScale === 'xlarge' ? 'text-[22px]' : 'text-[18px]'} font-semibold text-white`;
           const inactiveTextSize =
             lyricsFontScale === 'compact' ? 'text-[13px]' : lyricsFontScale === 'xlarge' ? 'text-[17px]' : 'text-[15px]';
+          const seekTargetSec = Math.max(0, Math.min(effectiveDuration, line.timeSec - lyricsOffsetMs / 1000));
 
           return (
             <button
               key={`${line.timeSec}_${idx}`}
               type="button"
               ref={isCurrent ? activeLineRef : undefined}
-              onClick={() => onSeek(line.timeSec, true)}
-              className={`w-full ${lyricsAlign === 'center' ? 'text-center justify-center' : 'text-left justify-between'} flex items-center gap-3 px-3.5 py-2 rounded-[14px] transition-colors cursor-pointer ${
-                isCurrent ? activeContainerClass : 'hover:bg-white/5 border border-transparent'
+              aria-current={isCurrent ? 'true' : undefined}
+              title={`Jump to ${formatTimeSec(seekTargetSec)}`}
+              onClick={() => onSeek(seekTargetSec, true)}
+              className={`w-full ${lyricsAlign === 'center' ? 'text-center justify-center' : 'text-left justify-between'} flex items-center gap-3 px-3.5 py-2 rounded-[14px] transition-colors cursor-pointer group ${
+                isCurrent ? activeContainerClass : 'hover:bg-white/8 border border-transparent'
               }`}
             >
               <span
@@ -652,8 +830,8 @@ export function NowPlayingModal({
                     isCurrent
                       ? lyricsTheme === 'karaoke'
                         ? 'text-[var(--fm-accent-fg)]/80 font-semibold'
-                        : 'text-[var(--fm-accent)] font-semibold'
-                      : 'text-white/40'
+                        : 'text-[var(--fm-np-accent)] font-semibold'
+                      : 'text-white/45 group-hover:text-white/75'
                   }`}
                 >
                   {formatTimeSec(line.timeSec)}
@@ -675,6 +853,8 @@ export function NowPlayingModal({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label="Now playing"
@@ -691,7 +871,7 @@ export function NowPlayingModal({
       onTouchEnd={() => endSheetDrag()}
       onTouchCancel={() => endSheetDrag()}
       onPointerDown={startPointerDrag}
-      className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#050507] isolate touch-pan-y"
+      className="fm-np-sheet fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#050507] text-white isolate touch-pan-y focus:outline-none"
       style={{
         backgroundColor: '#050507',
         transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0) scale(${sheetScale})` : undefined,
@@ -891,13 +1071,47 @@ export function NowPlayingModal({
               )}
             </div>
 
-            {state.errorMessage && (
-              <div className="w-full my-2 rounded-[16px] bg-rose-500/20 border border-rose-500/40 px-4 py-2 flex items-center justify-between gap-3">
-                <span className="text-xs text-white truncate">{state.errorMessage}</span>
+            {recoveryState.isReconnecting && !state.errorMessage && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="w-full my-2 rounded-[16px] bg-white/10 border border-white/20 px-4 py-2 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--fm-np-accent)] shrink-0" />
+                  <span className="text-xs text-white/90 truncate tabular-nums">
+                    {displayTime > 2
+                      ? `Reconnecting stream at ${formatTimeSec(displayTime)}...`
+                      : 'Reconnecting stream...'}
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={onRetryTrack}
-                  className="shrink-0 px-3 py-1 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-semibold cursor-pointer"
+                  className="shrink-0 px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  Retry now
+                </button>
+              </div>
+            )}
+
+            {state.errorMessage && (
+              <div
+                role="alert"
+                className="w-full my-2 rounded-[16px] bg-rose-500/20 border border-rose-500/40 px-4 py-2.5 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs text-white leading-snug">{state.errorMessage}</div>
+                  {displayTime > 2 && (
+                    <div className="text-[11px] text-white/75 tabular-nums mt-0.5">
+                      Position saved at {formatTimeSec(displayTime)}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={onRetryTrack}
+                  className="shrink-0 px-3.5 py-1.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-semibold cursor-pointer"
                 >
                   Retry
                 </button>
@@ -911,7 +1125,7 @@ export function NowPlayingModal({
                 <button
                   type="button"
                   onClick={() => onOpenArtist?.(track.artist)}
-                  className="text-sm text-[var(--fm-text-muted)] hover:text-white hover:underline truncate block max-w-full text-left cursor-pointer"
+                  className="text-sm text-white/65 hover:text-white hover:underline truncate block max-w-full text-left cursor-pointer"
                 >
                   {track.artist}
                 </button>
@@ -931,7 +1145,7 @@ export function NowPlayingModal({
                   onClick={onToggleFavorite}
                   className={`w-10 h-10 rounded-full border flex items-center justify-center transition-colors cursor-pointer ${
                     isFavorite
-                      ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
+                      ? 'bg-white/18 border-white/30 text-[var(--fm-np-accent)]'
                       : 'bg-white/10 border-white/10 text-white hover:bg-white/20'
                   }`}
                   title={isFavorite ? 'Remove from Liked' : 'Save to Liked'}
@@ -982,12 +1196,12 @@ export function NowPlayingModal({
                     onSeek(scrubSec, true);
                   }
                 }}
-                className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-white/20 accent-[var(--fm-accent)]"
+                className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-white/20 accent-[var(--fm-np-accent)]"
                 style={{
-                  background: `linear-gradient(to right, var(--fm-accent) ${pct}%, rgba(255,255,255,0.2) ${pct}%)`,
+                  background: `linear-gradient(to right, var(--fm-np-accent) ${pct}%, rgba(255,255,255,0.2) ${pct}%)`,
                 }}
               />
-              <div className="flex items-center justify-between text-xs font-mono tabular-nums text-[var(--fm-text-muted)] mt-1.5">
+              <div className="flex items-center justify-between text-xs font-mono tabular-nums text-white/65 mt-1.5">
                 <span>{formatTimeSec(displayTime)}</span>
                 <span>{formatTimeSec(effectiveDuration)}</span>
               </div>
@@ -1006,11 +1220,17 @@ export function NowPlayingModal({
 
               <button
                 type="button"
-                onClick={onTogglePlay}
-                aria-label={state.isPlaying ? 'Pause' : 'Play'}
+                onClick={handlePlayOrRetry}
+                aria-label={
+                  state.errorMessage && !state.isPlaying && state.errorMessage !== 'Tap Play to start audio.'
+                    ? 'Retry playback'
+                    : state.isPlaying
+                    ? 'Pause'
+                    : 'Play'
+                }
                 className="w-[84px] h-14 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-xl flex items-center justify-center hover:brightness-105 active:scale-95 transition-[transform,filter] cursor-pointer"
               >
-                {state.isBuffering ? (
+                {state.isBuffering || recoveryState.isReconnecting ? (
                   <Loader2 className="w-5 h-5 animate-spin" />
                 ) : state.isPlaying ? (
                   <Pause className="w-6 h-6 fill-current" />
@@ -1039,7 +1259,7 @@ export function NowPlayingModal({
                 className="w-7 h-7 rounded-full flex items-center justify-center text-white/85 hover:bg-white/15 transition-colors cursor-pointer shrink-0"
               >
                 {state.isMuted || state.volume === 0 ? (
-                  <VolumeX className="w-4 h-4 text-[var(--fm-accent)]" />
+                  <VolumeX className="w-4 h-4 text-[var(--fm-np-accent)]" />
                 ) : state.volume < 50 ? (
                   <Volume1 className="w-4 h-4" />
                 ) : (
@@ -1053,12 +1273,12 @@ export function NowPlayingModal({
                 value={state.isMuted ? 0 : state.volume}
                 aria-label="Volume"
                 onChange={(e) => onVolumeChange(Number(e.target.value))}
-                className="flex-1 h-1.5 rounded-full appearance-none cursor-pointer bg-white/20 accent-[var(--fm-accent)]"
+                className="flex-1 h-1.5 rounded-full appearance-none cursor-pointer bg-white/20 accent-[var(--fm-np-accent)]"
                 style={{
-                  background: `linear-gradient(to right, var(--fm-accent) ${state.isMuted ? 0 : state.volume}%, rgba(255,255,255,0.2) ${state.isMuted ? 0 : state.volume}%)`,
+                  background: `linear-gradient(to right, var(--fm-np-accent) ${state.isMuted ? 0 : state.volume}%, rgba(255,255,255,0.2) ${state.isMuted ? 0 : state.volume}%)`,
                 }}
               />
-              <span className="text-[11px] font-mono tabular-nums text-[var(--fm-text-muted)] w-9 text-right shrink-0">
+              <span className="text-[11px] font-mono tabular-nums text-white/65 w-9 text-right shrink-0">
                 {state.isMuted ? 0 : state.volume}%
               </span>
             </div>
@@ -1072,7 +1292,7 @@ export function NowPlayingModal({
                 aria-label="Equalizer"
                 className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition-colors cursor-pointer ${
                   eqActive
-                    ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
+                    ? 'bg-white/18 border-white/30 text-[var(--fm-np-accent)]'
                     : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
                 }`}
               >
@@ -1086,7 +1306,7 @@ export function NowPlayingModal({
                 aria-label="Start Radio"
                 className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition-colors cursor-pointer ${
                   state.isRadioActive
-                    ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
+                    ? 'bg-white/18 border-white/30 text-[var(--fm-np-accent)]'
                     : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
                 }`}
               >
@@ -1100,7 +1320,7 @@ export function NowPlayingModal({
                 aria-label="Shuffle"
                 className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition-colors cursor-pointer ${
                   state.isShuffle
-                    ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
+                    ? 'bg-white/18 border-white/30 text-[var(--fm-np-accent)]'
                     : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
                 }`}
               >
@@ -1117,7 +1337,7 @@ export function NowPlayingModal({
                 aria-label="Synced Lyrics"
                 className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition-colors cursor-pointer ${
                   showSyncedLyrics
-                    ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
+                    ? 'bg-white/18 border-white/30 text-[var(--fm-np-accent)]'
                     : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
                 }`}
               >
@@ -1131,7 +1351,7 @@ export function NowPlayingModal({
                 aria-label="Repeat mode"
                 className={`w-10 h-10 rounded-[12px] border flex items-center justify-center transition-colors cursor-pointer ${
                   state.repeatMode !== 'off'
-                    ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)] text-[var(--fm-accent)]'
+                    ? 'bg-white/18 border-white/30 text-[var(--fm-np-accent)]'
                     : 'bg-white/10 border-white/10 text-white/85 hover:bg-white/20'
                 }`}
               >
@@ -1148,7 +1368,7 @@ export function NowPlayingModal({
               onClick={onOpenQueue}
               className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 border border-white/10 text-xs font-medium text-white hover:bg-white/15 transition-colors cursor-pointer tabular-nums"
             >
-              <ListMusic className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
+              <ListMusic className="w-3.5 h-3.5 text-[var(--fm-np-accent)]" />
               <span>Queue ({nextCount})</span>
             </button>
           </div>

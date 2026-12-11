@@ -16,8 +16,11 @@ import { Track } from './data/musicCatalog';
 import { inAppPlayer, InAppPlayerState } from './services/inAppPlayerManager';
 import { musicNetworkClient, VisitorSessionState } from './services/musicNetworkClient';
 import {
+  clearOrphanedOfflineBlobs,
   deleteOfflineAudioBlob,
   downloadTrackOfflineInBrowser,
+  exportOfflineAudioTrack,
+  getOfflineAudioStorageSummary,
 } from './services/offlineAudioStore';
 import {
   AccentConfig,
@@ -31,8 +34,10 @@ import {
   applyGlassCustomizationToDocument,
   applyThemeToDocument,
   buildPersonalMixes,
+  clearListeningHistory,
   clearResumePosition,
   computeSoundCapsule,
+  formatStorageBytes,
   getStoredAccent,
   listContinueListening,
   loadDownloadedTracks,
@@ -46,6 +51,7 @@ import {
   mergeUniqueTracks,
   normalizeCustomization,
   renamePlaylist,
+  restoreBackupProgressAndHistory,
   saveDownloadedTracks,
   saveLikedTracks,
   savePlayerCustomization,
@@ -72,6 +78,7 @@ import { HomeView } from './components/HomeView';
 import { DiscoveredLocalFolder, LibraryView } from './components/LibraryView';
 import { SearchView } from './components/SearchView';
 import type { RestoreMode } from './components/SettingsModal';
+import type { RadioTunerMode } from './services/libraryStore';
 import {
   apiUrl,
   getBasePathPrefix,
@@ -95,9 +102,35 @@ const WebsiteLandingPage = lazy(() =>
 const NowPlayingModal = lazy(() =>
   import('./components/NowPlayingModal').then((m) => ({ default: m.NowPlayingModal }))
 );
+type SettingsModalExtraProps = {
+  initialPage?:
+    | 'appearance'
+    | 'playback'
+    | 'equalizer'
+    | 'timers'
+    | 'library'
+    | 'updates'
+    | 'tools';
+  onOpenHandoff?: () => void;
+  onOpenLocalMusic?: () => void;
+  onOpenSoundCapsule?: () => void;
+  onOpenWebsite?: () => void;
+  downloadsDirectory?: string;
+  offlineTrackCount?: number;
+  offlineStorageBytes?: number;
+  localTrackCount?: number;
+  localFolderCount?: number;
+  onClearCache?: () => void | Promise<void>;
+  radioTuner?: RadioTunerMode;
+  onSelectRadioTuner?: (tuner: RadioTunerMode) => void;
+};
+
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
-);
+) as unknown as React.ComponentType<
+  React.ComponentProps<typeof import('./components/SettingsModal').SettingsModal> &
+    SettingsModalExtraProps
+>;
 const PlaylistPickerModal = lazy(() =>
   import('./components/PlaylistPickerModal').then((m) => ({ default: m.PlaylistPickerModal }))
 );
@@ -192,7 +225,7 @@ function MiniPlayerProgressBar() {
       : 0;
 
   return (
-    <div className="h-[2.5px] w-full bg-white/10">
+    <div className="h-[2.5px] w-full bg-[var(--fm-glass-border)]">
       <div
         className="h-full bg-[var(--fm-accent)] transition-[width] duration-200"
         style={{ width: `${pct}%` }}
@@ -219,12 +252,19 @@ export function App() {
   const [themeId, setThemeId] = useState<BaseThemeId>(() => loadStoredTheme());
   const [accentConfig, setAccentConfig] = useState<AccentConfig>(() => getStoredAccent());
   const [lyricsShortcutTick, setLyricsShortcutTick] = useState(0);
+  const [searchFocusTick, setSearchFocusTick] = useState(0);
 
   const [likedTracks, setLikedTracks] = useState<Track[]>(() => loadLikedTracks());
   const [playlists, setPlaylists] = useState<UserPlaylist[]>(() => loadPlaylists());
   const [downloadedTracks, setDownloadedTracks] = useState<Track[]>(() =>
     loadDownloadedTracks([])
   );
+  const [offlineSummary, setOfflineSummary] = useState<{
+    totalBytes: number;
+    sizesById: Record<string, number>;
+    orphanedCount: number;
+    orphanedBytes: number;
+  }>({ totalBytes: 0, sizesById: {}, orphanedCount: 0, orphanedBytes: 0 });
   const isLocalBackendHost = useMemo(() => {
     if (typeof window === 'undefined') return false;
     const host = window.location.hostname.toLowerCase();
@@ -309,6 +349,7 @@ export function App() {
   const didSwipeMiniRef = useRef(false);
   const miniSwipeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playerBootstrappedRef = useRef(false);
+  const initialDownloadedTracksRef = useRef(downloadedTracks);
   const homeLoadedRef = useRef(false);
   const handoffUnsupportedRef = useRef(false);
   const lastUpdateCheckAtRef = useRef(0);
@@ -362,6 +403,55 @@ export function App() {
     }
   }, [applyLocalScanPayload]);
 
+  const refreshOfflineStorageSummary = useCallback(
+    async (tracksSnapshot: Track[]) => {
+      try {
+        const activeIds = new Set(tracksSnapshot.map((t) => t.id));
+        const idbSummary = await getOfflineAudioStorageSummary();
+        let orphanedCount = 0;
+        let orphanedBytes = 0;
+        for (const id of idbSummary.trackIds) {
+          if (!activeIds.has(id)) {
+            orphanedCount += 1;
+            orphanedBytes += idbSummary.sizesById[id] || 0;
+          }
+        }
+
+        if (isLocalBackendHost) {
+          let localBytes = 0;
+          try {
+            const res = await fetch(apiUrl('/api/downloads/info'), {
+              signal: AbortSignal.timeout(4000),
+            });
+            if (res.ok) {
+              const info = await res.json();
+              localBytes = Number(info?.totalBytes || 0) || 0;
+            }
+          } catch {
+            // ignore offline info error
+          }
+          setOfflineSummary({
+            totalBytes: localBytes + idbSummary.totalBytes,
+            sizesById: idbSummary.sizesById,
+            orphanedCount,
+            orphanedBytes,
+          });
+          return;
+        }
+
+        setOfflineSummary({
+          totalBytes: idbSummary.totalBytes,
+          sizesById: idbSummary.sizesById,
+          orphanedCount,
+          orphanedBytes,
+        });
+      } catch {
+        // ignore storage inspection failure
+      }
+    },
+    [isLocalBackendHost]
+  );
+
   useEffect(() => {
     if (isWebsiteRoute || playerBootstrappedRef.current) return;
     playerBootstrappedRef.current = true;
@@ -377,11 +467,18 @@ export function App() {
           if (Array.isArray(data?.tracks)) {
             setDownloadedTracks(data.tracks);
             saveDownloadedTracks(data.tracks);
+            void refreshOfflineStorageSummary(data.tracks);
+            return;
           }
+          void refreshOfflineStorageSummary(initialDownloadedTracksRef.current);
         })
-        .catch(() => {});
+        .catch(() => {
+          void refreshOfflineStorageSummary(initialDownloadedTracksRef.current);
+        });
+    } else {
+      void refreshOfflineStorageSummary(initialDownloadedTracksRef.current);
     }
-  }, [isLocalBackendHost, isWebsiteRoute, refreshLocalSongs]);
+  }, [isLocalBackendHost, isWebsiteRoute, refreshLocalSongs, refreshOfflineStorageSummary]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -495,6 +592,7 @@ export function App() {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         setCurrentTab('search');
+        setSearchFocusTick((n) => n + 1);
         return;
       }
 
@@ -505,8 +603,15 @@ export function App() {
       const cur = inAppPlayer.getState();
       const lower = e.key.toLowerCase();
       if (e.code === 'Space') {
+        if (target?.closest?.('button, a, [role="button"], summary')) {
+          return;
+        }
         e.preventDefault();
-        inAppPlayer.togglePlayPause();
+        if (!cur.isPlaying && cur.errorMessage && cur.errorMessage !== 'Tap Play to start audio.') {
+          inAppPlayer.retryCurrentTrack();
+        } else {
+          inAppPlayer.togglePlayPause();
+        }
       } else if (e.code === 'ArrowRight' && cur.currentTrack) {
         inAppPlayer.seekTo(cur.currentTime + 5, true);
       } else if (e.code === 'ArrowLeft' && cur.currentTrack) {
@@ -534,6 +639,18 @@ export function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isWebsiteRoute]);
+
+  useEffect(() => {
+    if (!showDiagnostics) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowDiagnostics(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showDiagnostics]);
 
   // Apply base theme & glass customization variables
   useEffect(() => {
@@ -868,19 +985,22 @@ export function App() {
   const handleToggleDownload = useCallback(async (track: Track) => {
     const exists = downloadedIds.has(track.id);
     if (exists) {
-      setDownloadedTracks((prev) => {
-        const next = prev.filter((t) => t.id !== track.id);
-        saveDownloadedTracks(next);
-        return next;
-      });
-      void deleteOfflineAudioBlob(track.id);
+      const remaining = downloadedTracks.filter((t) => t.id !== track.id);
+      setDownloadedTracks(remaining);
+      saveDownloadedTracks(remaining);
+      await deleteOfflineAudioBlob(track.id);
+      void refreshOfflineStorageSummary(remaining);
       if (isLocalBackendHost) {
         showToast('Removed from Music\\FM Music');
         fetch(apiUrl('/api/downloads/remove'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ trackId: track.id }),
-        }).catch(() => {});
+        })
+          .then(() => {
+            void refreshOfflineStorageSummary(remaining);
+          })
+          .catch(() => {});
       } else {
         showToast('Removed from offline library');
       }
@@ -901,11 +1021,10 @@ export function App() {
             setDownloadsDirectory(data.directory);
           }
           const savedTrack: Track = data?.track || track;
-          setDownloadedTracks((prev) => {
-            const next = [savedTrack, ...prev.filter((t) => t.id !== savedTrack.id)];
-            saveDownloadedTracks(next);
-            return next;
-          });
+          const next = [savedTrack, ...downloadedTracks.filter((t) => t.id !== savedTrack.id)];
+          setDownloadedTracks(next);
+          saveDownloadedTracks(next);
+          void refreshOfflineStorageSummary(next);
           showToast(`Saved in ${data?.directory || downloadsDirectory}`);
           return;
         }
@@ -921,16 +1040,59 @@ export function App() {
 
     const offlineResult = await downloadTrackOfflineInBrowser(track);
     if (offlineResult.ok) {
-      setDownloadedTracks((prev) => {
-        const next = [track, ...prev.filter((t) => t.id !== track.id)];
-        saveDownloadedTracks(next);
-        return next;
-      });
+      const next = [track, ...downloadedTracks.filter((t) => t.id !== track.id)];
+      setDownloadedTracks(next);
+      saveDownloadedTracks(next);
+      void refreshOfflineStorageSummary(next);
       showToast('Saved for offline playback');
     } else {
       showToast(offlineResult.error || 'Could not download ad-free audio');
     }
-  }, [downloadedIds, downloadsDirectory, isLocalBackendHost, showToast]);
+  }, [downloadedIds, downloadedTracks, downloadsDirectory, isLocalBackendHost, refreshOfflineStorageSummary, showToast]);
+
+  const handleClearOrphanedOffline = useCallback(async () => {
+    const { removedCount, freedBytes } = await clearOrphanedOfflineBlobs(downloadedIds);
+    await refreshOfflineStorageSummary(downloadedTracks);
+    if (removedCount > 0) {
+      showToast(`Cleaned ${removedCount} orphaned ${removedCount === 1 ? 'file' : 'files'} (${formatStorageBytes(freedBytes)})`);
+    } else {
+      showToast('Offline cache is already clean');
+    }
+  }, [downloadedIds, downloadedTracks, refreshOfflineStorageSummary, showToast]);
+
+  const handleClearCache = useCallback(async () => {
+    const { removedCount, freedBytes } = await clearOrphanedOfflineBlobs(downloadedIds);
+    await refreshOfflineStorageSummary(downloadedTracks);
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      try {
+        const keys = await window.caches.keys();
+        await Promise.all(
+          keys
+            .filter((k) => !k.startsWith('fm-music-shell-'))
+            .map((k) => window.caches.delete(k))
+        );
+      } catch {
+        // ignore cache API errors
+      }
+    }
+    showToast(
+      removedCount > 0
+        ? `Cleared cache (${formatStorageBytes(freedBytes)} freed)`
+        : 'Temporary cache cleared'
+    );
+  }, [downloadedIds, downloadedTracks, refreshOfflineStorageSummary, showToast]);
+
+  const handleExportOfflineTrack = useCallback(
+    async (track: Track) => {
+      const res = await exportOfflineAudioTrack(track);
+      if (res.ok) {
+        showToast(`Saved ${res.filename || 'audio file'}`);
+      } else {
+        showToast(res.error || 'Could not export audio file');
+      }
+    },
+    [showToast]
+  );
 
   const handleDownloadAllTracks = useCallback(async (tracks: Track[]) => {
     if (isDownloadingPlaylist) return;
@@ -946,6 +1108,7 @@ export function App() {
     }
     setIsDownloadingPlaylist(true);
     let savedCount = 0;
+    let latestDownloaded = downloadedTracks;
     try {
       for (const track of missing) {
         let trackSaved = false;
@@ -959,11 +1122,9 @@ export function App() {
             if (res.ok) {
               const data = await res.json();
               const savedTrack: Track = data?.track || track;
-              setDownloadedTracks((prev) => {
-                const next = [savedTrack, ...prev.filter((x) => x.id !== savedTrack.id)];
-                saveDownloadedTracks(next);
-                return next;
-              });
+              latestDownloaded = [savedTrack, ...latestDownloaded.filter((x) => x.id !== savedTrack.id)];
+              setDownloadedTracks(latestDownloaded);
+              saveDownloadedTracks(latestDownloaded);
               trackSaved = true;
             }
           } catch {
@@ -973,11 +1134,9 @@ export function App() {
         if (!trackSaved) {
           const offlineRes = await downloadTrackOfflineInBrowser(track);
           if (offlineRes.ok) {
-            setDownloadedTracks((prev) => {
-              const next = [track, ...prev.filter((x) => x.id !== track.id)];
-              saveDownloadedTracks(next);
-              return next;
-            });
+            latestDownloaded = [track, ...latestDownloaded.filter((x) => x.id !== track.id)];
+            setDownloadedTracks(latestDownloaded);
+            saveDownloadedTracks(latestDownloaded);
             trackSaved = true;
           }
         }
@@ -985,6 +1144,7 @@ export function App() {
           savedCount++;
         }
       }
+      void refreshOfflineStorageSummary(latestDownloaded);
       showToast(
         savedCount > 0
           ? `Downloaded ${savedCount} of ${missing.length} songs`
@@ -993,7 +1153,7 @@ export function App() {
     } finally {
       setIsDownloadingPlaylist(false);
     }
-  }, [downloadedIds, isDownloadingPlaylist, isLocalBackendHost, showToast]);
+  }, [downloadedIds, downloadedTracks, isDownloadingPlaylist, isLocalBackendHost, refreshOfflineStorageSummary, showToast]);
 
   const updateLocalFoldersOnServer = useCallback(async (body: Record<string, any>) => {
     setIsScanningLocal(true);
@@ -1185,14 +1345,62 @@ export function App() {
     setContinueListening(listContinueListening());
   }, []);
 
+  const handleSaveQueueAsPlaylist = useCallback(
+    (queueTracks: Track[], name: string) => {
+      const seen = new Set<string>();
+      const uniqueTracks = queueTracks.filter((t) => {
+        if (!t?.id || seen.has(t.id)) return false;
+        seen.add(t.id);
+        return true;
+      });
+      if (uniqueTracks.length === 0) return;
+      const now = Date.now();
+      const trimmed = name.trim() || 'Queue Mix';
+      const pl: UserPlaylist = {
+        id: `pl_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        name: trimmed,
+        createdAt: now,
+        updatedAt: now,
+        tracks: uniqueTracks,
+      };
+      setPlaylists((prev) => {
+        const next = [pl, ...prev];
+        savePlaylists(next);
+        return next;
+      });
+      showToast(`Saved "${trimmed}" (${uniqueTracks.length} ${uniqueTracks.length === 1 ? 'song' : 'songs'})`);
+    },
+    [showToast]
+  );
+
+  const handleClearHistory = useCallback(() => {
+    clearListeningHistory();
+    setListeningHistory([]);
+    showToast('Listening history cleared');
+  }, [showToast]);
+
+  const handleTogglePlayOrRetry = useCallback(() => {
+    const s = inAppPlayer.getState();
+    if (!s.isPlaying && s.errorMessage && s.errorMessage !== 'Tap Play to start audio.') {
+      inAppPlayer.retryCurrentTrack();
+      return;
+    }
+    inAppPlayer.togglePlayPause();
+  }, []);
+
   const handleShuffleMix = useCallback((pool: Track[]) => {
     const source = pool.length > 0 ? pool : homeDiscoveryTracks;
-    const mix = [...source].sort(() => Math.random() - 0.5);
+    const mix = [...source];
+    for (let i = mix.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [mix[i], mix[j]] = [mix[j], mix[i]];
+    }
     if (mix.length > 0) {
       inAppPlayer.setShuffleMode('smart');
       inAppPlayer.playTrack(mix[0], mix);
     } else {
       setCurrentTab('search');
+      setSearchFocusTick((n) => n + 1);
     }
   }, [homeDiscoveryTracks]);
 
@@ -1373,7 +1581,10 @@ export function App() {
             onShuffleMix={handleShuffleMix}
             onOpenNowPlaying={() => setShowNowPlaying(true)}
             onOpenImportPlaylist={() => setShowImportPlaylist(true)}
-            onFocusSearch={() => setCurrentTab('search')}
+            onFocusSearch={() => {
+              setCurrentTab('search');
+              setSearchFocusTick((n) => n + 1);
+            }}
             onOpenTrackOptions={setOptionsTrack}
             onOpenHistory={() => setShowHistory(true)}
             onOpenCommunity={() => setShowCommunity(true)}
@@ -1394,6 +1605,7 @@ export function App() {
             results={searchResults}
             favoriteIds={favoriteIds}
             activeTrackId={playerState.currentTrack?.id}
+            focusSignal={searchFocusTick}
             onQueryChange={setSearchQuery}
             onSubmitSearch={setSearchQuery}
             onClearQuery={() => setSearchQuery('')}
@@ -1435,6 +1647,14 @@ export function App() {
             downloadedIds={downloadedIds}
             isDownloadingPlaylist={isDownloadingPlaylist}
             onDownloadAllTracks={handleDownloadAllTracks}
+            offlineStorageBytes={offlineSummary.totalBytes}
+            offlineTrackSizes={offlineSummary.sizesById}
+            orphanedOfflineCount={offlineSummary.orphanedCount}
+            orphanedOfflineBytes={offlineSummary.orphanedBytes}
+            isLocalBackendHost={isLocalBackendHost}
+            onClearOrphanedOffline={handleClearOrphanedOffline}
+            onExportOfflineTrack={handleExportOfflineTrack}
+            onClearHistory={handleClearHistory}
           />
         )}
       </main>
@@ -1536,20 +1756,32 @@ export function App() {
                   <div className="text-sm font-semibold text-[var(--fm-text)] truncate">
                     {playerState.currentTrack.title}
                   </div>
-                  <div className="text-xs text-[var(--fm-text-muted)] truncate">
-                    {playerState.currentTrack.artist}
-                  </div>
+                  {(playerState as InAppPlayerState & { isReconnecting?: boolean }).isReconnecting ? (
+                    <div className="text-xs text-[var(--fm-accent)] truncate">
+                      Reconnecting stream...
+                    </div>
+                  ) : playerState.errorMessage ? (
+                    <div className="text-xs text-rose-500 dark:text-rose-400 truncate">
+                      {playerState.errorMessage}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-[var(--fm-text-muted)] truncate">
+                      {playerState.currentTrack.artist}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="hidden sm:flex items-center gap-1.5 mr-1.5 px-2 py-1 rounded-full bg-white/[0.06] border border-white/10"
+                    className="hidden sm:flex items-center gap-1.5 mr-1.5 px-2 py-1 rounded-full bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)]"
                   >
                     <button
+                      type="button"
                       onClick={() => inAppPlayer.toggleMute()}
+                      aria-label={playerState.isMuted ? 'Unmute' : 'Mute'}
                       title={playerState.isMuted ? 'Unmute' : 'Mute'}
-                      className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-white transition"
+                      className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] transition-colors cursor-pointer"
                     >
                       {playerState.isMuted || playerState.volume === 0 ? (
                         <VolumeX className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
@@ -1566,28 +1798,32 @@ export function App() {
                       value={playerState.isMuted ? 0 : playerState.volume}
                       aria-label="Mini player volume"
                       onChange={(e) => inAppPlayer.setVolume(Number(e.target.value))}
-                      className="w-16 h-1 rounded-full appearance-none cursor-pointer bg-white/20 accent-[var(--fm-accent)]"
+                      className="w-16 h-1 rounded-full appearance-none cursor-pointer bg-[var(--fm-glass-border)] accent-[var(--fm-accent)]"
                     />
                   </div>
 
                   <button
+                    type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       setShowQueue(true);
                     }}
+                    aria-label="Open queue"
                     title="Queue"
-                    className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-white hover:bg-white/10 transition"
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] hover:bg-[var(--fm-surface-hover)] transition-colors cursor-pointer"
                   >
                     <ListMusic className="w-[18px] h-[18px]" />
                   </button>
 
                   <button
+                    type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       handleToggleFavorite(playerState.currentTrack!);
                     }}
+                    aria-label={favoriteIds.has(playerState.currentTrack.id) ? 'Remove from Liked' : 'Save to Liked'}
                     title="Favorite"
-                    className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 transition"
+                    className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--fm-surface-hover)] transition-colors cursor-pointer"
                   >
                     <Heart
                       className={`w-[18px] h-[18px] ${
@@ -1599,13 +1835,21 @@ export function App() {
                   </button>
 
                   <button
+                    type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      inAppPlayer.togglePlayPause();
+                      handleTogglePlayOrRetry();
                     }}
-                    className="w-9 h-9 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] flex items-center justify-center shadow ml-1 hover:brightness-105 transition"
+                    aria-label={
+                      !playerState.isPlaying && playerState.errorMessage && playerState.errorMessage !== 'Tap Play to start audio.'
+                        ? 'Retry playback'
+                        : playerState.isPlaying
+                        ? 'Pause'
+                        : 'Play'
+                    }
+                    className="w-9 h-9 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] flex items-center justify-center shadow ml-1 hover:brightness-105 transition-[filter] cursor-pointer"
                   >
-                    {playerState.isBuffering ? (
+                    {playerState.isBuffering || (playerState as InAppPlayerState & { isReconnecting?: boolean }).isReconnecting ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : playerState.isPlaying ? (
                       <Pause className="w-4 h-4 fill-current" />
@@ -1667,10 +1911,10 @@ export function App() {
                 className="flex flex-col items-center gap-1 flex-1 max-w-[140px] py-0.5 group cursor-pointer"
               >
                 <div
-                  className={`w-16 h-8 rounded-full flex items-center justify-center transition ${
+                  className={`w-16 h-8 rounded-full flex items-center justify-center transition-colors ${
                     selected
                       ? 'bg-[var(--fm-accent-subtle)] text-[var(--fm-accent)]'
-                      : 'text-[var(--fm-text-muted)] group-hover:text-white'
+                      : 'text-[var(--fm-text-muted)] group-hover:text-[var(--fm-text)]'
                   }`}
                 >
                   <Icon className="w-5 h-5" />
@@ -1705,7 +1949,7 @@ export function App() {
             toggleLyricsSignal={lyricsShortcutTick}
             onChangeLyricsPrefs={handleUpdateCustomization}
             onDismiss={() => setShowNowPlaying(false)}
-            onTogglePlay={() => inAppPlayer.togglePlayPause()}
+            onTogglePlay={handleTogglePlayOrRetry}
             onSeek={(sec, isFinal = true) => inAppPlayer.seekTo(sec, isFinal)}
             onNext={() => inAppPlayer.next()}
             onPrev={() => inAppPlayer.prev()}
@@ -1731,7 +1975,7 @@ export function App() {
             state={playerState}
             onPlayQueueIndex={(idx) => {
               const target = playerState.queue[idx];
-              if (target) inAppPlayer.playTrack(target, playerState.queue);
+              if (target) inAppPlayer.playTrack(target);
             }}
             onRemoveQueueIndex={(idx) => inAppPlayer.removeFromQueue(idx)}
             onMoveQueueItem={(fromIdx, toIdx) => inAppPlayer.moveQueueItem(fromIdx, toIdx)}
@@ -1740,6 +1984,7 @@ export function App() {
               inAppPlayer.clearUpcomingQueue();
               showToast('Cleared upcoming queue');
             }}
+            onSaveQueueAsPlaylist={handleSaveQueueAsPlaylist}
             onPlaySuggestion={(t) => inAppPlayer.playSuggestedTrack(t)}
             onEnqueueSuggestion={handleEnqueueTrack}
             onToggleAutoplay={() => inAppPlayer.toggleAutoplay()}
@@ -1756,6 +2001,7 @@ export function App() {
             onPlayTrack={handlePlayTrack}
             onOpenTrackOptions={setOptionsTrack}
             onOpenSoundCapsule={() => setShowSoundCapsule(true)}
+            onClearHistory={handleClearHistory}
             onClose={() => setShowHistory(false)}
           />
         </Suspense>
@@ -1783,6 +2029,9 @@ export function App() {
             favoriteCount={likedTracks.length}
             downloadCount={downloadedTracks.length}
             downloadsDirectory={downloadsDirectory}
+            offlineStorageBytes={offlineSummary.totalBytes}
+            orphanedOfflineCount={offlineSummary.orphanedCount}
+            onClearOrphanedOffline={handleClearOrphanedOffline}
             localTrackCount={localTracks.length}
             localFolderCount={selectedLocalFolders.length}
             dynamicColorEnabled={customization.dynamicColorEnabled}
@@ -1851,6 +2100,9 @@ export function App() {
             track={optionsTrack}
             isFavorite={favoriteIds.has(optionsTrack.id)}
             isDownloaded={downloadedIds.has(optionsTrack.id)}
+            downloadsLabel={
+              isLocalBackendHost ? `Download to ${downloadsDirectory}` : 'Save for offline playback'
+            }
             sleepTimerRemainingSec={playerState.sleepTimerRemainingSec}
             onPlayNow={() => inAppPlayer.playTrack(optionsTrack, [optionsTrack])}
             onPlayNext={() => {
@@ -1866,6 +2118,7 @@ export function App() {
             onOpenSleepTimer={() => setShowSleepTimer(true)}
             onToggleFavorite={() => handleToggleFavorite(optionsTrack)}
             onToggleDownload={() => handleToggleDownload(optionsTrack)}
+            onExportOfflineTrack={() => handleExportOfflineTrack(optionsTrack)}
             onAddToPlaylist={() => setPlaylistPickerTrack(optionsTrack)}
             onOpenArtist={(artistName) => setBrowseTarget({ type: 'artist', name: artistName })}
             onOpenAlbum={(albumTitle, artistName) =>
@@ -2029,6 +2282,7 @@ export function App() {
                 saveLikedTracks(backup.likedTracks);
                 savePlaylists(backup.playlists);
                 saveDownloadedTracks(backup.downloadedTracks);
+                void refreshOfflineStorageSummary(backup.downloadedTracks);
               } else {
                 const mLiked = mergeUniqueTracks(likedTracks, backup.likedTracks);
                 const mPlaylists = mergePlaylists(playlists, backup.playlists);
@@ -2039,7 +2293,13 @@ export function App() {
                 saveLikedTracks(mLiked);
                 savePlaylists(mPlaylists);
                 saveDownloadedTracks(mDownloads);
+                void refreshOfflineStorageSummary(mDownloads);
               }
+
+              const restoredExtras = restoreBackupProgressAndHistory(backup, mode);
+              setListeningHistory(restoredExtras.listeningHistory);
+              setPlayCounts(restoredExtras.playCounts);
+              setContinueListening(listContinueListening());
 
               if (backup.settings) {
                 if (backup.settings.theme && THEMES.some((t) => t.id === backup.settings.theme)) {
@@ -2075,6 +2335,31 @@ export function App() {
               showToast('Backup restored');
             }}
             onOpenDiagnostics={() => setShowDiagnostics(true)}
+            onOpenHandoff={() => {
+              setShowBackupSettings(false);
+              setShowHandoff(true);
+            }}
+            onOpenLocalMusic={() => {
+              setShowBackupSettings(false);
+              setCurrentTab('library');
+              setOpenLocalTrigger((n) => n + 1);
+            }}
+            onOpenSoundCapsule={() => {
+              setShowBackupSettings(false);
+              setShowSoundCapsule(true);
+            }}
+            onOpenWebsite={() => {
+              setShowBackupSettings(false);
+              navigateToWebsite(true);
+            }}
+            downloadsDirectory={downloadsDirectory}
+            offlineTrackCount={downloadedTracks.length}
+            offlineStorageBytes={offlineSummary.totalBytes}
+            localTrackCount={localTracks.length}
+            localFolderCount={selectedLocalFolders.length}
+            onClearCache={handleClearCache}
+            radioTuner={playerState.radioTuner}
+            onSelectRadioTuner={(tuner) => inAppPlayer.setRadioTuner(tuner)}
             onNotify={showToast}
             updateCheckResult={updateResult}
             updateCheckError={updateError}
@@ -2094,7 +2379,13 @@ export function App() {
       )}
 
       {updateResult?.updateAvailable && !dismissedUpdateBanner && canUseNativeWindowsUpdater() && (
-        <div className="fixed top-4 right-4 z-[55] max-w-xs rounded-[18px] fm-liquid-glass border border-[var(--fm-accent-border)] p-3.5 shadow-xl space-y-2">
+        <div
+          className={`fixed right-4 z-[55] max-w-xs rounded-[18px] fm-liquid-glass border border-[var(--fm-accent-border)] p-3.5 shadow-xl space-y-2 ${
+            isElectron && !hasNativeTitleBar
+              ? 'top-12'
+              : 'top-[max(1rem,env(safe-area-inset-top,0px))]'
+          }`}
+        >
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="text-xs font-bold text-[var(--fm-accent)]">
@@ -2105,8 +2396,10 @@ export function App() {
               </div>
             </div>
             <button
+              type="button"
               onClick={() => setDismissedUpdateBanner(true)}
-              className="text-xs text-[var(--fm-text-muted)] hover:text-white px-1"
+              className="text-xs text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] px-1 cursor-pointer"
+              aria-label="Dismiss update banner"
               title="Dismiss"
             >
               ✕
@@ -2124,9 +2417,9 @@ export function App() {
                   ? 'Verifying...'
                   : 'Installing & restarting...'}
               </div>
-              <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-[var(--fm-glass-border)] overflow-hidden">
                 <div
-                  className="h-full bg-[var(--fm-accent)] transition-all"
+                  className="h-full bg-[var(--fm-accent)] transition-[width]"
                   style={{ width: `${updateInstallProgress.percent}%` }}
                 />
               </div>
@@ -2134,13 +2427,14 @@ export function App() {
           ) : (
             updateResult.apkDownloadUrl && (
               <button
+                type="button"
                 onClick={() =>
                   handleInstallWindowsUpdate(
                     updateResult.apkDownloadUrl!,
                     updateResult.latestVersion
                   )
                 }
-                className="w-full py-1.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold hover:brightness-105 transition cursor-pointer"
+                className="w-full py-1.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-bold hover:brightness-105 transition-[filter] cursor-pointer"
               >
                 Update & Restart
               </button>
@@ -2156,11 +2450,14 @@ export function App() {
         return (
           <div
             onClick={() => setShowDiagnostics(false)}
-            className="fixed inset-0 z-[58] bg-black/75 backdrop-blur-md flex items-center justify-center p-4"
+            className="fixed inset-0 z-[58] bg-black/75 flex items-center justify-center p-4"
           >
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Streaming and session diagnostics"
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md rounded-3xl liquid-glass-elevated border border-[var(--fm-glass-border)] p-5 space-y-4 shadow-xl"
+              className="w-full max-w-md rounded-3xl liquid-glass-strong border border-[var(--fm-glass-border)] p-5 space-y-4 shadow-xl text-[var(--fm-text)]"
             >
               <div className="flex items-center justify-between">
                 <div>
@@ -2168,6 +2465,7 @@ export function App() {
                   <p className="text-xs text-[var(--fm-text-muted)]">Audio engine, session, and equalizer status</p>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setShowDiagnostics(false)}
                   className="px-3 py-1 rounded-full liquid-glass-button text-xs font-semibold cursor-pointer"
                 >
@@ -2175,7 +2473,7 @@ export function App() {
                 </button>
               </div>
               <div className="space-y-2 text-xs">
-                <div className="rounded-xl bg-white/5 border border-white/10 p-3 space-y-1">
+                <div className="rounded-xl bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-3 space-y-1">
                   <div className="font-semibold text-[var(--fm-accent)]">Visitor Session</div>
                   <div className="flex justify-between text-[var(--fm-text-muted)]">
                     <span>Initialized</span>
@@ -2190,7 +2488,7 @@ export function App() {
                     <span className="text-[var(--fm-text)] font-mono">{visitor.clientName}</span>
                   </div>
                 </div>
-                <div className="rounded-xl bg-white/5 border border-white/10 p-3 space-y-1">
+                <div className="rounded-xl bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-3 space-y-1">
                   <div className="font-semibold text-[var(--fm-accent)]">Stream &amp; Equalizer</div>
                   <div className="flex justify-between text-[var(--fm-text-muted)]">
                     <span>Engine</span>
@@ -2216,7 +2514,11 @@ export function App() {
       })()}
 
       {toastMsg && (
-        <div className="fixed top-12 left-1/2 -translate-x-1/2 z-[60] max-w-[calc(100vw-2rem)] text-center px-4 py-2 rounded-full bg-[var(--fm-surface-hover)] border border-[var(--fm-glass-border)] text-xs font-semibold text-[var(--fm-text)] shadow-lg">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-[max(3rem,calc(env(safe-area-inset-top,0px)+1rem))] left-1/2 -translate-x-1/2 z-[60] max-w-[calc(100vw-2rem)] text-center px-4 py-2 rounded-full bg-[var(--fm-surface-hover)] border border-[var(--fm-glass-border)] text-xs font-semibold text-[var(--fm-text)] shadow-lg"
+        >
           {toastMsg}
         </div>
       )}

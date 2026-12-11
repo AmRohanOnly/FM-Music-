@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown,
+  ArrowUpDown,
   ArrowLeft,
   BarChart3,
+  Check,
   ChevronRight,
   CloudUpload,
   Download,
+  FileDown,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -18,11 +20,12 @@ import {
   RefreshCw,
   Search,
   Shuffle,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
-import { UserPlaylist } from '../services/libraryStore';
+import { formatStorageBytes, UserPlaylist } from '../services/libraryStore';
 import { TrackArtwork } from './TrackArtwork';
 
 export interface DiscoveredLocalFolder {
@@ -32,7 +35,118 @@ export interface DiscoveredLocalFolder {
 }
 
 const LIBRARY_FILTER_OPTIONS = ['Tracks', 'Playlists', 'Artists', 'Albums', 'Podcasts'] as const;
-type SortOrder = 'Date added' | 'Title A–Z' | 'Most played';
+const SORT_ORDERS = ['Recent', 'Title A–Z', 'Artist A–Z', 'Most played'] as const;
+type SortOrder = (typeof SORT_ORDERS)[number];
+
+function filterAndSortTracks(
+  tracks: Track[],
+  query: string,
+  sortOrder: SortOrder,
+  playCounts: Record<string, number>
+): Track[] {
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? tracks.filter(
+        (t) =>
+          (t.title || '').toLowerCase().includes(q) ||
+          (t.artist || '').toLowerCase().includes(q) ||
+          (t.album || '').toLowerCase().includes(q)
+      )
+    : tracks;
+
+  if (sortOrder === 'Title A–Z') {
+    return [...filtered].sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+  }
+  if (sortOrder === 'Artist A–Z') {
+    return [...filtered].sort((a, b) => {
+      const cmp = (a.artist || '').localeCompare(b.artist || '');
+      return cmp !== 0 ? cmp : (a.title || '').localeCompare(b.title || '');
+    });
+  }
+  if (sortOrder === 'Most played') {
+    return [...filtered].sort((a, b) => (playCounts[b.id] || 0) - (playCounts[a.id] || 0));
+  }
+  return filtered;
+}
+
+function SortMenuButton({
+  value,
+  onChange,
+}: {
+  value: SortOrder;
+  onChange: (next: SortOrder) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: MouseEvent) => {
+      if (!containerRef.current?.contains(e.target as Node | null)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointer);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="h-8 px-3 rounded-full bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)] flex items-center gap-1.5 text-xs font-medium text-[var(--fm-text)] transition-colors cursor-pointer"
+      >
+        <ArrowUpDown className="w-3.5 h-3.5 text-[var(--fm-accent)] shrink-0" />
+        <span>{value}</span>
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          aria-label="Sort tracks"
+          className="absolute left-0 mt-1.5 w-44 rounded-2xl liquid-glass-strong border border-[var(--fm-glass-border)] shadow-xl p-1 z-40 animate-fade-in"
+        >
+          {SORT_ORDERS.map((opt) => {
+            const active = opt === value;
+            return (
+              <button
+                key={opt}
+                type="button"
+                role="menuitemradio"
+                aria-checked={active}
+                onClick={() => {
+                  onChange(opt);
+                  setOpen(false);
+                }}
+                className={`w-full px-3 py-2 rounded-xl text-left text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[var(--fm-accent-subtle)] text-[var(--fm-accent)]'
+                    : 'text-[var(--fm-text)] hover:bg-[var(--fm-surface-hover)]'
+                }`}
+              >
+                <span>{opt}</span>
+                {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface SmartCollectionSpec {
   id: 'liked' | 'downloaded' | 'local' | 'top100' | 'cached' | 'uploaded';
@@ -120,6 +234,14 @@ interface LibraryViewProps {
   downloadedIds?: Set<string>;
   isDownloadingPlaylist?: boolean;
   onDownloadAllTracks?: (tracks: Track[]) => void;
+  offlineStorageBytes?: number;
+  offlineTrackSizes?: Record<string, number>;
+  orphanedOfflineCount?: number;
+  orphanedOfflineBytes?: number;
+  isLocalBackendHost?: boolean;
+  onClearOrphanedOffline?: () => void;
+  onExportOfflineTrack?: (track: Track) => void;
+  onClearHistory?: () => void;
 }
 
 export function LibraryView({
@@ -153,9 +275,20 @@ export function LibraryView({
   downloadedIds,
   isDownloadingPlaylist = false,
   onDownloadAllTracks,
+  offlineStorageBytes,
+  offlineTrackSizes,
+  orphanedOfflineCount = 0,
+  orphanedOfflineBytes = 0,
+  isLocalBackendHost = false,
+  onClearOrphanedOffline,
+  onExportOfflineTrack,
+  onClearHistory,
 }: LibraryViewProps) {
   const [selectedFilter, setSelectedFilter] = useState<string | null>(null);
-  const [sortOrder, setSortOrder] = useState<SortOrder>('Date added');
+  const [sortOrder, setSortOrder] = useState<SortOrder>('Recent');
+  const [detailSortOrder, setDetailSortOrder] = useState<SortOrder>('Recent');
+  const [detailQuery, setDetailQuery] = useState('');
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [isGridView, setIsGridView] = useState(false);
   const [showInlineSearch, setShowInlineSearch] = useState(false);
   const [inlineQuery, setInlineQuery] = useState('');
@@ -163,6 +296,12 @@ export function LibraryView({
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [showManualFolderInput, setShowManualFolderInput] = useState(false);
   const [manualFolderPath, setManualFolderPath] = useState('');
+
+  useEffect(() => {
+    setDetailQuery('');
+    setDetailSortOrder('Recent');
+    setConfirmClearHistory(false);
+  }, [activeSmartId, activePlaylistId]);
 
   useEffect(() => {
     if (openLocalTrigger && openLocalTrigger > 0) {
@@ -190,30 +329,30 @@ export function LibraryView({
     return allKnownTracks.filter((t) => t.id.startsWith('uploaded_'));
   }, [allKnownTracks]);
 
-  const sortedTracks = useMemo(() => {
+  const sortedTracks = useMemo(
+    () => filterAndSortTracks(allKnownTracks, inlineQuery, sortOrder, playCounts),
+    [allKnownTracks, inlineQuery, playCounts, sortOrder]
+  );
+
+  const filteredPlaylists = useMemo(() => {
     const q = inlineQuery.trim().toLowerCase();
-    const filtered = q
-      ? allKnownTracks.filter(
+    if (!q) return userPlaylists;
+    return userPlaylists.filter(
+      (pl) =>
+        pl.name.toLowerCase().includes(q) ||
+        pl.tracks.some(
           (t) =>
             (t.title || '').toLowerCase().includes(q) ||
-            (t.artist || '').toLowerCase().includes(q) ||
-            (t.album || '').toLowerCase().includes(q)
+            (t.artist || '').toLowerCase().includes(q)
         )
-      : allKnownTracks;
-    if (sortOrder === 'Title A–Z') {
-      return [...filtered].sort((a, b) => (a.title || '').localeCompare(b.title || ''));
-    }
-    if (sortOrder === 'Most played') {
-      return [...filtered].sort((a, b) => (playCounts[b.id] || 0) - (playCounts[a.id] || 0));
-    }
-    return filtered;
-  }, [allKnownTracks, inlineQuery, playCounts, sortOrder]);
+    );
+  }, [inlineQuery, userPlaylists]);
 
   const activeSmartSpec = SMART_CARDS.find((c) => c.id === activeSmartId) || null;
   const activePlaylist = userPlaylists.find((p) => p.id === activePlaylistId) || null;
 
   if (activeSmartSpec || activePlaylist) {
-    const tracks = activeSmartSpec
+    const baseTracks = activeSmartSpec
       ? activeSmartSpec.id === 'liked'
         ? favoriteTracks
         : activeSmartSpec.id === 'downloaded'
@@ -227,6 +366,13 @@ export function LibraryView({
         : uploadedTracks
       : activePlaylist!.tracks;
 
+    const displayedTracks = filterAndSortTracks(
+      baseTracks,
+      detailQuery,
+      detailSortOrder,
+      playCounts
+    );
+    const isDetailFiltered = detailQuery.trim().length > 0;
     const title = activeSmartSpec ? activeSmartSpec.title : activePlaylist!.name;
 
     const discoveredMap = new Map(
@@ -234,7 +380,7 @@ export function LibraryView({
     );
 
     return (
-      <div className="h-full overflow-y-auto pb-40">
+      <div className="h-full overflow-y-auto pb-[calc(11.5rem+env(safe-area-inset-bottom,0px))]">
         <div className="bg-[var(--fm-bg-elevated)] border-b border-[var(--fm-glass-border)]">
           <div className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-8 pt-4 pb-6">
             <div className="flex items-center justify-between gap-3 mb-4">
@@ -249,22 +395,71 @@ export function LibraryView({
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
-              {activePlaylist && (
-                <button
-                  type="button"
-                  onClick={() => onRenamePlaylistClick(activePlaylist)}
-                  className="h-8 px-3.5 rounded-full text-xs font-medium bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[var(--fm-text)] hover:bg-[var(--fm-surface-hover)] transition-colors cursor-pointer"
-                >
-                  Rename
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {activeSmartSpec?.id === 'cached' &&
+                  baseTracks.length > 0 &&
+                  onClearHistory &&
+                  !confirmClearHistory && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearHistory(true)}
+                      className="h-8 px-3.5 rounded-full text-xs font-medium bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[var(--fm-text-muted)] hover:text-rose-500 dark:hover:text-rose-400 transition-colors flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Clear history</span>
+                    </button>
+                  )}
+                {activePlaylist && (
+                  <button
+                    type="button"
+                    onClick={() => onRenamePlaylistClick(activePlaylist)}
+                    className="h-8 px-3.5 rounded-full text-xs font-medium bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[var(--fm-text)] hover:bg-[var(--fm-surface-hover)] transition-colors cursor-pointer"
+                  >
+                    Rename
+                  </button>
+                )}
+              </div>
             </div>
+
+            {confirmClearHistory && (
+              <div className="mb-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs font-medium text-[var(--fm-text)]">
+                  Clear all listening history ({baseTracks.length} {baseTracks.length === 1 ? 'track' : 'tracks'})? Your liked songs and playlists will stay safe.
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearHistory(false)}
+                    className="h-7 px-3 rounded-full text-xs font-medium bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[var(--fm-text)] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearHistory?.();
+                      setConfirmClearHistory(false);
+                    }}
+                    className="h-7 px-3.5 rounded-full text-xs font-semibold bg-rose-600 text-white hover:bg-rose-500 cursor-pointer"
+                  >
+                    Clear history
+                  </button>
+                </div>
+              </div>
+            )}
 
             <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--fm-text)]">
               {title}
             </h1>
             <p className="text-xs sm:text-sm text-[var(--fm-text-muted)] mt-1 tabular-nums">
-              {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
+              {isDetailFiltered
+                ? `${displayedTracks.length} of ${baseTracks.length} tracks`
+                : `${baseTracks.length} ${baseTracks.length === 1 ? 'track' : 'tracks'}`}
+              {activeSmartSpec?.id === 'downloaded' &&
+              typeof offlineStorageBytes === 'number' &&
+              offlineStorageBytes > 0
+                ? ` · ${formatStorageBytes(offlineStorageBytes)} used`
+                : ''}
             </p>
             {activeSmartSpec?.id === 'downloaded' && (
               <p className="text-xs text-[var(--fm-text-muted)] mt-1 font-mono break-all">
@@ -282,9 +477,9 @@ export function LibraryView({
             <div className="flex items-center gap-2 flex-wrap mt-4">
               <button
                 type="button"
-                disabled={tracks.length === 0}
+                disabled={displayedTracks.length === 0}
                 onClick={() => {
-                  if (tracks.length > 0) onPlayTrack(tracks[0], tracks);
+                  if (displayedTracks.length > 0) onPlayTrack(displayedTracks[0], displayedTracks);
                 }}
                 className="h-9 flex items-center gap-2 px-4 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-semibold hover:brightness-105 disabled:opacity-45 transition-[filter] cursor-pointer"
               >
@@ -293,10 +488,10 @@ export function LibraryView({
               </button>
               <button
                 type="button"
-                disabled={tracks.length === 0}
+                disabled={displayedTracks.length === 0}
                 onClick={() => {
-                  if (tracks.length > 0) {
-                    const shuffled = shuffleTracks(tracks);
+                  if (displayedTracks.length > 0) {
+                    const shuffled = shuffleTracks(displayedTracks);
                     onPlayTrack(shuffled[0], shuffled);
                   }
                 }}
@@ -308,9 +503,9 @@ export function LibraryView({
               {onDownloadAllTracks &&
                 activeSmartSpec?.id !== 'downloaded' &&
                 activeSmartSpec?.id !== 'local' &&
-                tracks.length > 0 &&
+                baseTracks.length > 0 &&
                 (() => {
-                  const onlineTracks = tracks.filter(
+                  const onlineTracks = baseTracks.filter(
                     (t) =>
                       !t.id.startsWith('local_') &&
                       !t.fallbackAudio?.startsWith('/api/local-audio')
@@ -342,6 +537,50 @@ export function LibraryView({
         </div>
 
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-8 pt-4">
+          {activeSmartSpec?.id === 'downloaded' &&
+            orphanedOfflineCount > 0 &&
+            onClearOrphanedOffline && (
+              <div className="rounded-2xl bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] px-4 py-3 mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-[var(--fm-text)] tabular-nums">
+                  {orphanedOfflineCount} orphaned offline {orphanedOfflineCount === 1 ? 'file' : 'files'}
+                  {orphanedOfflineBytes > 0 ? ` (${formatStorageBytes(orphanedOfflineBytes)})` : ''} found in browser cache
+                </div>
+                <button
+                  type="button"
+                  onClick={onClearOrphanedOffline}
+                  className="h-8 px-3.5 rounded-full bg-[var(--fm-accent-subtle)] border border-[var(--fm-accent-border)] text-[var(--fm-accent)] text-xs font-semibold hover:bg-[var(--fm-surface-hover)] transition-colors cursor-pointer"
+                >
+                  Clean up cache
+                </button>
+              </div>
+            )}
+
+          {baseTracks.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2.5 mb-4">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-3.5 h-3.5 text-[var(--fm-text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={detailQuery}
+                  aria-label={`Filter tracks in ${title}`}
+                  onChange={(e) => setDetailQuery(e.target.value)}
+                  placeholder={`Filter in ${title}`}
+                  className="w-full h-9 rounded-full bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)] focus:border-[var(--fm-accent-border)] pl-9 pr-8 text-xs text-[var(--fm-text)] placeholder:text-[var(--fm-text-muted)] focus:outline-none"
+                />
+                {detailQuery && (
+                  <button
+                    type="button"
+                    aria-label="Clear filter"
+                    onClick={() => setDetailQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <SortMenuButton value={detailSortOrder} onChange={setDetailSortOrder} />
+            </div>
+          )}
           {activeSmartSpec?.id === 'local' && (
             <div className="rounded-2xl bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-4 mb-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -413,7 +652,7 @@ export function LibraryView({
               )}
 
               {localScanError && (
-                <div className="text-xs text-rose-400">{localScanError}</div>
+                <div className="text-xs text-rose-500 dark:text-rose-400">{localScanError}</div>
               )}
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -473,31 +712,41 @@ export function LibraryView({
             </div>
           )}
 
-          {tracks.length === 0 ? (
+          {displayedTracks.length === 0 ? (
             <div className="rounded-2xl bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-6 text-center">
               <div className="text-sm font-semibold text-[var(--fm-text)]">
-                No tracks in {title}
+                {isDetailFiltered ? `No matches in ${title}` : `No tracks in ${title}`}
               </div>
               <div className="text-xs text-[var(--fm-text-muted)] mt-1">
-                {activeSmartSpec?.id === 'local'
+                {isDetailFiltered
+                  ? 'Try clearing or adjusting your filter'
+                  : activeSmartSpec?.id === 'local'
                   ? 'Tap Add folder to select folders containing MP3, M4A, FLAC, WAV, or OGG files'
                   : 'Matching tracks will appear here automatically'}
               </div>
             </div>
           ) : (
             <div className="space-y-1">
-              {tracks.map((track) => {
+              {displayedTracks.map((track) => {
                 const isActive = track.id === activeTrackId;
+                const storedSize = offlineTrackSizes?.[track.id];
+                const isDownloadedView = activeSmartSpec?.id === 'downloaded';
+                const missingBrowserBlob =
+                  isDownloadedView &&
+                  !isLocalBackendHost &&
+                  !track.fallbackAudio &&
+                  Boolean(offlineTrackSizes) &&
+                  !storedSize;
                 return (
                   <div
                     key={`det_${title}_${track.id}`}
                     role="button"
                     tabIndex={0}
-                    onClick={() => onPlayTrack(track, [track])}
+                    onClick={() => onPlayTrack(track, displayedTracks)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        onPlayTrack(track, [track]);
+                        onPlayTrack(track, displayedTracks);
                       }
                     }}
                     className={`flex items-center gap-3 p-2 rounded-xl cursor-pointer transition-colors ${
@@ -524,8 +773,32 @@ export function LibraryView({
                         {track.durationFormatted && (
                           <span className="shrink-0 tabular-nums">· {track.durationFormatted}</span>
                         )}
+                        {isDownloadedView && typeof storedSize === 'number' && storedSize > 0 && (
+                          <span className="shrink-0 tabular-nums">
+                            · {formatStorageBytes(storedSize)}
+                          </span>
+                        )}
+                        {missingBrowserBlob && (
+                          <span className="shrink-0 text-amber-600 dark:text-amber-400">
+                            · Online fallback
+                          </span>
+                        )}
                       </div>
                     </div>
+                    {isDownloadedView && onExportOfflineTrack && (
+                      <button
+                        type="button"
+                        aria-label={`Export ${track.title} as audio file`}
+                        title="Save audio file (.m4a)"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onExportOfflineTrack(track);
+                        }}
+                        className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-accent)] hover:bg-[var(--fm-surface-hover)] transition-colors cursor-pointer shrink-0"
+                      >
+                        <FileDown className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       aria-label={`Options for ${track.title}`}
@@ -549,7 +822,7 @@ export function LibraryView({
   }
 
   return (
-    <div className="relative h-full overflow-y-auto px-4 sm:px-6 md:px-8 pt-4 pb-44">
+    <div className="relative h-full overflow-y-auto px-4 sm:px-6 md:px-8 pt-4 pb-[calc(13.5rem+env(safe-area-inset-bottom,0px))]">
       <div className="max-w-[1440px] mx-auto">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 mb-4">
@@ -590,17 +863,7 @@ export function LibraryView({
 
         {/* Sort / Search / List-Grid Sub-bar */}
         <div className="flex items-center justify-between gap-3 mb-4">
-          <button
-            type="button"
-            onClick={() => {
-              const orders: SortOrder[] = ['Date added', 'Title A–Z', 'Most played'];
-              setSortOrder(orders[(orders.indexOf(sortOrder) + 1) % orders.length]);
-            }}
-            className="flex items-center gap-1.5 text-xs font-medium text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] transition-colors cursor-pointer"
-          >
-            <ArrowDown className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
-            <span>{sortOrder}</span>
-          </button>
+          <SortMenuButton value={sortOrder} onChange={setSortOrder} />
 
           <div className="flex items-center gap-2">
             <button
@@ -707,13 +970,13 @@ export function LibraryView({
               })}
             </div>
 
-            {userPlaylists.length > 0 ? (
+            {filteredPlaylists.length > 0 ? (
               <div>
                 <h2 className="text-lg font-semibold tracking-tight text-[var(--fm-text)] mb-3">
                   Your playlists
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                  {userPlaylists.map((pl) => (
+                  {filteredPlaylists.map((pl) => (
                     <div
                       key={pl.id}
                       role="button"
@@ -756,7 +1019,7 @@ export function LibraryView({
                           e.stopPropagation();
                           onDeletePlaylistClick(pl);
                         }}
-                        className="h-7 px-2.5 rounded-full text-xs font-medium text-[var(--fm-text-muted)] hover:text-rose-400 transition-colors cursor-pointer shrink-0"
+                        className="h-7 px-2.5 rounded-full text-xs font-medium text-[var(--fm-text-muted)] hover:text-rose-500 dark:hover:text-rose-400 transition-colors cursor-pointer shrink-0"
                       >
                         Remove
                       </button>

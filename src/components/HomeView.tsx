@@ -185,7 +185,7 @@ export function HomeView({
   const safeTrendingPage = Math.min(trendingPage, Math.max(0, trendingPages.length - 1));
 
   return (
-    <div className="relative h-full overflow-y-auto px-4 sm:px-6 md:px-8 pt-4 pb-44">
+    <div className="relative h-full overflow-y-auto px-4 sm:px-6 md:px-8 pt-4 pb-[calc(13.5rem+env(safe-area-inset-bottom,0px))]">
       <div className="max-w-[1440px] mx-auto">
         {/* Top Header Bar */}
         <div className="flex items-center justify-between gap-3 mb-4">
@@ -445,7 +445,7 @@ export function HomeView({
                         onOpenTrackOptions(t);
                       }}
                       title="Track options"
-                      className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/55 flex items-center justify-center text-white/85 hover:text-white opacity-90 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity cursor-pointer"
+                      className="fm-hover-reveal absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/55 flex items-center justify-center text-white/85 hover:text-white transition-opacity cursor-pointer"
                     >
                       <MoreVertical className="w-3.5 h-3.5" />
                     </button>
@@ -569,7 +569,7 @@ export function HomeView({
                           e.stopPropagation();
                           onOpenTrackOptions(track);
                         }}
-                        className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center opacity-90 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity cursor-pointer"
+                        className="fm-hover-reveal absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center transition-opacity cursor-pointer"
                       >
                         <MoreVertical className="w-3.5 h-3.5" />
                       </button>
@@ -722,7 +722,7 @@ export function HomeView({
                         e.stopPropagation();
                         onOpenTrackOptions(track);
                       }}
-                      className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center opacity-90 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity cursor-pointer"
+                      className="fm-hover-reveal absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center transition-opacity cursor-pointer"
                     >
                       <MoreVertical className="w-3.5 h-3.5" />
                     </button>
@@ -773,6 +773,18 @@ export function HomeView({
                 >
                   <div className="relative w-[144px] h-[144px] rounded-2xl overflow-hidden border border-[var(--fm-glass-border)]">
                     <TrackArtwork src={track.thumbnail} alt={track.title} className="w-full h-full" />
+                    <button
+                      type="button"
+                      aria-label={`Options for ${track.title}`}
+                      title="Track options"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenTrackOptions(track);
+                      }}
+                      className="fm-hover-reveal absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center transition-opacity cursor-pointer"
+                    >
+                      <MoreVertical className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                   <div className="mt-2 text-sm font-medium text-[var(--fm-text)] truncate">
                     {track.title}
@@ -838,7 +850,7 @@ export function HomeView({
                           e.stopPropagation();
                           onOpenTrackOptions(track);
                         }}
-                        className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center opacity-90 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity cursor-pointer"
+                        className="fm-hover-reveal absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center transition-opacity cursor-pointer"
                       >
                         <MoreVertical className="w-3.5 h-3.5" />
                       </button>

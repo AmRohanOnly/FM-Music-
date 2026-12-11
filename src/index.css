@@ -345,7 +345,8 @@
   a:focus-visible,
   [role='button']:focus-visible,
   input:focus-visible,
-  select:focus-visible {
+  select:focus-visible,
+  textarea:focus-visible {
     outline: 2px solid rgba(var(--fm-accent-rgb), 0.72);
     outline-offset: 2px;
   }
@@ -703,5 +704,26 @@ button,
 
 .fm-safe-bottom {
   padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+}
+
+/* Keep card action triggers visible on touch devices while revealing on desktop hover/focus */
+@media (hover: hover) and (pointer: fine) {
+  .fm-hover-reveal {
+    opacity: 0;
+  }
+  .group:hover .fm-hover-reveal,
+  .group:focus-within .fm-hover-reveal {
+    opacity: 1;
+  }
+}
+
+/* Ensure accent ink inside the always-dark Now Playing sheet stays legible under light themes */
+.fm-np-sheet {
+  --fm-np-accent: var(--fm-accent);
+}
+
+.light .fm-np-sheet {
+  --fm-np-accent: #ffffff;
+  --fm-np-accent: color-mix(in srgb, var(--fm-accent) 42%, #ffffff);
 }
 

@@ -19,24 +19,53 @@ interface StoredAudioRecord {
   blob: Blob;
 }
 
-const activeObjectUrlCache = new Map<string, string>();
+interface CachedPlaybackEntry {
+  url: string;
+  mimeType: string;
+}
+
+const activeObjectUrlCache = new Map<string, CachedPlaybackEntry>();
+let openDbPromise: Promise<IDBDatabase> | null = null;
 
 function openOfflineAudioDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (openDbPromise) return openDbPromise;
+  openDbPromise = new Promise((resolve, reject) => {
     if (typeof window === 'undefined' || !('indexedDB' in window)) {
+      openDbPromise = null;
       reject(new Error('IndexedDB unavailable'));
       return;
     }
-    const req = window.indexedDB.open(OFFLINE_DB_NAME, OFFLINE_DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(OFFLINE_STORE_NAME)) {
-        db.createObjectStore(OFFLINE_STORE_NAME, { keyPath: 'trackId' });
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('Failed to open offline audio store'));
+    try {
+      const req = window.indexedDB.open(OFFLINE_DB_NAME, OFFLINE_DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(OFFLINE_STORE_NAME)) {
+          db.createObjectStore(OFFLINE_STORE_NAME, { keyPath: 'trackId' });
+        }
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          try {
+            db.close();
+          } catch {}
+          openDbPromise = null;
+        };
+        db.onclose = () => {
+          openDbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        openDbPromise = null;
+        reject(req.error || new Error('Failed to open offline audio store'));
+      };
+    } catch (err) {
+      openDbPromise = null;
+      reject(err instanceof Error ? err : new Error('Failed to open offline audio store'));
+    }
   });
+  return openDbPromise;
 }
 
 export async function saveOfflineAudioBlob(
@@ -46,12 +75,13 @@ export async function saveOfflineAudioBlob(
 ): Promise<boolean> {
   try {
     if (!trackId || !blob || blob.size < 4096) return false;
+    const resolvedMime = mimeType || blob.type || 'audio/mp4';
     const db = await openOfflineAudioDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(OFFLINE_STORE_NAME, 'readwrite');
       tx.objectStore(OFFLINE_STORE_NAME).put({
         trackId,
-        mimeType: mimeType || blob.type || 'audio/mp4',
+        mimeType: resolvedMime,
         sizeBytes: blob.size,
         savedAt: new Date().toISOString(),
         blob,
@@ -59,9 +89,9 @@ export async function saveOfflineAudioBlob(
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error('Failed to save offline audio'));
     });
-    const prevUrl = activeObjectUrlCache.get(trackId);
-    if (prevUrl) {
-      URL.revokeObjectURL(prevUrl);
+    const prevEntry = activeObjectUrlCache.get(trackId);
+    if (prevEntry) {
+      URL.revokeObjectURL(prevEntry.url);
       activeObjectUrlCache.delete(trackId);
     }
     return true;
@@ -70,15 +100,11 @@ export async function saveOfflineAudioBlob(
   }
 }
 
-export async function getOfflineAudioPlaybackUrl(
+export async function getOfflineAudioBlob(
   trackId: string
-): Promise<{ url: string; mimeType: string } | null> {
+): Promise<{ blob: Blob; mimeType: string; sizeBytes: number; savedAt: string } | null> {
   try {
     if (!trackId) return null;
-    const existingUrl = activeObjectUrlCache.get(trackId);
-    if (existingUrl) {
-      return { url: existingUrl, mimeType: 'audio/mp4' };
-    }
     const db = await openOfflineAudioDb();
     const record = await new Promise<StoredAudioRecord | null>((resolve, reject) => {
       const tx = db.transaction(OFFLINE_STORE_NAME, 'readonly');
@@ -87,9 +113,32 @@ export async function getOfflineAudioPlaybackUrl(
       req.onerror = () => reject(req.error || new Error('Failed to read offline audio'));
     });
     if (!record?.blob || record.blob.size < 4096) return null;
-    const objectUrl = URL.createObjectURL(record.blob);
-    activeObjectUrlCache.set(trackId, objectUrl);
-    return { url: objectUrl, mimeType: record.mimeType || record.blob.type || 'audio/mp4' };
+    return {
+      blob: record.blob,
+      mimeType: record.mimeType || record.blob.type || 'audio/mp4',
+      sizeBytes: record.sizeBytes || record.blob.size,
+      savedAt: record.savedAt || '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function getOfflineAudioPlaybackUrl(
+  trackId: string
+): Promise<{ url: string; mimeType: string } | null> {
+  try {
+    if (!trackId) return null;
+    const existing = activeObjectUrlCache.get(trackId);
+    if (existing) {
+      return { url: existing.url, mimeType: existing.mimeType };
+    }
+    const stored = await getOfflineAudioBlob(trackId);
+    if (!stored) return null;
+    const objectUrl = URL.createObjectURL(stored.blob);
+    const mimeType = stored.mimeType || 'audio/mp4';
+    activeObjectUrlCache.set(trackId, { url: objectUrl, mimeType });
+    return { url: objectUrl, mimeType };
   } catch {
     return null;
   }
@@ -97,9 +146,9 @@ export async function getOfflineAudioPlaybackUrl(
 
 export async function deleteOfflineAudioBlob(trackId: string): Promise<void> {
   try {
-    const prevUrl = activeObjectUrlCache.get(trackId);
-    if (prevUrl) {
-      URL.revokeObjectURL(prevUrl);
+    const prevEntry = activeObjectUrlCache.get(trackId);
+    if (prevEntry) {
+      URL.revokeObjectURL(prevEntry.url);
       activeObjectUrlCache.delete(trackId);
     }
     if (!trackId) return;
@@ -129,6 +178,169 @@ export async function listOfflineAudioTrackIds(): Promise<Set<string>> {
     });
   } catch {
     return new Set();
+  }
+}
+
+export interface OfflineStorageSummary {
+  count: number;
+  totalBytes: number;
+  trackIds: string[];
+  sizesById: Record<string, number>;
+}
+
+export async function getOfflineAudioStorageSummary(): Promise<OfflineStorageSummary> {
+  try {
+    const db = await openOfflineAudioDb();
+    return await new Promise<OfflineStorageSummary>((resolve) => {
+      const tx = db.transaction(OFFLINE_STORE_NAME, 'readonly');
+      const req = tx.objectStore(OFFLINE_STORE_NAME).openCursor();
+      let count = 0;
+      let totalBytes = 0;
+      const trackIds: string[] = [];
+      const sizesById: Record<string, number> = {};
+
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (cursor) {
+          const record = cursor.value as Partial<StoredAudioRecord> | undefined;
+          const id = String(record?.trackId || cursor.key);
+          const size = Number(record?.sizeBytes || record?.blob?.size || 0);
+          if (id) {
+            count += 1;
+            const safeSize = Number.isFinite(size) && size > 0 ? size : 0;
+            totalBytes += safeSize;
+            trackIds.push(id);
+            sizesById[id] = safeSize;
+          }
+          cursor.continue();
+        } else {
+          resolve({ count, totalBytes, trackIds, sizesById });
+        }
+      };
+      req.onerror = () => resolve({ count: 0, totalBytes: 0, trackIds: [], sizesById: {} });
+    });
+  } catch {
+    return { count: 0, totalBytes: 0, trackIds: [], sizesById: {} };
+  }
+}
+
+export async function clearOrphanedOfflineBlobs(
+  activeTrackIds: Set<string>
+): Promise<{ removedCount: number; freedBytes: number }> {
+  try {
+    const db = await openOfflineAudioDb();
+    return await new Promise<{ removedCount: number; freedBytes: number }>((resolve) => {
+      const tx = db.transaction(OFFLINE_STORE_NAME, 'readwrite');
+      const req = tx.objectStore(OFFLINE_STORE_NAME).openCursor();
+      let removedCount = 0;
+      let freedBytes = 0;
+
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (cursor) {
+          const record = cursor.value as Partial<StoredAudioRecord> | undefined;
+          const id = String(record?.trackId || cursor.key);
+          if (!activeTrackIds.has(id)) {
+            const size = Number(record?.sizeBytes || record?.blob?.size || 0);
+            freedBytes += Number.isFinite(size) && size > 0 ? size : 0;
+            removedCount += 1;
+            const cached = activeObjectUrlCache.get(id);
+            if (cached) {
+              URL.revokeObjectURL(cached.url);
+              activeObjectUrlCache.delete(id);
+            }
+            cursor.delete();
+          }
+          cursor.continue();
+        }
+      };
+      tx.oncomplete = () => resolve({ removedCount, freedBytes });
+      tx.onerror = () => resolve({ removedCount, freedBytes });
+    });
+  } catch {
+    return { removedCount: 0, freedBytes: 0 };
+  }
+}
+
+function getExtensionForAudioMime(mimeType?: string): string {
+  const lower = String(mimeType || '').toLowerCase();
+  if (lower.includes('mpeg') || lower.includes('mp3')) return '.mp3';
+  if (lower.includes('webm')) return '.webm';
+  if (lower.includes('ogg')) return '.ogg';
+  if (lower.includes('flac')) return '.flac';
+  if (lower.includes('wav')) return '.wav';
+  return '.m4a';
+}
+
+function buildSafeAudioExportFilename(track: Track, mimeType?: string): string {
+  const sanitize = (input: string) =>
+    input
+      .replace(/[<>:"/\\|?*\x00-\x1f]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const title = sanitize(track.title || '') || 'Track';
+  const artist = sanitize(track.artist || '');
+  const base = artist && artist.toLowerCase() !== 'unknown artist'
+    ? `${title} - ${artist}`
+    : title;
+  const trimmedBase = base.slice(0, 100).trim() || 'fm-music-track';
+  return `${trimmedBase}${getExtensionForAudioMime(mimeType)}`;
+}
+
+/**
+ * Exports an offline-saved track from IndexedDB (or local backend download endpoint)
+ * as a downloadable `.m4a` / audio file via a temporary object URL anchor.
+ */
+export async function exportOfflineAudioTrack(
+  track: Track
+): Promise<{ ok: boolean; filename?: string; error?: string }> {
+  try {
+    let blob: Blob | null = null;
+    let mimeType = 'audio/mp4';
+
+    const stored = await getOfflineAudioBlob(track.id);
+    if (stored) {
+      blob = stored.blob;
+      mimeType = stored.mimeType;
+    } else if (track.fallbackAudio) {
+      const res = await fetch(apiUrl(track.fallbackAudio)).catch(() => null);
+      if (res?.ok) {
+        const fetchedBlob = await res.blob();
+        if (fetchedBlob.size >= 4096) {
+          blob = fetchedBlob;
+          mimeType =
+            (res.headers.get('content-type') || fetchedBlob.type || 'audio/mp4')
+              .split(';')[0]
+              .trim() || 'audio/mp4';
+        }
+      }
+    }
+
+    if (!blob) {
+      return {
+        ok: false,
+        error: 'Offline audio file is not available locally. Download the track first.',
+      };
+    }
+
+    const filename = buildSafeAudioExportFilename(track, mimeType);
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = objectUrl;
+    anchor.download = filename;
+    anchor.style.display = 'none';
+    document.body?.appendChild(anchor);
+    anchor.click();
+    if (anchor.parentNode) {
+      anchor.parentNode.removeChild(anchor);
+    }
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 2500);
+    return { ok: true, filename };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to export audio file.',
+    };
   }
 }
 

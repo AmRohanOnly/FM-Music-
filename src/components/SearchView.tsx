@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Heart, Loader2, MoreVertical, Search, X } from 'lucide-react';
+import { Clock, Heart, Loader2, MoreVertical, Search, X } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
+import {
+  addSearchHistoryItem,
+  loadSearchHistory,
+  removeSearchHistoryItem,
+  saveSearchHistory,
+} from '../services/libraryStore';
 import { musicNetworkClient } from '../services/musicNetworkClient';
 import { TrackArtwork } from './TrackArtwork';
 
@@ -22,6 +28,7 @@ interface SearchViewProps {
   results: Track[];
   favoriteIds: Set<string>;
   activeTrackId?: string;
+  focusSignal?: number;
   onQueryChange: (q: string) => void;
   onSubmitSearch: (q: string) => void;
   onClearQuery: () => void;
@@ -37,6 +44,7 @@ export function SearchView({
   results,
   favoriteIds,
   activeTrackId,
+  focusSignal,
   onQueryChange,
   onSubmitSearch,
   onClearQuery,
@@ -46,9 +54,51 @@ export function SearchView({
 }: SearchViewProps) {
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1);
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => loadSearchHistory());
   const searchBoxRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (focusSignal && focusSignal > 0) {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }
+  }, [focusSignal]);
+
+  useEffect(() => {
+    const syncHistory = () => setRecentSearches(loadSearchHistory());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'fm_search_history') syncHistory();
+    };
+    window.addEventListener('fm:search-history-updated', syncHistory);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('fm:search-history-updated', syncHistory);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  const recordSearch = (term: string) => {
+    const trimmed = term.trim();
+    if (!trimmed || trimmed.startsWith('http://') || trimmed.startsWith('https://')) return;
+    setRecentSearches((prev) => {
+      const next = addSearchHistoryItem(prev, trimmed);
+      saveSearchHistory(next);
+      return next;
+    });
+  };
+
+  const handleRemoveRecentSearch = (term: string) => {
+    setRecentSearches((prev) => {
+      const next = removeSearchHistoryItem(prev, term);
+      saveSearchHistory(next);
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    setActiveSuggestionIdx(-1);
     const trimmed = query.trim();
     if (!trimmed || trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       setSuggestions([]);
@@ -71,8 +121,12 @@ export function SearchView({
     };
   }, [query]);
 
+  const visibleSuggestions = suggestions.slice(0, 6);
+  const suggestionsOpen =
+    showSuggestions && query.trim().length > 0 && visibleSuggestions.length > 0;
+
   return (
-    <div className="h-full overflow-y-auto px-4 sm:px-6 md:px-8 pt-4 pb-44">
+    <div className="h-full overflow-y-auto px-4 sm:px-6 md:px-8 pt-4 pb-[calc(13.5rem+env(safe-area-inset-bottom,0px))]">
       <div className="max-w-[1440px] mx-auto">
         <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight text-[var(--fm-text)] mb-4">
           Search
@@ -83,6 +137,7 @@ export function SearchView({
           onBlur={(e) => {
             if (!searchBoxRef.current?.contains(e.relatedTarget as Node | null)) {
               setShowSuggestions(false);
+              setActiveSuggestionIdx(-1);
             }
           }}
         >
@@ -90,7 +145,18 @@ export function SearchView({
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (suggestionsOpen && activeSuggestionIdx >= 0 && visibleSuggestions[activeSuggestionIdx]) {
+                const chosen = visibleSuggestions[activeSuggestionIdx];
+                setShowSuggestions(false);
+                setActiveSuggestionIdx(-1);
+                recordSearch(chosen);
+                onQueryChange(chosen);
+                onSubmitSearch(chosen);
+                return;
+              }
               setShowSuggestions(false);
+              setActiveSuggestionIdx(-1);
+              recordSearch(query);
               onSubmitSearch(query);
             }}
             className={`flex items-center gap-3 rounded-full bg-[var(--fm-input-bg)] border px-4 py-2.5 mb-3 transition-colors ${
@@ -105,13 +171,30 @@ export function SearchView({
               }`}
             />
             <input
+              ref={inputRef}
               type="text"
               value={query}
               aria-label="Search songs, artists, podcasts or moods"
+              aria-expanded={suggestionsOpen}
+              aria-autocomplete="list"
               onFocus={() => setShowSuggestions(true)}
               onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setShowSuggestions(false);
+                if (e.key === 'ArrowDown' && suggestionsOpen) {
+                  e.preventDefault();
+                  setActiveSuggestionIdx((idx) => (idx + 1) % visibleSuggestions.length);
+                } else if (e.key === 'ArrowUp' && suggestionsOpen) {
+                  e.preventDefault();
+                  setActiveSuggestionIdx((idx) =>
+                    idx <= 0 ? visibleSuggestions.length - 1 : idx - 1
+                  );
+                } else if (e.key === 'Escape') {
+                  if (suggestionsOpen) {
+                    setShowSuggestions(false);
+                    setActiveSuggestionIdx(-1);
+                  } else if (query) {
+                    setSuggestions([]);
+                    onClearQuery();
+                  }
                 }
               }}
               onChange={(e) => {
@@ -132,7 +215,9 @@ export function SearchView({
                   onClick={() => {
                     setSuggestions([]);
                     setShowSuggestions(false);
+                    setActiveSuggestionIdx(-1);
                     onClearQuery();
+                    inputRef.current?.focus();
                   }}
                   className="w-7 h-7 rounded-full bg-[var(--fm-surface-card)] text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] hover:bg-[var(--fm-surface-hover)] flex items-center justify-center transition-colors cursor-pointer"
                 >
@@ -143,18 +228,30 @@ export function SearchView({
           </form>
 
           {/* Live Search Autocomplete Suggestions */}
-          {showSuggestions && query.trim().length > 0 && suggestions.length > 0 && (
-            <div className="mb-4 rounded-2xl bg-[var(--fm-bg-elevated)] border border-[var(--fm-glass-border)] divide-y divide-[var(--fm-glass-border)] overflow-hidden">
-              {suggestions.slice(0, 6).map((sug) => (
+          {suggestionsOpen && (
+            <div
+              role="listbox"
+              aria-label="Search suggestions"
+              className="mb-4 rounded-2xl bg-[var(--fm-bg-elevated)] border border-[var(--fm-glass-border)] divide-y divide-[var(--fm-glass-border)] overflow-hidden"
+            >
+              {visibleSuggestions.map((sug, idx) => (
                 <button
                   key={sug}
                   type="button"
+                  role="option"
+                  aria-selected={idx === activeSuggestionIdx}
                   onClick={() => {
                     setShowSuggestions(false);
+                    setActiveSuggestionIdx(-1);
+                    recordSearch(sug);
                     onQueryChange(sug);
                     onSubmitSearch(sug);
                   }}
-                  className="w-full px-4 py-2.5 flex items-center gap-3 text-left text-[13px] font-medium text-[var(--fm-text)] hover:bg-[var(--fm-surface-hover)] transition-colors cursor-pointer"
+                  className={`w-full px-4 py-2.5 flex items-center gap-3 text-left text-[13px] font-medium text-[var(--fm-text)] transition-colors cursor-pointer ${
+                    idx === activeSuggestionIdx
+                      ? 'bg-[var(--fm-surface-hover)]'
+                      : 'hover:bg-[var(--fm-surface-hover)]'
+                  }`}
                 >
                   <Search className="w-3.5 h-3.5 text-[var(--fm-text-muted)] shrink-0" />
                   <span className="truncate">{sug}</span>
@@ -163,6 +260,43 @@ export function SearchView({
             </div>
           )}
         </div>
+
+        {/* Recent Searches */}
+        {!query.trim() && recentSearches.length > 0 && (
+          <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-2 no-scrollbar">
+            <span className="text-[11px] font-medium text-[var(--fm-text-muted)] shrink-0">
+              Recent
+            </span>
+            {recentSearches.map((item) => (
+              <div
+                key={`recent_${item}`}
+                className="shrink-0 h-7 pl-2.5 pr-1.5 rounded-full bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] flex items-center gap-1.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSuggestions(false);
+                    recordSearch(item);
+                    onQueryChange(item);
+                    onSubmitSearch(item);
+                  }}
+                  className="flex items-center gap-1.5 text-xs font-medium text-[var(--fm-text)] hover:text-[var(--fm-accent)] transition-colors cursor-pointer"
+                >
+                  <Clock className="w-3 h-3 text-[var(--fm-text-muted)] shrink-0" />
+                  <span>{item}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Remove ${item} from recent searches`}
+                  onClick={() => handleRemoveRecentSearch(item)}
+                  className="w-5 h-5 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] hover:bg-[var(--fm-surface-hover)] transition-colors cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Quick Discovery Chips */}
         <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-5 no-scrollbar">
@@ -174,6 +308,7 @@ export function SearchView({
                 type="button"
                 onClick={() => {
                   setShowSuggestions(false);
+                  recordSearch(chip);
                   onQueryChange(chip);
                   onSubmitSearch(chip);
                 }}
@@ -257,10 +392,14 @@ export function SearchView({
                 key={`srch_${track.id}`}
                 role="button"
                 tabIndex={0}
-                onClick={() => onPlayTrack(track, [track])}
+                onClick={() => {
+                  if (query.trim()) recordSearch(query);
+                  onPlayTrack(track, [track]);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
+                    if (query.trim()) recordSearch(query);
                     onPlayTrack(track, [track]);
                   }
                 }}

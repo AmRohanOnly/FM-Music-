@@ -9,12 +9,14 @@ import {
   CornerDownRight,
   Disc3,
   Download,
+  FileDown,
   FolderOpen,
   Globe,
   GripVertical,
   HardDrive,
   Heart,
   ListMusic,
+  ListPlus,
   Loader2,
   MoreVertical,
   Play,
@@ -23,6 +25,7 @@ import {
   Share2,
   Shuffle,
   Smartphone,
+  Trash2,
   User,
   Wifi,
   X,
@@ -43,6 +46,7 @@ import {
   RadioTunerMode,
   SoundCapsuleSummary,
   THEMES,
+  formatStorageBytes,
 } from '../services/libraryStore';
 import { EqualizerConfig } from '../services/webAudioEqualizer';
 import { AppUpdateCheckResult, canUseNativeWindowsUpdater, formatApkSize, WindowsUpdateInstallProgress } from '../services/appUpdateService';
@@ -60,6 +64,13 @@ async function fetchWithTimeout(input: string, init: RequestInit & { timeoutMs?:
   }
 }
 
+function isTopmostModalDialog(el: HTMLElement | null): boolean {
+  if (!el || typeof document === 'undefined') return true;
+  const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+  if (dialogs.length === 0) return true;
+  return dialogs[dialogs.length - 1] === el;
+}
+
 function ModalBackdrop({
   title,
   subtitle,
@@ -73,15 +84,46 @@ function ModalBackdrop({
   rightSlot?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
+    const prevFocused = document.activeElement as HTMLElement | null;
+    const container = dialogRef.current;
+    if (container && !container.contains(prevFocused)) {
+      container.focus({ preventScroll: true });
+    }
     const onKey = (e: KeyboardEvent) => {
+      if (!isTopmostModalDialog(dialogRef.current)) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
+        return;
+      }
+      if (e.key === 'Tab' && container) {
+        const focusables = Array.from(
+          container.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === container)) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (prevFocused && prevFocused.isConnected && typeof prevFocused.focus === 'function') {
+        prevFocused.focus({ preventScroll: true });
+      }
+    };
   }, [onClose]);
 
   return (
@@ -90,11 +132,13 @@ function ModalBackdrop({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-lg max-h-[86vh] flex flex-col rounded-t-[24px] sm:rounded-[24px] liquid-glass-strong text-[var(--fm-text)] shadow-2xl overflow-hidden animate-scale-in"
+        className="w-full sm:max-w-lg max-h-[86vh] flex flex-col rounded-t-[24px] sm:rounded-[24px] liquid-glass-strong text-[var(--fm-text)] shadow-2xl overflow-hidden animate-scale-in focus:outline-none"
       >
         <div className="px-5 py-4 border-b border-[var(--fm-glass-border)] flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
@@ -134,6 +178,7 @@ export function UpNextQueueModal({
   onMoveQueueItem,
   onSelectRadioTuner,
   onClearUpcoming,
+  onSaveQueueAsPlaylist,
   onPlaySuggestion,
   onEnqueueSuggestion,
   onToggleAutoplay,
@@ -145,18 +190,22 @@ export function UpNextQueueModal({
   onMoveQueueItem?: (fromIndex: number, toIndex: number) => void;
   onSelectRadioTuner?: (tuner: RadioTunerMode) => void;
   onClearUpcoming: () => void;
+  onSaveQueueAsPlaylist?: (tracks: Track[], name: string) => void;
   onPlaySuggestion: (track: Track) => void;
   onEnqueueSuggestion: (track: Track) => void;
   onToggleAutoplay: () => void;
   onClose: () => void;
 }) {
   const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
+  const [showSaveForm, setShowSaveForm] = useState(false);
+  const [playlistTitle, setPlaylistTitle] = useState('');
   const queueIds = useMemo(() => new Set(state.queue.map((t) => t.id)), [state.queue]);
   const queuedSuggested = useMemo(
     () => state.suggestedTracks.filter((t) => !queueIds.has(t.id)),
     [queueIds, state.suggestedTracks]
   );
   const hasUpcoming = state.queue.length - 1 > state.queueIndex;
+  const totalCount = state.queue.length + queuedSuggested.length;
   const tunerModes: Array<[RadioTunerMode, string]> = [
     ['all', 'All'],
     ['familiar', 'Familiar'],
@@ -166,12 +215,32 @@ export function UpNextQueueModal({
     ['upbeat', 'Upbeat'],
   ];
 
+  const openSaveForm = () => {
+    const baseName = state.currentTrack?.title
+      ? `${state.currentTrack.title} Mix`
+      : `Queue Mix (${state.queue.length})`;
+    setPlaylistTitle(baseName.slice(0, 60));
+    setShowSaveForm(true);
+  };
+
   return (
     <ModalBackdrop
       title="Queue"
+      subtitle={totalCount > 0 ? `${totalCount} ${totalCount === 1 ? 'track' : 'tracks'}` : undefined}
       onClose={onClose}
       rightSlot={
         <div className="flex items-center gap-1.5">
+          {state.queue.length > 0 && onSaveQueueAsPlaylist && (
+            <button
+              type="button"
+              onClick={() => (showSaveForm ? setShowSaveForm(false) : openSaveForm())}
+              title="Save queue as playlist"
+              className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[var(--fm-text)] hover:bg-[var(--fm-surface-hover)] flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <ListPlus className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
+              <span className="hidden sm:inline">Save</span>
+            </button>
+          )}
           {hasUpcoming && (
             <button
               type="button"
@@ -195,6 +264,48 @@ export function UpNextQueueModal({
         </div>
       }
     >
+      {showSaveForm && state.queue.length > 0 && onSaveQueueAsPlaylist && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = playlistTitle.trim();
+            if (!trimmed) return;
+            onSaveQueueAsPlaylist(state.queue, trimmed);
+            setShowSaveForm(false);
+          }}
+          className="mb-3 rounded-[16px] bg-[var(--fm-surface-card)] border border-[var(--fm-accent-border)] p-3 space-y-2.5 animate-fade-in"
+        >
+          <div className="text-xs font-semibold text-[var(--fm-text)] tabular-nums">
+            Save {state.queue.length} queued {state.queue.length === 1 ? 'track' : 'tracks'} as playlist
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              autoFocus
+              type="text"
+              value={playlistTitle}
+              onChange={(e) => setPlaylistTitle(e.target.value)}
+              placeholder="Playlist name"
+              maxLength={60}
+              className="flex-1 min-w-0 h-9 px-3 rounded-xl liquid-glass-input text-xs text-[var(--fm-text)] placeholder:text-[var(--fm-text-muted)] focus:outline-none focus:border-[var(--fm-accent)]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowSaveForm(false)}
+              className="h-9 px-3 rounded-xl text-xs font-medium text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!playlistTitle.trim()}
+              className="h-9 px-3.5 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-semibold disabled:opacity-40 cursor-pointer"
+            >
+              Save
+            </button>
+          </div>
+        </form>
+      )}
+
       {onSelectRadioTuner && (
         <div className="flex items-center gap-1.5 overflow-x-auto pb-2.5 mb-2 no-scrollbar">
           {tunerModes.map(([id, label]) => {
@@ -216,6 +327,14 @@ export function UpNextQueueModal({
           })}
         </div>
       )}
+      {totalCount === 0 ? (
+        <div className="rounded-[18px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-5 text-center">
+          <div className="text-sm font-semibold text-[var(--fm-text)]">Your queue is empty</div>
+          <div className="text-xs text-[var(--fm-text-muted)] mt-1">
+            Play any track, album, or radio mix to line up upcoming songs
+          </div>
+        </div>
+      ) : (
       <div className="space-y-2">
         {state.queue.map((track, idx) => {
           const isCurrent = idx === state.queueIndex;
@@ -224,6 +343,8 @@ export function UpNextQueueModal({
           return (
             <div
               key={`q_${track.id}_${idx}`}
+              role="button"
+              tabIndex={0}
               draggable={!isCurrent && Boolean(onMoveQueueItem)}
               onDragStart={() => setDragFromIdx(idx)}
               onDragOver={(e) => {
@@ -237,6 +358,13 @@ export function UpNextQueueModal({
               }}
               onDragEnd={() => setDragFromIdx(null)}
               onClick={() => onPlayQueueIndex(idx)}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onPlayQueueIndex(idx);
+                }
+              }}
               className={`flex items-center gap-2.5 p-2.5 rounded-[14px] border cursor-pointer transition-colors ${
                 isCurrent
                   ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)]'
@@ -316,7 +444,16 @@ export function UpNextQueueModal({
         {queuedSuggested.map((sug) => (
           <div
             key={`qs_${sug.id}`}
+            role="button"
+            tabIndex={0}
             onClick={() => onPlaySuggestion(sug)}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onPlaySuggestion(sug);
+              }
+            }}
             className="flex items-center gap-3 p-2.5 rounded-[14px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)] cursor-pointer transition-colors"
           >
             <TrackArtwork
@@ -345,6 +482,7 @@ export function UpNextQueueModal({
           </div>
         ))}
       </div>
+      )}
     </ModalBackdrop>
   );
 }
@@ -355,6 +493,7 @@ export function ListeningHistoryModal({
   onPlayTrack,
   onOpenTrackOptions,
   onOpenSoundCapsule,
+  onClearHistory,
   onClose,
 }: {
   historyTracks: Track[];
@@ -362,29 +501,72 @@ export function ListeningHistoryModal({
   onPlayTrack: (track: Track, explicitQueue?: Track[]) => void;
   onOpenTrackOptions: (track: Track) => void;
   onOpenSoundCapsule?: () => void;
+  onClearHistory?: () => void;
   onClose: () => void;
 }) {
+  const [confirmClear, setConfirmClear] = useState(false);
+
   return (
     <ModalBackdrop
       title="Listening history"
       subtitle="Recently played"
       rightSlot={
-        onOpenSoundCapsule ? (
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenSoundCapsule();
-            }}
-            className="px-3 py-1 rounded-full text-xs font-semibold bg-[var(--fm-accent-subtle)] border border-[var(--fm-accent-border)] text-[var(--fm-accent)] flex items-center gap-1.5 cursor-pointer"
-          >
-            <Disc3 className="w-3.5 h-3.5" />
-            <span>Sound Capsule</span>
-          </button>
-        ) : undefined
+        <div className="flex items-center gap-1.5">
+          {historyTracks.length > 0 && onClearHistory && !confirmClear && (
+            <button
+              type="button"
+              onClick={() => setConfirmClear(true)}
+              title="Clear listening history"
+              className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[var(--fm-text-muted)] hover:text-rose-500 dark:hover:text-rose-400 flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Clear</span>
+            </button>
+          )}
+          {onOpenSoundCapsule && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenSoundCapsule();
+              }}
+              className="px-3 py-1 rounded-full text-xs font-semibold bg-[var(--fm-accent-subtle)] border border-[var(--fm-accent-border)] text-[var(--fm-accent)] flex items-center gap-1.5 cursor-pointer"
+            >
+              <Disc3 className="w-3.5 h-3.5" />
+              <span>Sound Capsule</span>
+            </button>
+          )}
+        </div>
       }
       onClose={onClose}
     >
+      {confirmClear && historyTracks.length > 0 && onClearHistory && (
+        <div className="mb-3 rounded-[16px] bg-rose-500/10 border border-rose-500/30 p-3.5 space-y-2.5 animate-fade-in">
+          <div className="text-xs font-medium text-[var(--fm-text)]">
+            Clear all {historyTracks.length} {historyTracks.length === 1 ? 'track' : 'tracks'} from listening history? Your liked songs and playlists will not be affected.
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmClear(false)}
+              className="px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[var(--fm-text)] cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClearHistory();
+                setConfirmClear(false);
+              }}
+              className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-rose-600 text-white hover:bg-rose-500 cursor-pointer"
+            >
+              Clear history
+            </button>
+          </div>
+        </div>
+      )}
+
       {historyTracks.length === 0 ? (
         <div className="rounded-[18px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-5 text-sm text-[var(--fm-text-muted)]">
           No listening history yet. Play a track to start recording sessions.
@@ -396,9 +578,19 @@ export function ListeningHistoryModal({
             return (
               <div
                 key={`hist_${track.id}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => {
                   onPlayTrack(track, [track]);
                   onClose();
+                }}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onPlayTrack(track, [track]);
+                    onClose();
+                  }
                 }}
                 className="flex items-center gap-3 p-2.5 rounded-[16px] bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)] cursor-pointer transition-colors"
               >
@@ -512,6 +704,9 @@ export function ProfileSettingsModal({
   favoriteCount,
   downloadCount,
   downloadsDirectory,
+  offlineStorageBytes,
+  orphanedOfflineCount = 0,
+  onClearOrphanedOffline,
   localTrackCount,
   localFolderCount,
   dynamicColorEnabled,
@@ -546,6 +741,9 @@ export function ProfileSettingsModal({
   favoriteCount: number;
   downloadCount: number;
   downloadsDirectory?: string;
+  offlineStorageBytes?: number;
+  orphanedOfflineCount?: number;
+  onClearOrphanedOffline?: () => void;
   localTrackCount?: number;
   localFolderCount?: number;
   dynamicColorEnabled: boolean;
@@ -653,10 +851,27 @@ export function ProfileSettingsModal({
                 Downloaded Songs Storage
               </div>
               <div className="text-xs text-[var(--fm-text-muted)] break-all mt-0.5">
-                Folder: <span className="text-[var(--fm-text)] font-mono">{downloadsDirectory || 'Music\\FM Music'}</span>
+                Location: <span className="text-[var(--fm-text)] font-mono">{downloadsDirectory || 'Music\\FM Music'}</span>
+                {typeof offlineStorageBytes === 'number' && offlineStorageBytes > 0 && (
+                  <span className="tabular-nums"> · {formatStorageBytes(offlineStorageBytes)} used</span>
+                )}
               </div>
             </div>
           </div>
+          {orphanedOfflineCount > 0 && onClearOrphanedOffline && (
+            <div className="flex items-center justify-between gap-2 rounded-[14px] bg-[var(--fm-bg-elevated)] px-3.5 py-2 text-xs">
+              <span className="text-[var(--fm-text-muted)] tabular-nums">
+                {orphanedOfflineCount} orphaned offline {orphanedOfflineCount === 1 ? 'file' : 'files'}
+              </span>
+              <button
+                type="button"
+                onClick={onClearOrphanedOffline}
+                className="px-2.5 py-1 rounded-full bg-[var(--fm-accent-subtle)] text-[var(--fm-accent)] font-semibold cursor-pointer"
+              >
+                Clean up
+              </button>
+            </div>
+          )}
           {onOpenLocalSongs && (
             <button
               type="button"
@@ -1023,6 +1238,7 @@ export function TrackOptionsModal({
   track,
   isFavorite,
   isDownloaded,
+  downloadsLabel,
   sleepTimerRemainingSec,
   onPlayNow,
   onPlayNext,
@@ -1032,6 +1248,7 @@ export function TrackOptionsModal({
   onOpenSleepTimer,
   onToggleFavorite,
   onToggleDownload,
+  onExportOfflineTrack,
   onAddToPlaylist,
   onOpenArtist,
   onOpenAlbum,
@@ -1041,6 +1258,7 @@ export function TrackOptionsModal({
   track: Track;
   isFavorite: boolean;
   isDownloaded: boolean;
+  downloadsLabel?: string;
   sleepTimerRemainingSec?: number | null;
   onPlayNow: () => void;
   onPlayNext: () => void;
@@ -1050,6 +1268,7 @@ export function TrackOptionsModal({
   onOpenSleepTimer: () => void;
   onToggleFavorite: () => void;
   onToggleDownload: () => void;
+  onExportOfflineTrack?: () => void;
   onAddToPlaylist: () => void;
   onOpenArtist?: (artistName: string) => void;
   onOpenAlbum?: (albumTitle: string, artistName: string) => void;
@@ -1114,10 +1333,21 @@ export function TrackOptionsModal({
     ...(!isLocalTrack
       ? [
           {
-            label: isDownloaded ? 'Remove from Downloads' : 'Download to Music\\FM Music',
+            label: isDownloaded
+              ? 'Remove from Downloads'
+              : downloadsLabel || 'Save for offline playback',
             icon: <Download className="w-4 h-4 text-[var(--fm-text)]" />,
             action: onToggleDownload,
           },
+          ...(isDownloaded && onExportOfflineTrack
+            ? [
+                {
+                  label: 'Save audio file (.m4a)',
+                  icon: <FileDown className="w-4 h-4 text-[var(--fm-accent)]" />,
+                  action: onExportOfflineTrack,
+                },
+              ]
+            : []),
         ]
       : []),
     {

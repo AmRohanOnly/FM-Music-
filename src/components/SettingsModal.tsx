@@ -1,91 +1,81 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { apiUrl } from '../services/apiBase';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  X,
-  Palette,
-  Download,
-  Upload,
-  Copy,
-  Check,
-  Heart,
-  ListMusic,
-  HardDrive,
-  SlidersHorizontal,
-  ShieldCheck,
-  AlertCircle,
-  CheckCircle2,
-  FileJson,
-  Sun,
-  Moon,
-  Layers,
-  Gauge,
-  Disc3,
-  AudioWaveform,
-  FileText,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
   Clock,
+  HardDrive,
+  Palette,
+  Search,
   Sliders,
-  Shuffle,
+  SlidersHorizontal,
   Smartphone,
-  RefreshCw,
+  Wrench,
+  X,
 } from 'lucide-react';
+import { inAppPlayer } from '../services/inAppPlayerManager';
 import {
-  AppUpdateCheckResult,
-  CURRENT_APP_VERSION,
-  formatApkSize,
-} from '../services/appUpdateService';
-import { EqualizerPanel } from './EqualizerPanel';
-import { Track } from '../data/musicCatalog';
-import {
-  THEMES,
-  ThemeId,
-  CURATED_ACCENTS,
   AccentConfig,
   getStoredAccent,
-  setStoredAccent,
-  UserPlaylist,
-  FmMusicBackup,
-  PlayerCustomization,
-  GlassPreset,
-  ArtworkStyle,
-  LyricsProviderPreference,
-  buildBackupPayload,
-  downloadBackupFile,
-  parseBackupJson,
+  RadioTunerMode,
 } from '../services/libraryStore';
+import { AppearancePage } from './settings/AppearancePage';
+import { EqualizerPage } from './settings/EqualizerPage';
+import { LibraryBackupPage } from './settings/LibraryBackupPage';
+import { PlaybackPage } from './settings/PlaybackPage';
+import {
+  getSettingsPageSummary,
+  searchSettingsIndex,
+  SETTINGS_GROUP_LABELS,
+  SETTINGS_PAGES,
+} from './settings/settingsCatalog';
+import { TimersShortcutsPage } from './settings/TimersShortcutsPage';
+import { ToolsDiagnosticsPage } from './settings/ToolsDiagnosticsPage';
+import {
+  RestoreMode,
+  SettingsCategoryGroup,
+  SettingsModalProps,
+  SettingsPageId,
+  SettingsSectionHighlight,
+} from './settings/types';
+import { UpdatesInfoPage } from './settings/UpdatesInfoPage';
 
-export type RestoreMode = 'merge' | 'replace';
+export type { RestoreMode, SettingsModalProps, SettingsPageId };
 
-interface SettingsModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  currentTheme: ThemeId;
-  onSelectTheme: (themeId: ThemeId) => void;
-  customization: PlayerCustomization;
-  onUpdateCustomization: (patch: Partial<PlayerCustomization>) => void;
-  sleepTimerRemainingSec: number | null;
-  sleepAtTrackEnd: boolean;
-  onSetSleepTimer: (minutes: number | null) => void;
-  onSetSleepAtTrackEnd: (enabled: boolean) => void;
-  skippedTrackCount: number;
-  onResetSkipHistory: () => void;
-  dynamicAccentHex?: string | null;
-  likedTracks: Track[];
-  playlists: UserPlaylist[];
-  downloadedTracks: Track[];
-  onRestoreBackup: (backup: FmMusicBackup, mode: RestoreMode) => void;
-  onOpenDiagnostics: () => void;
-  onNotify: (message: string) => void;
-  updateCheckResult: AppUpdateCheckResult | null;
-  updateCheckError: string | null;
-  isCheckingUpdate: boolean;
-  onCheckForUpdates: (repoOverride?: string) => void;
-  onOpenUpdatePrompt: () => void;
-}
+const PAGE_ICONS: Record<SettingsPageId, React.ComponentType<{ className?: string }>> = {
+  appearance: Palette,
+  playback: SlidersHorizontal,
+  equalizer: Sliders,
+  timers: Clock,
+  library: HardDrive,
+  updates: Smartphone,
+  tools: Wrench,
+};
 
-function formatCountdown(totalSec: number): string {
-  const m = Math.floor(totalSec / 60);
-  const s = totalSec % 60;
-  return `${m}:${s < 10 ? '0' : ''}${s}`;
+const GROUPS_ORDER: SettingsCategoryGroup[] = ['personalize', 'audio', 'system'];
+
+function useIsDesktopSettingsLayout(): boolean {
+  const [isDesktop, setIsDesktop] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return true;
+    }
+    return window.matchMedia('(min-width: 768px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(min-width: 768px)');
+    setIsDesktop(mql.matches);
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange);
+      return () => mql.removeEventListener('change', onChange);
+    }
+    mql.addListener(onChange);
+    return () => mql.removeListener(onChange);
+  }, []);
+
+  return isDesktop;
 }
 
 export function SettingsModal({
@@ -113,1245 +103,638 @@ export function SettingsModal({
   isCheckingUpdate,
   onCheckForUpdates,
   onOpenUpdatePrompt,
+  initialPage,
+  onOpenHandoff,
+  onOpenLocalMusic,
+  onOpenSoundCapsule,
+  onOpenWebsite,
+  downloadsDirectory,
+  offlineTrackCount,
+  offlineStorageBytes,
+  localTrackCount,
+  localFolderCount,
+  onClearCache,
+  radioTuner: radioTunerProp,
+  onSelectRadioTuner: onSelectRadioTunerProp,
 }: SettingsModalProps) {
-  const [activeTab, setActiveTab] = useState<'themes' | 'player' | 'eq' | 'backup' | 'apk'>('themes');
+  const isDesktop = useIsDesktopSettingsLayout();
+  const [activePage, setActivePage] = useState<SettingsPageId>(initialPage || 'appearance');
+  const [mobileView, setMobileView] = useState<'directory' | 'page'>(
+    initialPage ? 'page' : 'directory'
+  );
+  const [searchQuery, setSearchQuery] = useState('');
   const [accentConfig, setAccentConfig] = useState<AccentConfig>(() => getStoredAccent());
-  const [restoreMode, setRestoreMode] = useState<RestoreMode>('merge');
-  const [pasteInput, setPasteInput] = useState('');
-  const [showPasteArea, setShowPasteArea] = useState(false);
-  const [pendingBackup, setPendingBackup] = useState<FmMusicBackup | null>(null);
-  const [pendingSourceLabel, setPendingSourceLabel] = useState<string>('');
-  const [backupError, setBackupError] = useState<string | null>(null);
-  const [backupSuccess, setBackupSuccess] = useState<string | null>(null);
-  const [copiedJson, setCopiedJson] = useState(false);
-  const [customSleepMin, setCustomSleepMin] = useState('');
+  const [playerRadioTuner, setPlayerRadioTuner] = useState<RadioTunerMode>(
+    () => inAppPlayer.getState().radioTuner
+  );
+  const [highlightedSection, setHighlightedSection] =
+    useState<SettingsSectionHighlight | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const copiedTimerRef = useRef<number | null>(null);
+  const titleId = useId();
+  const baseTabId = useId();
+  const contentScrollRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const tabButtonRefs = useRef<Partial<Record<SettingsPageId, HTMLButtonElement | null>>>({});
+  const wasOpenRef = useRef(false);
 
+  // Sync open transition state (without clobbering state while already open)
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      setSearchQuery('');
+      setHighlightedSection(null);
+      setAccentConfig(getStoredAccent());
+      setPlayerRadioTuner(inAppPlayer.getState().radioTuner);
+      if (initialPage) {
+        setActivePage(initialPage);
+        setMobileView('page');
+      } else {
+        setMobileView('directory');
+      }
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen, initialPage]);
+
+  // Keep live radioTuner synced when App.tsx doesn't pass explicit prop
+  useEffect(() => {
+    if (!isOpen || radioTunerProp !== undefined) return;
+    setPlayerRadioTuner(inAppPlayer.getState().radioTuner);
+    return inAppPlayer.subscribe((state) => {
+      setPlayerRadioTuner(state.radioTuner);
+    });
+  }, [isOpen, radioTunerProp]);
+
+  // Escape behavior: mobile subpage -> back to directory; directory or desktop -> close
   useEffect(() => {
     if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        if (!isDesktop && mobileView === 'page') {
+          setMobileView('directory');
+          return;
+        }
         onClose();
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, isDesktop, mobileView, onClose]);
 
+  // Smooth scroll & temporary highlight when jumping from search
   useEffect(() => {
-    return () => {
-      if (copiedTimerRef.current !== null) {
-        window.clearTimeout(copiedTimerRef.current);
+    if (!isOpen || !highlightedSection) return;
+    if (!isDesktop && mobileView !== 'page') return;
+
+    const rafId = window.requestAnimationFrame(() => {
+      const targetEl = document.getElementById(`settings-sec-${highlightedSection.sectionId}`);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
+    });
+    const timer = window.setTimeout(() => {
+      setHighlightedSection(null);
+    }, 1800);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timer);
     };
+  }, [isOpen, highlightedSection, activePage, isDesktop, mobileView]);
+
+  const effectiveRadioTuner = radioTunerProp ?? playerRadioTuner;
+  const handleSelectRadioTuner = useCallback(
+    (tuner: RadioTunerMode) => {
+      if (onSelectRadioTunerProp) {
+        onSelectRadioTunerProp(tuner);
+      } else {
+        inAppPlayer.setRadioTuner(tuner);
+        setPlayerRadioTuner(tuner);
+      }
+    },
+    [onSelectRadioTunerProp]
+  );
+
+  const searchResults = useMemo(() => searchSettingsIndex(searchQuery), [searchQuery]);
+  const hasSearchQuery = searchQuery.trim().length > 0;
+
+  const selectPage = useCallback((pageId: SettingsPageId, fromMobileDirectory = false) => {
+    setActivePage(pageId);
+    setSearchQuery('');
+    setHighlightedSection(null);
+    if (fromMobileDirectory) {
+      setMobileView('page');
+    }
+    window.requestAnimationFrame(() => {
+      contentScrollRef.current?.scrollTo({ top: 0 });
+    });
   }, []);
+
+  const jumpToSearchResult = useCallback(
+    (pageId: SettingsPageId, sectionId: string) => {
+      setActivePage(pageId);
+      setMobileView('page');
+      setSearchQuery('');
+      setHighlightedSection({ sectionId, nonce: Date.now() });
+    },
+    []
+  );
+
+  const handleRailKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const idx = SETTINGS_PAGES.findIndex((p) => p.id === activePage);
+    if (idx < 0) return;
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowDown') {
+      nextIdx = (idx + 1) % SETTINGS_PAGES.length;
+    } else if (e.key === 'ArrowUp') {
+      nextIdx = (idx - 1 + SETTINGS_PAGES.length) % SETTINGS_PAGES.length;
+    } else if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = SETTINGS_PAGES.length - 1;
+    }
+    if (nextIdx !== null) {
+      e.preventDefault();
+      const targetPage = SETTINGS_PAGES[nextIdx];
+      selectPage(targetPage.id);
+      tabButtonRefs.current[targetPage.id]?.focus();
+    }
+  };
 
   if (!isOpen) return null;
 
-  const totalPlaylistTracks = playlists.reduce((acc, pl) => acc + pl.tracks.length, 0);
+  const activePageConfig =
+    SETTINGS_PAGES.find((p) => p.id === activePage) || SETTINGS_PAGES[0];
+  const ActivePageIcon = PAGE_ICONS[activePageConfig.id];
+  const effectiveOfflineCount = offlineTrackCount ?? downloadedTracks.length;
+  const updateAvailable = Boolean(updateCheckResult?.updateAvailable);
+  const highlightedSectionId = highlightedSection?.sectionId ?? null;
 
-  const getPayload = () =>
-    buildBackupPayload({
-      likedTracks,
-      playlists,
-      downloadedTracks,
-      theme: currentTheme,
+  const pageSummaries = (pageId: SettingsPageId) =>
+    getSettingsPageSummary({
+      pageId,
+      currentTheme,
       customization,
+      sleepTimerRemainingSec,
+      sleepAtTrackEnd,
+      likedCount: likedTracks.length,
+      offlineCount: effectiveOfflineCount,
+      updateAvailable,
     });
 
-  const handleExportDownload = () => {
-    setBackupError(null);
-    try {
-      const payload = getPayload();
-      const filename = downloadBackupFile(payload);
-      const msg = `Exported backup to ${filename}`;
-      setBackupSuccess(msg);
-      onNotify(msg);
-    } catch (err: any) {
-      setBackupError(err?.message || 'Failed to export backup file.');
+  const renderActivePageBody = () => {
+    switch (activePage) {
+      case 'appearance':
+        return (
+          <AppearancePage
+            currentTheme={currentTheme}
+            onSelectTheme={onSelectTheme}
+            accentConfig={accentConfig}
+            onAccentConfigChange={setAccentConfig}
+            customization={customization}
+            onUpdateCustomization={onUpdateCustomization}
+            dynamicAccentHex={dynamicAccentHex}
+            onNotify={onNotify}
+            highlightedSectionId={highlightedSectionId}
+          />
+        );
+      case 'playback':
+        return (
+          <PlaybackPage
+            customization={customization}
+            onUpdateCustomization={onUpdateCustomization}
+            skippedTrackCount={skippedTrackCount}
+            onResetSkipHistory={onResetSkipHistory}
+            radioTuner={effectiveRadioTuner}
+            onSelectRadioTuner={handleSelectRadioTuner}
+            onNotify={onNotify}
+            highlightedSectionId={highlightedSectionId}
+          />
+        );
+      case 'equalizer':
+        return (
+          <EqualizerPage
+            customization={customization}
+            onUpdateCustomization={onUpdateCustomization}
+            onNotify={onNotify}
+            highlightedSectionId={highlightedSectionId}
+          />
+        );
+      case 'timers':
+        return (
+          <TimersShortcutsPage
+            sleepTimerRemainingSec={sleepTimerRemainingSec}
+            sleepAtTrackEnd={sleepAtTrackEnd}
+            onSetSleepTimer={onSetSleepTimer}
+            onSetSleepAtTrackEnd={onSetSleepAtTrackEnd}
+            onNotify={onNotify}
+            highlightedSectionId={highlightedSectionId}
+          />
+        );
+      case 'library':
+        return (
+          <LibraryBackupPage
+            currentTheme={currentTheme}
+            accentConfig={accentConfig}
+            customization={customization}
+            likedTracks={likedTracks}
+            playlists={playlists}
+            downloadedTracks={downloadedTracks}
+            onRestoreBackup={onRestoreBackup}
+            onNotify={onNotify}
+            downloadsDirectory={downloadsDirectory}
+            offlineTrackCount={offlineTrackCount}
+            offlineStorageBytes={offlineStorageBytes}
+            onClearCache={onClearCache}
+            highlightedSectionId={highlightedSectionId}
+          />
+        );
+      case 'updates':
+        return (
+          <UpdatesInfoPage
+            updateCheckResult={updateCheckResult}
+            updateCheckError={updateCheckError}
+            isCheckingUpdate={isCheckingUpdate}
+            onCheckForUpdates={onCheckForUpdates}
+            onOpenUpdatePrompt={onOpenUpdatePrompt}
+            onOpenWebsite={onOpenWebsite}
+            onClose={onClose}
+            onNotify={onNotify}
+            highlightedSectionId={highlightedSectionId}
+          />
+        );
+      case 'tools':
+        return (
+          <ToolsDiagnosticsPage
+            onClose={onClose}
+            onOpenDiagnostics={onOpenDiagnostics}
+            onOpenHandoff={onOpenHandoff}
+            onOpenLocalMusic={onOpenLocalMusic}
+            onOpenSoundCapsule={onOpenSoundCapsule}
+            downloadsDirectory={downloadsDirectory}
+            localTrackCount={localTrackCount}
+            localFolderCount={localFolderCount}
+            highlightedSectionId={highlightedSectionId}
+          />
+        );
     }
   };
 
-  const handleCopyBackup = async () => {
-    setBackupError(null);
-    try {
-      const payload = getPayload();
-      const json = JSON.stringify(payload, null, 2);
-      await navigator.clipboard.writeText(json);
-      setCopiedJson(true);
-      setBackupSuccess('Backup JSON copied to clipboard.');
-      onNotify('Backup JSON copied to clipboard');
-      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = window.setTimeout(() => setCopiedJson(false), 2500);
-    } catch {
-      setBackupError('Clipboard permission unavailable. Please use "Export Backup (.json)" instead.');
-    }
-  };
+  const renderSearchResultsList = () => (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <span className="text-xs font-medium text-[var(--fm-text-muted)] tabular-nums">
+          {searchResults.length} {searchResults.length === 1 ? 'matching setting' : 'matching settings'}
+        </span>
+        <button
+          type="button"
+          onClick={() => setSearchQuery('')}
+          className="text-xs font-semibold text-[var(--fm-accent)] hover:underline cursor-pointer"
+        >
+          Clear search
+        </button>
+      </div>
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setBackupError(null);
-    setBackupSuccess(null);
+      {searchResults.length === 0 ? (
+        <div className="rounded-2xl bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] p-6 text-center space-y-2">
+          <p className="text-sm font-semibold text-[var(--fm-text)]">
+            No settings match &ldquo;{searchQuery.trim()}&rdquo;
+          </p>
+          <p className="text-xs text-[var(--fm-text-muted)]">
+            Try searching for theme, crossfade, equalizer, sleep, backup, or shortcuts.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {searchResults.map((entry) => {
+            const targetPage = SETTINGS_PAGES.find((p) => p.id === entry.pageId);
+            const EntryIcon = PAGE_ICONS[entry.pageId];
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                onClick={() => jumpToSearchResult(entry.pageId, entry.sectionId)}
+                className="w-full p-3.5 rounded-2xl bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)] hover:border-[var(--fm-accent-border)] text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-[var(--fm-accent-subtle)] text-[var(--fm-accent)] flex items-center justify-center shrink-0 mt-0.5">
+                    <EntryIcon className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[var(--fm-text)] truncate">
+                      {entry.title}
+                    </div>
+                    <p className="text-xs text-[var(--fm-text-muted)] truncate mt-0.5">
+                      {entry.subtitle}
+                    </p>
+                    {targetPage && (
+                      <span className="inline-block text-[11px] font-medium text-[var(--fm-accent)] mt-1">
+                        {targetPage.label}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-[var(--fm-text-muted)] shrink-0" />
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 
-    try {
-      const text = await file.text();
-      const parsed = parseBackupJson(text);
-      setPendingBackup(parsed);
-      setPendingSourceLabel(file.name);
-    } catch (err: any) {
-      setPendingBackup(null);
-      setBackupError(err?.message || 'Could not read backup file.');
-    } finally {
-      e.target.value = '';
-    }
-  };
-
-  const handleParsePastedJson = () => {
-    setBackupError(null);
-    setBackupSuccess(null);
-    if (!pasteInput.trim()) {
-      setBackupError('Paste your FM Music backup JSON first.');
-      return;
-    }
-    try {
-      const parsed = parseBackupJson(pasteInput);
-      setPendingBackup(parsed);
-      setPendingSourceLabel('Pasted JSON');
-    } catch (err: any) {
-      setPendingBackup(null);
-      setBackupError(err?.message || 'Invalid JSON backup text.');
-    }
-  };
-
-  const handleConfirmRestore = () => {
-    if (!pendingBackup) return;
-    onRestoreBackup(pendingBackup, restoreMode);
-    const summary = `${
-      restoreMode === 'merge' ? 'Merged' : 'Restored'
-    } ${pendingBackup.likedTracks.length} liked songs, ${pendingBackup.playlists.length} playlists, and ${pendingBackup.downloadedTracks.length} offline tracks.`;
-    setBackupSuccess(summary);
-    setPendingBackup(null);
-    setPasteInput('');
-    setShowPasteArea(false);
-  };
-
-  const GLASS_PRESETS: Array<{ id: GlassPreset; label: string; blur: number }> = [
-    { id: 'subtle', label: 'Subtle', blur: 12 },
-    { id: 'balanced', label: 'Balanced', blur: 24 },
-    { id: 'ultra-frost', label: 'Ultra Frost', blur: 34 },
-    { id: 'crystal', label: 'Clear Crystal', blur: 18 },
-  ];
-
-  const ARTWORK_STYLES: Array<{ id: ArtworkStyle; label: string }> = [
-    { id: 'card', label: 'Card' },
-    { id: 'vinyl', label: 'Vinyl' },
-    { id: 'glow', label: 'Ambient' },
-  ];
-
-  const LYRICS_PROVIDERS: Array<{ id: LyricsProviderPreference; label: string; desc: string }> = [
-    { id: 'auto', label: 'Auto (LRCLIB + Lyrics.ovh)', desc: 'Synced timestamps first, plain lyrics fallback' },
-    { id: 'lrclib', label: 'LRCLIB Synced', desc: 'Time-synced and plain lyrics' },
-    { id: 'lyricsovh', label: 'Lyrics.ovh', desc: 'Standard plain-text lookup' },
-  ];
-
-  const parsedCustomSleep = parseInt(customSleepMin, 10);
-  const customSleepValid = Number.isFinite(parsedCustomSleep) && parsedCustomSleep >= 1 && parsedCustomSleep <= 480;
+  const renderSearchField = (placeholder = 'Search settings...') => (
+    <div className="relative flex items-center">
+      <Search className="w-4 h-4 text-[var(--fm-text-muted)] absolute left-3 pointer-events-none" />
+      <input
+        ref={searchInputRef}
+        type="search"
+        value={searchQuery}
+        onChange={(e) => setSearchQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && searchResults.length > 0) {
+            e.preventDefault();
+            jumpToSearchResult(searchResults[0].pageId, searchResults[0].sectionId);
+          }
+        }}
+        placeholder={placeholder}
+        aria-label="Search settings"
+        className="w-full h-10 pl-9 pr-8 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)] text-xs sm:text-sm text-[var(--fm-text)] placeholder-[var(--fm-text-muted)]/65 focus:border-[var(--fm-accent)]"
+      />
+      {hasSearchQuery && (
+        <button
+          type="button"
+          onClick={() => setSearchQuery('')}
+          aria-label="Clear settings search"
+          className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] absolute right-2 cursor-pointer"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
+      className="fixed inset-0 z-50 bg-black/70 flex items-end md:items-center justify-center p-0 md:p-4 animate-fade-in"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Settings"
+        aria-labelledby={titleId}
         onClick={(e) => e.stopPropagation()}
-        className="liquid-glass-strong w-full sm:max-w-2xl rounded-t-3xl sm:rounded-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 text-[var(--fm-text)] animate-scale-in max-h-[90vh] flex flex-col"
+        className="liquid-glass-strong w-full h-[92dvh] max-h-[92dvh] md:w-full md:max-w-4xl lg:max-w-[940px] md:h-[min(86vh,720px)] md:max-h-[86vh] rounded-t-3xl md:rounded-3xl text-[var(--fm-text)] animate-scale-in flex flex-col overflow-hidden"
       >
-        {/* Modal Header */}
-        <div className="flex items-center justify-between gap-3 pb-4 border-b border-[var(--fm-glass-border)]">
-          <div className="min-w-0">
-            <h2 className="text-lg sm:text-xl font-semibold tracking-tight">Settings</h2>
-            <p className="text-xs text-[var(--fm-text-muted)] mt-0.5 truncate">
-              Appearance, playback, equalizer, and backups
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-10 h-10 rounded-full liquid-glass-button flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer shrink-0"
-            aria-label="Close settings"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Navigation Tabs */}
-        <div className="mt-4 p-1 rounded-2xl liquid-glass grid grid-cols-5 gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => setActiveTab('themes')}
-            className={`min-h-11 px-1.5 py-1.5 sm:py-0 rounded-xl text-[11px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors cursor-pointer ${
-              activeTab === 'themes'
-                ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-sm'
-                : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-            }`}
-          >
-            <Palette className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Themes</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('player')}
-            className={`min-h-11 px-1.5 py-1.5 sm:py-0 rounded-xl text-[11px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors cursor-pointer ${
-              activeTab === 'player'
-                ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-sm'
-                : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-            }`}
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Player</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('eq')}
-            className={`min-h-11 px-1.5 py-1.5 sm:py-0 rounded-xl text-[11px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors cursor-pointer ${
-              activeTab === 'eq'
-                ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-sm'
-                : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-            }`}
-          >
-            <Sliders className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">EQ</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('backup')}
-            className={`min-h-11 px-1.5 py-1.5 sm:py-0 rounded-xl text-[11px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors cursor-pointer ${
-              activeTab === 'backup'
-                ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-sm'
-                : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-            }`}
-          >
-            <FileJson className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Backup</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('apk')}
-            className={`min-h-11 px-1.5 py-1.5 sm:py-0 rounded-xl text-[11px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors cursor-pointer relative ${
-              activeTab === 'apk'
-                ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-sm'
-                : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-            }`}
-          >
-            <Smartphone className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">APK</span>
-            {updateCheckResult?.updateAvailable && activeTab !== 'apk' && (
-              <span className="w-2 h-2 rounded-full bg-[var(--fm-accent)] absolute top-1.5 right-1.5 sm:top-2 sm:right-2" />
-            )}
-          </button>
-        </div>
-
-        {/* Scrollable Content */}
-        <div className="mt-4 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4 pr-1 pb-2">
-          {activeTab === 'themes' && (
-            <div className="space-y-5">
-              {/* Theme Picker */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-semibold text-[var(--fm-text-muted)]">
-                    Color themes
-                  </h3>
-                  <span className="text-xs tabular-nums text-[var(--fm-text-muted)]">{THEMES.length} themes</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {THEMES.map((theme) => {
-                    const isActive = theme.id === currentTheme;
-                    return (
-                      <button
-                        key={theme.id}
-                        type="button"
-                        onClick={() => onSelectTheme(theme.id)}
-                        className={`p-4 rounded-2xl text-left transition-colors cursor-pointer flex flex-col justify-between gap-3 ${
-                          isActive
-                            ? 'liquid-glass ring-2 ring-[var(--fm-accent)]'
-                            : 'liquid-glass-button'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <div className="flex items-center -space-x-1.5">
-                              {theme.previewSwatches.map((swatch, idx) => (
-                                <span
-                                  key={idx}
-                                  style={{ backgroundColor: swatch }}
-                                  className="w-5 h-5 rounded-full border border-white/30 shadow-xs"
-                                />
-                              ))}
-                            </div>
-                            <span className="text-xs font-medium text-[var(--fm-text-muted)] flex items-center gap-1">
-                              {theme.isLight ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-                              {theme.isLight ? 'Light' : 'Dark'}
-                            </span>
-                          </div>
-                          {isActive && (
-                            <span className="w-6 h-6 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] flex items-center justify-center shrink-0">
-                              <Check className="w-3.5 h-3.5" />
-                            </span>
-                          )}
-                        </div>
-
-                        <div>
-                          <h4 className="text-sm font-semibold text-[var(--fm-text)]">{theme.name}</h4>
-                          <p className="text-xs text-[var(--fm-text-muted)] mt-0.5 leading-snug">
-                            {theme.subtitle}
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Accent Color Palette */}
-              <div className="liquid-glass rounded-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Palette className="w-4 h-4 text-[var(--fm-accent)]" />
-                    <h4 className="text-sm font-semibold">Accent color</h4>
-                  </div>
-                  <span className="text-xs text-[var(--fm-text-muted)] font-medium capitalize">
-                    {accentConfig.mode === 'preset' ? accentConfig.presetId?.replace('-', ' ') : accentConfig.mode}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
-                  {CURATED_ACCENTS.map((accent) => {
-                    const isSelected = accentConfig.mode === 'preset' && accentConfig.presetId === accent.id;
-                    return (
-                      <button
-                        key={accent.id}
-                        type="button"
-                        onClick={() => {
-                          const newConfig: AccentConfig = { mode: 'preset', presetId: accent.id };
-                          setAccentConfig(newConfig);
-                          setStoredAccent(newConfig);
-                          onNotify(`Accent color updated to ${accent.name}`);
-                        }}
-                        className={`p-2.5 rounded-xl border flex items-center gap-2 transition-colors cursor-pointer ${
-                          isSelected
-                            ? 'border-[var(--fm-accent)] bg-[var(--fm-accent-subtle)] ring-1 ring-[var(--fm-accent)]'
-                            : 'border-[var(--fm-glass-border)] bg-[var(--fm-glass)] hover:bg-[var(--fm-surface-hover)]'
-                        }`}
-                      >
-                        <span
-                          style={{ backgroundColor: accent.hex }}
-                          className="w-4 h-4 rounded-full border border-white/40 shrink-0 shadow-xs"
-                        />
-                        <span className="text-xs font-medium truncate text-[var(--fm-text)]">{accent.name}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Dynamic Color from Track Artwork */}
-              <div className="liquid-glass rounded-2xl p-4 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span
-                      style={{ backgroundColor: dynamicAccentHex || 'var(--fm-accent)' }}
-                      className="w-3.5 h-3.5 rounded-full border border-white/30 shrink-0"
-                    />
-                    <h4 className="text-sm font-semibold">Dynamic color</h4>
-                  </div>
-                  <p className="text-xs text-[var(--fm-text-muted)] mt-0.5 leading-snug">
-                    Adapts accent color to the active track artwork
-                    {customization.dynamicColorEnabled && dynamicAccentHex ? ` · ${dynamicAccentHex.toUpperCase()}` : ''}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateCustomization({ dynamicColorEnabled: !customization.dynamicColorEnabled })
-                  }
-                  className={`min-h-10 px-4 rounded-xl text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
-                    customization.dynamicColorEnabled
-                      ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                      : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                  }`}
-                >
-                  {customization.dynamicColorEnabled ? 'On' : 'Off'}
-                </button>
-              </div>
-
-              {/* Liquid Glass Effect Customizer */}
-              <div className="liquid-glass rounded-2xl p-4 space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-[var(--fm-accent)]" />
-                    <h4 className="text-sm font-semibold">Glass surface</h4>
-                  </div>
-                  <span className="text-xs font-mono tabular-nums text-[var(--fm-accent)]">
-                    {customization.glassBlurPx}px blur
-                  </span>
-                </div>
-
-                {/* Presets */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {GLASS_PRESETS.map((preset) => {
-                    const active = customization.glassPreset === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() =>
-                          onUpdateCustomization({
-                            glassPreset: preset.id,
-                            glassBlurPx: preset.blur,
-                          })
-                        }
-                        className={`min-h-10 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                            : 'liquid-glass-button text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Blur Depth Slider */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs text-[var(--fm-text-muted)]">
-                    <span>Blur depth</span>
-                    <span className="font-mono tabular-nums">{customization.glassBlurPx}px</span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="Glass blur depth"
-                    min={8}
-                    max={40}
-                    step={2}
-                    value={customization.glassBlurPx}
-                    onChange={(e) => onUpdateCustomization({ glassBlurPx: Number(e.target.value) })}
-                    className="w-full fm-range"
-                  />
-                </div>
-
-                {/* Ambient Backdrop Toggle */}
-                <div className="flex items-center justify-between gap-3 pt-1">
-                  <div>
-                    <p className="text-xs sm:text-sm font-semibold">Ambient backdrop</p>
-                    <p className="text-xs text-[var(--fm-text-muted)]">
-                      Soft color wash behind frosted panels
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateCustomization({ ambientOrbsEnabled: !customization.ambientOrbsEnabled })
-                    }
-                    className={`min-h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer transition-colors shrink-0 ${
-                      customization.ambientOrbsEnabled
-                        ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                        : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                    }`}
-                  >
-                    {customization.ambientOrbsEnabled ? 'On' : 'Off'}
-                  </button>
-                </div>
-              </div>
+        {/* Top Header */}
+        <header className="px-4 py-3.5 md:px-6 md:py-4 border-b border-[var(--fm-glass-border)] flex items-center justify-between gap-3 shrink-0">
+          {!isDesktop && mobileView === 'page' ? (
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileView('directory')}
+                aria-label="Back to Settings directory"
+                className="min-h-10 pl-2 pr-3 rounded-xl liquid-glass-button inline-flex items-center gap-1 text-xs font-semibold text-[var(--fm-text)] cursor-pointer shrink-0"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                <span>Settings</span>
+              </button>
+              <h2 id={titleId} className="text-base font-semibold tracking-tight truncate">
+                {activePageConfig.label}
+              </h2>
             </div>
-          )}
-
-          {activeTab === 'player' && (
-            <div className="space-y-4">
-              {/* Crossfade */}
-              <div className="liquid-glass rounded-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <AudioWaveform className="w-4 h-4 text-[var(--fm-accent)] shrink-0" />
-                    <div className="min-w-0">
-                      <h4 className="text-sm font-semibold">Crossfade</h4>
-                      <p className="text-xs text-[var(--fm-text-muted)]">
-                        Blend transitions between consecutive tracks
-                      </p>
-                    </div>
-                  </div>
-                  <span className="text-xs font-mono font-semibold tabular-nums text-[var(--fm-accent)] shrink-0">
-                    {customization.crossfadeSeconds === 0 ? 'Off' : `${customization.crossfadeSeconds}s`}
-                  </span>
-                </div>
-
-                <input
-                  type="range"
-                  aria-label="Crossfade seconds"
-                  min={0}
-                  max={12}
-                  step={1}
-                  value={customization.crossfadeSeconds}
-                  onChange={(e) => onUpdateCustomization({ crossfadeSeconds: Number(e.target.value) })}
-                  className="w-full fm-range"
-                />
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  {[0, 3, 6, 9, 12].map((sec) => (
-                    <button
-                      key={sec}
-                      type="button"
-                      onClick={() => onUpdateCustomization({ crossfadeSeconds: sec })}
-                      className={`min-h-9 px-3 rounded-xl text-xs font-semibold tabular-nums cursor-pointer transition-colors ${
-                        customization.crossfadeSeconds === sec
-                          ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                          : 'liquid-glass-button text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-                      }`}
-                    >
-                      {sec === 0 ? 'Off' : `${sec}s`}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Sleep Timer */}
-              <div className="liquid-glass rounded-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Clock className="w-4 h-4 text-[var(--fm-accent)] shrink-0" />
-                    <div className="min-w-0">
-                      <h4 className="text-sm font-semibold">Sleep timer</h4>
-                      <p className="text-xs text-[var(--fm-text-muted)]">
-                        Pause playback after a set duration
-                      </p>
-                    </div>
-                  </div>
-                  <span className="text-xs font-mono font-semibold tabular-nums text-[var(--fm-accent)] shrink-0">
-                    {sleepAtTrackEnd
-                      ? 'End of song'
-                      : sleepTimerRemainingSec
-                      ? formatCountdown(sleepTimerRemainingSec)
-                      : 'Off'}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2 flex-wrap">
+          ) : (
+            <div className="flex items-center gap-2 min-w-0">
+              {isDesktop ? (
+                <nav aria-label="Settings breadcrumb" className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      onSetSleepTimer(null);
-                      onSetSleepAtTrackEnd(false);
-                    }}
-                    className={`min-h-9 px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
-                      !sleepTimerRemainingSec && !sleepAtTrackEnd
-                        ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                        : 'liquid-glass-button text-[var(--fm-text-muted)]'
+                    onClick={() => setSearchQuery('')}
+                    className={`text-base lg:text-lg font-semibold tracking-tight ${
+                      hasSearchQuery
+                        ? 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer'
+                        : 'text-[var(--fm-text)]'
                     }`}
+                    id={titleId}
                   >
-                    Off
+                    Settings
                   </button>
-                  {[10, 15, 30, 45, 60].map((min) => (
-                    <button
-                      key={min}
-                      type="button"
-                      onClick={() => onSetSleepTimer(min)}
-                      className="min-h-9 px-3 rounded-xl liquid-glass-button text-xs font-semibold tabular-nums text-[var(--fm-text)] hover:border-[var(--fm-accent)] cursor-pointer"
-                    >
-                      {min}m
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => onSetSleepAtTrackEnd(!sleepAtTrackEnd)}
-                    className={`min-h-9 px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
-                      sleepAtTrackEnd
-                        ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                        : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                    }`}
-                  >
-                    End of song
-                  </button>
-                </div>
-
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (customSleepValid) {
-                      onSetSleepTimer(parsedCustomSleep);
-                      setCustomSleepMin('');
-                    }
-                  }}
-                  className="flex items-center gap-2 pt-1"
-                >
-                  <input
-                    type="number"
-                    min={1}
-                    max={480}
-                    value={customSleepMin}
-                    onChange={(e) => setCustomSleepMin(e.target.value)}
-                    placeholder="Custom minutes (1–480)"
-                    className="flex-1 min-w-0 h-10 px-3 rounded-xl liquid-glass-input text-xs text-[var(--fm-text)] placeholder-[var(--fm-text-muted)]/60 focus:outline-none focus:border-[var(--fm-accent)]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!customSleepValid}
-                    className="h-10 px-3.5 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-semibold text-xs disabled:opacity-40 cursor-pointer shrink-0"
-                  >
-                    Set
-                  </button>
-                </form>
-              </div>
-
-              {/* Playback Speed & Appearance Customization */}
-              <div className="liquid-glass rounded-2xl p-4 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2">
-                    <Gauge className="w-4 h-4 text-[var(--fm-accent)]" />
-                    <h4 className="text-sm font-semibold">Playback speed</h4>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {[0.75, 1, 1.25, 1.5].map((rate) => (
-                      <button
-                        key={rate}
-                        type="button"
-                        onClick={() => onUpdateCustomization({ playbackRate: rate })}
-                        className={`min-h-9 px-2.5 rounded-xl text-xs font-semibold tabular-nums cursor-pointer transition-colors ${
-                          customization.playbackRate === rate
-                            ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                            : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                        }`}
-                      >
-                        {rate}×
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-2 pt-3 border-t border-[var(--fm-glass-border)]">
-                  <div className="flex items-center gap-2">
-                    <Disc3 className="w-4 h-4 text-[var(--fm-accent)]" />
-                    <h4 className="text-sm font-semibold">Now playing artwork</h4>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {ARTWORK_STYLES.map((style) => (
-                      <button
-                        key={style.id}
-                        type="button"
-                        onClick={() => onUpdateCustomization({ artworkStyle: style.id })}
-                        className={`min-h-10 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
-                          customization.artworkStyle === style.id
-                            ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                            : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                        }`}
-                      >
-                        {style.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--fm-glass-border)]">
-                  <div>
-                    <p className="text-sm font-semibold">Visualizer bars</p>
-                    <p className="text-xs text-[var(--fm-text-muted)]">
-                      Show playback level indicator on cover art
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateCustomization({ showVisualizer: !customization.showVisualizer })
-                    }
-                    className={`min-h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer shrink-0 transition-colors ${
-                      customization.showVisualizer
-                        ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                        : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                    }`}
-                  >
-                    {customization.showVisualizer ? 'Visible' : 'Hidden'}
-                  </button>
-                </div>
-
-                {/* Smart Shuffle */}
-                <div className="pt-3 border-t border-[var(--fm-glass-border)] space-y-2">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-start gap-2">
-                      <Shuffle className="w-4 h-4 text-[var(--fm-accent)] shrink-0 mt-0.5" />
-                      <div>
-                        <p className="text-sm font-semibold">Smart shuffle</p>
-                        <p className="text-xs text-[var(--fm-text-muted)]">
-                          Weights liked songs higher (3.2×) and lowers recently skipped tracks
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateCustomization({ smartShuffleEnabled: !customization.smartShuffleEnabled })
-                      }
-                      className={`min-h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer shrink-0 transition-colors ${
-                        customization.smartShuffleEnabled
-                          ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                          : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                      }`}
-                    >
-                      {customization.smartShuffleEnabled ? 'Smart' : 'Standard'}
-                    </button>
-                  </div>
-                  {skippedTrackCount > 0 && (
-                    <div className="flex items-center justify-between text-xs text-[var(--fm-text-muted)] pl-6">
-                      <span className="tabular-nums">
-                        {skippedTrackCount} recently skipped {skippedTrackCount === 1 ? 'track' : 'tracks'} weighted lower
-                      </span>
-                      <button
-                        type="button"
-                        onClick={onResetSkipHistory}
-                        className="text-[var(--fm-accent)] hover:underline font-semibold cursor-pointer"
-                      >
-                        Reset skips
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Loudness Normalization */}
-                <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--fm-glass-border)]">
-                  <div>
-                    <p className="text-sm font-semibold">Volume normalization</p>
-                    <p className="text-xs text-[var(--fm-text-muted)]">
-                      Keep perceived loudness balanced across tracks
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateCustomization({
-                        loudnessNormalization: !customization.loudnessNormalization,
-                      })
-                    }
-                    className={`min-h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer shrink-0 transition-colors ${
-                      customization.loudnessNormalization
-                        ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                        : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                    }`}
-                  >
-                    {customization.loudnessNormalization ? 'On' : 'Off'}
-                  </button>
-                </div>
-
-                {/* Ad-Free Web Audio Only */}
-                <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--fm-glass-border)]">
-                  <div className="flex items-start gap-2">
-                    <ShieldCheck className="w-4 h-4 text-[var(--fm-accent)] shrink-0 mt-0.5" />
-                    <div>
-                      <p className="text-sm font-semibold">Direct audio streams only</p>
-                      <p className="text-xs text-[var(--fm-text-muted)]">
-                        Use ad-free audio engines and block video embed fallbacks
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateCustomization({
-                        adFreeOnly: !customization.adFreeOnly,
-                      })
-                    }
-                    className={`min-h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer shrink-0 transition-colors ${
-                      customization.adFreeOnly
-                        ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                        : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                    }`}
-                  >
-                    {customization.adFreeOnly ? 'Protected' : 'Allow embeds'}
-                  </button>
-                </div>
-              </div>
-
-              {/* Home Layout & Startup Customization */}
-              <div className="liquid-glass rounded-2xl p-4 space-y-3">
-                <div>
-                  <h4 className="text-sm font-semibold">Home &amp; startup</h4>
-                  <p className="text-xs text-[var(--fm-text-muted)]">
-                    Default launch tab and visible Home sections
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      { id: 'home', label: 'Home' },
-                      { id: 'search', label: 'Search' },
-                      { id: 'library', label: 'Library' },
-                    ] as const
-                  ).map((tab) => {
-                    const active = customization.startupTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => onUpdateCustomization({ startupTab: tab.id })}
-                        className={`min-h-9 px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                            : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  {(
-                    [
-                      { key: 'showContinueListening', label: 'Continue Listening' },
-                      { key: 'showPersonalMixes', label: 'Personal Mixes' },
-                      { key: 'showRegionalCharts', label: 'Live Charts' },
-                      { key: 'showMoodTiles', label: 'Mood Tiles' },
-                    ] as const
-                  ).map((item) => {
-                    const enabled = customization[item.key];
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        onClick={() => onUpdateCustomization({ [item.key]: !enabled })}
-                        className={`min-h-9 px-3 py-2 rounded-xl text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors text-left ${
-                          enabled
-                            ? 'bg-[var(--fm-accent-subtle)] text-[var(--fm-accent)] border border-[var(--fm-accent-border)]'
-                            : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                        }`}
-                      >
-                        <span className="truncate">{item.label}</span>
-                        <span className="shrink-0">{enabled ? 'On' : 'Off'}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Desktop Keyboard Shortcuts */}
-              <div className="liquid-glass rounded-2xl p-4 space-y-2.5">
-                <h4 className="text-sm font-semibold">Keyboard shortcuts</h4>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs text-[var(--fm-text-muted)]">
-                  {[
-                    ['Space', 'Play / Pause'],
-                    ['N / P', 'Next / Prev'],
-                    ['← / →', 'Seek ±5s'],
-                    ['↑ / ↓', 'Volume ±5%'],
-                    ['L', 'Like track'],
-                    ['Y', 'Lyrics'],
-                    ['Q', 'Queue'],
-                    ['S / R', 'Shuffle / Repeat'],
-                    ['Ctrl+F', 'Search'],
-                  ].map(([keyCap, action]) => (
-                    <div key={keyCap} className="flex items-center gap-2 min-w-0">
-                      <kbd className="px-1.5 py-0.5 rounded-md bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)] font-mono text-[11px] text-[var(--fm-text)] shrink-0">
-                        {keyCap}
-                      </kbd>
-                      <span className="truncate">{action}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Lyrics Provider Customization */}
-              <div className="liquid-glass rounded-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-[var(--fm-accent)]" />
-                    <div>
-                      <h4 className="text-sm font-semibold">Lyrics provider</h4>
-                      <p className="text-xs text-[var(--fm-text-muted)]">
-                        Built-in lookup sources
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateCustomization({ autoFetchLyrics: !customization.autoFetchLyrics })
-                    }
-                    className={`min-h-9 px-3 rounded-full text-xs font-semibold cursor-pointer shrink-0 transition-colors ${
-                      customization.autoFetchLyrics
-                        ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                        : 'liquid-glass-button text-[var(--fm-text-muted)]'
-                    }`}
-                  >
-                    Auto-fetch: {customization.autoFetchLyrics ? 'On' : 'Off'}
-                  </button>
-                </div>
-
-                <div className="space-y-2">
-                  {LYRICS_PROVIDERS.map((prov) => {
-                    const active = customization.lyricsProvider === prov.id;
-                    return (
-                      <button
-                        key={prov.id}
-                        type="button"
-                        onClick={() => onUpdateCustomization({ lyricsProvider: prov.id })}
-                        className={`w-full p-3 rounded-xl text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                          active
-                            ? 'liquid-glass ring-2 ring-[var(--fm-accent)]'
-                            : 'liquid-glass-button'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="text-xs sm:text-sm font-semibold">{prov.label}</p>
-                          <p className="text-xs text-[var(--fm-text-muted)]">{prov.desc}</p>
-                        </div>
-                        {active && (
-                          <span className="w-6 h-6 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] flex items-center justify-center shrink-0">
-                            <Check className="w-3.5 h-3.5" />
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Diagnostics Link */}
-              <div className="liquid-glass rounded-2xl p-4 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <h4 className="text-sm font-semibold">Diagnostics</h4>
-                  <p className="text-xs text-[var(--fm-text-muted)] mt-0.5">
-                    Inspect session tokens, stream engine, and EQ status
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenDiagnostics();
-                  }}
-                  className="min-h-10 px-3.5 py-2 rounded-xl liquid-glass-button text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
-                >
-                  <ShieldCheck className="w-4 h-4 text-[var(--fm-accent)]" />
-                  <span>Open</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'eq' && (
-            <EqualizerPanel
-              config={customization.equalizer}
-              onChange={(eq) => onUpdateCustomization({ equalizer: eq })}
-              onNotify={onNotify}
-            />
-          )}
-
-          {activeTab === 'backup' && (
-            <div className="space-y-4">
-              {/* Library Snapshot */}
-              <div className="liquid-glass rounded-2xl p-4">
-                <h3 className="text-xs font-semibold text-[var(--fm-text-muted)] mb-3">
-                  Library summary
-                </h3>
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="p-3 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)]">
-                    <div className="flex items-center gap-1.5 text-[var(--fm-accent)] text-xs font-medium">
-                      <Heart className="w-3.5 h-3.5" />
-                      <span>Liked</span>
-                    </div>
-                    <p className="text-xl font-semibold tabular-nums mt-1">{likedTracks.length}</p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)]">
-                    <div className="flex items-center gap-1.5 text-[var(--fm-accent)] text-xs font-medium">
-                      <ListMusic className="w-3.5 h-3.5" />
-                      <span>Playlists</span>
-                    </div>
-                    <p className="text-xl font-semibold tabular-nums mt-1">
-                      {playlists.length}
-                      <span className="text-xs font-normal text-[var(--fm-text-muted)] ml-1">
-                        ({totalPlaylistTracks})
-                      </span>
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)]">
-                    <div className="flex items-center gap-1.5 text-[var(--fm-accent)] text-xs font-medium">
-                      <HardDrive className="w-3.5 h-3.5" />
-                      <span>Offline</span>
-                    </div>
-                    <p className="text-xl font-semibold tabular-nums mt-1">{downloadedTracks.length}</p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Status Alerts */}
-              {backupError && (
-                <div className="p-3.5 rounded-2xl bg-red-500/15 border border-red-500/35 flex items-start gap-2.5 text-xs">
-                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                  <span className="text-[var(--fm-text)]">{backupError}</span>
-                </div>
-              )}
-
-              {backupSuccess && (
-                <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 flex items-start gap-2.5 text-xs">
-                  <CheckCircle2 className="w-4 h-4 text-[var(--fm-accent)] shrink-0 mt-0.5" />
-                  <span className="text-[var(--fm-text)]">{backupSuccess}</span>
-                </div>
-              )}
-
-              {/* Export Backup */}
-              <div className="liquid-glass rounded-2xl p-4 space-y-3">
-                <div>
-                  <h4 className="text-sm font-semibold">Export backup</h4>
-                  <p className="text-xs text-[var(--fm-text-muted)] mt-0.5">
-                    Save playlists, liked tracks, offline library, themes, and settings as JSON
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleExportDownload}
-                    className="min-h-11 px-4 py-2.5 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-semibold text-xs sm:text-sm flex items-center gap-2 cursor-pointer shadow-sm hover:opacity-95 transition-opacity"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>Export (.json)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCopyBackup}
-                    className="min-h-11 px-4 py-2.5 rounded-xl liquid-glass-button text-xs sm:text-sm font-semibold flex items-center gap-2 cursor-pointer"
-                  >
-                    {copiedJson ? <Check className="w-4 h-4 text-[var(--fm-accent)]" /> : <Copy className="w-4 h-4" />}
-                    <span>{copiedJson ? 'Copied' : 'Copy JSON'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Import Backup */}
-              <div className="liquid-glass rounded-2xl p-4 space-y-3">
-                <div>
-                  <h4 className="text-sm font-semibold">Import backup</h4>
-                  <p className="text-xs text-[var(--fm-text-muted)] mt-0.5">
-                    Restore from an exported JSON file or pasted backup data
-                  </p>
-                </div>
-
-                {/* Merge vs Replace Mode */}
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-medium text-[var(--fm-text-muted)]">Restore mode:</span>
-                  <div className="p-1 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)] flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setRestoreMode('merge')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                        restoreMode === 'merge'
-                          ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                          : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-                      }`}
-                    >
-                      Merge
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRestoreMode('replace')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                        restoreMode === 'replace'
-                          ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)]'
-                          : 'text-[var(--fm-text-muted)] hover:text-[var(--fm-text)]'
-                      }`}
-                    >
-                      Replace
-                    </button>
-                  </div>
-                </div>
-
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".json,application/json"
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="min-h-11 px-4 py-2.5 rounded-xl liquid-glass-button font-semibold text-xs sm:text-sm flex items-center gap-2 cursor-pointer"
-                  >
-                    <Upload className="w-4 h-4 text-[var(--fm-accent)]" />
-                    <span>Choose file (.json)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowPasteArea((prev) => !prev)}
-                    className="min-h-11 px-4 py-2.5 rounded-xl liquid-glass-button text-xs sm:text-sm font-semibold cursor-pointer"
-                  >
-                    {showPasteArea ? 'Hide paste box' : 'Paste JSON'}
-                  </button>
-                </div>
-
-                {showPasteArea && (
-                  <div className="space-y-2 pt-1">
-                    <textarea
-                      value={pasteInput}
-                      onChange={(e) => setPasteInput(e.target.value)}
-                      rows={4}
-                      placeholder="Paste FM Music JSON backup"
-                      className="w-full p-3 rounded-xl liquid-glass-input text-xs font-mono text-[var(--fm-text)] placeholder-[var(--fm-text-muted)]/60 focus:outline-none focus:border-[var(--fm-accent)]"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleParsePastedJson}
-                      className="min-h-10 px-4 py-2 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-semibold text-xs cursor-pointer"
-                    >
-                      Validate JSON
-                    </button>
-                  </div>
-                )}
-
-                {pendingBackup && (
-                  <div className="p-3.5 rounded-2xl bg-[var(--fm-input-bg)] border border-[var(--fm-accent)]/50 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[var(--fm-accent)] truncate">
-                        Ready to {restoreMode === 'merge' ? 'merge' : 'replace'} ({pendingSourceLabel})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setPendingBackup(null)}
-                        className="text-xs text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer shrink-0"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                    <p className="text-xs text-[var(--fm-text-muted)] tabular-nums">
-                      Contains <strong className="text-[var(--fm-text)]">{pendingBackup.likedTracks.length}</strong> liked songs,{' '}
-                      <strong className="text-[var(--fm-text)]">{pendingBackup.playlists.length}</strong> playlists, and{' '}
-                      <strong className="text-[var(--fm-text)]">{pendingBackup.downloadedTracks.length}</strong> offline tracks
-                      {pendingBackup.exportedAt ? ` (exported ${pendingBackup.exportedAt.slice(0, 10)})` : ''}.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={handleConfirmRestore}
-                      className="min-h-11 w-full rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-semibold text-xs sm:text-sm cursor-pointer"
-                    >
-                      {restoreMode === 'merge' ? 'Confirm merge' : 'Confirm replace'}
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'apk' && (
-            <div className="space-y-4">
-              {/* Direct Android APK Download */}
-              <div className="liquid-glass rounded-2xl p-4 space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <Smartphone className="w-5 h-5 text-[var(--fm-accent)] shrink-0 mt-0.5" />
-                    <div className="min-w-0">
-                      <h3 className="text-sm font-semibold">FM Music for Android (.apk)</h3>
-                      <p className="text-xs text-[var(--fm-text-muted)] mt-0.5 leading-relaxed">
-                        Offline playback, lock-screen controls, and local folder scanning.
-                      </p>
-                    </div>
-                  </div>
-                  <span className="text-xs font-mono font-semibold tabular-nums text-[var(--fm-accent)] shrink-0">
-                    v{CURRENT_APP_VERSION}
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                  <a
-                    href={apiUrl('/api/download-apk')}
-                    download="FM-Music-Android.apk"
-                    onClick={() => onNotify('Downloading FM-Music-Android.apk...')}
-                    className="min-h-11 px-4 py-2.5 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-semibold text-xs sm:text-sm inline-flex items-center gap-2 shadow-sm hover:opacity-95 transition-opacity"
-                  >
-                    <Download className="w-4 h-4 shrink-0" />
-                    <span>Download Android APK</span>
-                  </a>
-                </div>
-              </div>
-
-              {/* Automatic Latest Version Checker */}
-              <div className="liquid-glass rounded-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <h4 className="text-sm font-semibold">App updates</h4>
-                    <p className="text-xs text-[var(--fm-text-muted)] mt-0.5 leading-relaxed">
-                      Check GitHub releases for newer builds.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onCheckForUpdates()}
-                    disabled={isCheckingUpdate}
-                    className="min-h-10 px-4 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
-                  >
-                    <RefreshCw className={`w-4 h-4 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
-                    <span>{isCheckingUpdate ? 'Checking' : 'Check latest'}</span>
-                  </button>
-                </div>
-
-                {updateCheckError && (
-                  <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/35 flex items-start gap-2 text-xs">
-                    <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                    <span>{updateCheckError}</span>
-                  </div>
-                )}
-
-                {updateCheckResult && !updateCheckError && (
-                  <div className="p-3.5 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)] space-y-2.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[var(--fm-text)] tabular-nums">
-                        {updateCheckResult.updateAvailable
-                          ? `Update available: v${updateCheckResult.latestVersion}`
-                          : updateCheckResult.tagName
-                          ? `Up to date (v${updateCheckResult.latestVersion})`
-                          : `Installed: v${CURRENT_APP_VERSION}`}
-                      </span>
-                      {updateCheckResult.sizeBytes > 0 && (
-                        <span className="font-mono tabular-nums text-[var(--fm-text-muted)]">
-                          {formatApkSize(updateCheckResult.sizeBytes)}
-                        </span>
-                      )}
-                    </div>
-
-                    {updateCheckResult.updateAvailable && (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={onOpenUpdatePrompt}
-                          className="min-h-10 px-3.5 rounded-xl bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] font-semibold text-xs cursor-pointer"
-                        >
-                          Update to latest
-                        </button>
-                        {updateCheckResult.apkDownloadUrl && (
-                          <a
-                            href={updateCheckResult.apkDownloadUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="min-h-10 px-3.5 rounded-xl liquid-glass-button font-semibold text-xs inline-flex items-center gap-1.5"
-                          >
-                            <Download className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
-                            <span>Latest build</span>
-                          </a>
-                        )}
-                      </div>
+                  <ChevronRight className="w-4 h-4 text-[var(--fm-text-muted)] shrink-0" />
+                  <span className="text-sm font-medium text-[var(--fm-text-muted)] truncate flex items-center gap-1.5">
+                    {hasSearchQuery ? (
+                      'Search results'
+                    ) : (
+                      <>
+                        <ActivePageIcon className="w-4 h-4 text-[var(--fm-accent)] shrink-0" />
+                        <span className="text-[var(--fm-text)] truncate">{activePageConfig.label}</span>
+                      </>
                     )}
+                  </span>
+                </nav>
+              ) : (
+                <div className="min-w-0">
+                  <h2 id={titleId} className="text-lg font-semibold tracking-tight">
+                    Settings
+                  </h2>
+                  <p className="text-xs text-[var(--fm-text-muted)] truncate">
+                    {SETTINGS_PAGES.length} categories · Preferences &amp; tools
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {isDesktop && <div className="w-60 lg:w-72">{renderSearchField()}</div>}
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-10 h-10 rounded-full liquid-glass-button flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer shrink-0"
+              aria-label="Close settings"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </header>
+
+        {/* Main Workspace Body */}
+        {isDesktop ? (
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {/* Desktop Left Navigation Rail */}
+            <aside className="w-60 lg:w-64 shrink-0 border-r border-[var(--fm-glass-border)] overflow-y-auto overscroll-contain p-3 space-y-4">
+              <div
+                role="tablist"
+                aria-orientation="vertical"
+                aria-label="Settings pages"
+                onKeyDown={handleRailKeyDown}
+                className="space-y-4"
+              >
+                {GROUPS_ORDER.map((group) => {
+                  const groupPages = SETTINGS_PAGES.filter((p) => p.group === group);
+                  return (
+                    <div key={group} className="space-y-1">
+                      <div className="px-2.5 pb-1 text-xs font-medium text-[var(--fm-text-muted)]">
+                        {SETTINGS_GROUP_LABELS[group]}
+                      </div>
+                      {groupPages.map((page) => {
+                        const PageIcon = PAGE_ICONS[page.id];
+                        const isSelected = !hasSearchQuery && activePage === page.id;
+                        const tabId = `${baseTabId}-tab-${page.id}`;
+                        const panelId = `${baseTabId}-panel-${page.id}`;
+                        const showUpdateDot = page.id === 'updates' && updateAvailable;
+
+                        return (
+                          <button
+                            key={page.id}
+                            ref={(el) => {
+                              tabButtonRefs.current[page.id] = el;
+                            }}
+                            id={tabId}
+                            role="tab"
+                            type="button"
+                            aria-selected={isSelected}
+                            aria-controls={panelId}
+                            tabIndex={isSelected || (hasSearchQuery && page.id === activePage) ? 0 : -1}
+                            onClick={() => selectPage(page.id)}
+                            className={`w-full px-3 py-2.5 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer relative ${
+                              isSelected
+                                ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-xs'
+                                : 'text-[var(--fm-text)] hover:bg-[var(--fm-surface-hover)]'
+                            }`}
+                          >
+                            <PageIcon
+                              className={`w-4 h-4 shrink-0 ${
+                                isSelected ? 'text-[var(--fm-accent-fg)]' : 'text-[var(--fm-accent)]'
+                              }`}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold truncate">{page.label}</div>
+                              <div
+                                className={`text-[11px] truncate tabular-nums ${
+                                  isSelected
+                                    ? 'text-[var(--fm-accent-fg)]/80'
+                                    : 'text-[var(--fm-text-muted)]'
+                                }`}
+                              >
+                                {pageSummaries(page.id)}
+                              </div>
+                            </div>
+                            {showUpdateDot && !isSelected && (
+                              <span
+                                aria-label="Update available"
+                                className="w-2 h-2 rounded-full bg-[var(--fm-accent)] shrink-0"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            </aside>
+
+            {/* Desktop Right Content Pane */}
+            <div
+              ref={contentScrollRef}
+              className="flex-1 min-w-0 overflow-y-auto overscroll-contain p-5 lg:p-6 pb-8"
+            >
+              {hasSearchQuery ? (
+                renderSearchResultsList()
+              ) : (
+                <div
+                  role="tabpanel"
+                  id={`${baseTabId}-panel-${activePage}`}
+                  aria-labelledby={`${baseTabId}-tab-${activePage}`}
+                  tabIndex={0}
+                  className="space-y-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fm-accent)] rounded-2xl"
+                >
+                  <div className="pb-1">
+                    <h3 className="text-base font-semibold text-[var(--fm-text)]">
+                      {activePageConfig.label}
+                    </h3>
+                    <p className="text-xs text-[var(--fm-text-muted)] mt-0.5">
+                      {activePageConfig.description}
+                    </p>
+                  </div>
+                  {renderActivePageBody()}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          /* Mobile Directory & Drill-In Full Pages */
+          <div
+            ref={contentScrollRef}
+            className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+          >
+            {mobileView === 'directory' ? (
+              <div className="space-y-4">
+                {renderSearchField('Search all settings...')}
+
+                {hasSearchQuery ? (
+                  renderSearchResultsList()
+                ) : (
+                  <div className="space-y-4">
+                    {GROUPS_ORDER.map((group) => {
+                      const groupPages = SETTINGS_PAGES.filter((p) => p.group === group);
+                      return (
+                        <div key={group} className="space-y-2">
+                          <div className="px-1 text-xs font-medium text-[var(--fm-text-muted)]">
+                            {SETTINGS_GROUP_LABELS[group]}
+                          </div>
+                          <div className="space-y-2">
+                            {groupPages.map((page) => {
+                              const PageIcon = PAGE_ICONS[page.id];
+                              const showUpdateDot = page.id === 'updates' && updateAvailable;
+                              return (
+                                <button
+                                  key={page.id}
+                                  type="button"
+                                  onClick={() => selectPage(page.id, true)}
+                                  className="w-full min-h-[64px] p-3.5 rounded-2xl bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)] text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                                >
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <div className="w-10 h-10 rounded-xl bg-[var(--fm-accent-subtle)] border border-[var(--fm-accent-border)]/40 text-[var(--fm-accent)] flex items-center justify-center shrink-0">
+                                      <PageIcon className="w-5 h-5" />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-2">
+                                        <span className="text-sm font-semibold text-[var(--fm-text)] truncate">
+                                          {page.label}
+                                        </span>
+                                        {showUpdateDot && (
+                                          <span
+                                            aria-label="Update available"
+                                            className="w-2 h-2 rounded-full bg-[var(--fm-accent)] shrink-0"
+                                          />
+                                        )}
+                                      </div>
+                                      <div className="text-xs text-[var(--fm-text-muted)] truncate mt-0.5 tabular-nums">
+                                        {pageSummaries(page.id)}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <ChevronRight className="w-4 h-4 text-[var(--fm-text-muted)] shrink-0" />
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
-            </div>
-          )}
-        </div>
+            ) : (
+              <div className="space-y-4">
+                <p className="text-xs text-[var(--fm-text-muted)] leading-relaxed">
+                  {activePageConfig.description}
+                </p>
+                {renderActivePageBody()}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

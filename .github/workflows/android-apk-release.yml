@@ -371,8 +371,10 @@ jobs:
 
   build-ios-ipa:
     name: Build Unsigned iOS IPA (SwiftUI + AVPlayer)
-    needs: meta
+    needs: [meta, build-macos-electron]
+    if: ${{ always() && needs.meta.result == 'success' }}
     runs-on: macos-latest
+    continue-on-error: true
 
     steps:
       - name: Checkout repository
@@ -438,6 +440,7 @@ jobs:
   publish-release:
     name: Publish Unified GitHub Release (All Platforms)
     needs: [meta, build-and-publish-apk, build-windows-setup, build-macos-electron, build-ios-ipa]
+    if: ${{ always() && needs.meta.result == 'success' && needs.build-and-publish-apk.result == 'success' && needs.build-windows-setup.result == 'success' }}
     runs-on: ubuntu-latest
 
     steps:

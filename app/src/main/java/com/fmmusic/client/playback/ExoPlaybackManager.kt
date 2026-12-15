@@ -2,6 +2,9 @@ package com.fmmusic.client.playback
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.PowerManager
 import androidx.annotation.OptIn
@@ -111,6 +114,26 @@ class ExoPlaybackManager(context: Context) {
     private var isSeeking = false
     private var seekGeneration = 0L
 
+    private data class PendingNetworkResume(
+        val track: MusicTrack,
+        val queue: List<MusicTrack>,
+        val positionMs: Long,
+        val isAutoAdvance: Boolean
+    )
+
+    @Volatile
+    private var lastKnownActiveTrackId: String? = null
+    @Volatile
+    private var lastKnownActivePositionMs: Long = 0L
+    @Volatile
+    private var pendingInitialSeekMs: Long = 0L
+    @Volatile
+    private var pendingNetworkResume: PendingNetworkResume? = null
+    private var networkResumeJob: Job? = null
+    private var retryDelayJob: Job? = null
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
     private val resolveWakeLock: PowerManager.WakeLock? by lazy {
         (appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
@@ -127,6 +150,7 @@ class ExoPlaybackManager(context: Context) {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     consecutiveTrackFailures = 0
+                    pendingNetworkResume = null
                 }
                 mutableState.update { it.copy(isPlaying = isPlaying) }
                 if (isPlaying) {
@@ -138,8 +162,16 @@ class ExoPlaybackManager(context: Context) {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 val isBuffering = playbackState == Player.STATE_BUFFERING
-                if (playbackState == Player.STATE_READY && player.playWhenReady) {
-                    consecutiveTrackFailures = 0
+                if (playbackState == Player.STATE_READY) {
+                    if (pendingInitialSeekMs > 2000L && player.currentPosition < pendingInitialSeekMs - 3000L) {
+                        player.seekTo(pendingInitialSeekMs)
+                    } else if (pendingInitialSeekMs > 0L && kotlin.math.abs(player.currentPosition - pendingInitialSeekMs) <= 3000L) {
+                        pendingInitialSeekMs = 0L
+                    }
+                    if (player.playWhenReady) {
+                        consecutiveTrackFailures = 0
+                        pendingNetworkResume = null
+                    }
                 }
                 val duration = if (player.duration > 0) player.duration else mutableState.value.durationMs
                 if (playbackState == Player.STATE_READY) {
@@ -155,6 +187,8 @@ class ExoPlaybackManager(context: Context) {
                 }
 
                 if (playbackState == Player.STATE_ENDED) {
+                    pendingInitialSeekMs = 0L
+                    pendingNetworkResume = null
                     val finishedTrack = mutableState.value.currentTrack
                     if (finishedTrack != null) {
                         MusicApplication.instance.saveResumePosition(finishedTrack, duration, duration)
@@ -169,22 +203,61 @@ class ExoPlaybackManager(context: Context) {
                 reason: Int
             ) {
                 if (!isSeeking) {
-                    val pos = newPosition.positionMs.coerceAtLeast(0L)
+                    val rawPos = newPosition.positionMs.coerceAtLeast(0L)
                     val dur = if (player.duration > 0) player.duration else mutableState.value.durationMs
-                    mutableProgressState.value = pos to dur
+                    if (rawPos == 0L && pendingInitialSeekMs > 2000L) {
+                        mutableProgressState.value = pendingInitialSeekMs to dur
+                        return
+                    }
+                    mutableProgressState.value = rawPos to dur
+                    val curTrack = mutableState.value.currentTrack
+                    if (rawPos > 500L && curTrack != null) {
+                        lastKnownActiveTrackId = curTrack.id
+                        lastKnownActivePositionMs = rawPos
+                        if (pendingInitialSeekMs > 0L && kotlin.math.abs(rawPos - pendingInitialSeekMs) <= 3000L) {
+                            pendingInitialSeekMs = 0L
+                        }
+                    }
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 val track = mutableState.value.currentTrack
-                val currentPos = player.currentPosition
-                    .coerceAtLeast(mutableProgressState.value.first)
-                    .coerceAtLeast(mutableState.value.currentPositionMs)
+                val currentPos = if (track != null) {
+                    preservedPositionMsFor(track.id)
+                } else {
+                    player.currentPosition
+                        .coerceAtLeast(mutableProgressState.value.first)
+                        .coerceAtLeast(mutableState.value.currentPositionMs)
+                }
                 val totalDur = player.duration.takeIf { it > 0 } ?: mutableState.value.durationMs
+                if (track != null) {
+                    lastKnownActiveTrackId = track.id
+                    lastKnownActivePositionMs = currentPos
+                }
+                mutableProgressState.value = currentPos to totalDur
 
                 // If stream failed within the final 3 seconds, treat it as track completion rather than aborting.
                 if (track != null && totalDur > 15_000L && currentPos >= (totalDur - 3_000L)) {
                     handleTrackEnded()
+                    return
+                }
+
+                if (track != null && !isNetworkConnected() && !isLocalTrackOrOffline(track)) {
+                    pendingNetworkResume = PendingNetworkResume(
+                        track = track,
+                        queue = mutableState.value.queue,
+                        positionMs = currentPos,
+                        isAutoAdvance = lastAdvanceWasAutomatic
+                    )
+                    mutableState.update {
+                        it.copy(
+                            isPlaying = false,
+                            isBuffering = false,
+                            currentPositionMs = currentPos,
+                            errorMessage = "Connection lost — waiting to resume..."
+                        )
+                    }
                     return
                 }
 
@@ -195,17 +268,44 @@ class ExoPlaybackManager(context: Context) {
 
                 if (retryCountForTrack < MAX_STREAM_RETRIES && track != null) {
                     retryCountForTrack++
+                    val attemptNum = retryCountForTrack
                     val vid = track.youtubeId.ifBlank { track.id }
                     MusicApplication.instance.innerTubeService.invalidateStream(vid)
-                    playTrack(
+                    retryDelayJob?.cancel()
+                    retryDelayJob = scope.launch {
+                        if (attemptNum > 1) {
+                            delay(350L * attemptNum)
+                        }
+                        if (mutableState.value.currentTrack?.id == track.id) {
+                            playTrack(
+                                track = track,
+                                queueList = mutableState.value.queue,
+                                isRetry = true,
+                                forceAlternative = true,
+                                initialPositionMs = currentPos,
+                                excludedSources = failedSourcesForTrack.toSet(),
+                                isAutoAdvance = lastAdvanceWasAutomatic
+                            )
+                        }
+                    }
+                    return
+                }
+
+                if (track != null && currentPos > 5_000L && !lastAdvanceWasAutomatic) {
+                    pendingNetworkResume = PendingNetworkResume(
                         track = track,
-                        queueList = mutableState.value.queue,
-                        isRetry = true,
-                        forceAlternative = true,
-                        initialPositionMs = currentPos,
-                        excludedSources = failedSourcesForTrack.toSet(),
-                        isAutoAdvance = lastAdvanceWasAutomatic
+                        queue = mutableState.value.queue,
+                        positionMs = currentPos,
+                        isAutoAdvance = false
                     )
+                    mutableState.update {
+                        it.copy(
+                            isPlaying = false,
+                            isBuffering = false,
+                            currentPositionMs = currentPos,
+                            errorMessage = "Playback interrupted (${error.errorCodeName}) — tap Retry to resume"
+                        )
+                    }
                     return
                 }
 
@@ -213,15 +313,121 @@ class ExoPlaybackManager(context: Context) {
                     return
                 }
 
+                if (track != null) {
+                    pendingNetworkResume = PendingNetworkResume(
+                        track = track,
+                        queue = mutableState.value.queue,
+                        positionMs = currentPos,
+                        isAutoAdvance = lastAdvanceWasAutomatic
+                    )
+                }
                 mutableState.update {
                     it.copy(
                         isPlaying = false,
                         isBuffering = false,
+                        currentPositionMs = currentPos,
                         errorMessage = "Playback failed (${error.errorCodeName}): ${error.message ?: "Unable to stream track"}"
                     )
                 }
             }
         })
+        registerNetworkCallback()
+    }
+
+    private fun isNetworkConnected(): Boolean {
+        return runCatching {
+            val cm = connectivityManager
+                ?: (appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
+                    ?.also { connectivityManager = it }
+                ?: return true
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(true)
+    }
+
+    private fun isLocalTrackOrOffline(track: MusicTrack): Boolean {
+        val uriStr = track.streamUrl.trim()
+        if (uriStr.startsWith("content://") || uriStr.startsWith("file://")) return true
+        val src = mutableState.value.streamSource.orEmpty()
+        return src.startsWith("Saved Offline", ignoreCase = true) || src.startsWith("Local Device", ignoreCase = true)
+    }
+
+    private fun preservedPositionMsFor(trackId: String): Long {
+        val playerPos = runCatching { player.currentPosition }.getOrDefault(0L)
+        val sameTrackLast = if (lastKnownActiveTrackId == trackId) lastKnownActivePositionMs else 0L
+        val sameTrackPending = if (pendingNetworkResume?.track?.id == trackId) pendingNetworkResume?.positionMs ?: 0L else 0L
+        val sameTrackUi = if (mutableState.value.currentTrack?.id == trackId) {
+            maxOf(mutableProgressState.value.first, mutableState.value.currentPositionMs)
+        } else 0L
+        return maxOf(playerPos, sameTrackLast, sameTrackPending, sameTrackUi, 0L)
+    }
+
+    private fun registerNetworkCallback() {
+        runCatching {
+            val cm = (appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
+                ?.also { connectivityManager = it } ?: return
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    scope.launch {
+                        scheduleNetworkResume()
+                    }
+                }
+
+                override fun onLost(network: Network) {
+                    scope.launch {
+                        val cur = mutableState.value.currentTrack ?: return@launch
+                        if (isLocalTrackOrOffline(cur) || isNetworkConnected()) return@launch
+                        if (player.isPlaying || player.playWhenReady || mutableState.value.isBuffering) {
+                            val pos = preservedPositionMsFor(cur.id)
+                            lastKnownActiveTrackId = cur.id
+                            lastKnownActivePositionMs = pos
+                            pendingNetworkResume = PendingNetworkResume(
+                                track = cur,
+                                queue = mutableState.value.queue,
+                                positionMs = pos,
+                                isAutoAdvance = lastAdvanceWasAutomatic
+                            )
+                        }
+                    }
+                }
+            }
+            networkCallback = cb
+            cm.registerDefaultNetworkCallback(cb)
+        }
+    }
+
+    private fun scheduleNetworkResume() {
+        networkResumeJob?.cancel()
+        networkResumeJob = scope.launch {
+            delay(450L)
+            if (!isNetworkConnected()) return@launch
+            val cur = mutableState.value.currentTrack ?: return@launch
+            val pending = pendingNetworkResume ?: if (!mutableState.value.errorMessage.isNullOrBlank()) {
+                PendingNetworkResume(
+                    track = cur,
+                    queue = mutableState.value.queue,
+                    positionMs = preservedPositionMsFor(cur.id),
+                    isAutoAdvance = lastAdvanceWasAutomatic
+                )
+            } else null
+            if (pending == null || pending.track.id != cur.id) return@launch
+            if (player.isPlaying && mutableState.value.errorMessage.isNullOrBlank()) {
+                pendingNetworkResume = null
+                return@launch
+            }
+            pendingNetworkResume = null
+            failedSourcesForTrack.clear()
+            retryCountForTrack = 0
+            playTrack(
+                track = pending.track,
+                queueList = pending.queue,
+                isRetry = true,
+                forceAlternative = true,
+                initialPositionMs = pending.positionMs,
+                isAutoAdvance = pending.isAutoAdvance
+            )
+        }
     }
 
     private fun acquireResolveWakeLock() {
@@ -253,19 +459,31 @@ class ExoPlaybackManager(context: Context) {
     ) {
         lastAdvanceWasAutomatic = isAutoAdvance
         val outgoingTrack = mutableState.value.currentTrack
-        val outgoingPos = player.currentPosition.coerceAtLeast(mutableProgressState.value.first)
+        val outgoingPos = outgoingTrack?.let { preservedPositionMsFor(it.id) } ?: 0L
         val outgoingDur = player.duration.takeIf { it > 0L } ?: mutableState.value.durationMs
         if (outgoingTrack != null && outgoingTrack.id != track.id && outgoingPos > 0L) {
             MusicApplication.instance.saveResumePosition(outgoingTrack, outgoingPos, outgoingDur)
         }
-        val effectiveInitialPositionMs = if (initialPositionMs > 0L) {
+        val trackDurMs = track.durationSeconds * 1000L
+        val rawInitialMs = if (initialPositionMs > 0L) {
             initialPositionMs
         } else if (!isRetry) {
             MusicApplication.instance.getResumePositionMs(track.id)
         } else {
             0L
         }
+        val effectiveInitialPositionMs = if (trackDurMs > 5_000L && rawInitialMs > 0L) {
+            rawInitialMs.coerceIn(0L, trackDurMs - 1_500L)
+        } else {
+            rawInitialMs.coerceAtLeast(0L)
+        }
+        lastKnownActiveTrackId = track.id
+        lastKnownActivePositionMs = effectiveInitialPositionMs
+        pendingInitialSeekMs = effectiveInitialPositionMs
         if (!isRetry) {
+            pendingNetworkResume = null
+            networkResumeJob?.cancel()
+            retryDelayJob?.cancel()
             failedSourcesForTrack.clear()
             retryCountForTrack = 0
             if (!isAutoAdvance) {
@@ -364,11 +582,12 @@ class ExoPlaybackManager(context: Context) {
                 } else {
                     Player.REPEAT_MODE_OFF
                 }
-                player.setMediaSource(localSource)
-                player.prepare()
                 if (effectiveInitialPositionMs > 0L) {
-                    player.seekTo(effectiveInitialPositionMs)
+                    player.setMediaSource(localSource, effectiveInitialPositionMs)
+                } else {
+                    player.setMediaSource(localSource)
                 }
+                player.prepare()
                 player.play()
                 mutableState.update {
                     it.copy(
@@ -392,7 +611,10 @@ class ExoPlaybackManager(context: Context) {
                     videoId = videoId,
                     allowFallback = false,
                     forceAlternative = forceAlternative,
-                    excludedSources = excludedSources
+                    excludedSources = excludedSources,
+                    title = track.title,
+                    artist = track.artist,
+                    durationSec = track.durationSeconds
                 )
 
                 val headerMap = streamInfo.headers
@@ -434,11 +656,12 @@ class ExoPlaybackManager(context: Context) {
                 } else {
                     Player.REPEAT_MODE_OFF
                 }
-                player.setMediaSource(mediaSource)
-                player.prepare()
                 if (effectiveInitialPositionMs > 0L) {
-                    player.seekTo(effectiveInitialPositionMs)
+                    player.setMediaSource(mediaSource, effectiveInitialPositionMs)
+                } else {
+                    player.setMediaSource(mediaSource)
                 }
+                player.prepare()
                 player.play()
 
                 mutableState.update {
@@ -453,13 +676,56 @@ class ExoPlaybackManager(context: Context) {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (!isNetworkConnected() && !isLocalTrackOrOffline(track)) {
+                    pendingNetworkResume = PendingNetworkResume(
+                        track = track,
+                        queue = effectiveQueue,
+                        positionMs = effectiveInitialPositionMs,
+                        isAutoAdvance = lastAdvanceWasAutomatic
+                    )
+                    mutableState.update {
+                        it.copy(
+                            isPlaying = false,
+                            isBuffering = false,
+                            currentPositionMs = effectiveInitialPositionMs,
+                            streamSource = "Waiting for network",
+                            errorMessage = "Connection lost — waiting to resume..."
+                        )
+                    }
+                    return@launch
+                }
+                if (effectiveInitialPositionMs > 5_000L && !lastAdvanceWasAutomatic) {
+                    pendingNetworkResume = PendingNetworkResume(
+                        track = track,
+                        queue = effectiveQueue,
+                        positionMs = effectiveInitialPositionMs,
+                        isAutoAdvance = false
+                    )
+                    mutableState.update {
+                        it.copy(
+                            isPlaying = false,
+                            isBuffering = false,
+                            currentPositionMs = effectiveInitialPositionMs,
+                            streamSource = "Stream Extraction Failed",
+                            errorMessage = e.message ?: "Unable to fetch playable audio stream."
+                        )
+                    }
+                    return@launch
+                }
                 if (tryAdvancePastFailedTrack()) {
                     return@launch
                 }
+                pendingNetworkResume = PendingNetworkResume(
+                    track = track,
+                    queue = effectiveQueue,
+                    positionMs = effectiveInitialPositionMs,
+                    isAutoAdvance = lastAdvanceWasAutomatic
+                )
                 mutableState.update {
                     it.copy(
                         isPlaying = false,
                         isBuffering = false,
+                        currentPositionMs = effectiveInitialPositionMs,
                         streamSource = "Stream Extraction Failed",
                         errorMessage = e.message ?: "Unable to fetch playable audio stream."
                     )
@@ -784,16 +1050,18 @@ class ExoPlaybackManager(context: Context) {
 
     fun retryCurrentTrack() {
         val track = mutableState.value.currentTrack ?: return
-        val resumePos = mutableProgressState.value.first.takeIf { it > 0L }
-            ?: mutableState.value.currentPositionMs.takeIf { it > 0L }
-            ?: 0L
+        val resumePos = preservedPositionMsFor(track.id)
         val vid = track.youtubeId.ifBlank { track.id }
         MusicApplication.instance.innerTubeService.invalidateStream(vid)
+        pendingNetworkResume = null
+        networkResumeJob?.cancel()
+        retryDelayJob?.cancel()
         failedSourcesForTrack.clear()
         retryCountForTrack = 0
         playTrack(
             track = track,
             queueList = mutableState.value.queue,
+            isRetry = true,
             forceAlternative = true,
             initialPositionMs = resumePos
         )
@@ -809,8 +1077,14 @@ class ExoPlaybackManager(context: Context) {
     fun togglePlayPause() {
         val activelyBuffering = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
         if (player.isPlaying || activelyBuffering) {
+            pendingNetworkResume = null
+            networkResumeJob?.cancel()
             player.pause()
-        } else if (player.mediaItemCount > 0 && mutableState.value.errorMessage.isNullOrBlank()) {
+        } else if (
+            pendingNetworkResume == null &&
+            player.mediaItemCount > 0 &&
+            mutableState.value.errorMessage.isNullOrBlank()
+        ) {
             ensurePlaybackServiceStarted(allowForeground = true)
             player.play()
         } else {
@@ -867,6 +1141,14 @@ class ExoPlaybackManager(context: Context) {
         val clamped = positionMs.coerceIn(0L, maxDur.coerceAtLeast(0L))
         val seekToken = ++seekGeneration
         isSeeking = true
+        pendingInitialSeekMs = 0L
+        mutableState.value.currentTrack?.let { cur ->
+            lastKnownActiveTrackId = cur.id
+            lastKnownActivePositionMs = clamped
+            if (pendingNetworkResume?.track?.id == cur.id) {
+                pendingNetworkResume = pendingNetworkResume?.copy(positionMs = clamped)
+            }
+        }
         mutableProgressState.value = clamped to maxDur
         if (player.mediaItemCount > 0) {
             player.seekTo(clamped)
@@ -1138,7 +1420,17 @@ class ExoPlaybackManager(context: Context) {
                 if (!isSeeking && player.isPlaying) {
                     val pos = player.currentPosition.coerceAtLeast(0L)
                     val dur = if (player.duration > 0) player.duration else mutableState.value.durationMs
-                    mutableProgressState.value = pos to dur
+                    if (pendingInitialSeekMs > 2000L && pos < pendingInitialSeekMs - 3000L) {
+                        mutableProgressState.value = pendingInitialSeekMs to dur
+                    } else {
+                        mutableProgressState.value = pos to dur
+                        if (pos > 500L) {
+                            mutableState.value.currentTrack?.let { cur ->
+                                lastKnownActiveTrackId = cur.id
+                                lastKnownActivePositionMs = pos
+                            }
+                        }
+                    }
                     if (dur > 0L && dur != mutableState.value.durationMs) {
                         mutableState.update { it.copy(durationMs = dur) }
                     }
@@ -1183,7 +1475,7 @@ class ExoPlaybackManager(context: Context) {
 
     private fun stopProgressTracker() {
         val track = mutableState.value.currentTrack
-        val pos = player.currentPosition.coerceAtLeast(mutableProgressState.value.first)
+        val pos = if (track != null) preservedPositionMsFor(track.id) else player.currentPosition.coerceAtLeast(mutableProgressState.value.first)
         val dur = player.duration.takeIf { it > 0L } ?: mutableState.value.durationMs
         if (track != null && pos > 0L) {
             MusicApplication.instance.saveResumePosition(track, pos, dur)
@@ -1193,6 +1485,15 @@ class ExoPlaybackManager(context: Context) {
     }
 
     fun release() {
+        runCatching {
+            val cb = networkCallback
+            if (cb != null) {
+                connectivityManager?.unregisterNetworkCallback(cb)
+            }
+        }
+        networkCallback = null
+        networkResumeJob?.cancel()
+        retryDelayJob?.cancel()
         loadTrackJob?.cancel()
         suggestionsJob?.cancel()
         recordPlayJob?.cancel()

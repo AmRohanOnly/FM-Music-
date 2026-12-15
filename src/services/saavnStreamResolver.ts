@@ -180,6 +180,7 @@ export interface SaavnResolvedStream {
 interface NormalizedCandidate {
   title: string;
   artists: string;
+  album: string;
   durationSec: number;
   candidateUrls: Array<{ url: string; bitrate: number; quality: string }>;
 }
@@ -194,31 +195,124 @@ function decodeHtmlEntities(raw: string): string {
     .replace(/&gt;/g, '>');
 }
 
-function createTimeoutSignal(ms: number): AbortSignal {
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  ms: number
+): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
-  // Node timers expose unref; browsers ignore
   if (typeof (timer as any)?.unref === 'function') {
     (timer as any).unref();
   }
-  return controller.signal;
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function normalizeMatchText(raw: string): string {
   return decodeHtmlEntities(raw)
     .toLowerCase()
     .replace(/\((?:feat|ft)\.?[^)]*\)?/gi, ' ')
-    .replace(/\((?:from|official|lyric|lyrics|audio|video|full song|slowed|reverb)[^)]*\)?/gi, ' ')
+    .replace(/\((?:from|official|lyric|lyrics|lyrical|audio|video|full song|full video|slowed|reverb|extended|version)[^)]*\)?/gi, ' ')
     .replace(/\[[^\]]*\]?/g, ' ')
     .replace(/\b-\s*topic\b/gi, ' ')
-    .replace(/\b(?:official\s+(?:music\s+)?video|lyric\s+video|full\s+audio|audio\s+song)\b/gi, ' ')
+    .replace(/\b(?:official\s+(?:music\s+)?video|lyric\s+video|lyrical\s+video|full\s+(?:audio|video|song)|audio\s+song|video\s+song|new\s+song)\b/gi, ' ')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
+const GENERIC_CHANNEL_PATTERNS = [
+  'sony music',
+  'sonymusic',
+  't series',
+  'tseries',
+  'zee music',
+  'zeemusic',
+  'yrf',
+  'yash raj',
+  'saregama',
+  'tips official',
+  'tips music',
+  'speed records',
+  'eros now',
+  'red chillies',
+  'venus',
+  'shemaroo',
+  'times music',
+  'white hill',
+  'youtube music',
+  'youtube media',
+  'youtube creator',
+  'fm music',
+  'unknown artist',
+  'various artists',
+];
+
+function isGenericChannelOrLabel(rawArtist: string): boolean {
+  const cleaned = normalizeMatchText(rawArtist).replace(/\b(?:vevo|official|india|music|records|entertainment|films)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return true;
+  if (/vevo/i.test(rawArtist)) return true;
+  const norm = normalizeMatchText(rawArtist);
+  return GENERIC_CHANNEL_PATTERNS.some((p) => norm === p || norm.includes(p));
+}
+
+function extractMovieOrHint(rawTitle: string): string {
+  const decoded = decodeHtmlEntities(rawTitle);
+  const fromMatch = decoded.match(/[\[(]\s*from\s+["'“]?([^"”'\])]+)["'”]?\s*[\])]/i);
+  if (fromMatch?.[1]) {
+    return normalizeMatchText(fromMatch[1]);
+  }
+  return '';
+}
+
+function extractTitleVariants(rawTitle: string, rawArtist: string): {
+  primaryCore: string;
+  secondaryCore: string;
+  fullNormalized: string;
+} {
+  const decoded = decodeHtmlEntities(rawTitle);
+  const fullNormalized = normalizeMatchText(decoded);
+
+  // Strip bracketed/parenthetical tags first so pipes/dashes inside tags don't split strangely
+  const strippedTags = decoded
+    .replace(/\((?:feat|ft)\.?[^)]*\)/gi, ' ')
+    .replace(/\((?:from|official|lyric|lyrics|lyrical|audio|video|full song|full video|slowed|reverb|remix|mix|lofi|acoustic)[^)]*\)/gi, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .trim();
+
+  const beforePipe = strippedTags.split(/[|｜]/)[0]?.trim() || strippedTags;
+  const dashParts = beforePipe.split(/\s+[-–—]\s+/).map((p) => p.trim()).filter(Boolean);
+
+  let primaryCore = normalizeMatchText(beforePipe);
+  let secondaryCore = '';
+
+  if (dashParts.length >= 2) {
+    const leftNorm = normalizeMatchText(dashParts[0]);
+    const rightNorm = normalizeMatchText(dashParts.slice(1).join(' '));
+    const normArtist = normalizeMatchText(rawArtist);
+    // If left side matches the artist (e.g. "Pritam - Gerua"), secondary/alternate is right side
+    if (normArtist && leftNorm && (normArtist.includes(leftNorm) || leftNorm.includes(normArtist))) {
+      primaryCore = rightNorm || leftNorm;
+      secondaryCore = leftNorm;
+    } else {
+      primaryCore = leftNorm || primaryCore;
+      secondaryCore = rightNorm && rightNorm !== primaryCore ? rightNorm : '';
+    }
+  }
+
+  return {
+    primaryCore: primaryCore || fullNormalized,
+    secondaryCore,
+    fullNormalized,
+  };
+}
+
 function tokenizeWords(normalized: string): Set<string> {
-  const stop = new Set(['the', 'and', 'feat', 'ft', 'from', 'with', 'song', 'video', 'official', 'audio']);
+  const stop = new Set(['the', 'and', 'feat', 'ft', 'from', 'with', 'song', 'video', 'official', 'audio', 'full', 'lyric', 'lyrics', 'lyrical', 'new']);
   return new Set(
     normalized
       .split(' ')
@@ -236,60 +330,109 @@ function scoreCandidate(
 ): number {
   const candDur = cand.durationSec;
   if (candDur > 0 && candDur < 35) return -1;
-  const maxDurationDelta = expectedDurationSec > 40 ? Math.max(95, Math.round(expectedDurationSec * 0.45)) : 0;
+  if (expectedDurationSec > 40 && candDur > 750 && expectedDurationSec < 480) {
+    return -1;
+  }
+  const maxDurationDelta = expectedDurationSec > 40 ? Math.max(125, Math.round(expectedDurationSec * 0.5)) : 0;
   if (expectedDurationSec > 40 && candDur > 0 && Math.abs(candDur - expectedDurationSec) > maxDurationDelta) {
     return -1;
   }
 
-  const normExpectedTitle = normalizeMatchText(expectedTitle);
-  const normCandTitle = normalizeMatchText(cand.title);
-  if (!normExpectedTitle || !normCandTitle) return -1;
+  const expectedVariants = extractTitleVariants(expectedTitle, expectedArtist);
+  const candVariants = extractTitleVariants(cand.title, cand.artists);
+  if (!expectedVariants.fullNormalized || !candVariants.fullNormalized) return -1;
 
-  let score = 0;
-  if (normExpectedTitle === normCandTitle) {
-    score += 60;
-  } else if (
-    normExpectedTitle.includes(normCandTitle) ||
-    normCandTitle.includes(normExpectedTitle)
-  ) {
-    score += 42;
-  } else {
-    const aTokens = tokenizeWords(normExpectedTitle);
-    const bTokens = tokenizeWords(normCandTitle);
-    if (aTokens.size === 0 || bTokens.size === 0) return -1;
-    let hits = 0;
-    for (const tok of aTokens) {
-      if (bTokens.has(tok)) hits += 1;
+  const expectedTitlePool = [expectedVariants.primaryCore, expectedVariants.secondaryCore, expectedVariants.fullNormalized].filter(Boolean);
+  const candTitlePool = [candVariants.primaryCore, candVariants.fullNormalized].filter(Boolean);
+
+  let titleScore = -1;
+  for (const expT of expectedTitlePool) {
+    for (const cndT of candTitlePool) {
+      if (expT === cndT) {
+        titleScore = Math.max(titleScore, 64);
+      } else if (
+        expT.length >= 3 &&
+        cndT.length >= 3 &&
+        (expT.includes(cndT) || cndT.includes(expT))
+      ) {
+        titleScore = Math.max(titleScore, 50);
+      } else {
+        const aTokens = tokenizeWords(expT);
+        const bTokens = tokenizeWords(cndT);
+        if (aTokens.size > 0 && bTokens.size > 0) {
+          let hits = 0;
+          for (const tok of aTokens) {
+            if (bTokens.has(tok)) hits += 1;
+          }
+          const maxOverlap = hits / Math.max(aTokens.size, 1);
+          const minOverlap = hits / Math.max(Math.min(aTokens.size, bTokens.size), 1);
+          if (maxOverlap >= 0.5 || (hits >= 2 && minOverlap >= 0.8)) {
+            titleScore = Math.max(titleScore, Math.round(Math.max(maxOverlap, minOverlap * 0.85) * 46));
+          }
+        }
+      }
     }
-    const overlap = hits / Math.max(aTokens.size, 1);
-    if (overlap < 0.5) return -1;
-    score += Math.round(overlap * 38);
+  }
+  if (titleScore < 0) return -1;
+
+  let score = titleScore;
+
+  // Preserve explicit remix/mix/acoustic preference when present in expected title
+  const mixHints = ['remix', 'electro', 'lofi', 'slowed', 'reverb', 'acoustic', 'unplugged', 'reprise'];
+  const rawExpLower = decodeHtmlEntities(expectedTitle).toLowerCase();
+  const rawCandLower = decodeHtmlEntities(cand.title).toLowerCase();
+  for (const hint of mixHints) {
+    if (rawExpLower.includes(hint) && rawCandLower.includes(hint)) {
+      score += 6;
+      break;
+    }
   }
 
-  const normExpectedArtist = normalizeMatchText(expectedArtist);
   const normCandArtists = normalizeMatchText(cand.artists);
-  if (normExpectedArtist && normCandArtists) {
+  const normCandAlbum = normalizeMatchText(cand.album);
+  const candMetaWords = tokenizeWords(`${normCandArtists} ${normCandAlbum}`);
+  const normExpectedArtist = normalizeMatchText(expectedArtist);
+  const expectedArtistGeneric = isGenericChannelOrLabel(expectedArtist);
+
+  let artistMatched = false;
+  if (!expectedArtistGeneric && normExpectedArtist && normCandArtists) {
     const artistTokens = tokenizeWords(normExpectedArtist);
-    const candTokens = tokenizeWords(normCandArtists);
     let artistHits = 0;
     for (const tok of artistTokens) {
-      if (candTokens.has(tok) || normCandArtists.includes(tok)) {
+      if (candMetaWords.has(tok) || normCandArtists.includes(tok)) {
         artistHits += 1;
       }
     }
     if (artistHits > 0) {
       score += 22;
+      artistMatched = true;
     } else if (normExpectedArtist.includes(normCandArtists) || normCandArtists.includes(normExpectedArtist)) {
       score += 18;
+      artistMatched = true;
+    }
+  }
+
+  // When YouTube credits a channel/label (e.g. SonyMusicIndiaVEVO) or puts movie/composer in title ("Dilwale | Pritam"),
+  // credit matching artist/album tokens found in the raw title.
+  if (!artistMatched && candMetaWords.size > 0) {
+    const titleWords = tokenizeWords(expectedVariants.fullNormalized);
+    let metaHits = 0;
+    for (const tok of candMetaWords) {
+      if (tok.length >= 3 && titleWords.has(tok)) {
+        metaHits += 1;
+      }
+    }
+    if (metaHits > 0) {
+      score += 16;
     }
   }
 
   if (expectedDurationSec > 30 && candDur > 0) {
     const diff = Math.abs(candDur - expectedDurationSec);
     if (diff <= 10) score += 20;
-    else if (diff <= 25) score += 12;
-    else if (diff <= 50) score += 4;
-    else if (diff > 65) score -= 10;
+    else if (diff <= 25) score += 14;
+    else if (diff <= 50) score += 6;
+    else if (diff > 85) score -= 8;
   }
 
   return score >= minScore ? score : -1;
@@ -300,7 +443,7 @@ async function resolveVideoMetadataOembed(videoId: string): Promise<{ title: str
     const url = `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${encodeURIComponent(
       videoId
     )}&format=json`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
+    const res = await fetchWithTimeout(url, {}, 3500);
     if (!res.ok) return null;
     const json = (await res.json()) as { title?: string; author_name?: string };
     const rawTitle = String(json?.title || '').trim();
@@ -328,14 +471,21 @@ async function verifyStreamCandidateUrl(
   browserOnly = false
 ): Promise<{ url: string; bitrate: number; quality: string; contentLength?: string } | null> {
   if (candidateUrls.length === 0) return null;
-  const baseHeaders = !browserOnly ? { 'User-Agent': SAAVN_UA } : undefined;
   const checks = await Promise.all(
     candidateUrls.map(async (option) => {
+      const controller = new AbortController();
+      const timeoutMs = browserOnly ? 4800 : 5000;
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      if (typeof (timer as any)?.unref === 'function') {
+        (timer as any).unref();
+      }
       try {
+        // In browsers, avoid sending custom headers like Range on cross-origin fetch() because
+        // Safari/WebKit triggers an OPTIONS preflight that Akamai/saavncdn rejects with 403.
         const probe = await fetch(option.url, {
           method: 'GET',
-          headers: { ...(baseHeaders || {}), Range: 'bytes=0-1' },
-          signal: createTimeoutSignal(2200),
+          headers: browserOnly ? undefined : { 'User-Agent': SAAVN_UA, Range: 'bytes=0-1' },
+          signal: controller.signal,
         });
         if (probe.ok || probe.status === 206) {
           const cr = probe.headers.get('content-range') || '';
@@ -349,6 +499,8 @@ async function verifyStreamCandidateUrl(
         }
       } catch {
         // Ignore failed variant
+      } finally {
+        clearTimeout(timer);
       }
       return null;
     })
@@ -357,17 +509,61 @@ async function verifyStreamCandidateUrl(
   return checks.find((x) => x !== null) || null;
 }
 
+function parseMirrorJsonResults(json: any): NormalizedCandidate[] {
+  const candidates: NormalizedCandidate[] = [];
+  const results = Array.isArray(json?.data?.results) ? json.data.results : [];
+  for (const item of results) {
+    const dls = Array.isArray(item?.downloadUrl) ? item.downloadUrl : [];
+    const urls = [...dls]
+      .reverse()
+      .map((d: any) => ({
+        rawUrl: typeof d?.link === 'string' ? d.link : typeof d?.url === 'string' ? d.url : '',
+        quality: String(d?.quality || ''),
+      }))
+      .filter((d) => d.rawUrl.startsWith('http'))
+      .slice(0, 2)
+      .map((d) => {
+        const kbps = parseInt(d.quality, 10) || 160;
+        return {
+          url: d.rawUrl.replace(/^http:\/\//i, 'https://'),
+          bitrate: kbps * 1000,
+          quality: kbps >= 320 ? 'AUDIO_QUALITY_HIGH' : 'AUDIO_QUALITY_MEDIUM',
+        };
+      });
+    if (urls.length === 0) continue;
+    const primaryArtistsFromObj = Array.isArray(item?.artists?.primary)
+      ? item.artists.primary.map((a: any) => a?.name || '').filter(Boolean).join(', ')
+      : '';
+    const artists = String(item?.primaryArtists || primaryArtistsFromObj || '');
+    const album = String(item?.album?.name || '');
+    candidates.push({
+      title: String(item?.name || ''),
+      artists,
+      album,
+      durationSec: Number(item?.duration || 0),
+      candidateUrls: urls,
+    });
+  }
+  return candidates;
+}
+
 async function fetchOfficialSaavnCandidates(searchQuery: string): Promise<NormalizedCandidate[]> {
   const candidates: NormalizedCandidate[] = [];
   const apiUrl = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=6&p=1&q=${encodeURIComponent(
     searchQuery
   )}`;
-  const res = await fetch(apiUrl, {
-    headers: { 'User-Agent': SAAVN_UA, Accept: 'application/json' },
-    signal: createTimeoutSignal(3200),
-  });
+  const res = await fetchWithTimeout(
+    apiUrl,
+    { headers: { 'User-Agent': SAAVN_UA, Accept: 'application/json' } },
+    6000
+  );
   if (!res.ok) return candidates;
-  const json = (await res.json()) as any;
+  let json: any;
+  try {
+    json = await res.json();
+  } catch {
+    return candidates;
+  }
   const results = Array.isArray(json?.results) ? json.results : [];
   for (const item of results) {
     const enc = String(item?.more_info?.encrypted_media_url || '').trim();
@@ -391,6 +587,7 @@ async function fetchOfficialSaavnCandidates(searchQuery: string): Promise<Normal
     candidates.push({
       title: String(item?.title || item?.song || ''),
       artists: artistList,
+      album: String(item?.more_info?.album || ''),
       durationSec: Number(item?.more_info?.duration || 0),
       candidateUrls: urls,
     });
@@ -399,58 +596,59 @@ async function fetchOfficialSaavnCandidates(searchQuery: string): Promise<Normal
 }
 
 async function fetchMirrorSaavnCandidates(searchQuery: string): Promise<NormalizedCandidate[]> {
-  const candidates: NormalizedCandidate[] = [];
   const mirrorUrl = `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(
     searchQuery
   )}&limit=6`;
-  const res = await fetch(mirrorUrl, { signal: createTimeoutSignal(3200) });
-  if (!res.ok) return candidates;
-  const json = (await res.json()) as any;
-  const results = Array.isArray(json?.data?.results) ? json.data.results : [];
-  for (const item of results) {
-    const dls = Array.isArray(item?.downloadUrl) ? item.downloadUrl : [];
-    const urls = [...dls]
-      .reverse()
-      .filter((d: any) => typeof d?.link === 'string' && d.link.startsWith('http'))
-      .slice(0, 2)
-      .map((d: any) => {
-        const q = String(d.quality || '');
-        const kbps = parseInt(q, 10) || 160;
-        return {
-          url: String(d.link).replace(/^http:\/\//i, 'https://'),
-          bitrate: kbps * 1000,
-          quality: kbps >= 320 ? 'AUDIO_QUALITY_HIGH' : 'AUDIO_QUALITY_MEDIUM',
-        };
-      });
-    if (urls.length === 0) continue;
-    candidates.push({
-      title: String(item?.name || ''),
-      artists: String(item?.primaryArtists || ''),
-      durationSec: Number(item?.duration || 0),
-      candidateUrls: urls,
-    });
+  const res = await fetchWithTimeout(mirrorUrl, {}, 6000);
+  if (!res.ok) return [];
+  try {
+    const json = (await res.json()) as any;
+    return parseMirrorJsonResults(json);
+  } catch {
+    return [];
   }
-  return candidates;
+}
+
+async function fetchSumitSaavnCandidates(searchQuery: string): Promise<NormalizedCandidate[]> {
+  const mirrorUrl = `https://saavn.sumit.co/api/search/songs?query=${encodeURIComponent(
+    searchQuery
+  )}&limit=6`;
+  const res = await fetchWithTimeout(mirrorUrl, {}, 6000);
+  if (!res.ok) return [];
+  try {
+    const json = (await res.json()) as any;
+    return parseMirrorJsonResults(json);
+  } catch {
+    return [];
+  }
 }
 
 async function querySaavnCandidates(
   searchQuery: string,
   browserOnly: boolean
 ): Promise<NormalizedCandidate[]> {
+  const wrapNonEmpty = (p: Promise<NormalizedCandidate[]>) =>
+    p.then((c) => {
+      if (c.length === 0) throw new Error('empty');
+      return c;
+    });
+
   if (browserOnly) {
-    return fetchMirrorSaavnCandidates(searchQuery).catch(() => []);
+    try {
+      return await Promise.any([
+        wrapNonEmpty(fetchMirrorSaavnCandidates(searchQuery)),
+        wrapNonEmpty(fetchSumitSaavnCandidates(searchQuery)),
+      ]);
+    } catch {
+      return [];
+    }
   }
-  // Race official JioSaavn API + JSON mirror in parallel so one slow endpoint never blocks playback
+  // Race official JioSaavn API + verified JSON mirrors in parallel so one slow endpoint never blocks playback
   try {
     return await Promise.any([
-      fetchOfficialSaavnCandidates(searchQuery).then((c) => {
-        if (c.length === 0) throw new Error('empty');
-        return c;
-      }),
-      fetchMirrorSaavnCandidates(searchQuery).then((c) => {
-        if (c.length === 0) throw new Error('empty');
-        return c;
-      }),
+      wrapNonEmpty(fetchOfficialSaavnCandidates(searchQuery)),
+      wrapNonEmpty(fetchMirrorSaavnCandidates(searchQuery)),
+      wrapNonEmpty(fetchSumitSaavnCandidates(searchQuery)),
     ]);
   } catch {
     return [];
@@ -480,30 +678,39 @@ export async function resolveAdFreeSaavnStream(params: {
     }
   }
 
-  const cleanTitle = normalizeMatchText(title);
-  if (!cleanTitle) return null;
+  const variants = extractTitleVariants(title, artist);
+  const coreTitle = variants.primaryCore;
+  if (!coreTitle) return null;
 
-  const cleanArtist = normalizeMatchText(artist);
-  const query = cleanArtist && !cleanTitle.includes(cleanArtist)
-    ? `${cleanTitle} ${cleanArtist.split(' ').slice(0, 2).join(' ')}`
-    : cleanTitle;
+  const cleanArtist = isGenericChannelOrLabel(artist) ? '' : normalizeMatchText(artist);
+  const movieHint = extractMovieOrHint(title);
+  const artistHint = cleanArtist ? cleanArtist.split(' ').slice(0, 2).join(' ') : movieHint;
+
+  const primaryQuery =
+    artistHint && !coreTitle.includes(artistHint)
+      ? `${coreTitle} ${artistHint}`.trim()
+      : coreTitle;
+  const titleOnlyQuery = coreTitle.split(' ').slice(0, 6).join(' ');
+  const altCoreQuery =
+    variants.secondaryCore && variants.secondaryCore !== coreTitle
+      ? variants.secondaryCore.split(' ').slice(0, 6).join(' ')
+      : '';
+
+  const queries = Array.from(
+    new Set([primaryQuery, titleOnlyQuery, altCoreQuery].filter((q) => q.length >= 2))
+  );
+
   const expectedDur = Number(params.durationSec || 0);
   const browserOnly = Boolean(params.browserOnly);
 
-  let candidates = await querySaavnCandidates(query, browserOnly);
-  let ranked = candidates
-    .map((c) => ({ cand: c, score: scoreCandidate(title, artist, expectedDur, c, minScore) }))
-    .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score);
-
-  // If title+artist query missed, retry title-only query cleanly (trimmed to top 6 words)
-  if (ranked.length === 0 && query !== cleanTitle) {
-    const titleQuery = cleanTitle.split(' ').slice(0, 6).join(' ');
-    candidates = await querySaavnCandidates(titleQuery, browserOnly);
+  let ranked: Array<{ cand: NormalizedCandidate; score: number }> = [];
+  for (const query of queries) {
+    const candidates = await querySaavnCandidates(query, browserOnly);
     ranked = candidates
       .map((c) => ({ cand: c, score: scoreCandidate(title, artist, expectedDur, c, minScore) }))
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score);
+    if (ranked.length > 0) break;
   }
 
   if (ranked.length === 0) return null;

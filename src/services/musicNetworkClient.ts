@@ -61,6 +61,23 @@ export function parseYouTubeVideoId(input: string): string | null {
   return null;
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  ms: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  if (typeof (timer as any)?.unref === 'function') {
+    (timer as any).unref();
+  }
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 class BoundedTtlCache<K, V> {
   private map = new Map<K, { value: V; insertedAt: number }>();
 
@@ -174,9 +191,10 @@ export class InnerTubeCatalogClient {
     const directVideoId = parseYouTubeVideoId(trimmed);
     if (directVideoId) {
       try {
-        const oembedRes = await fetch(
+        const oembedRes = await fetchWithTimeout(
           `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${directVideoId}&format=json`,
-          { signal: AbortSignal.timeout(3500) }
+          {},
+          3500
         );
         if (oembedRes.ok) {
           const oembedData = await oembedRes.json();
@@ -231,9 +249,11 @@ export class InnerTubeCatalogClient {
     // Returns authentic full-length songs with real videoId, artist, album, and exact track duration
     if (typeof window !== 'undefined') {
       try {
-        const apiRes = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(trimmed)}`), {
-          signal: AbortSignal.timeout(7000),
-        });
+        const apiRes = await fetchWithTimeout(
+          apiUrl(`/api/search?q=${encodeURIComponent(trimmed)}`),
+          {},
+          7500
+        );
         if (apiRes.ok) {
           const apiData = await apiRes.json();
           if (Array.isArray(apiData.items) && apiData.items.length > 0) {
@@ -269,7 +289,7 @@ export class InnerTubeCatalogClient {
       const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
         trimmed
       )}&entity=song&limit=15`;
-      const res = await fetch(itunesUrl, { signal: AbortSignal.timeout(4500) });
+      const res = await fetchWithTimeout(itunesUrl, {}, 4500);
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.results) && data.results.length > 0) {
@@ -506,28 +526,95 @@ export class MusicNetworkClient {
     return null;
   }
 
+  async resolveAlternateVideoIds(
+    title: string,
+    artist: string,
+    excludeVideoIds: string[] = []
+  ): Promise<string[]> {
+    if (typeof window === 'undefined') return [];
+    const excludeSet = new Set(excludeVideoIds.map((id) => String(id || '').trim()).filter(Boolean));
+    try {
+      const q = `${title} ${artist}`.trim();
+      if (!q) return [];
+      const res = await fetchWithTimeout(
+        apiUrl(
+          `/api/resolve-track?q=${encodeURIComponent(q)}&exclude=${encodeURIComponent([...excludeSet].join(','))}`
+        ),
+        {},
+        5500
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const ids: string[] = [];
+        const candidates = Array.isArray(data?.candidates) ? data.candidates : [];
+        for (const cand of candidates) {
+          const id = String(cand?.youtubeId || '').trim();
+          if (id && !excludeSet.has(id) && !ids.includes(id)) {
+            ids.push(id);
+          }
+        }
+        const singleId = String(data?.track?.youtubeId || '').trim();
+        if (singleId && !excludeSet.has(singleId) && !ids.includes(singleId)) {
+          ids.push(singleId);
+        }
+        return ids;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  }
+
   async resolveAlternateVideoId(
     title: string,
     artist: string,
     excludeVideoId?: string
   ): Promise<string | null> {
-    if (typeof window === 'undefined') return null;
-    try {
-      const q = `${title} ${artist}`.trim();
-      const res = await fetch(
-        apiUrl(
-          `/api/resolve-track?q=${encodeURIComponent(q)}&exclude=${encodeURIComponent(excludeVideoId || '')}`
-        ),
-        { signal: AbortSignal.timeout(5000) }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        return data?.track?.youtubeId || null;
-      }
-    } catch {
-      // ignore
+    const ids = await this.resolveAlternateVideoIds(
+      title,
+      artist,
+      excludeVideoId ? [excludeVideoId] : []
+    );
+    return ids[0] || null;
+  }
+
+  async resolveDirectSaavnFallback(params: {
+    videoId?: string;
+    title?: string;
+    artist?: string;
+    duration?: number;
+    minScore?: number;
+  }): Promise<StreamFormatInfo | null> {
+    const browserOnly = typeof window !== 'undefined';
+    const saavn = await resolveAdFreeSaavnStream({
+      videoId: String(params.videoId || '').trim(),
+      title: params.title,
+      artist: params.artist,
+      durationSec: params.duration,
+      browserOnly,
+      minScore: params.minScore ?? 42,
+    }).catch(() => null);
+    if (!saavn) return null;
+    const result: StreamFormatInfo = {
+      videoId: String(params.videoId || '').trim() || `saavn_${Date.now()}`,
+      url: saavn.url,
+      proxyUrl: '',
+      mimeType: saavn.mimeType,
+      bitrate: saavn.bitrate,
+      audioQuality: saavn.audioQuality,
+      contentLength: saavn.contentLength,
+      expiresInSeconds: 21600,
+      approxDurationMs: saavn.approxDurationMs,
+      source: 'saavn_adfree_320',
+      isSigned: true,
+      cipherDeobfuscated: true,
+      directCorsSafe: true,
+      expiresAt: Date.now() + 21600 * 1000,
+    };
+    if (params.videoId) {
+      this.streamCache.set(params.videoId.trim(), result);
     }
-    return null;
+    return result;
   }
 
   /**
@@ -592,15 +679,6 @@ export class MusicNetworkClient {
     }
   }
 
-  private createAbortSignal(ms: number): AbortSignal {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), ms);
-    if (typeof (timer as any)?.unref === 'function') {
-      (timer as any).unref();
-    }
-    return controller.signal;
-  }
-
   private async executeExtractPlayerStreamUrl(
     cleanId: string,
     options?: {
@@ -620,7 +698,10 @@ export class MusicNetworkClient {
       await this.preloadPlayerCode().catch(() => {});
     }
 
-    const tryBrowserSaavnFallback = async (minScore = 42): Promise<StreamFormatInfo | null> => {
+    const tryBrowserSaavnFallback = async (
+      minScore = 42,
+      includeProxyBackup = false
+    ): Promise<StreamFormatInfo | null> => {
       if (excluded.has('saavn_adfree_320')) return null;
       const browserSaavn = await resolveAdFreeSaavnStream({
         videoId: cleanId,
@@ -631,10 +712,24 @@ export class MusicNetworkClient {
         minScore,
       }).catch(() => null);
       if (!browserSaavn) return null;
+      let proxyUrl = '';
+      if (includeProxyBackup) {
+        const proxyParams = new URLSearchParams();
+        if (options?.title) proxyParams.set('title', options.title);
+        if (options?.artist) proxyParams.set('artist', options.artist);
+        if (options?.duration && options.duration > 0) {
+          proxyParams.set('duration', String(Math.round(options.duration)));
+        }
+        if (excluded.size > 0) {
+          proxyParams.set('exclude', [...excluded].join(','));
+        }
+        const proxyQs = proxyParams.toString();
+        proxyUrl = `/api/audio-proxy/${encodeURIComponent(cleanId)}${proxyQs ? `?${proxyQs}` : ''}`;
+      }
       const result: StreamFormatInfo = {
         videoId: cleanId,
         url: browserSaavn.url,
-        proxyUrl: '',
+        proxyUrl,
         mimeType: browserSaavn.mimeType,
         bitrate: browserSaavn.bitrate,
         audioQuality: browserSaavn.audioQuality,
@@ -656,13 +751,14 @@ export class MusicNetworkClient {
       // On mid-stream recovery / excluded retry, check CORS-safe Saavn 320kbps first so we
       // recover instantaneously even if a remote Worker only has failing googlevideo edges.
       if ((options?.refresh || excluded.size > 0) && !excluded.has('saavn_adfree_320')) {
-        const directRecovery = await tryBrowserSaavnFallback(42);
+        const directRecovery = await tryBrowserSaavnFallback(42, true);
         if (directRecovery) {
           return directRecovery;
         }
       }
 
       let serverFallback: StreamFormatInfo | null = null;
+      let serverSucceeded = false;
       try {
         const params = new URLSearchParams();
         if (options?.refresh) params.set('refresh', '1');
@@ -675,18 +771,18 @@ export class MusicNetworkClient {
           params.set('exclude', [...excluded].join(','));
         }
         const qs = params.toString();
-        const res = await fetch(
+        const res = await fetchWithTimeout(
           apiUrl(`/api/stream/${encodeURIComponent(cleanId)}${qs ? `?${qs}` : ''}`),
-          {
-            signal: this.createAbortSignal(18000),
-          }
+          {},
+          18000
         );
         if (res.ok) {
           const data: StreamFormatInfo = await res.json();
-          if (!data.requiresYouTubeEngine && !excluded.has(data.source)) {
+          if (!data.requiresYouTubeEngine && (data.url || data.proxyUrl) && !excluded.has(data.source)) {
             this.streamCache.set(cleanId, data);
             return data;
           }
+          serverSucceeded = true;
           if (!excluded.has(data.source)) {
             serverFallback = data;
           }
@@ -696,7 +792,7 @@ export class MusicNetworkClient {
       }
 
       // 2b. Browser CORS-friendly ad-free 320kbps fallback when edge/server stream extraction returns no direct audio
-      const browserSaavn = await tryBrowserSaavnFallback(42);
+      const browserSaavn = await tryBrowserSaavnFallback(42, !serverSucceeded);
       if (browserSaavn) {
         return browserSaavn;
       }
@@ -712,130 +808,152 @@ export class MusicNetworkClient {
     const visitorData = this.session.visitorData || this.visitorSession.visitorData;
 
     // 3. Direct InnerTube player attempt (for server/Node environment)
-    try {
-      const response = await fetch('https://music.youtube.com/youtubei/v1/player', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Goog-Visitor-Id': visitorData || '',
-        },
-        body: JSON.stringify({
-          context: {
-            client: {
-              clientName: 'WEB_REMIX',
-              clientVersion: '1.20240101.01.00',
-              hl: 'en',
-              gl: 'US',
-              visitorData: visitorData || undefined,
+    if (!excluded.has('innertube_player')) {
+      try {
+        const response = await fetchWithTimeout(
+          'https://music.youtube.com/youtubei/v1/player',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Goog-Visitor-Id': visitorData || '',
             },
+            body: JSON.stringify({
+              context: {
+                client: {
+                  clientName: 'WEB_REMIX',
+                  clientVersion: '1.20240101.01.00',
+                  hl: 'en',
+                  gl: 'US',
+                  visitorData: visitorData || undefined,
+                },
+              },
+              videoId: cleanId,
+            }),
           },
-          videoId: cleanId,
-        }),
-        signal: AbortSignal.timeout(4500),
-      });
+          5000
+        );
 
-      if (response.ok) {
-        const data = await response.json();
-        const adaptiveFormats = data?.streamingData?.adaptiveFormats || [];
-        const audioFormats = adaptiveFormats
-          .filter((f: any) => typeof f.mimeType === 'string' && f.mimeType.startsWith('audio/'))
-          .sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
+        if (response.ok) {
+          const data = await response.json();
+          const playability = String(data?.playabilityStatus?.status || '').toUpperCase();
+          const adaptiveFormats = playability === 'OK' || !playability ? (data?.streamingData?.adaptiveFormats || []) : [];
+          const audioFormats = adaptiveFormats
+            .filter((f: any) => typeof f.mimeType === 'string' && f.mimeType.startsWith('audio/'))
+            .sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
 
-        let resolvedAudioUrl: string | null = null;
-        let chosenAudioFormat: any = null;
+          const hasCipherOps = cipherDeobfuscator.getOperations().length > 0;
+          let resolvedAudioUrl: string | null = null;
+          let chosenAudioFormat: any = null;
 
-        for (const format of audioFormats) {
-          if (typeof format.url === 'string' && format.url.length > 0) {
-            resolvedAudioUrl = cipherDeobfuscator.deobfuscateNParameter(format.url);
-            chosenAudioFormat = format;
-            break;
-          } else if (format.signatureCipher || format.cipher) {
-            const cipherStr = format.signatureCipher || format.cipher;
-            const deobfuscated = cipherDeobfuscator.deobfuscateCipherUrl(cipherStr);
-            if (deobfuscated) {
-              resolvedAudioUrl = deobfuscated;
+          for (const format of audioFormats) {
+            if (typeof format.url === 'string' && format.url.length > 0) {
+              resolvedAudioUrl = cipherDeobfuscator.deobfuscateNParameter(format.url);
               chosenAudioFormat = format;
               break;
+            } else if (format.signatureCipher || format.cipher) {
+              const cipherStr = String(format.signatureCipher || format.cipher);
+              const hasSig = Boolean(new URLSearchParams(cipherStr).get('s'));
+              if (!hasSig || hasCipherOps) {
+                const deobfuscated = cipherDeobfuscator.deobfuscateCipherUrl(cipherStr);
+                if (deobfuscated && deobfuscated.startsWith('http')) {
+                  resolvedAudioUrl = deobfuscated;
+                  chosenAudioFormat = format;
+                  break;
+                }
+              }
             }
           }
-        }
 
-        if (resolvedAudioUrl && chosenAudioFormat) {
-          const parsedExpires = parseInt(data.streamingData?.expiresInSeconds || '21600', 10);
-          const expiresIn = Number.isFinite(parsedExpires) && parsedExpires > 0 ? parsedExpires : 21600;
-          const parsedDuration = parseInt(data.videoDetails?.lengthSeconds || '210', 10);
-          const durationSec = Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : 210;
-          const parsedApprox = chosenAudioFormat.approxDurationMs
-            ? parseInt(chosenAudioFormat.approxDurationMs, 10)
-            : NaN;
-          const approxMs =
-            Number.isFinite(parsedApprox) && parsedApprox > 0 ? parsedApprox : durationSec * 1000;
+          if (resolvedAudioUrl && chosenAudioFormat) {
+            const parsedExpires = parseInt(data.streamingData?.expiresInSeconds || '21600', 10);
+            const expiresIn = Number.isFinite(parsedExpires) && parsedExpires > 0 ? parsedExpires : 21600;
+            const parsedDuration = parseInt(data.videoDetails?.lengthSeconds || '210', 10);
+            const durationSec = Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : 210;
+            const parsedApprox = chosenAudioFormat.approxDurationMs
+              ? parseInt(chosenAudioFormat.approxDurationMs, 10)
+              : NaN;
+            const approxMs =
+              Number.isFinite(parsedApprox) && parsedApprox > 0 ? parsedApprox : durationSec * 1000;
 
-          const result: StreamFormatInfo = {
-            videoId: cleanId,
-            url: resolvedAudioUrl,
-            mimeType: chosenAudioFormat.mimeType || 'audio/mp4; codecs="mp4a.40.2"',
-            bitrate: chosenAudioFormat.bitrate || 128000,
-            audioQuality: chosenAudioFormat.audioQuality || 'AUDIO_QUALITY_MEDIUM',
-            itag: chosenAudioFormat.itag,
-            contentLength: chosenAudioFormat.contentLength,
-            expiresInSeconds: expiresIn,
-            approxDurationMs: approxMs,
-            source: 'innertube_player',
-            isSigned: true,
-            cipherDeobfuscated: !!(chosenAudioFormat.signatureCipher || chosenAudioFormat.cipher),
-            expiresAt: Date.now() + expiresIn * 1000,
-          };
-          this.streamCache.set(cleanId, result);
-          return result;
-        }
-      }
-    } catch {
-      // Fall through to Piped
-    }
-
-    // 4. Fallback to Piped stream extraction API
-    const pipedEndpoints = [
-      `https://pipedapi.kavin.rocks/streams/${encodeURIComponent(cleanId)}`,
-      `https://api.piped.video/streams/${encodeURIComponent(cleanId)}`,
-      `https://pipedapi.tokhmi.xyz/streams/${encodeURIComponent(cleanId)}`,
-    ];
-
-    for (const endpoint of pipedEndpoints) {
-      try {
-        const res = await fetch(endpoint, { signal: AbortSignal.timeout(3500) });
-        if (res.ok) {
-          const json = await res.json();
-          const audioStreams = json?.audioStreams;
-          if (Array.isArray(audioStreams) && audioStreams.length > 0) {
-            const bestStream = [...audioStreams].sort(
-              (a, b) => (b.bitrate || 0) - (a.bitrate || 0)
-            )[0];
-
-            if (bestStream?.url) {
-              const durationSec = typeof json.duration === 'number' ? json.duration : 210;
-              const result: StreamFormatInfo = {
-                videoId: cleanId,
-                url: bestStream.url,
-                mimeType: bestStream.mimeType || 'audio/mp4',
-                bitrate: bestStream.bitrate || 128000,
-                audioQuality: bestStream.quality || 'HIGH',
-                itag: bestStream.itag,
-                contentLength: bestStream.contentLength ? String(bestStream.contentLength) : undefined,
-                expiresInSeconds: 21600,
-                approxDurationMs: durationSec * 1000,
-                source: 'piped_api',
-                isSigned: true,
-                cipherDeobfuscated: true,
-                expiresAt: Date.now() + 21600 * 1000,
-              };
-              this.streamCache.set(cleanId, result);
-              return result;
-            }
+            const result: StreamFormatInfo = {
+              videoId: cleanId,
+              url: resolvedAudioUrl,
+              mimeType: chosenAudioFormat.mimeType || 'audio/mp4; codecs="mp4a.40.2"',
+              bitrate: chosenAudioFormat.bitrate || 128000,
+              audioQuality: chosenAudioFormat.audioQuality || 'AUDIO_QUALITY_MEDIUM',
+              itag: chosenAudioFormat.itag,
+              contentLength: chosenAudioFormat.contentLength,
+              expiresInSeconds: expiresIn,
+              approxDurationMs: approxMs,
+              source: 'innertube_player',
+              isSigned: true,
+              cipherDeobfuscated: !!(chosenAudioFormat.signatureCipher || chosenAudioFormat.cipher),
+              expiresAt: Date.now() + expiresIn * 1000,
+            };
+            this.streamCache.set(cleanId, result);
+            return result;
           }
         }
       } catch {
-        // Try next endpoint
+        // Fall through to Saavn / Piped
+      }
+    }
+
+    if (typeof window === 'undefined' && !excluded.has('saavn_adfree_320')) {
+      const nodeSaavn = await this.resolveDirectSaavnFallback({
+        videoId: cleanId,
+        title: options?.title,
+        artist: options?.artist,
+        duration: options?.duration,
+        minScore: 42,
+      });
+      if (nodeSaavn) {
+        return nodeSaavn;
+      }
+    }
+
+    // 4. Fallback to Piped stream extraction API
+    if (!excluded.has('piped_api')) {
+      const pipedEndpoints = [
+        `https://pipedapi.kavin.rocks/streams/${encodeURIComponent(cleanId)}`,
+        `https://pipedapi.adminforge.de/streams/${encodeURIComponent(cleanId)}`,
+      ];
+
+      try {
+        const pipedResult = await Promise.any(
+          pipedEndpoints.map(async (endpoint) => {
+            const res = await fetchWithTimeout(endpoint, {}, 3000);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const json = await res.json();
+            const audioStreams = json?.audioStreams;
+            if (!Array.isArray(audioStreams) || audioStreams.length === 0) throw new Error('empty');
+            const bestStream = [...audioStreams].sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+            if (!bestStream?.url) throw new Error('no_url');
+            const durationSec = typeof json.duration === 'number' ? json.duration : 210;
+            return {
+              videoId: cleanId,
+              url: bestStream.url,
+              mimeType: bestStream.mimeType || 'audio/mp4',
+              bitrate: bestStream.bitrate || 128000,
+              audioQuality: bestStream.quality || 'HIGH',
+              itag: bestStream.itag,
+              contentLength: bestStream.contentLength ? String(bestStream.contentLength) : undefined,
+              expiresInSeconds: 21600,
+              approxDurationMs: durationSec * 1000,
+              source: 'piped_api',
+              isSigned: true,
+              cipherDeobfuscated: true,
+              expiresAt: Date.now() + 21600 * 1000,
+            } satisfies StreamFormatInfo;
+          })
+        );
+        if (pipedResult) {
+          this.streamCache.set(cleanId, pipedResult);
+          return pipedResult;
+        }
+      } catch {
+        // Fall through to full-length YouTube directive
       }
     }
 
@@ -900,9 +1018,10 @@ export class MusicNetworkClient {
 
     const task = (async () => {
       try {
-        const res = await fetch(
+        const res = await fetchWithTimeout(
           apiUrl(`/api/suggestions/${encodeURIComponent(cleanId)}?${params.toString()}`),
-          { signal: AbortSignal.timeout(8000) }
+          {},
+          8000
         );
         if (res.ok) {
           const data = await res.json();
@@ -948,9 +1067,7 @@ export class MusicNetworkClient {
 
     const task = (async () => {
       try {
-        const res = await fetch(apiUrl(`/api/radio?${requestKey}`), {
-          signal: AbortSignal.timeout(9000),
-        });
+        const res = await fetchWithTimeout(apiUrl(`/api/radio?${requestKey}`), {}, 9000);
         if (res.ok) {
           const data = await res.json();
           const tracks = Array.isArray(data?.tracks) ? data.tracks : [];
@@ -986,9 +1103,7 @@ export class MusicNetworkClient {
 
     const task = (async () => {
       try {
-        const res = await fetch(apiUrl(`/api/search-suggestions?q=${encodeURIComponent(clean)}`), {
-          signal: AbortSignal.timeout(3000),
-        });
+        const res = await fetchWithTimeout(apiUrl(`/api/search-suggestions?q=${encodeURIComponent(clean)}`), {}, 3000);
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data?.suggestions)) {
@@ -1034,9 +1149,7 @@ export class MusicNetworkClient {
 
     const task = (async (): Promise<ArtistDetailResult> => {
       try {
-        const res = await fetch(apiUrl(`/api/browse/artist?${params.toString()}`), {
-          signal: AbortSignal.timeout(9000),
-        });
+        const res = await fetchWithTimeout(apiUrl(`/api/browse/artist?${params.toString()}`), {}, 9000);
         if (res.ok) {
           const data = await res.json();
           const topSongs: CatalogSearchItem[] = Array.isArray(data?.topSongs)
@@ -1108,9 +1221,7 @@ export class MusicNetworkClient {
 
     const task = (async (): Promise<AlbumDetailResult> => {
       try {
-        const res = await fetch(apiUrl(`/api/browse/album?${params.toString()}`), {
-          signal: AbortSignal.timeout(9000),
-        });
+        const res = await fetchWithTimeout(apiUrl(`/api/browse/album?${params.toString()}`), {}, 9000);
         if (res.ok) {
           const data = await res.json();
           const tracks: CatalogSearchItem[] = Array.isArray(data?.tracks)
@@ -1176,9 +1287,7 @@ export class MusicNetworkClient {
 
     const task = (async () => {
       try {
-        const res = await fetch(apiUrl(`/api/charts?region=${encodeURIComponent(cleanRegion)}`), {
-          signal: AbortSignal.timeout(9000),
-        });
+        const res = await fetchWithTimeout(apiUrl(`/api/charts?region=${encodeURIComponent(cleanRegion)}`), {}, 9000);
         if (res.ok) {
           const data = await res.json();
           const tracks = Array.isArray(data?.tracks)

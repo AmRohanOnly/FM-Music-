@@ -179,6 +179,8 @@ export interface InAppPlayerState {
   streamMimeType?: string;
   isSignedStream: boolean;
   extractedStreamUrl?: string;
+  isReconnecting?: boolean;
+  interruptedPositionSec?: number;
 }
 
 type PlayerStateListener = (state: InAppPlayerState) => void;
@@ -214,6 +216,17 @@ class InAppPlayerManager {
   private ytApiRequested = false;
   private unshuffledQueue: Track[] | null = null;
   private lifecycleCleanup: (() => void) | null = null;
+  private lastKnownActiveTimeSec = 0;
+  private lastKnownActiveTrackId: string | null = null;
+  private lastActiveWasPlaying = false;
+  private pendingNetworkResume: {
+    track: Track;
+    queue: Track[];
+    resumeSec: number;
+    wasPlaying: boolean;
+  } | null = null;
+  private networkResumeTimer: any = null;
+  private pendingSeekAttempts = 0;
 
   private state: InAppPlayerState = {
     currentTrack: null,
@@ -247,6 +260,8 @@ class InAppPlayerManager {
     streamMimeType: undefined,
     isSignedStream: false,
     extractedStreamUrl: undefined,
+    isReconnecting: false,
+    interruptedPositionSec: undefined,
   };
 
   private historyListeners = new Set<() => void>();
@@ -314,11 +329,43 @@ class InAppPlayerManager {
         }
       };
 
+      const onOffline = () => {
+        const track = this.state.currentTrack;
+        if (!track) return;
+        const isLocal =
+          this.state.streamSource === 'Saved Offline' ||
+          this.state.extractedStreamUrl?.startsWith('blob:') ||
+          track.id.startsWith('local_') ||
+          track.id.startsWith('uploaded_');
+        if (isLocal) return;
+        if (this.state.isPlaying || this.state.isBuffering || this.lastActiveWasPlaying) {
+          const resumeSec = this.getPreservedTrackPositionSec(track.id, this.audioFallback);
+          this.lastKnownActiveTrackId = track.id;
+          this.lastKnownActiveTimeSec = resumeSec;
+          this.pendingNetworkResume = {
+            track,
+            queue: [...this.state.queue],
+            resumeSec,
+            wasPlaying: true,
+          };
+          this.state.currentTime = resumeSec;
+          this.state.interruptedPositionSec = resumeSec > 0 ? resumeSec : undefined;
+          this.state.isReconnecting = true;
+          this.state.errorMessage = 'Connection lost — waiting to resume...';
+          this.publish();
+        }
+      };
+      const onOnline = () => {
+        this.scheduleNetworkResume();
+      };
+
       window.addEventListener('pagehide', onFlush);
       window.addEventListener('beforeunload', onFlush);
       window.addEventListener('fm:before-update-restart', onFlush);
       window.addEventListener('fm:customization-updated', onCustomizationUpdated);
       window.addEventListener('storage', onStorage);
+      window.addEventListener('offline', onOffline);
+      window.addEventListener('online', onOnline);
       if (typeof document !== 'undefined') {
         document.addEventListener('visibilitychange', onVisibilityChange);
       }
@@ -329,6 +376,8 @@ class InAppPlayerManager {
         window.removeEventListener('fm:before-update-restart', onFlush);
         window.removeEventListener('fm:customization-updated', onCustomizationUpdated);
         window.removeEventListener('storage', onStorage);
+        window.removeEventListener('offline', onOffline);
+        window.removeEventListener('online', onOnline);
         if (typeof document !== 'undefined') {
           document.removeEventListener('visibilitychange', onVisibilityChange);
         }
@@ -423,12 +472,128 @@ class InAppPlayerManager {
     }
   }
 
+  private getPreservedTrackPositionSec(trackId?: string, audio?: HTMLAudioElement | null): number {
+    const sameTrackPending =
+      trackId && this.pendingNetworkResume?.track.id === trackId
+        ? this.pendingNetworkResume.resumeSec
+        : 0;
+    const sameTrackLast =
+      trackId && this.lastKnownActiveTrackId === trackId ? this.lastKnownActiveTimeSec : 0;
+    const sameTrackState =
+      trackId && this.state.currentTrack?.id === trackId ? this.state.currentTime : 0;
+    const sameTrackInterrupted =
+      trackId && this.state.currentTrack?.id === trackId ? this.state.interruptedPositionSec || 0 : 0;
+    const rawAudioCur = audio && !Number.isNaN(audio.currentTime) ? audio.currentTime : 0;
+    return Math.max(
+      0,
+      Math.floor(Math.max(sameTrackPending, sameTrackLast, sameTrackState, sameTrackInterrupted, rawAudioCur, 0))
+    );
+  }
+
+  private scheduleNetworkResume() {
+    if (this.networkResumeTimer) {
+      clearTimeout(this.networkResumeTimer);
+      this.networkResumeTimer = null;
+    }
+    this.networkResumeTimer = setTimeout(() => {
+      this.networkResumeTimer = null;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      let pending = this.pendingNetworkResume;
+      if (
+        !pending &&
+        this.state.currentTrack &&
+        this.state.errorMessage &&
+        this.state.errorMessage !== 'Tap Play to start audio.'
+      ) {
+        const track = this.state.currentTrack;
+        pending = {
+          track,
+          queue: [...this.state.queue],
+          resumeSec: this.getPreservedTrackPositionSec(track.id, this.audioFallback),
+          wasPlaying: true,
+        };
+      }
+      if (!pending) return;
+      if (this.state.currentTrack?.id !== pending.track.id) {
+        this.pendingNetworkResume = null;
+        return;
+      }
+      if (this.state.isPlaying && !this.audioFallback?.error && !this.state.errorMessage) {
+        this.pendingNetworkResume = null;
+        return;
+      }
+      this.pendingNetworkResume = null;
+      this.failedSourcesForTrack.clear();
+      this.streamRecoveryCount = 0;
+      this.isRecoveringStream = false;
+      this.lastActiveWasPlaying = true;
+      this.state.isReconnecting = true;
+      this.state.errorMessage = null;
+      this.publish();
+      this.playTrack(pending.track, pending.queue, false, pending.resumeSec, { isRecovery: true });
+    }, 400);
+  }
+
+  private tryApplyPendingSeek(audio: HTMLAudioElement, allowClearAtLoadedMetadata = false) {
+    if (this.audioFallback !== audio || this.currentMode !== 'audio') return;
+    const target = this.pendingInitialSeekSec;
+    if (target <= 2) {
+      this.pendingInitialSeekSec = 0;
+      this.pendingSeekAttempts = 0;
+      return;
+    }
+    const mediaDur = audio.duration;
+    const clampedTarget =
+      typeof mediaDur === 'number' && Number.isFinite(mediaDur) && mediaDur > 5
+        ? Math.max(0, Math.min(target, mediaDur - 1.5))
+        : target;
+    if (clampedTarget <= 2) {
+      this.pendingInitialSeekSec = 0;
+      this.pendingSeekAttempts = 0;
+      return;
+    }
+    if (Math.abs(audio.currentTime - clampedTarget) <= 2.2) {
+      if (allowClearAtLoadedMetadata || audio.readyState >= 2) {
+        this.pendingInitialSeekSec = 0;
+        this.pendingSeekAttempts = 0;
+      }
+      this.state.currentTime = audio.currentTime;
+      if (this.state.currentTrack) {
+        this.lastKnownActiveTrackId = this.state.currentTrack.id;
+        this.lastKnownActiveTimeSec = audio.currentTime;
+      }
+      return;
+    }
+    if (audio.seeking) {
+      this.state.currentTime = clampedTarget;
+      return;
+    }
+    if (this.pendingSeekAttempts >= 8) {
+      this.pendingInitialSeekSec = 0;
+      this.pendingSeekAttempts = 0;
+      return;
+    }
+    this.pendingSeekAttempts += 1;
+    this.state.currentTime = clampedTarget;
+    try {
+      audio.currentTime = clampedTarget;
+    } catch {}
+    // Keep pendingInitialSeekSec intact until readyState >= 3 confirms audio.currentTime landed near clampedTarget
+    if (audio.readyState >= 3 && Math.abs(audio.currentTime - clampedTarget) <= 2.2) {
+      this.pendingInitialSeekSec = 0;
+      this.pendingSeekAttempts = 0;
+      this.state.currentTime = audio.currentTime;
+    }
+  }
+
   private bindAudioFallbackElement(audio: HTMLAudioElement) {
     audio.addEventListener('play', () => {
       if (this.audioFallback !== audio) return;
       this.state.isPlaying = true;
       this.state.isBuffering = false;
+      this.state.isReconnecting = false;
       this.state.errorMessage = null;
+      this.lastActiveWasPlaying = true;
       audio.playbackRate = this.state.playbackRate;
       if (this.state.currentTrack) {
         this.syncOsMediaSession(this.state.currentTrack);
@@ -439,7 +604,9 @@ class InAppPlayerManager {
       if (this.audioFallback !== audio) return;
       if (this.currentMode === 'audio') {
         this.state.isPlaying = false;
-        this.persistCurrentTrackResume(true);
+        if (!this.isRecoveringStream && !audio.error && this.pendingInitialSeekSec <= 2) {
+          this.persistCurrentTrackResume(true);
+        }
         if (this.state.currentTrack) {
           this.syncOsMediaSession(this.state.currentTrack);
         }
@@ -448,13 +615,28 @@ class InAppPlayerManager {
     });
     audio.addEventListener('loadedmetadata', () => {
       if (this.audioFallback !== audio) return;
+      this.tryApplyPendingSeek(audio, false);
+    });
+    audio.addEventListener('loadeddata', () => {
+      if (this.audioFallback !== audio) return;
+      this.tryApplyPendingSeek(audio, false);
+    });
+    audio.addEventListener('canplay', () => {
+      if (this.audioFallback !== audio) return;
+      this.tryApplyPendingSeek(audio, true);
+    });
+    audio.addEventListener('seeked', () => {
+      if (this.audioFallback !== audio) return;
       if (this.currentMode === 'audio' && this.pendingInitialSeekSec > 2) {
-        const target = this.pendingInitialSeekSec;
-        this.pendingInitialSeekSec = 0;
-        try {
-          audio.currentTime = target;
-          this.state.currentTime = target;
-        } catch {}
+        if (Math.abs(audio.currentTime - this.pendingInitialSeekSec) <= 2.5) {
+          this.pendingInitialSeekSec = 0;
+          this.pendingSeekAttempts = 0;
+          this.state.currentTime = audio.currentTime;
+          if (this.state.currentTrack) {
+            this.lastKnownActiveTrackId = this.state.currentTrack.id;
+            this.lastKnownActiveTimeSec = audio.currentTime;
+          }
+        }
       }
     });
     audio.addEventListener('error', () => {
@@ -472,7 +654,18 @@ class InAppPlayerManager {
     audio.addEventListener('timeupdate', () => {
       if (this.audioFallback !== audio || this.isSeeking) return;
       if (this.currentMode === 'audio') {
-        this.state.currentTime = audio.currentTime;
+        if (this.pendingInitialSeekSec > 2) {
+          this.tryApplyPendingSeek(audio, true);
+          this.publishProgress();
+          return;
+        }
+        if (!this.isRecoveringStream) {
+          this.state.currentTime = audio.currentTime;
+          if (audio.currentTime > 0.5 && this.state.currentTrack) {
+            this.lastKnownActiveTrackId = this.state.currentTrack.id;
+            this.lastKnownActiveTimeSec = audio.currentTime;
+          }
+        }
         const knownDuration = this.state.currentTrack?.duration || 0;
         const mediaDuration = audio.duration;
         if (typeof mediaDuration === 'number' && !isNaN(mediaDuration) && mediaDuration > 45) {
@@ -496,7 +689,13 @@ class InAppPlayerManager {
     audio.addEventListener('playing', () => {
       if (this.audioFallback !== audio) return;
       if (this.currentMode === 'audio') {
+        this.tryApplyPendingSeek(audio, true);
         this.state.isBuffering = false;
+        this.state.isReconnecting = false;
+        this.state.errorMessage = null;
+        this.state.interruptedPositionSec = undefined;
+        this.pendingNetworkResume = null;
+        this.lastActiveWasPlaying = true;
         this.publish();
       }
     });
@@ -796,6 +995,10 @@ class InAppPlayerManager {
           const dur = this.ytPlayer.getDuration?.();
           if (typeof cur === 'number' && !isNaN(cur)) {
             this.state.currentTime = cur;
+            if (cur > 0.5 && this.state.currentTrack) {
+              this.lastKnownActiveTrackId = this.state.currentTrack.id;
+              this.lastKnownActiveTimeSec = cur;
+            }
           }
           if (typeof dur === 'number' && !isNaN(dur) && dur > 0) {
             this.state.duration = dur;
@@ -953,8 +1156,29 @@ class InAppPlayerManager {
     if (this.isRecoveringStream) return;
     this.isRecoveringStream = true;
     const expectedReqId = this.activeExtractionRequestId;
-    const resumeSec = Math.max(0, Math.floor(this.state.currentTime || audio.currentTime || 0));
+    const resumeSec = this.getPreservedTrackPositionSec(track.id, audio);
+    this.lastKnownActiveTrackId = track.id;
+    this.lastKnownActiveTimeSec = resumeSec;
+    this.state.currentTime = resumeSec;
+    this.state.interruptedPositionSec = resumeSec > 0 ? resumeSec : undefined;
+    this.state.isReconnecting = true;
     try {
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      if (isOffline) {
+        this.pendingNetworkResume = {
+          track,
+          queue: [...this.state.queue],
+          resumeSec,
+          wasPlaying: true,
+        };
+        this.state.isPlaying = false;
+        this.state.isBuffering = false;
+        this.state.isReconnecting = true;
+        this.state.errorMessage = 'Connection lost — waiting to resume...';
+        this.publish();
+        return;
+      }
+
       const currentSource = String(this.state.streamSource || '').trim();
       if (currentSource) {
         this.failedSourcesForTrack.add(currentSource);
@@ -973,6 +1197,8 @@ class InAppPlayerManager {
         this.pendingFallbackProxyUrl =
           backupProxyUrl && backupProxyUrl !== nextUrl ? backupProxyUrl : null;
         this.pendingInitialSeekSec = resumeSec > 2 ? resumeSec : 0;
+        this.pendingSeekAttempts = 0;
+        this.state.currentTime = resumeSec;
         this.state.streamSource = sourceLabel;
         this.state.streamBitrate = bitrate || 160000;
         this.state.streamMimeType = mimeType;
@@ -984,12 +1210,16 @@ class InAppPlayerManager {
         this.publish();
         try {
           await prepared.play();
+          this.pendingNetworkResume = null;
+          this.state.isReconnecting = false;
+          this.state.interruptedPositionSec = undefined;
           return true;
         } catch (err: any) {
           if (err?.name === 'AbortError') return true;
           if (err?.name === 'NotAllowedError') {
             this.state.isPlaying = false;
             this.state.isBuffering = false;
+            this.state.isReconnecting = false;
             this.state.errorMessage = 'Tap Play to start audio.';
             this.publish();
             return true;
@@ -1010,9 +1240,13 @@ class InAppPlayerManager {
         if (ok) return;
       }
 
-      while (this.streamRecoveryCount < 3) {
+      const triedAltIds = track.youtubeId ? [track.youtubeId] : [];
+      while (this.streamRecoveryCount < 4) {
         if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
           return;
+        }
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          break;
         }
         this.streamRecoveryCount += 1;
         const excludedList = [...this.failedSourcesForTrack];
@@ -1049,13 +1283,15 @@ class InAppPlayerManager {
           }
         }
 
-        const altId = await musicNetworkClient
-          .resolveAlternateVideoId(track.title, track.artist, track.youtubeId)
-          .catch(() => null);
+        const altIds = await musicNetworkClient
+          .resolveAlternateVideoIds(track.title, track.artist, triedAltIds)
+          .catch(() => []);
         if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
           return;
         }
-        if (altId && altId !== track.youtubeId) {
+        for (const altId of altIds.slice(0, 2)) {
+          if (!altId || triedAltIds.includes(altId)) continue;
+          triedAltIds.push(altId);
           const altStream = await musicNetworkClient
             .extractPlayerStreamUrl(altId, {
               title: track.title,
@@ -1084,7 +1320,46 @@ class InAppPlayerManager {
         }
       }
 
+      if (
+        this.activeExtractionRequestId === expectedReqId &&
+        this.state.currentTrack?.id === track.id &&
+        !this.failedSourcesForTrack.has('saavn_adfree_320') &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+      ) {
+        const directSaavn = await musicNetworkClient
+          .resolveDirectSaavnFallback({
+            videoId: track.youtubeId || track.id,
+            title: track.title,
+            artist: track.artist,
+            duration: track.duration,
+            minScore: 40,
+          })
+          .catch(() => null);
+        if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
+          return;
+        }
+        if (directSaavn) {
+          const { primaryUrl, backupProxyUrl } = this.resolveDirectAudioChoice(directSaavn);
+          if (primaryUrl) {
+            const ok = await playRecoveredUrl(
+              primaryUrl,
+              directSaavn.source,
+              directSaavn.mimeType || 'audio/mp4',
+              directSaavn.bitrate,
+              backupProxyUrl
+            );
+            if (ok) return;
+          }
+        }
+      }
+
       if (this.activeExtractionRequestId === expectedReqId && this.state.currentTrack?.id === track.id) {
+        this.pendingNetworkResume = {
+          track,
+          queue: [...this.state.queue],
+          resumeSec,
+          wasPlaying: true,
+        };
         this.handleAdFreeStreamUnavailable(track, resumeSec);
       }
     } finally {
@@ -1093,13 +1368,35 @@ class InAppPlayerManager {
   }
 
   private handleAdFreeStreamUnavailable(track: Track, startSec = 0) {
+    const preservedSec = Math.max(
+      0,
+      Math.floor(Math.max(startSec, this.lastKnownActiveTrackId === track.id ? this.lastKnownActiveTimeSec : 0))
+    );
     if (!this.adFreeOnly && track.youtubeId) {
-      this.playViaYouTubeIframe(track, startSec);
+      this.state.isReconnecting = false;
+      this.state.interruptedPositionSec = undefined;
+      this.playViaYouTubeIframe(track, preservedSec);
       return;
     }
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    this.lastKnownActiveTrackId = track.id;
+    this.lastKnownActiveTimeSec = preservedSec;
+    this.state.currentTime = preservedSec;
+    this.state.interruptedPositionSec = preservedSec > 0 ? preservedSec : undefined;
     this.state.isPlaying = false;
     this.state.isBuffering = false;
-    this.state.errorMessage = 'No ad-free audio stream found for this track.';
+    this.state.isReconnecting = isOffline;
+    this.state.errorMessage = isOffline
+      ? 'Connection lost — waiting to resume...'
+      : 'No ad-free audio stream found for this track.';
+    if (!this.pendingNetworkResume && (preservedSec > 0 || isOffline)) {
+      this.pendingNetworkResume = {
+        track,
+        queue: [...this.state.queue],
+        resumeSec: preservedSec,
+        wasPlaying: true,
+      };
+    }
     this.publish();
   }
 
@@ -1107,22 +1404,50 @@ class InAppPlayerManager {
     webAudioEqualizer.setLoudnessNormalization(enabled);
   }
 
-  public playTrack(track: Track, newQueue?: Track[], withFadeIn = false, initialTimeSec?: number) {
-    this.persistCurrentTrackResume(false);
+  public playTrack(
+    track: Track,
+    newQueue?: Track[],
+    withFadeIn = false,
+    initialTimeSec?: number,
+    options?: { isRecovery?: boolean }
+  ) {
+    const isRecovery = Boolean(options?.isRecovery);
+    if (!isRecovery) {
+      this.persistCurrentTrackResume(false);
+    }
     this.clearActiveFade();
     this.crossfadeTriggeredForTrackId = null;
     this.radioRequestId += 1;
     this.endedAutoplayRequestId += 1;
     this.isSeeking = false;
-    const savedResumeSec =
-      typeof initialTimeSec === 'number'
-        ? initialTimeSec
-        : loadResumePositions()[track.id]?.positionSec || 0;
-    const startSec =
-      savedResumeSec > 10 && (!track.duration || savedResumeSec < track.duration - 15)
-        ? savedResumeSec
-        : 0;
+    const hasExplicitInitialTime = typeof initialTimeSec === 'number' && Number.isFinite(initialTimeSec);
+    let startSec = 0;
+    if (hasExplicitInitialTime) {
+      const clamped =
+        track.duration > 5
+          ? Math.min(Math.max(0, initialTimeSec as number), Math.max(0, track.duration - 2))
+          : Math.max(0, initialTimeSec as number);
+      startSec = Math.floor(clamped);
+    } else {
+      const savedResumeSec = loadResumePositions()[track.id]?.positionSec || 0;
+      startSec =
+        savedResumeSec > 10 && (!track.duration || savedResumeSec < track.duration - 15)
+          ? savedResumeSec
+          : 0;
+    }
     this.pendingInitialSeekSec = startSec;
+    this.pendingSeekAttempts = 0;
+    this.lastKnownActiveTrackId = track.id;
+    this.lastKnownActiveTimeSec = startSec;
+    this.lastActiveWasPlaying = true;
+    if (!isRecovery) {
+      this.pendingNetworkResume = null;
+      this.state.isReconnecting = false;
+      this.state.interruptedPositionSec = undefined;
+    } else {
+      this.state.isReconnecting = true;
+      this.state.interruptedPositionSec = startSec > 0 ? startSec : undefined;
+    }
     if (this.seekDebounceTimeout) {
       clearTimeout(this.seekDebounceTimeout);
       this.seekDebounceTimeout = null;
@@ -1148,23 +1473,27 @@ class InAppPlayerManager {
 
     this.state.currentTrack = track;
     this.state.currentTime = startSec;
-    this.state.duration = track.duration;
+    this.state.duration = isRecovery ? Math.max(this.state.duration || 0, track.duration || 0) : track.duration;
     this.state.isBuffering = true;
     this.state.errorMessage = null;
-    this.state.streamBitrate = undefined;
-    this.state.streamMimeType = undefined;
-    this.state.extractedStreamUrl = undefined;
+    if (!isRecovery) {
+      this.state.streamBitrate = undefined;
+      this.state.streamMimeType = undefined;
+      this.state.extractedStreamUrl = undefined;
+    }
     this.pendingFallbackProxyUrl = null;
     this.failedSourcesForTrack = new Set<string>();
     this.streamRecoveryCount = 0;
     this.isRecoveringStream = false;
-    this.recentHistory.push(track.id);
-    if (this.recentHistory.length > 12) {
-      this.recentHistory.shift();
-    }
+    if (!isRecovery) {
+      this.recentHistory.push(track.id);
+      if (this.recentHistory.length > 12) {
+        this.recentHistory.shift();
+      }
 
-    recordTrackPlayInStore(track);
-    this.historyListeners.forEach((fn) => fn());
+      recordTrackPlayInStore(track);
+      this.historyListeners.forEach((fn) => fn());
+    }
     this.syncOsMediaSession(track);
     this.publish();
 
@@ -1174,8 +1503,10 @@ class InAppPlayerManager {
       this.applyEffectiveVolume(this.state.isMuted ? 0 : this.state.volume);
     }
 
-    // Load YouTube Up Next suggestions in background
-    this.loadUpNextSuggestions(track);
+    // Load YouTube Up Next suggestions in background (skip redundant refetch on mid-song recovery)
+    if (!isRecovery || this.state.suggestedTracks.length === 0) {
+      this.loadUpNextSuggestions(track);
+    }
 
     const currentRequestId = ++this.activeExtractionRequestId;
     const playDirectAudioUrl = (
@@ -1208,6 +1539,7 @@ class InAppPlayerManager {
         if (err && err.name === 'NotAllowedError') {
           this.state.isPlaying = false;
           this.state.isBuffering = false;
+          this.state.isReconnecting = false;
           this.state.errorMessage = 'Tap Play to start audio.';
           this.publish();
           return;
@@ -1224,6 +1556,7 @@ class InAppPlayerManager {
             if (proxyErr && proxyErr.name === 'NotAllowedError') {
               this.state.isPlaying = false;
               this.state.isBuffering = false;
+              this.state.isReconnecting = false;
               this.state.errorMessage = 'Tap Play to start audio.';
               this.publish();
               return;
@@ -1247,6 +1580,63 @@ class InAppPlayerManager {
       return;
     }
 
+    const tryAlternateIdsAndSaavn = async (
+      initialExcludeIds: string[],
+      targetTrack: Track
+    ): Promise<boolean> => {
+      const altIds = await musicNetworkClient
+        .resolveAlternateVideoIds(targetTrack.title, targetTrack.artist, initialExcludeIds)
+        .catch(() => []);
+      if (this.activeExtractionRequestId !== currentRequestId) return true;
+      for (const altId of altIds.slice(0, 3)) {
+        const altStream = await musicNetworkClient
+          .extractPlayerStreamUrl(altId, {
+            title: targetTrack.title,
+            artist: targetTrack.artist,
+            duration: targetTrack.duration,
+          })
+          .catch(() => null);
+        if (this.activeExtractionRequestId !== currentRequestId) return true;
+        if (altStream) {
+          const altChoice = this.resolveDirectAudioChoice(altStream);
+          if (altChoice.primaryUrl) {
+            playDirectAudioUrl(
+              altChoice.primaryUrl,
+              altStream.source,
+              altStream.mimeType || 'audio/mp4',
+              altStream.bitrate,
+              altChoice.backupProxyUrl
+            );
+            return true;
+          }
+        }
+      }
+      const directSaavn = await musicNetworkClient
+        .resolveDirectSaavnFallback({
+          videoId: targetTrack.youtubeId || targetTrack.id,
+          title: targetTrack.title,
+          artist: targetTrack.artist,
+          duration: targetTrack.duration,
+          minScore: 40,
+        })
+        .catch(() => null);
+      if (this.activeExtractionRequestId !== currentRequestId) return true;
+      if (directSaavn) {
+        const saavnChoice = this.resolveDirectAudioChoice(directSaavn);
+        if (saavnChoice.primaryUrl) {
+          playDirectAudioUrl(
+            saavnChoice.primaryUrl,
+            directSaavn.source,
+            directSaavn.mimeType || 'audio/mp4',
+            directSaavn.bitrate,
+            saavnChoice.backupProxyUrl
+          );
+          return true;
+        }
+      }
+      return false;
+    };
+
     const startRemoteExtraction = () => {
       if (track.youtubeId) {
         musicNetworkClient
@@ -1254,6 +1644,7 @@ class InAppPlayerManager {
             title: track.title,
             artist: track.artist,
             duration: track.duration,
+            refresh: isRecovery,
           })
           .then(async (streamInfo: StreamFormatInfo) => {
             if (this.activeExtractionRequestId !== currentRequestId) return;
@@ -1280,98 +1671,96 @@ class InAppPlayerManager {
               this.state.extractedStreamUrl = streamInfo.url || `youtube://watch?v=${track.youtubeId}`;
               this.playViaYouTubeIframe(track, startSec);
             } else {
-              const altId = await musicNetworkClient
-                .resolveAlternateVideoId(track.title, track.artist, track.youtubeId)
-                .catch(() => null);
-              if (this.activeExtractionRequestId !== currentRequestId) return;
-              if (altId && altId !== track.youtubeId) {
-                const altStream = await musicNetworkClient
-                  .extractPlayerStreamUrl(altId, {
-                    title: track.title,
-                    artist: track.artist,
-                    duration: track.duration,
-                  })
-                  .catch(() => null);
-                if (this.activeExtractionRequestId !== currentRequestId) return;
-                if (altStream) {
-                  const altChoice = this.resolveDirectAudioChoice(altStream);
-                  if (altChoice.primaryUrl) {
-                    playDirectAudioUrl(
-                      altChoice.primaryUrl,
-                      altStream.source,
-                      altStream.mimeType || 'audio/mp4',
-                      altStream.bitrate,
-                      altChoice.backupProxyUrl
-                    );
-                    return;
-                  }
-                }
+              const recovered = await tryAlternateIdsAndSaavn([track.youtubeId], track);
+              if (!recovered && this.activeExtractionRequestId === currentRequestId) {
+                this.handleAdFreeStreamUnavailable(track, startSec);
               }
-              this.handleAdFreeStreamUnavailable(track, startSec);
             }
           })
-          .catch(() => {
-            if (this.activeExtractionRequestId === currentRequestId) {
+          .catch(async () => {
+            if (this.activeExtractionRequestId !== currentRequestId) return;
+            const recovered = await tryAlternateIdsAndSaavn([track.youtubeId], track);
+            if (!recovered && this.activeExtractionRequestId === currentRequestId) {
               this.handleAdFreeStreamUnavailable(track, startSec);
             }
           });
         return;
       }
 
-      // Track arrived without a youtubeId: resolve full YouTube Music track
-      musicNetworkClient
-        .resolveAlternateVideoId(track.title, track.artist)
-        .then((resolvedId) => {
-          if (this.activeExtractionRequestId !== currentRequestId) return;
-          if (resolvedId) {
-            const updatedTrack = { ...track, youtubeId: resolvedId };
-            this.state.currentTrack = updatedTrack;
-            this.state.queue = this.state.queue.map((t) => (t.id === track.id ? updatedTrack : t));
-            if (this.unshuffledQueue) {
-              this.unshuffledQueue = this.unshuffledQueue.map((t) => (t.id === track.id ? updatedTrack : t));
-            }
-            musicNetworkClient
-              .extractPlayerStreamUrl(resolvedId, {
-                title: updatedTrack.title,
-                artist: updatedTrack.artist,
-                duration: updatedTrack.duration,
-              })
-              .then((streamInfo: StreamFormatInfo) => {
-                if (this.activeExtractionRequestId !== currentRequestId) return;
-                const { primaryUrl, backupProxyUrl } = this.resolveDirectAudioChoice(streamInfo);
-                if (primaryUrl) {
-                  playDirectAudioUrl(
-                    primaryUrl,
-                    streamInfo.source,
-                    streamInfo.mimeType || 'audio/mp4',
-                    streamInfo.bitrate,
-                    backupProxyUrl
-                  );
-                } else if (!this.adFreeOnly) {
-                  this.playViaYouTubeIframe(updatedTrack, startSec);
-                } else {
-                  this.handleAdFreeStreamUnavailable(updatedTrack, startSec);
-                }
-              })
-              .catch(() => {
-                if (this.activeExtractionRequestId === currentRequestId) {
-                  this.handleAdFreeStreamUnavailable(updatedTrack, startSec);
-                }
-              });
-          } else {
-            this.state.isBuffering = false;
-            this.state.isPlaying = false;
-            this.state.errorMessage = 'No playable source found for this track.';
-            this.publish();
+      // Track arrived without a youtubeId: try direct Saavn 320kbps or resolve YouTube Music ID
+      void (async () => {
+        const directSaavn = await musicNetworkClient
+          .resolveDirectSaavnFallback({
+            videoId: track.id,
+            title: track.title,
+            artist: track.artist,
+            duration: track.duration,
+            minScore: 42,
+          })
+          .catch(() => null);
+        if (this.activeExtractionRequestId !== currentRequestId) return;
+        if (directSaavn) {
+          const saavnChoice = this.resolveDirectAudioChoice(directSaavn);
+          if (saavnChoice.primaryUrl) {
+            playDirectAudioUrl(
+              saavnChoice.primaryUrl,
+              directSaavn.source,
+              directSaavn.mimeType || 'audio/mp4',
+              directSaavn.bitrate,
+              saavnChoice.backupProxyUrl
+            );
+            return;
           }
-        })
-        .catch(() => {
+        }
+
+        const resolvedIds = await musicNetworkClient
+          .resolveAlternateVideoIds(track.title, track.artist)
+          .catch(() => []);
+        if (this.activeExtractionRequestId !== currentRequestId) return;
+        const resolvedId = resolvedIds[0];
+        if (resolvedId) {
+          const updatedTrack = { ...track, youtubeId: resolvedId };
+          this.state.currentTrack = updatedTrack;
+          this.state.queue = this.state.queue.map((t) => (t.id === track.id ? updatedTrack : t));
+          if (this.unshuffledQueue) {
+            this.unshuffledQueue = this.unshuffledQueue.map((t) => (t.id === track.id ? updatedTrack : t));
+          }
+          const streamInfo = await musicNetworkClient
+            .extractPlayerStreamUrl(resolvedId, {
+              title: updatedTrack.title,
+              artist: updatedTrack.artist,
+              duration: updatedTrack.duration,
+              refresh: isRecovery,
+            })
+            .catch(() => null);
           if (this.activeExtractionRequestId !== currentRequestId) return;
-          this.state.isBuffering = false;
-          this.state.isPlaying = false;
-          this.state.errorMessage = 'No playable source found for this track.';
-          this.publish();
-        });
+          if (streamInfo) {
+            const { primaryUrl, backupProxyUrl } = this.resolveDirectAudioChoice(streamInfo);
+            if (primaryUrl) {
+              playDirectAudioUrl(
+                primaryUrl,
+                streamInfo.source,
+                streamInfo.mimeType || 'audio/mp4',
+                streamInfo.bitrate,
+                backupProxyUrl
+              );
+              return;
+            }
+            if (!this.adFreeOnly) {
+              this.playViaYouTubeIframe(updatedTrack, startSec);
+              return;
+            }
+          }
+          const recovered = await tryAlternateIdsAndSaavn([resolvedId], updatedTrack);
+          if (!recovered && this.activeExtractionRequestId === currentRequestId) {
+            this.handleAdFreeStreamUnavailable(updatedTrack, startSec);
+          }
+          return;
+        }
+        if (this.activeExtractionRequestId === currentRequestId) {
+          this.handleAdFreeStreamUnavailable(track, startSec);
+        }
+      })();
     };
 
     // Check IndexedDB offline storage (for Web / macOS / iOS downloaded songs) before streaming online
@@ -1609,9 +1998,15 @@ class InAppPlayerManager {
   }
 
   public retryCurrentTrack() {
-    if (this.state.currentTrack) {
-      this.playTrack(this.state.currentTrack, this.state.queue);
-    }
+    const track = this.state.currentTrack;
+    if (!track) return;
+    const resumeSec = this.getPreservedTrackPositionSec(track.id, this.audioFallback);
+    this.pendingNetworkResume = null;
+    this.failedSourcesForTrack.clear();
+    this.streamRecoveryCount = 0;
+    this.isRecoveringStream = false;
+    this.lastActiveWasPlaying = true;
+    this.playTrack(track, this.state.queue, false, resumeSec, { isRecovery: true });
   }
 
   private playViaYouTubeIframe(track: Track, startSeconds: number = 0) {
@@ -1723,6 +2118,14 @@ class InAppPlayerManager {
 
   public pause() {
     this.endedAutoplayRequestId += 1;
+    this.lastActiveWasPlaying = false;
+    this.pendingNetworkResume = null;
+    if (this.networkResumeTimer) {
+      clearTimeout(this.networkResumeTimer);
+      this.networkResumeTimer = null;
+    }
+    this.state.isReconnecting = false;
+    this.state.interruptedPositionSec = undefined;
     this.clearActiveFade();
     if (this.currentMode === 'youtube' && this.ytPlayer && this.ytReady) {
       try {
@@ -1747,6 +2150,7 @@ class InAppPlayerManager {
         try {
           this.ytPlayer.playVideo?.();
           this.state.isPlaying = true;
+          this.lastActiveWasPlaying = true;
           this.publish();
           return;
         } catch {}
@@ -1756,12 +2160,35 @@ class InAppPlayerManager {
       }
     }
 
+    if (
+      this.pendingNetworkResume ||
+      (this.state.errorMessage && this.state.errorMessage !== 'Tap Play to start audio.') ||
+      this.audioFallback?.error ||
+      !this.audioFallback?.src
+    ) {
+      this.retryCurrentTrack();
+      return;
+    }
+
     if (this.audioFallback && this.audioFallback.src) {
       if (this.isCorsSafeAudioUrl(this.audioFallback.src)) {
         webAudioEqualizer.resumeIfSuspended().catch(() => {});
       }
-      this.audioFallback.play().catch(() => {});
+      this.lastActiveWasPlaying = true;
+      this.state.errorMessage = null;
       this.state.isPlaying = true;
+      this.audioFallback.play().catch((err: any) => {
+        if (err?.name === 'AbortError') return;
+        if (err?.name === 'NotAllowedError') {
+          this.state.isPlaying = false;
+          this.state.errorMessage = 'Tap Play to start audio.';
+          this.publish();
+          return;
+        }
+        if (this.audioFallback && this.state.currentTrack) {
+          void this.recoverAudioPlayback(this.audioFallback, this.state.currentTrack);
+        }
+      });
       this.publish();
     }
   }
@@ -1776,6 +2203,20 @@ class InAppPlayerManager {
     const maxDuration = this.state.duration > 0 ? this.state.duration : (this.state.currentTrack?.duration || 300);
     const targetSeconds = Math.max(0, Math.min(seconds, maxDuration));
     this.state.currentTime = targetSeconds;
+    if (this.state.currentTrack) {
+      this.lastKnownActiveTrackId = this.state.currentTrack.id;
+      this.lastKnownActiveTimeSec = targetSeconds;
+      if (this.pendingNetworkResume?.track.id === this.state.currentTrack.id) {
+        this.pendingNetworkResume.resumeSec = Math.floor(targetSeconds);
+      }
+      if (this.state.interruptedPositionSec !== undefined) {
+        this.state.interruptedPositionSec = Math.floor(targetSeconds);
+      }
+    }
+    if (isFinal) {
+      this.pendingInitialSeekSec = 0;
+      this.pendingSeekAttempts = 0;
+    }
 
     const mySeekGen = ++this.seekGeneration;
     this.isSeeking = true;
@@ -1997,16 +2438,37 @@ class InAppPlayerManager {
 
   private handleTrackEnded() {
     const fullDuration = this.state.currentTrack?.duration || this.state.duration || 0;
+    const mediaDur =
+      this.audioFallback &&
+      typeof this.audioFallback.duration === 'number' &&
+      Number.isFinite(this.audioFallback.duration) &&
+      this.audioFallback.duration > 30
+        ? this.audioFallback.duration
+        : 0;
+    const authoritativeDur = mediaDur || fullDuration;
+    const preservedTime = this.state.currentTrack
+      ? this.getPreservedTrackPositionSec(this.state.currentTrack.id, this.audioFallback)
+      : this.state.currentTime;
+
     if (
-      !this.adFreeOnly &&
       this.currentMode === 'audio' &&
-      this.state.currentTrack?.youtubeId &&
-      fullDuration > 40 &&
-      this.state.currentTime < fullDuration - 10
+      this.audioFallback &&
+      this.state.currentTrack &&
+      authoritativeDur > 35 &&
+      preservedTime > 5 &&
+      preservedTime < authoritativeDur - 10
     ) {
-      this.playViaYouTubeIframe(this.state.currentTrack, Math.floor(this.state.currentTime));
+      if (!this.adFreeOnly && this.state.currentTrack.youtubeId && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+        this.playViaYouTubeIframe(this.state.currentTrack, Math.floor(preservedTime));
+        return;
+      }
+      void this.recoverAudioPlayback(this.audioFallback, this.state.currentTrack);
       return;
     }
+    this.lastActiveWasPlaying = false;
+    this.pendingNetworkResume = null;
+    this.state.isReconnecting = false;
+    this.state.interruptedPositionSec = undefined;
 
     if (this.state.currentTrack) {
       this.recordTrackCompleted(this.state.currentTrack.id);
@@ -2089,6 +2551,7 @@ class InAppPlayerManager {
     if (this.progressInterval) clearInterval(this.progressInterval);
     if (this.sleepInterval) clearInterval(this.sleepInterval);
     if (this.seekDebounceTimeout) clearTimeout(this.seekDebounceTimeout);
+    if (this.networkResumeTimer) clearTimeout(this.networkResumeTimer);
     this.clearActiveFade();
     if (this.audioFallback) {
       this.audioFallback.pause();

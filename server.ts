@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import crypto from 'crypto';
+import dnsSync from 'dns';
 import dns from 'dns/promises';
 import net from 'net';
 import dgram from 'dgram';
@@ -30,14 +31,17 @@ import {
   USER_AGENT,
 } from './src/services/musicBackendCore.ts';
 
-// Dual-stack ISPs frequently exceed Node's 250-500ms default Happy Eyeballs attempt timeout
-// on IPv6 while IPv4 TLS stalls; giving autoSelectFamily 2500ms prevents fetch/stream timeouts on PC.
+// Dual-stack ISPs frequently stall on IPv6 before falling back to IPv4 on Windows PCs.
+// Preferring IPv4 first while keeping autoSelectFamily(true) prevents 3-6s fetch/stream stalls.
 try {
+  if (typeof dnsSync.setDefaultResultOrder === 'function') {
+    dnsSync.setDefaultResultOrder('ipv4first');
+  }
   if (typeof (net as any).setDefaultAutoSelectFamily === 'function') {
     (net as any).setDefaultAutoSelectFamily(true);
   }
   if (typeof (net as any).setDefaultAutoSelectFamilyAttemptTimeout === 'function') {
-    (net as any).setDefaultAutoSelectFamilyAttemptTimeout(2500);
+    (net as any).setDefaultAutoSelectFamilyAttemptTimeout(1200);
   }
 } catch {
   // ignore on older Node runtimes
@@ -369,28 +373,40 @@ export async function startServer(
   // 2. Resolve an embeddable alternate YouTube video ID for a song title + artist
   app.get('/api/resolve-track', async (req, res) => {
     const query = String(req.query.q || '').trim();
-    const exclude = String(req.query.exclude || '').trim();
+    const excludeRaw = String(req.query.exclude || '').trim();
+    const excludeSet = new Set(
+      excludeRaw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    );
     if (!query) {
       return res.status(400).json({ error: 'Query is required' });
     }
 
     try {
-      const items = await searchYouTubeMusic(query, 8);
+      const items = await searchYouTubeMusic(query, 10);
+      const candidates: typeof items = [];
       for (const item of items) {
-        if (item.youtubeId === exclude) continue;
+        if (!item.youtubeId || excludeSet.has(item.youtubeId)) continue;
         try {
           const oe = await fetch(
             `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${item.youtubeId}&format=json`,
             { signal: AbortSignal.timeout(2500) }
           );
           if (oe.ok) {
-            return res.json({ found: true, track: item });
+            candidates.push(item);
+            if (candidates.length >= 4) break;
           }
         } catch {
           // try next candidate
         }
       }
-      return res.json({ found: false, track: items[0] || null });
+      if (candidates.length > 0) {
+        return res.json({ found: true, track: candidates[0], candidates });
+      }
+      const fallback = items.filter((it) => it.youtubeId && !excludeSet.has(it.youtubeId));
+      return res.json({ found: false, track: fallback[0] || items[0] || null, candidates: fallback.slice(0, 4) });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Resolve failed';
       return res.status(500).json({ found: false, error: message });
@@ -1320,7 +1336,7 @@ export async function startServer(
 
     for (const candidateYtId of videoIdCandidates) {
       const localExcluded = [...excludedSources];
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < 5; attempt++) {
         const entry = await extractBestAudioStream(candidateYtId, true, {
           ...trackMetaOpts,
           excludeSources: localExcluded,
@@ -1790,7 +1806,7 @@ export async function startServer(
     };
 
     let lastStatus = 502;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 5; attempt++) {
       const entry = await extractBestAudioStream(cleanId, attempt > 0 || excludeSources.length > 0, {
         ...streamOpts,
         excludeSources,

@@ -89,27 +89,39 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
 
   if (path === '/api/resolve-track') {
     const query = getParam(url, 'q');
-    const exclude = getParam(url, 'exclude');
+    const excludeRaw = getParam(url, 'exclude');
+    const excludeSet = new Set(
+      excludeRaw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    );
     if (!query) {
       return jsonResponse({ error: 'Query is required' }, 400);
     }
     try {
-      const items = await searchYouTubeMusic(query, 8);
+      const items = await searchYouTubeMusic(query, 10);
+      const candidates: typeof items = [];
       for (const item of items) {
-        if (item.youtubeId === exclude) continue;
+        if (!item.youtubeId || excludeSet.has(item.youtubeId)) continue;
         try {
           const oe = await fetch(
             `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${item.youtubeId}&format=json`,
             { signal: AbortSignal.timeout(2500) }
           );
           if (oe.ok) {
-            return jsonResponse({ found: true, track: item });
+            candidates.push(item);
+            if (candidates.length >= 4) break;
           }
         } catch {
           // try next
         }
       }
-      return jsonResponse({ found: false, track: items[0] || null });
+      if (candidates.length > 0) {
+        return jsonResponse({ found: true, track: candidates[0], candidates });
+      }
+      const fallback = items.filter((it) => it.youtubeId && !excludeSet.has(it.youtubeId));
+      return jsonResponse({ found: false, track: fallback[0] || items[0] || null, candidates: fallback.slice(0, 4) });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Resolve failed';
       return jsonResponse({ found: false, error: message }, 500);
@@ -300,7 +312,7 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
     };
 
     let lastStatus = 502;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 5; attempt++) {
       const entry = await extractBestAudioStream(cleanId, attempt > 0 || excludeSources.length > 0, {
         ...streamOpts,
         excludeSources,

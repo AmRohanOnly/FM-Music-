@@ -128,6 +128,8 @@ class ExoPlaybackManager(context: Context) {
     @Volatile
     private var pendingInitialSeekMs: Long = 0L
     @Volatile
+    private var awaitingNewMediaSource: Boolean = false
+    @Volatile
     private var pendingNetworkResume: PendingNetworkResume? = null
     private var networkResumeJob: Job? = null
     private var retryDelayJob: Job? = null
@@ -148,7 +150,7 @@ class ExoPlaybackManager(context: Context) {
         player.setPlaybackSpeed(mutableState.value.playbackSpeed)
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) {
+                if (isPlaying && !awaitingNewMediaSource) {
                     consecutiveTrackFailures = 0
                     pendingNetworkResume = null
                 }
@@ -162,7 +164,7 @@ class ExoPlaybackManager(context: Context) {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 val isBuffering = playbackState == Player.STATE_BUFFERING
-                if (playbackState == Player.STATE_READY) {
+                if (playbackState == Player.STATE_READY && !awaitingNewMediaSource) {
                     if (pendingInitialSeekMs > 2000L && player.currentPosition < pendingInitialSeekMs - 3000L) {
                         player.seekTo(pendingInitialSeekMs)
                     } else if (pendingInitialSeekMs > 0L && kotlin.math.abs(player.currentPosition - pendingInitialSeekMs) <= 3000L) {
@@ -172,9 +174,30 @@ class ExoPlaybackManager(context: Context) {
                         consecutiveTrackFailures = 0
                         pendingNetworkResume = null
                     }
+                } else if (isBuffering && !awaitingNewMediaSource) {
+                    val curTrack = mutableState.value.currentTrack
+                    if (curTrack != null && !isNetworkConnected() && !isLocalTrackOrOffline(curTrack) && (player.playWhenReady || mutableState.value.isPlaying)) {
+                        val pos = preservedPositionMsFor(curTrack.id)
+                        lastKnownActiveTrackId = curTrack.id
+                        lastKnownActivePositionMs = pos
+                        pendingNetworkResume = PendingNetworkResume(
+                            track = curTrack,
+                            queue = mutableState.value.queue,
+                            positionMs = pos,
+                            isAutoAdvance = lastAdvanceWasAutomatic
+                        )
+                        mutableState.update {
+                            it.copy(
+                                isBuffering = true,
+                                currentPositionMs = pos,
+                                errorMessage = "Connection lost — waiting to resume..."
+                            )
+                        }
+                        return
+                    }
                 }
                 val duration = if (player.duration > 0) player.duration else mutableState.value.durationMs
-                if (playbackState == Player.STATE_READY) {
+                if (playbackState == Player.STATE_READY && !awaitingNewMediaSource) {
                     runCatching {
                         com.fmmusic.client.ui.MusicEqualizerController.onAudioSessionChanged(player.audioSessionId)
                     }
@@ -182,7 +205,8 @@ class ExoPlaybackManager(context: Context) {
                 mutableState.update {
                     it.copy(
                         isBuffering = isBuffering,
-                        durationMs = duration
+                        durationMs = duration,
+                        errorMessage = if (playbackState == Player.STATE_READY && !awaitingNewMediaSource && it.errorMessage == "Connection lost — waiting to resume...") null else it.errorMessage
                     )
                 }
 
@@ -202,7 +226,7 @@ class ExoPlaybackManager(context: Context) {
                 newPosition: Player.PositionInfo,
                 reason: Int
             ) {
-                if (!isSeeking) {
+                if (!isSeeking && !awaitingNewMediaSource) {
                     val rawPos = newPosition.positionMs.coerceAtLeast(0L)
                     val dur = if (player.duration > 0) player.duration else mutableState.value.durationMs
                     if (rawPos == 0L && pendingInitialSeekMs > 2000L) {
@@ -412,10 +436,11 @@ class ExoPlaybackManager(context: Context) {
                 )
             } else null
             if (pending == null || pending.track.id != cur.id) return@launch
-            if (player.isPlaying && mutableState.value.errorMessage.isNullOrBlank()) {
+            if ((player.isPlaying || (player.playbackState == Player.STATE_READY && player.playWhenReady)) && mutableState.value.errorMessage.isNullOrBlank()) {
                 pendingNetworkResume = null
                 return@launch
             }
+            val resumePositionMs = maxOf(pending.positionMs, preservedPositionMsFor(cur.id))
             pendingNetworkResume = null
             failedSourcesForTrack.clear()
             retryCountForTrack = 0
@@ -424,7 +449,7 @@ class ExoPlaybackManager(context: Context) {
                 queueList = pending.queue,
                 isRetry = true,
                 forceAlternative = true,
-                initialPositionMs = pending.positionMs,
+                initialPositionMs = resumePositionMs,
                 isAutoAdvance = pending.isAutoAdvance
             )
         }
@@ -480,6 +505,7 @@ class ExoPlaybackManager(context: Context) {
         lastKnownActiveTrackId = track.id
         lastKnownActivePositionMs = effectiveInitialPositionMs
         pendingInitialSeekMs = effectiveInitialPositionMs
+        awaitingNewMediaSource = true
         if (!isRetry) {
             pendingNetworkResume = null
             networkResumeJob?.cancel()
@@ -522,7 +548,6 @@ class ExoPlaybackManager(context: Context) {
 
         val trackIdx = effectiveQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
 
-        val trackDurMs = track.durationSeconds * 1000L
         mutableProgressState.value = effectiveInitialPositionMs to trackDurMs
         mutableState.update {
             it.copy(
@@ -582,6 +607,7 @@ class ExoPlaybackManager(context: Context) {
                 } else {
                     Player.REPEAT_MODE_OFF
                 }
+                awaitingNewMediaSource = false
                 if (effectiveInitialPositionMs > 0L) {
                     player.setMediaSource(localSource, effectiveInitialPositionMs)
                 } else {
@@ -656,6 +682,7 @@ class ExoPlaybackManager(context: Context) {
                 } else {
                     Player.REPEAT_MODE_OFF
                 }
+                awaitingNewMediaSource = false
                 if (effectiveInitialPositionMs > 0L) {
                     player.setMediaSource(mediaSource, effectiveInitialPositionMs)
                 } else {
@@ -676,6 +703,7 @@ class ExoPlaybackManager(context: Context) {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                awaitingNewMediaSource = false
                 if (!isNetworkConnected() && !isLocalTrackOrOffline(track)) {
                     pendingNetworkResume = PendingNetworkResume(
                         track = track,
@@ -1141,7 +1169,15 @@ class ExoPlaybackManager(context: Context) {
         val clamped = positionMs.coerceIn(0L, maxDur.coerceAtLeast(0L))
         val seekToken = ++seekGeneration
         isSeeking = true
-        pendingInitialSeekMs = 0L
+        pendingInitialSeekMs = if (
+            awaitingNewMediaSource ||
+            player.playbackState == Player.STATE_IDLE ||
+            player.playbackState == Player.STATE_ENDED
+        ) {
+            clamped
+        } else {
+            0L
+        }
         mutableState.value.currentTrack?.let { cur ->
             lastKnownActiveTrackId = cur.id
             lastKnownActivePositionMs = clamped
@@ -1150,6 +1186,7 @@ class ExoPlaybackManager(context: Context) {
             }
         }
         mutableProgressState.value = clamped to maxDur
+        mutableState.update { it.copy(currentPositionMs = clamped) }
         if (player.mediaItemCount > 0) {
             player.seekTo(clamped)
         }
@@ -1420,8 +1457,8 @@ class ExoPlaybackManager(context: Context) {
                 if (!isSeeking && player.isPlaying) {
                     val pos = player.currentPosition.coerceAtLeast(0L)
                     val dur = if (player.duration > 0) player.duration else mutableState.value.durationMs
-                    if (pendingInitialSeekMs > 2000L && pos < pendingInitialSeekMs - 3000L) {
-                        mutableProgressState.value = pendingInitialSeekMs to dur
+                    if (awaitingNewMediaSource || (pendingInitialSeekMs > 2000L && pos < pendingInitialSeekMs - 3000L)) {
+                        mutableProgressState.value = (if (pendingInitialSeekMs > 0L) pendingInitialSeekMs else pos) to dur
                     } else {
                         mutableProgressState.value = pos to dur
                         if (pos > 500L) {

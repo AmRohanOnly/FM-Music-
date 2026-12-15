@@ -85,19 +85,29 @@ export function EqualizerPanel({ config, onChange, onNotify }: EqualizerPanelPro
     e.preventDefault();
     const trimmed = profileName.trim();
     if (!trimmed) return;
-    const newProfile: EqualizerProfile = {
-      id: `eq_custom_${Date.now()}`,
-      name: trimmed,
-      bands: { ...config.bands },
-    };
+    const existing = customProfiles.find(
+      (p) => p.name.toLowerCase() === trimmed.toLowerCase()
+    );
+    const savedProfile: EqualizerProfile = existing
+      ? { ...existing, name: trimmed, bands: { ...config.bands } }
+      : {
+          id: `eq_custom_${Date.now()}`,
+          name: trimmed,
+          bands: { ...config.bands },
+        };
+    const nextCustomProfiles = existing
+      ? customProfiles.map((p) => (p.id === existing.id ? savedProfile : p))
+      : [...customProfiles, savedProfile];
     onChange({
       ...config,
       enabled: true,
-      activeProfileId: newProfile.id,
-      customProfiles: [...customProfiles, newProfile],
+      activeProfileId: savedProfile.id,
+      customProfiles: nextCustomProfiles,
     });
     setProfileName('');
-    onNotify?.(`Saved sound profile "${trimmed}"`);
+    onNotify?.(
+      existing ? `Updated sound profile "${trimmed}"` : `Saved sound profile "${trimmed}"`
+    );
   };
 
   const handleDeleteCustomProfile = (id: string) => {
@@ -119,6 +129,20 @@ export function EqualizerPanel({ config, onChange, onNotify }: EqualizerPanelPro
     onNotify?.('Equalizer reset to Flat');
   };
 
+  const isFlat =
+    Math.abs(config.bands.bass) < 0.05 &&
+    Math.abs(config.bands.mids) < 0.05 &&
+    Math.abs(config.bands.treble) < 0.05;
+  const peakBand = [config.bands.bass, config.bands.mids, config.bands.treble].reduce(
+    (best, cur) => (Math.abs(cur) > Math.abs(best) ? cur : best),
+    0
+  );
+  const eqGainSummary = !config.enabled
+    ? 'Bypassed'
+    : isFlat
+    ? 'Flat · 0 dB'
+    : `Peak ${formatDb(peakBand)}`;
+
   const eqStatus = webAudioEqualizer.getStatus();
 
   return (
@@ -129,7 +153,12 @@ export function EqualizerPanel({ config, onChange, onNotify }: EqualizerPanelPro
           <div className="flex items-center gap-2.5 min-w-0">
             <Sliders className="w-4 h-4 text-[var(--fm-accent)] shrink-0" />
             <div className="min-w-0">
-              <h4 className="text-sm font-semibold">Equalizer</h4>
+              <div className="flex items-center gap-2">
+                <h4 className="text-sm font-semibold">Equalizer</h4>
+                <span className="text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-full bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)] text-[var(--fm-text-muted)]">
+                  {eqGainSummary}
+                </span>
+              </div>
               <p className="text-xs text-[var(--fm-text-muted)]">
                 3-band filter · 120 Hz, 1 kHz, 6 kHz
               </p>
@@ -139,15 +168,17 @@ export function EqualizerPanel({ config, onChange, onNotify }: EqualizerPanelPro
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              disabled={isFlat && config.activeProfileId === 'flat' && config.enabled}
               onClick={handleResetFlat}
-              className="min-h-9 px-2.5 rounded-xl liquid-glass-button text-xs font-medium text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] flex items-center gap-1.5 cursor-pointer"
-              title="Reset bands to 0 dB"
+              className="min-h-9 px-2.5 rounded-xl liquid-glass-button text-xs font-medium text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] disabled:opacity-40 disabled:cursor-default flex items-center gap-1.5 cursor-pointer transition-opacity"
+              title="Reset all bands to 0 dB"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset</span>
             </button>
             <button
               type="button"
+              aria-pressed={config.enabled}
               onClick={() => {
                 webAudioEqualizer.resumeIfSuspended().catch(() => {});
                 onChange({ ...config, enabled: !config.enabled });
@@ -164,15 +195,29 @@ export function EqualizerPanel({ config, onChange, onNotify }: EqualizerPanelPro
         </div>
 
         {/* Live Frequency Response Curve (Web Audio BiquadFilterNode) */}
-        <div className="p-3 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)]">
-          <svg viewBox="0 0 320 96" className="w-full h-24 overflow-visible">
+        <div
+          className={`p-3 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)] transition-opacity ${
+            config.enabled ? 'opacity-100' : 'opacity-55'
+          }`}
+        >
+          <svg viewBox="0 0 320 96" className="w-full h-24 overflow-visible" aria-hidden="true">
             <defs>
               <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="var(--fm-accent)" stopOpacity="0.28" />
                 <stop offset="100%" stopColor="var(--fm-accent)" stopOpacity="0.02" />
               </linearGradient>
             </defs>
-            {/* 0 dB centerline */}
+            {/* +6 dB, 0 dB, -6 dB reference lines */}
+            <line
+              x1="0"
+              y1="27.4"
+              x2="320"
+              y2="27.4"
+              stroke="var(--fm-glass-border)"
+              strokeDasharray="2 4"
+              strokeWidth="0.75"
+              opacity="0.6"
+            />
             <line
               x1="0"
               y1="48"
@@ -181,6 +226,16 @@ export function EqualizerPanel({ config, onChange, onNotify }: EqualizerPanelPro
               stroke="var(--fm-glass-border)"
               strokeDasharray="4 4"
               strokeWidth="1"
+            />
+            <line
+              x1="0"
+              y1="68.6"
+              x2="320"
+              y2="68.6"
+              stroke="var(--fm-glass-border)"
+              strokeDasharray="2 4"
+              strokeWidth="0.75"
+              opacity="0.6"
             />
             {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
             {linePath && (
@@ -209,29 +264,44 @@ export function EqualizerPanel({ config, onChange, onNotify }: EqualizerPanelPro
             { key: 'bass' as const, label: 'Bass', sub: '120 Hz lowshelf', val: config.bands.bass },
             { key: 'mids' as const, label: 'Mids', sub: '1.0 kHz peaking', val: config.bands.mids },
             { key: 'treble' as const, label: 'Treble', sub: '6.0 kHz highshelf', val: config.bands.treble },
-          ].map((band) => (
-            <div key={band.key} className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs gap-2">
-                <div>
-                  <span className="font-semibold">{band.label}</span>
-                  <span className="text-[var(--fm-text-muted)] ml-1.5">{band.sub}</span>
+          ].map((band) => {
+            const nonZero = Math.abs(band.val) >= 0.05;
+            return (
+              <div key={band.key} className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs gap-2">
+                  <div>
+                    <span className="font-semibold">{band.label}</span>
+                    <span className="text-[var(--fm-text-muted)] ml-1.5">{band.sub}</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!nonZero}
+                    onClick={() => updateBand(band.key, 0)}
+                    title={nonZero ? `Reset ${band.label} to 0 dB` : `${band.label} at 0 dB`}
+                    aria-label={nonZero ? `Reset ${band.label} gain from ${formatDb(band.val)} to 0 dB` : `${band.label} gain 0 dB`}
+                    className={`font-mono font-semibold tabular-nums min-w-[54px] text-right transition-colors ${
+                      nonZero
+                        ? 'text-[var(--fm-accent)] hover:underline cursor-pointer'
+                        : 'text-[var(--fm-text-muted)] cursor-default'
+                    }`}
+                  >
+                    {formatDb(band.val)}
+                  </button>
                 </div>
-                <span className="font-mono font-semibold text-[var(--fm-accent)] tabular-nums min-w-[52px] text-right">
-                  {formatDb(band.val)}
-                </span>
+                <input
+                  type="range"
+                  min={-12}
+                  max={12}
+                  step={0.5}
+                  value={band.val}
+                  onChange={(e) => updateBand(band.key, Number(e.target.value))}
+                  onDoubleClick={() => updateBand(band.key, 0)}
+                  className="w-full fm-range"
+                  aria-label={`${band.label} gain`}
+                />
               </div>
-              <input
-                type="range"
-                min={-12}
-                max={12}
-                step={0.5}
-                value={band.val}
-                onChange={(e) => updateBand(band.key, Number(e.target.value))}
-                className="w-full fm-range"
-                aria-label={`${band.label} gain`}
-              />
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -258,8 +328,9 @@ export function EqualizerPanel({ config, onChange, onNotify }: EqualizerPanelPro
               >
                 <button
                   type="button"
+                  aria-pressed={isActive}
                   onClick={() => applyProfile(profile)}
-                  className="flex-1 min-w-0 min-h-10 px-3 py-2 text-left text-xs truncate cursor-pointer flex items-center gap-1.5"
+                  className="flex-1 min-w-0 min-h-10 px-3 py-2 text-left text-xs truncate cursor-pointer flex items-center gap-1.5 rounded-xl"
                 >
                   {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
                   <span className="truncate">{profile.name}</span>
@@ -291,8 +362,9 @@ export function EqualizerPanel({ config, onChange, onNotify }: EqualizerPanelPro
             value={profileName}
             onChange={(e) => setProfileName(e.target.value)}
             placeholder="Custom profile name"
+            aria-label="Custom equalizer profile name"
             maxLength={40}
-            className="flex-1 min-w-0 h-10 px-3 rounded-xl liquid-glass-input text-xs text-[var(--fm-text)] placeholder-[var(--fm-text-muted)]/60 focus:outline-none focus:border-[var(--fm-accent)]"
+            className="flex-1 min-w-0 h-10 px-3 rounded-xl liquid-glass-input text-xs text-[var(--fm-text)] placeholder-[var(--fm-text-muted)]/60 focus-visible:outline-2 focus-visible:outline-[var(--fm-accent)] focus:border-[var(--fm-accent)]"
           />
           <button
             type="submit"

@@ -62,7 +62,7 @@ function multiHostSpaPlugin(base: string): Plugin {
             .replace("'/icon-192.png'", `'${normalizedBase}icon-192.png'`)
             .replace("'/icon-512.png'", `'${normalizedBase}icon-512.png'`)
             .replace("'/app-icon.svg'", `'${normalizedBase}app-icon.svg'`)
-            .replace("caches.match('/')", `caches.match('${normalizedBase}')`);
+            .replace(/caches\.match\('\/'\)/g, `caches.match('${normalizedBase}')`);
           fs.writeFileSync(swPath, rewritten);
         }
       }

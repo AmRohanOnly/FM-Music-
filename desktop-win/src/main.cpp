@@ -42,6 +42,8 @@ namespace {
 
 constexpr wchar_t kWindowClass[] = L"FMMusicMainWindow";
 constexpr wchar_t kSingleInstanceMutex[] = L"Local\\FMMusicDesktopSingleton";
+constexpr wchar_t kPrefsRegSubkey[] = L"Software\\FM Music";
+constexpr wchar_t kWindowPlacementValue[] = L"WindowPlacement";
 
 HWND g_hwnd = nullptr;
 HANDLE g_job = nullptr;
@@ -49,6 +51,59 @@ HANDLE g_nodeProcess = nullptr;
 ComPtr<ICoreWebView2Controller> g_controller;
 ComPtr<ICoreWebView2> g_webview;
 std::wstring g_appUrl;
+
+void SaveWindowPlacementToRegistry(HWND hwnd) {
+    if (!hwnd) return;
+    WINDOWPLACEMENT wp{};
+    wp.length = sizeof(wp);
+    if (!GetWindowPlacement(hwnd, &wp)) return;
+    HKEY hKey = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kPrefsRegSubkey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
+        RegSetValueExW(hKey, kWindowPlacementValue, 0, REG_BINARY, reinterpret_cast<const BYTE*>(&wp), sizeof(wp));
+        RegCloseKey(hKey);
+    }
+}
+
+bool LoadWindowPlacementFromRegistry(WINDOWPLACEMENT& outWp) {
+    WINDOWPLACEMENT wp{};
+    DWORD dataSize = sizeof(wp);
+    DWORD type = 0;
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kPrefsRegSubkey, 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+        return false;
+    }
+    LSTATUS st = RegQueryValueExW(hKey, kWindowPlacementValue, nullptr, &type, reinterpret_cast<BYTE*>(&wp), &dataSize);
+    RegCloseKey(hKey);
+    if (st != ERROR_SUCCESS || type != REG_BINARY || dataSize != sizeof(wp) || wp.length != sizeof(wp)) {
+        return false;
+    }
+    if (wp.rcNormalPosition.right - wp.rcNormalPosition.left < 480 ||
+        wp.rcNormalPosition.bottom - wp.rcNormalPosition.top < 360) {
+        return false;
+    }
+    if (!MonitorFromRect(&wp.rcNormalPosition, MONITOR_DEFAULTTONULL)) {
+        return false;
+    }
+    if (wp.showCmd == SW_SHOWMINIMIZED || wp.showCmd == SW_MINIMIZE || wp.showCmd == SW_SHOWMINNOACTIVE || wp.showCmd == SW_HIDE) {
+        wp.showCmd = SW_SHOWNORMAL;
+    }
+    outWp = wp;
+    return true;
+}
+
+std::wstring EscapeJsSingleQuoted(const std::wstring& input) {
+    std::wstring out;
+    out.reserve(input.size());
+    for (wchar_t ch : input) {
+        if (ch == L'\\' || ch == L'\'') {
+            out.push_back(L'\\');
+        }
+        if (ch != L'\r' && ch != L'\n') {
+            out.push_back(ch);
+        }
+    }
+    return out;
+}
 
 std::wstring Utf8ToWide(const std::string& input) {
     if (input.empty()) return {};
@@ -339,16 +394,20 @@ bool ValidateInstallerPath(const std::wstring& rawInstallerPath, std::wstring& o
     return true;
 }
 
+bool IsSameAppUrlPrefix(const std::wstring& uri) {
+    if (g_appUrl.empty() || uri.rfind(g_appUrl, 0) != 0) return false;
+    if (uri.size() == g_appUrl.size()) return true;
+    wchar_t boundary = uri[g_appUrl.size()];
+    return boundary == L'/' || boundary == L'?' || boundary == L'#';
+}
+
 bool IsAppServerSource(ICoreWebView2WebMessageReceivedEventArgs* args) {
     if (!args || g_appUrl.empty()) return false;
     LPWSTR rawSource = nullptr;
     if (FAILED(args->get_Source(&rawSource)) || !rawSource) return false;
     std::wstring source(rawSource);
     CoTaskMemFree(rawSource);
-    if (source.rfind(g_appUrl, 0) != 0) return false;
-    if (source.size() == g_appUrl.size()) return true;
-    wchar_t boundary = source[g_appUrl.size()];
-    return boundary == L'/' || boundary == L'?' || boundary == L'#';
+    return IsSameAppUrlPrefix(source);
 }
 
 bool LaunchSilentUpdateAndRestart(const std::wstring& rawInstallerPath) {
@@ -577,10 +636,10 @@ bool LaunchLocalBackend(const std::wstring& exeDir, std::wstring& outUrl) {
 
         std::string accumulated;
         char buf[1024];
-        DWORD startTick = GetTickCount();
+        ULONGLONG startTick = GetTickCount64();
         const std::string marker = "http://127.0.0.1:";
 
-        while (GetTickCount() - startTick < 15000) {
+        while (GetTickCount64() - startTick < 15000) {
             DWORD available = 0;
             if (PeekNamedPipe(hReadPipe, nullptr, 0, nullptr, &available, nullptr) && available > 0) {
                 DWORD toRead = available < sizeof(buf) ? available : static_cast<DWORD>(sizeof(buf));
@@ -687,23 +746,40 @@ void InitializeWebView(HWND hwnd) {
                                 settings->put_IsZoomControlEnabled(FALSE);
                             }
 
-                            std::wstring versionWide = Utf8ToWide(FM_APP_VERSION);
+                            std::wstring versionWide = EscapeJsSingleQuoted(Utf8ToWide(FM_APP_VERSION));
                             std::wstring bridgeScript =
                                 L"(() => {"
                                 L"  if (window.fmDesktop) return;"
+                                L"  let installerResolver = null;"
+                                L"  try {"
+                                L"    window.chrome.webview.addEventListener('message', (ev) => {"
+                                L"      const data = ev && ev.data;"
+                                L"      if (data && data.type === 'runInstallerResult' && installerResolver) {"
+                                L"        const fn = installerResolver;"
+                                L"        installerResolver = null;"
+                                L"        fn(Boolean(data.ok));"
+                                L"      }"
+                                L"    });"
+                                L"  } catch {}"
                                 L"  window.fmDesktop = {"
                                 L"    isElectron: true,"
                                 L"    hasNativeTitleBar: true,"
                                 L"    hasNativeUpdater: true,"
                                 L"    platform: 'win32',"
+                                L"    arch: 'x64',"
                                 L"    appVersion: '" + versionWide + L"',"
                                 L"    openExternal: (url) => {"
                                 L"      try { window.chrome.webview.postMessage(JSON.stringify({ type: 'openExternal', url: String(url || '') })); return Promise.resolve(true); }"
                                 L"      catch { return Promise.resolve(false); }"
                                 L"    },"
                                 L"    runInstaller: (installerPath) => {"
-                                L"      try { window.chrome.webview.postMessage(JSON.stringify({ type: 'runInstaller', path: String(installerPath || '') })); return Promise.resolve(true); }"
-                                L"      catch { return Promise.resolve(false); }"
+                                L"      try {"
+                                L"        return new Promise((resolve) => {"
+                                L"          const timer = setTimeout(() => { installerResolver = null; resolve(false); }, 8000);"
+                                L"          installerResolver = (ok) => { clearTimeout(timer); resolve(ok); };"
+                                L"          window.chrome.webview.postMessage(JSON.stringify({ type: 'runInstaller', path: String(installerPath || '') }));"
+                                L"        });"
+                                L"      } catch { return Promise.resolve(false); }"
                                 L"    },"
                                 L"    updateTitleBar: (bgColor, symbolColor) => {"
                                 L"      try { window.chrome.webview.postMessage(JSON.stringify({ type: 'updateTitleBar', bgColor: String(bgColor || '#000000'), symbolColor: String(symbolColor || '#B8C4FF') })); }"
@@ -731,9 +807,21 @@ void InitializeWebView(HWND hwnd) {
                                             } else if (type == L"runInstaller") {
                                                 std::wstring instPath = ExtractJsonField(msg, L"path");
                                                 if (LaunchSilentUpdateAndRestart(instPath)) {
+                                                    if (g_webview) {
+                                                        g_webview->PostWebMessageAsJson(L"{\"type\":\"runInstallerResult\",\"ok\":true}");
+                                                    }
                                                     PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                                                } else if (g_webview) {
+                                                    g_webview->PostWebMessageAsJson(L"{\"type\":\"runInstallerResult\",\"ok\":false}");
                                                 }
                                             } else if (type == L"updateTitleBar") {
+                                                COLORREF bgColor{};
+                                                if (ParseHexColorRef(ExtractJsonField(msg, L"bgColor"), bgColor)) {
+                                                    DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &bgColor, sizeof(bgColor));
+                                                    double luma = 0.2126 * GetRValue(bgColor) + 0.7152 * GetGValue(bgColor) + 0.0722 * GetBValue(bgColor);
+                                                    BOOL dark = (luma < 128.0) ? TRUE : FALSE;
+                                                    DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+                                                }
                                                 COLORREF symColor{};
                                                 if (ParseHexColorRef(ExtractJsonField(msg, L"symbolColor"), symColor)) {
                                                     DwmSetWindowAttribute(hwnd, 36 /* DWMWA_TEXT_COLOR */, &symColor, sizeof(symColor));
@@ -754,7 +842,7 @@ void InitializeWebView(HWND hwnd) {
                                         if (SUCCEEDED(args->get_Uri(&rawUri)) && rawUri) {
                                             std::wstring uri(rawUri);
                                             CoTaskMemFree(rawUri);
-                                            if (uri.rfind(g_appUrl, 0) != 0) {
+                                            if (!IsSameAppUrlPrefix(uri)) {
                                                 OpenExternalBrowser(uri);
                                                 args->put_Handled(TRUE);
                                             }
@@ -767,6 +855,9 @@ void InitializeWebView(HWND hwnd) {
 
                             ResizeWebView();
                             g_controller->put_IsVisible(TRUE);
+                            if (GetForegroundWindow() == hwnd) {
+                                g_controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                            }
                             g_webview->Navigate(g_appUrl.c_str());
                             return S_OK;
                         }
@@ -819,7 +910,20 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
 
+        case WM_SETFOCUS:
+            if (g_controller) {
+                g_controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            }
+            return 0;
+
+        case WM_ENDSESSION:
+            if (wParam) {
+                SaveWindowPlacementToRegistry(hwnd);
+            }
+            return 0;
+
         case WM_CLOSE:
+            SaveWindowPlacementToRegistry(hwnd);
             DestroyWindow(hwnd);
             return 0;
 
@@ -940,10 +1044,18 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     }
 
     ApplyDarkWindowFrame(g_hwnd);
-    int showCmd = (nCmdShow == SW_HIDE || nCmdShow == SW_SHOWMINIMIZED || nCmdShow == SW_SHOWMINNOACTIVE)
-        ? SW_SHOWNORMAL
-        : nCmdShow;
-    ShowWindow(g_hwnd, showCmd);
+    WINDOWPLACEMENT savedWp{};
+    if (LoadWindowPlacementFromRegistry(savedWp)) {
+        if (nCmdShow == SW_SHOWMAXIMIZED) {
+            savedWp.showCmd = SW_SHOWMAXIMIZED;
+        }
+        SetWindowPlacement(g_hwnd, &savedWp);
+    } else {
+        int showCmd = (nCmdShow == SW_HIDE || nCmdShow == SW_SHOWMINIMIZED || nCmdShow == SW_SHOWMINNOACTIVE)
+            ? SW_SHOWNORMAL
+            : nCmdShow;
+        ShowWindow(g_hwnd, showCmd);
+    }
     UpdateWindow(g_hwnd);
     SetForegroundWindow(g_hwnd);
     InitializeWebView(g_hwnd);

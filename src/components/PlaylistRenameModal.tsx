@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { X, Check } from 'lucide-react';
 
 interface PlaylistRenameModalProps {
@@ -18,6 +18,7 @@ export function PlaylistRenameModal({
 }: PlaylistRenameModalProps) {
   const [name, setName] = useState(currentName);
   const inputRef = useRef<HTMLInputElement>(null);
+  const headingId = useId();
 
   useEffect(() => {
     if (!isOpen) return;
@@ -41,7 +42,8 @@ export function PlaylistRenameModal({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = name.trim();
-    if (trimmed && trimmed !== currentName) {
+    if (!trimmed) return;
+    if (trimmed !== currentName) {
       onRename(playlistId, trimmed);
     }
     onClose();
@@ -55,12 +57,12 @@ export function PlaylistRenameModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Rename playlist"
+        aria-labelledby={headingId}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md liquid-glass-strong rounded-3xl p-6 shadow-2xl border border-[var(--fm-glass-border)] space-y-5 max-h-[90vh] overflow-y-auto"
       >
         <div className="flex items-center justify-between gap-3">
-          <h3 className="text-lg font-semibold text-[var(--fm-text)]">Rename playlist</h3>
+          <h3 id={headingId} className="text-lg font-semibold text-[var(--fm-text)]">Rename playlist</h3>
           <button
             type="button"
             onClick={onClose}
@@ -86,7 +88,7 @@ export function PlaylistRenameModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Playlist name"
-              className="w-full h-11 px-3.5 rounded-xl liquid-glass-input text-[var(--fm-text)] placeholder-[var(--fm-text-muted)]/50 focus:outline-none focus:border-[var(--fm-accent)] text-sm transition-colors"
+              className="w-full h-11 px-3.5 rounded-xl liquid-glass-input text-[var(--fm-text)] placeholder-[var(--fm-text-muted)]/50 focus-visible:outline-2 focus-visible:outline-[var(--fm-accent)] focus:border-[var(--fm-accent)] text-sm transition-colors"
               maxLength={60}
               required
             />

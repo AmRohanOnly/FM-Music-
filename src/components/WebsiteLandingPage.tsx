@@ -203,64 +203,117 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
           `https://api.github.com/repos/${OFFICIAL_GITHUB_REPO}/releases/latest`,
           { signal: controller.signal }
         );
-        if (!ghRes.ok) return;
-        const rel: any = await ghRes.json();
-        const tag = String(rel?.tag_name || '');
-        const ver = tag.replace(/^v/i, '').trim();
-        const assets: Array<{ name?: string; browser_download_url?: string; size?: number }> =
-          Array.isArray(rel?.assets) ? rel.assets : [];
-        const find = (pred: (name: string) => boolean) =>
-          assets.find((a) => typeof a.name === 'string' && pred(a.name.toLowerCase())) || null;
-        const apk = find((n) => n === 'fm-music-latest.apk') || find((n) => n.endsWith('.apk'));
-        const win =
-          find((n) => n === 'fm-music-setup-latest.exe') ||
-          find((n) => n.includes('setup') && n.endsWith('.exe'));
-        const macArmDmg = find((n) => n.includes('arm64') && n.endsWith('.dmg'));
-        const macArmZip = find((n) => n.includes('arm64') && n.endsWith('.zip'));
-        const macX64Dmg = find((n) => n.includes('x64') && n.endsWith('.dmg'));
-        const macX64Zip = find((n) => n.includes('x64') && n.endsWith('.zip'));
-        const ipa = find((n) => n === 'fm-music-ios-latest.ipa') || find((n) => n.endsWith('.ipa'));
+        const latestRel: any = ghRes.ok ? await ghRes.json() : null;
+
+        let allReleases: any[] = latestRel ? [latestRel] : [];
+        const hasAsset = (rel: any, pred: (name: string) => boolean) =>
+          Array.isArray(rel?.assets) &&
+          rel.assets.some((a: any) => typeof a?.name === 'string' && pred(a.name.toLowerCase()));
+
+        const needsPerPlatformLookup =
+          !latestRel ||
+          !hasAsset(latestRel, (n) => n.endsWith('.exe')) ||
+          !hasAsset(latestRel, (n) => n.endsWith('.dmg')) ||
+          !hasAsset(latestRel, (n) => n.endsWith('.ipa'));
+
+        if (needsPerPlatformLookup) {
+          const listRes = await fetch(
+            `https://api.github.com/repos/${OFFICIAL_GITHUB_REPO}/releases?per_page=15`,
+            { signal: controller.signal }
+          ).catch(() => null);
+          if (listRes?.ok) {
+            const listJson = await listRes.json().catch(() => null);
+            if (Array.isArray(listJson)) {
+              const nonDraft = listJson.filter((r: any) => r && !r.draft);
+              if (nonDraft.length > 0) {
+                allReleases = latestRel
+                  ? [latestRel, ...nonDraft.filter((r: any) => r?.id !== latestRel?.id)]
+                  : nonDraft;
+              }
+            }
+          }
+        }
+
+        if (allReleases.length === 0) return;
+
+        const findAcross = (pred: (name: string) => boolean) => {
+          for (const rel of allReleases) {
+            const assets: Array<{ name?: string; browser_download_url?: string; size?: number }> =
+              Array.isArray(rel?.assets) ? rel.assets : [];
+            const hit = assets.find((a) => typeof a.name === 'string' && pred(a.name.toLowerCase()));
+            if (hit) return { asset: hit, rel };
+          }
+          return null;
+        };
+
+        const primaryRel = latestRel || allReleases[0];
+        const tag = String(primaryRel?.tag_name || '');
+        const ver = tag.replace(/^(win|mac|macos|android|ios)-/i, '').replace(/^v/i, '').trim();
+
+        const apkHit =
+          findAcross((n) => n === 'fm-music-latest.apk') || findAcross((n) => n.endsWith('.apk'));
+        const winHit =
+          findAcross((n) => n === 'fm-music-setup-latest.exe') ||
+          findAcross((n) => n.includes('setup') && n.endsWith('.exe')) ||
+          findAcross((n) => n.endsWith('.exe'));
+        const macArmDmgHit = findAcross((n) => n.includes('arm64') && n.endsWith('.dmg'));
+        const macArmZipHit = findAcross((n) => n.includes('arm64') && n.endsWith('.zip'));
+        const macX64DmgHit = findAcross((n) => n.includes('x64') && n.endsWith('.dmg'));
+        const macX64ZipHit = findAcross((n) => n.includes('x64') && n.endsWith('.zip'));
+        const anyMacDmgHit = macArmDmgHit || macX64DmgHit || findAcross((n) => n.endsWith('.dmg'));
+        const ipaHit =
+          findAcross((n) => n === 'fm-music-ios-latest.ipa') || findAcross((n) => n.endsWith('.ipa'));
 
         if (!active) return;
         setCatalog((prev) => ({
           repo: OFFICIAL_GITHUB_REPO,
           tagName: tag || prev.tagName,
           version: ver || prev.version,
-          publishedAt: String(rel?.published_at || prev.publishedAt),
-          releasePageUrl: String(rel?.html_url || prev.releasePageUrl),
+          publishedAt: String(primaryRel?.published_at || prev.publishedAt),
+          releasePageUrl: String(primaryRel?.html_url || prev.releasePageUrl),
           platforms: {
             android: {
-              url: apk?.browser_download_url || prev.platforms.android.url,
-              fileName: apk?.name || prev.platforms.android.fileName,
-              sizeBytes: Number(apk?.size || prev.platforms.android.sizeBytes),
+              url: apkHit?.asset.browser_download_url || prev.platforms.android.url,
+              fileName: apkHit?.asset.name || prev.platforms.android.fileName,
+              sizeBytes: Number(apkHit?.asset.size || prev.platforms.android.sizeBytes),
             },
             windows: {
-              url: win?.browser_download_url || prev.platforms.windows.url,
-              fileName: win?.name || prev.platforms.windows.fileName,
-              sizeBytes: Number(win?.size || prev.platforms.windows.sizeBytes),
+              url: winHit?.asset.browser_download_url || prev.platforms.windows.url,
+              fileName: winHit?.asset.name || prev.platforms.windows.fileName,
+              sizeBytes: Number(winHit?.asset.size || prev.platforms.windows.sizeBytes),
             },
             macArm64: {
-              dmgUrl: macArmDmg?.browser_download_url || String(rel?.html_url || prev.platforms.macArm64.dmgUrl),
+              dmgUrl:
+                macArmDmgHit?.asset.browser_download_url ||
+                anyMacDmgHit?.asset.browser_download_url ||
+                String(macArmDmgHit?.rel?.html_url || primaryRel?.html_url || prev.platforms.macArm64.dmgUrl),
               zipUrl:
-                macArmZip?.browser_download_url ||
-                macArmDmg?.browser_download_url ||
-                String(rel?.html_url || prev.platforms.macArm64.zipUrl),
-              dmgFileName: macArmDmg?.name || prev.platforms.macArm64.dmgFileName,
-              sizeBytes: Number(macArmDmg?.size || macArmZip?.size || prev.platforms.macArm64.sizeBytes),
+                macArmZipHit?.asset.browser_download_url ||
+                macArmDmgHit?.asset.browser_download_url ||
+                String(macArmDmgHit?.rel?.html_url || primaryRel?.html_url || prev.platforms.macArm64.zipUrl),
+              dmgFileName: macArmDmgHit?.asset.name || prev.platforms.macArm64.dmgFileName,
+              sizeBytes: Number(
+                macArmDmgHit?.asset.size || macArmZipHit?.asset.size || prev.platforms.macArm64.sizeBytes
+              ),
             },
             macX64: {
-              dmgUrl: macX64Dmg?.browser_download_url || String(rel?.html_url || prev.platforms.macX64.dmgUrl),
+              dmgUrl:
+                macX64DmgHit?.asset.browser_download_url ||
+                anyMacDmgHit?.asset.browser_download_url ||
+                String(macX64DmgHit?.rel?.html_url || primaryRel?.html_url || prev.platforms.macX64.dmgUrl),
               zipUrl:
-                macX64Zip?.browser_download_url ||
-                macX64Dmg?.browser_download_url ||
-                String(rel?.html_url || prev.platforms.macX64.zipUrl),
-              dmgFileName: macX64Dmg?.name || prev.platforms.macX64.dmgFileName,
-              sizeBytes: Number(macX64Dmg?.size || macX64Zip?.size || prev.platforms.macX64.sizeBytes),
+                macX64ZipHit?.asset.browser_download_url ||
+                macX64DmgHit?.asset.browser_download_url ||
+                String(macX64DmgHit?.rel?.html_url || primaryRel?.html_url || prev.platforms.macX64.zipUrl),
+              dmgFileName: macX64DmgHit?.asset.name || prev.platforms.macX64.dmgFileName,
+              sizeBytes: Number(
+                macX64DmgHit?.asset.size || macX64ZipHit?.asset.size || prev.platforms.macX64.sizeBytes
+              ),
             },
             ios: {
-              url: ipa?.browser_download_url || prev.platforms.ios.url,
-              fileName: ipa?.name || prev.platforms.ios.fileName,
-              sizeBytes: Number(ipa?.size || prev.platforms.ios.sizeBytes),
+              url: ipaHit?.asset.browser_download_url || prev.platforms.ios.url,
+              fileName: ipaHit?.asset.name || prev.platforms.ios.fileName,
+              sizeBytes: Number(ipaHit?.asset.size || prev.platforms.ios.sizeBytes),
             },
           },
         }));
@@ -309,10 +362,11 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
 
   const handleCopyShareLink = async () => {
     const basePrefix = getBasePathPrefix();
+    const normalizedPath = basePrefix ? `${basePrefix}/` : '/';
     const shareUrl =
       typeof window !== 'undefined'
-        ? `${window.location.origin}${basePrefix || '/'}`
-        : basePrefix || '/';
+        ? `${window.location.origin}${normalizedPath}`
+        : normalizedPath;
     if (await copyTextSafe(shareUrl)) {
       setCopiedLink(true);
       if (linkTimerRef.current !== null) window.clearTimeout(linkTimerRef.current);
@@ -442,7 +496,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                 </span>
                 <span className="text-white/20">/</span>
                 <span>Android, Windows, Mac &amp; iPhone</span>
-                {catalogLoaded && catalog.publishedAt && (
+                {catalogLoaded && catalog.publishedAt && !Number.isNaN(new Date(catalog.publishedAt).getTime()) && (
                   <>
                     <span className="text-white/20">/</span>
                     <span className="tabular-nums text-[#8E8E98]">
@@ -488,7 +542,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                     <button
                       type="button"
                       onClick={onEnterPlayer}
-                      className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-5 py-3 text-sm font-semibold text-[#070709] transition-colors hover:bg-white"
+                      className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-5 py-3 text-sm font-semibold text-[#070709] transition-colors hover:bg-white cursor-pointer"
                     >
                       <Play className="h-4 w-4 fill-current" />
                       <span>{isDesktopShell ? 'Return to Music Player' : 'Open Web Player'}</span>
@@ -506,7 +560,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                       <button
                         type="button"
                         onClick={onTriggerInstallShortcut}
-                        className="inline-flex items-center gap-1.5 px-2 py-2 text-sm font-medium text-[#A1A1AA] transition-colors hover:text-[#F5F5F7]"
+                        className="inline-flex items-center gap-1.5 px-2 py-2 text-sm font-medium text-[#A1A1AA] transition-colors hover:text-[#F5F5F7] cursor-pointer"
                       >
                         <span>
                           {isInstalledPwa
@@ -874,6 +928,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                   <div className="mt-4 flex flex-wrap sm:inline-flex gap-1 rounded-lg border border-white/10 bg-[#0B0B0E] p-1 text-xs">
                     <button
                       type="button"
+                      aria-pressed={macGuideTab === 'shortcut'}
                       onClick={() => setMacGuideTab('shortcut')}
                       className={`rounded-md px-3 py-1.5 font-medium transition-colors cursor-pointer ${
                         macGuideTab === 'shortcut'
@@ -885,6 +940,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                     </button>
                     <button
                       type="button"
+                      aria-pressed={macGuideTab === 'dmg'}
                       onClick={() => setMacGuideTab('dmg')}
                       className={`rounded-md px-3 py-1.5 font-medium transition-colors cursor-pointer ${
                         macGuideTab === 'dmg'
@@ -943,20 +999,22 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                         <div className="inline-flex rounded-lg border border-white/10 bg-[#0B0B0E] p-0.5">
                           <button
                             type="button"
+                            aria-pressed={macArch === 'arm64'}
                             onClick={() => setMacArch('arm64')}
-                            className={`rounded-md px-2.5 py-1 text-[11px] font-medium ${
+                            className={`rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
                               macArch === 'arm64'
                                 ? 'bg-white/12 text-[#F5F5F7]'
-                                : 'text-[#8E8E98]'
+                                : 'text-[#8E8E98] hover:text-[#D4D4D8]'
                             }`}
                           >
                             Apple Silicon (M1-M4)
                           </button>
                           <button
                             type="button"
+                            aria-pressed={macArch === 'x64'}
                             onClick={() => setMacArch('x64')}
-                            className={`rounded-md px-2.5 py-1 text-[11px] font-medium ${
-                              macArch === 'x64' ? 'bg-white/12 text-[#F5F5F7]' : 'text-[#8E8E98]'
+                            className={`rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                              macArch === 'x64' ? 'bg-white/12 text-[#F5F5F7]' : 'text-[#8E8E98] hover:text-[#D4D4D8]'
                             }`}
                           >
                             Intel Mac (x64)
@@ -1002,7 +1060,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                         <button
                           type="button"
                           onClick={onEnterPlayer}
-                          className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+                          className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#070709] transition-colors hover:bg-white cursor-pointer"
                         >
                           <Play className="h-3.5 w-3.5 fill-current" />
                           <span>Open Player to Add to Dock</span>
@@ -1011,7 +1069,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                           <button
                             type="button"
                             onClick={onTriggerInstallShortcut}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#18181C] px-3.5 py-2.5 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#18181C] px-3.5 py-2.5 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white cursor-pointer"
                           >
                             <span>Show Mac Dock Steps</span>
                           </button>
@@ -1078,6 +1136,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                   <div className="mt-4 flex flex-wrap sm:inline-flex gap-1 rounded-lg border border-white/10 bg-[#0B0B0E] p-1 text-xs">
                     <button
                       type="button"
+                      aria-pressed={iosGuideTab === 'shortcut'}
                       onClick={() => setIosGuideTab('shortcut')}
                       className={`rounded-md px-3 py-1.5 font-medium transition-colors cursor-pointer ${
                         iosGuideTab === 'shortcut'
@@ -1089,6 +1148,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                     </button>
                     <button
                       type="button"
+                      aria-pressed={iosGuideTab === 'ipa'}
                       onClick={() => setIosGuideTab('ipa')}
                       className={`rounded-md px-3 py-1.5 font-medium transition-colors cursor-pointer ${
                         iosGuideTab === 'ipa'
@@ -1192,7 +1252,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                         <button
                           type="button"
                           onClick={onEnterPlayer}
-                          className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+                          className="inline-flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#070709] transition-colors hover:bg-white cursor-pointer"
                         >
                           <Play className="h-3.5 w-3.5 fill-current" />
                           <span>Open Safari Web Player</span>
@@ -1201,7 +1261,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                           <button
                             type="button"
                             onClick={onTriggerInstallShortcut}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#18181C] px-3.5 py-2.5 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#18181C] px-3.5 py-2.5 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white cursor-pointer"
                           >
                             <span>Show iPhone Steps</span>
                           </button>
@@ -1291,7 +1351,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
               <button
                 type="button"
                 onClick={onEnterPlayer}
-                className="inline-flex items-center gap-1 font-medium text-[#F5F5F7] transition-colors hover:text-white"
+                className="inline-flex items-center gap-1 font-medium text-[#F5F5F7] transition-colors hover:text-white cursor-pointer"
               >
                 <span>Launch Web Player</span>
                 <ArrowRight className="h-3 w-3" />

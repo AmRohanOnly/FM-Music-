@@ -52,8 +52,15 @@ export interface AppUpdateCheckResult {
 }
 
 export function isDirectManifestUrl(raw: string): boolean {
-  const lower = raw.trim().toLowerCase();
-  return lower.startsWith('https://') && !lower.startsWith('https://github.com/');
+  const trimmed = raw.trim();
+  if (!trimmed.toLowerCase().startsWith('https://')) return false;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    return parsed.protocol === 'https:' && host !== 'github.com' && host !== 'www.github.com';
+  } catch {
+    return false;
+  }
 }
 
 export function sanitizeGithubRepo(raw: string): string {
@@ -233,6 +240,12 @@ function getDesktopPlatformTarget(): 'windows' | 'macos' | 'android' {
   return fmDesktop.platform === 'darwin' ? 'macos' : 'windows';
 }
 
+function getDesktopMacArch(): 'arm64' | 'x64' {
+  if (typeof window === 'undefined') return 'arm64';
+  const arch = String((window as any)?.fmDesktop?.arch || '').toLowerCase();
+  return arch === 'x64' ? 'x64' : 'arm64';
+}
+
 export function evaluateGithubReleasePayload(
   release: {
     tag_name?: string;
@@ -251,14 +264,16 @@ export function evaluateGithubReleasePayload(
   const assets = Array.isArray(release?.assets) ? release.assets : [];
 
   const target = getDesktopPlatformTarget();
+  const preferredMacArch = getDesktopMacArch();
   const apkAsset =
     target === 'windows'
       ? assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().includes('setup') && a.name.toLowerCase().endsWith('.exe')) ||
         assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.exe')) ||
         null
       : target === 'macos'
-        ? assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().includes('arm64') && a.name.toLowerCase().endsWith('.dmg')) ||
+        ? assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().includes(preferredMacArch) && a.name.toLowerCase().endsWith('.dmg')) ||
           assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.dmg')) ||
+          assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().includes(preferredMacArch) && a.name.toLowerCase().endsWith('.zip')) ||
           assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.zip')) ||
           null
         : assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('-latest.apk')) ||
@@ -290,7 +305,7 @@ async function fetchGithubReleaseDirect(
   const target = getDesktopPlatformTarget();
   const isDesktop = target === 'windows' || target === 'macos';
   const ghApiUrl = isDesktop
-    ? `https://api.github.com/repos/${repo}/releases?per_page=15`
+    ? `https://api.github.com/repos/${repo}/releases?per_page=30`
     : `https://api.github.com/repos/${repo}/releases/latest`;
   const timeout = createTimeoutSignal(7000);
   let ghRes: Response;
@@ -327,20 +342,29 @@ async function fetchGithubReleaseDirect(
   }
 
   const rawPayload = await ghRes.json();
+  const matchesDesktopTarget = (r: any) => {
+    if (!r || r.draft) return false;
+    const tag = String(r.tag_name || '').toLowerCase();
+    const relAssets: Array<{ name?: string }> = Array.isArray(r.assets) ? r.assets : [];
+    if (target === 'macos') {
+      return tag.startsWith('mac-') || relAssets.some((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.dmg'));
+    }
+    return (
+      tag.startsWith('win-') ||
+      relAssets.some((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.exe'))
+    );
+  };
+  const pickBestDesktopRelease = (releases: any[]) => {
+    const stable = releases.filter((r) => !r?.prerelease && matchesDesktopTarget(r));
+    const pool = stable.length > 0 ? stable : releases.filter(matchesDesktopTarget);
+    if (pool.length === 0) return null;
+    return pool.reduce((best, cur) =>
+      compareSemver(String(cur?.tag_name || ''), String(best?.tag_name || '')) > 0 ? cur : best
+    );
+  };
   const release =
     isDesktop && Array.isArray(rawPayload)
-      ? rawPayload.find((r: any) => {
-          if (!r || r.draft) return false;
-          const tag = String(r.tag_name || '').toLowerCase();
-          const relAssets: Array<{ name?: string }> = Array.isArray(r.assets) ? r.assets : [];
-          if (target === 'macos') {
-            return tag.startsWith('mac-') || relAssets.some((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.dmg'));
-          }
-          return (
-            tag.startsWith('win-') ||
-            relAssets.some((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.exe'))
-          );
-        }) || null
+      ? pickBestDesktopRelease(rawPayload)
       : rawPayload;
   if (!release) {
     return {
@@ -390,13 +414,16 @@ async function fetchLatestManifestDirect(
       .trim();
     if (!latestVersion) return null;
     const tagName = String(m?.tagName || `v${latestVersion}`);
+    const parsedSize = Number(m?.sizeBytes || 0);
     return {
       repo,
       currentVersion,
       latestVersion,
       tagName,
       versionCode: typeof m?.versionCode === 'number' ? m.versionCode : null,
-      updateAvailable: compareSemver(tagName, currentVersion) > 0,
+      updateAvailable:
+        compareSemver(latestVersion, currentVersion) > 0 ||
+        compareSemver(tagName, currentVersion) > 0,
       releaseTitle: `FM Music ${tagName}`,
       releaseNotes: String(m?.releaseNotes || '').trim(),
       apkDownloadUrl: String(
@@ -407,7 +434,7 @@ async function fetchLatestManifestDirect(
       ) || null,
       releasePageUrl: directUrl ? repo : `https://github.com/${repo}/releases/tag/${tagName}`,
       packagesUrl: directUrl ? repo : `https://github.com/${repo}?tab=packages`,
-      sizeBytes: Number(m?.sizeBytes || 0),
+      sizeBytes: Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : 0,
       publishedAt: String(m?.publishedAt || ''),
       mandatory: Boolean(m?.mandatory),
     };
@@ -475,6 +502,8 @@ export function canUseNativeWindowsUpdater(): boolean {
   return Boolean(d?.hasNativeUpdater && typeof d?.runInstaller === 'function');
 }
 
+let windowsInstallInFlight = false;
+
 export async function installWindowsUpdateInApp(
   downloadUrl: string,
   version: string,
@@ -489,6 +518,11 @@ export async function installWindowsUpdateInApp(
     }
     return false;
   }
+
+  if (windowsInstallInFlight) {
+    throw new Error('An update installation is already in progress.');
+  }
+  windowsInstallInFlight = true;
 
   onProgress?.({ phase: 'downloading', percent: 2, downloadedBytes: 0, totalBytes: 0 });
   let pollInFlight = false;
@@ -519,15 +553,17 @@ export async function installWindowsUpdateInApp(
     }
   }, 260);
 
+  const installTimeout = createTimeoutSignal(180_000);
   try {
     const res = await fetch(apiUrl('/api/app/install-windows-update'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ downloadUrl, version }),
+      signal: installTimeout.signal,
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok || !data?.ready || !data?.installerPath) {
-      throw new Error(data?.error || 'Update download failed');
+      throw new Error(data?.error || `Update download failed (HTTP ${res.status})`);
     }
     clearInterval(poller);
     onProgress?.({
@@ -556,6 +592,8 @@ export async function installWindowsUpdateInApp(
     });
     throw err;
   } finally {
+    installTimeout.cleanup();
     clearInterval(poller);
+    windowsInstallInFlight = false;
   }
 }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, shell } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
@@ -11,6 +11,90 @@ let serverInstance: Server | null = null;
 let activeServerPort = 0;
 
 const PREFERRED_DESKTOP_PORTS = [47321, 47322, 47323];
+
+interface SavedWindowState {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+  isMaximized?: boolean;
+}
+
+function getWindowStatePath(): string {
+  return path.join(app.getPath('userData'), 'window-state.json');
+}
+
+function loadSavedWindowState(): SavedWindowState {
+  const defaults: SavedWindowState = { width: 1260, height: 840, isMaximized: false };
+  try {
+    const raw = fs.readFileSync(getWindowStatePath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    const width = Math.max(880, Math.min(4096, Number(parsed?.width) || defaults.width));
+    const height = Math.max(620, Math.min(2560, Number(parsed?.height) || defaults.height));
+    const x = typeof parsed?.x === 'number' && Number.isFinite(parsed.x) ? parsed.x : undefined;
+    const y = typeof parsed?.y === 'number' && Number.isFinite(parsed.y) ? parsed.y : undefined;
+    const isMaximized = Boolean(parsed?.isMaximized);
+
+    if (x !== undefined && y !== undefined) {
+      const visibleOnDisplay = screen.getAllDisplays().some((d) => {
+        const wa = d.workArea;
+        return (
+          x < wa.x + wa.width - 80 &&
+          x + width > wa.x + 80 &&
+          y < wa.y + wa.height - 60 &&
+          y + height > wa.y + 60
+        );
+      });
+      if (visibleOnDisplay) {
+        return { x, y, width, height, isMaximized };
+      }
+    }
+    return { width, height, isMaximized };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveWindowState(win: BrowserWindow) {
+  try {
+    if (win.isDestroyed()) return;
+    const isMaximized = win.isMaximized();
+    const bounds = isMaximized || win.isMinimized() ? win.getNormalBounds() : win.getBounds();
+    const payload: SavedWindowState = {
+      x: bounds.x,
+      y: bounds.y,
+      width: Math.max(880, bounds.width),
+      height: Math.max(620, bounds.height),
+      isMaximized,
+    };
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    fs.writeFileSync(getWindowStatePath(), JSON.stringify(payload), 'utf8');
+  } catch {
+    // Ignore non-fatal state persistence error
+  }
+}
+
+function isExpectedAppOrigin(rawUrl: string): boolean {
+  if (activeServerPort <= 0) return false;
+  const expectedOrigin = `http://127.0.0.1:${activeServerPort}`;
+  return (
+    rawUrl.startsWith(expectedOrigin) &&
+    (rawUrl.length === expectedOrigin.length ||
+      ['/', '?', '#'].includes(rawUrl[expectedOrigin.length]))
+  );
+}
+
+function closeDesktopServer() {
+  if (!serverInstance) return;
+  try {
+    if (typeof (serverInstance as any).closeAllConnections === 'function') {
+      (serverInstance as any).closeAllConnections();
+    }
+    serverInstance.close();
+  } catch {}
+  serverInstance = null;
+  activeServerPort = 0;
+}
 
 function resolveAssetPath(...segments: string[]): string {
   const base = app.isPackaged ? app.getAppPath() : process.cwd();
@@ -54,9 +138,13 @@ async function createMainWindow() {
   process.env.FM_APP_VERSION = appVersion;
   process.env.NODE_ENV = 'production';
 
-  const { server, port } = await startDesktopServer(appVersion);
-  serverInstance = server;
-  activeServerPort = port;
+  if (!serverInstance || activeServerPort <= 0) {
+    const { server, port } = await startDesktopServer(appVersion);
+    serverInstance = server;
+    activeServerPort = port;
+  }
+  const port = activeServerPort;
+  const savedWindowState = loadSavedWindowState();
 
   const isWin = process.platform === 'win32';
   const isMac = process.platform === 'darwin';
@@ -73,8 +161,11 @@ async function createMainWindow() {
   }
 
   mainWindow = new BrowserWindow({
-    width: 1260,
-    height: 840,
+    width: savedWindowState.width,
+    height: savedWindowState.height,
+    ...(savedWindowState.x !== undefined && savedWindowState.y !== undefined
+      ? { x: savedWindowState.x, y: savedWindowState.y }
+      : {}),
     minWidth: 880,
     minHeight: 620,
     title: 'FM Music',
@@ -106,17 +197,51 @@ async function createMainWindow() {
       nodeIntegration: false,
       sandbox: false,
       webSecurity: true,
+      backgroundThrottling: false,
     },
+  });
+
+  if (savedWindowState.isMaximized) {
+    mainWindow.maximize();
+  }
+
+  let saveBoundsTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleBoundsSave = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
+    saveBoundsTimer = setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        saveWindowState(mainWindow);
+      }
+    }, 300);
+  };
+  mainWindow.on('resize', scheduleBoundsSave);
+  mainWindow.on('move', scheduleBoundsSave);
+  mainWindow.on('close', () => {
+    if (saveBoundsTimer) {
+      clearTimeout(saveBoundsTimer);
+      saveBoundsTimer = null;
+    }
+    if (mainWindow) {
+      saveWindowState(mainWindow);
+    }
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://') || url.startsWith('http://')) {
-      if (!url.startsWith(`http://127.0.0.1:${port}`)) {
+      if (!isExpectedAppOrigin(url)) {
         shell.openExternal(url).catch(() => {});
         return { action: 'deny' };
       }
     }
     return { action: 'allow' };
+  });
+
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if ((url.startsWith('https://') || url.startsWith('http://')) && !isExpectedAppOrigin(url)) {
+      event.preventDefault();
+      shell.openExternal(url).catch(() => {});
+    }
   });
 
   await mainWindow.loadURL(`http://127.0.0.1:${port}`);
@@ -131,12 +256,7 @@ ipcMain.handle('fm:run-installer', async (event, rawInstallerPath: string) => {
     return false;
   }
   const senderUrl = String(event.senderFrame?.url || event.sender?.getURL() || '');
-  const expectedOrigin = `http://127.0.0.1:${activeServerPort}`;
-  if (
-    !senderUrl.startsWith(expectedOrigin) ||
-    (senderUrl.length > expectedOrigin.length &&
-      !['/', '?', '#'].includes(senderUrl[expectedOrigin.length]))
-  ) {
+  if (!isExpectedAppOrigin(senderUrl)) {
     return false;
   }
   if (typeof rawInstallerPath !== 'string' || !rawInstallerPath || rawInstallerPath.includes('\0')) {
@@ -171,12 +291,7 @@ ipcMain.handle('fm:run-installer', async (event, rawInstallerPath: string) => {
     child.unref();
 
     setImmediate(() => {
-      if (serverInstance) {
-        try {
-          serverInstance.close();
-        } catch {}
-        serverInstance = null;
-      }
+      closeDesktopServer();
       app.quit();
     });
     return true;
@@ -185,7 +300,11 @@ ipcMain.handle('fm:run-installer', async (event, rawInstallerPath: string) => {
   }
 });
 
-ipcMain.handle('fm:open-external', async (_event, url: string) => {
+ipcMain.handle('fm:open-external', async (event, url: string) => {
+  const senderUrl = String(event.senderFrame?.url || event.sender?.getURL() || '');
+  if (activeServerPort > 0 && !isExpectedAppOrigin(senderUrl)) {
+    return false;
+  }
   if (typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'))) {
     await shell.openExternal(url);
     return true;
@@ -195,7 +314,11 @@ ipcMain.handle('fm:open-external', async (_event, url: string) => {
 
 ipcMain.handle(
   'fm:update-titlebar',
-  (_event, payload: { bgColor?: string; symbolColor?: string }) => {
+  (event, payload: { bgColor?: string; symbolColor?: string }) => {
+    const senderUrl = String(event.senderFrame?.url || event.sender?.getURL() || '');
+    if (activeServerPort > 0 && !isExpectedAppOrigin(senderUrl)) {
+      return;
+    }
     if (process.platform === 'win32' && mainWindow && typeof mainWindow.setTitleBarOverlay === 'function') {
       try {
         mainWindow.setTitleBarOverlay({
@@ -214,10 +337,17 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.fmmusic.client');
+  }
+
   app.on('second-instance', () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
+      if (!mainWindow.isVisible()) mainWindow.show();
       mainWindow.focus();
+    } else if (app.isReady()) {
+      createMainWindow().catch(() => {});
     }
   });
 
@@ -234,14 +364,16 @@ if (!gotLock) {
     });
   });
 
-  app.on('window-all-closed', () => {
-    if (serverInstance) {
-      try {
-        serverInstance.close();
-      } catch {}
-      serverInstance = null;
+  app.on('before-quit', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      saveWindowState(mainWindow);
     }
+    closeDesktopServer();
+  });
+
+  app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') {
+      closeDesktopServer();
       app.quit();
     }
   });

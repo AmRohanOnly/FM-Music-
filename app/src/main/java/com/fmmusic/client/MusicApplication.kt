@@ -43,11 +43,18 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 
+data class DownloadErrorInfo(
+    val track: MusicTrack,
+    val message: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
 @OptIn(UnstableApi::class)
 class MusicApplication : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefsMutex = Mutex()
     private val prefsLock = Any()
+    private val resumeLock = Any()
 
     val mediaCache: SimpleCache by lazy {
         val databaseProvider = StandaloneDatabaseProvider(this)
@@ -106,6 +113,12 @@ class MusicApplication : Application() {
 
     private val mutableDownloading = MutableStateFlow<Set<String>>(emptySet())
     val downloading = mutableDownloading.asStateFlow()
+
+    private val mutableFailedDownloads = MutableStateFlow<Map<String, DownloadErrorInfo>>(emptyMap())
+    val failedDownloads = mutableFailedDownloads.asStateFlow()
+
+    private val mutableLastDownloadError = MutableStateFlow<DownloadErrorInfo?>(null)
+    val lastDownloadError = mutableLastDownloadError.asStateFlow()
 
     private val mutableThemeId = MutableStateFlow("LIQUID_GLASS")
     val currentThemeId = mutableThemeId.asStateFlow()
@@ -549,7 +562,7 @@ class MusicApplication : Application() {
             obj.optLong("durationSeconds", 210L)
         } else {
             obj.optLong("duration", 210L)
-        }
+        }.coerceAtLeast(0L)
         val thumb = obj.optString("thumbnailUrl", "").ifBlank { obj.optString("thumbnail", "") }
         return MusicTrack(
             id = obj.optString("id", ""),
@@ -563,7 +576,8 @@ class MusicApplication : Application() {
             lyrics = emptyList(),
             isFavorite = if (obj.has("isFavorite")) obj.optBoolean("isFavorite", defaultIsFavorite) else defaultIsFavorite,
             isDownloaded = obj.optBoolean("isDownloaded", false),
-            thumbnailUrl = thumb
+            thumbnailUrl = thumb,
+            isPodcast = obj.optBoolean("isPodcast", false)
         )
     }
 
@@ -580,6 +594,7 @@ class MusicApplication : Application() {
             put("isFavorite", track.isFavorite)
             put("isDownloaded", track.isDownloaded)
             put("thumbnailUrl", track.resolvedThumbnailUrl)
+            put("isPodcast", track.isPodcast)
         }
     }
 
@@ -751,44 +766,58 @@ class MusicApplication : Application() {
     }
 
     fun dismissContinueListening(trackId: String) {
-        val updated = mutableContinueListening.value.filterNot { it.track.id == trackId }
-        mutableContinueListening.value = updated
-        persistResumeList(updated)
+        synchronized(resumeLock) {
+            val updated = mutableContinueListening.value.filterNot { it.track.id == trackId }
+            mutableContinueListening.value = updated
+        }
+        persistResumeList()
+    }
+
+    fun clearContinueListening() {
+        synchronized(resumeLock) {
+            mutableContinueListening.value = emptyList()
+        }
+        persistResumeList()
     }
 
     fun saveResumePosition(track: MusicTrack, positionMs: Long, durationMs: Long) {
         val effectiveDur = maxOf(durationMs, track.durationSeconds * 1000L)
         if (!(effectiveDur >= 600_000L || track.isPodcast)) return
-        val existing = mutableContinueListening.value.toMutableList()
-        if (effectiveDur > 0L && positionMs >= effectiveDur - 15_000L) {
-            if (existing.removeAll { it.track.id == track.id }) {
-                mutableContinueListening.value = existing
-                persistResumeList(existing)
+        var shouldPersist = false
+        synchronized(resumeLock) {
+            val existing = mutableContinueListening.value.toMutableList()
+            if (effectiveDur > 0L && positionMs >= effectiveDur - 15_000L) {
+                if (existing.removeAll { it.track.id == track.id }) {
+                    mutableContinueListening.value = existing
+                    shouldPersist = true
+                }
+            } else if (positionMs >= 12_000L) {
+                existing.removeAll { it.track.id == track.id }
+                existing.add(
+                    0,
+                    ResumeProgressEntry(
+                        track = track,
+                        positionMs = positionMs,
+                        durationMs = effectiveDur,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+                mutableContinueListening.value = existing.take(15)
+                shouldPersist = true
             }
-            return
         }
-        if (positionMs < 12_000L) return
-        existing.removeAll { it.track.id == track.id }
-        existing.add(
-            0,
-            ResumeProgressEntry(
-                track = track,
-                positionMs = positionMs,
-                durationMs = effectiveDur,
-                updatedAt = System.currentTimeMillis()
-            )
-        )
-        val trimmed = existing.take(15)
-        mutableContinueListening.value = trimmed
-        persistResumeList(trimmed)
+        if (shouldPersist) {
+            persistResumeList()
+        }
     }
 
-    private fun persistResumeList(entries: List<ResumeProgressEntry>) {
+    private fun persistResumeList() {
         appScope.launch(Dispatchers.IO) {
             prefsMutex.withLock {
                 try {
+                    val snapshot = synchronized(resumeLock) { mutableContinueListening.value }
                     val arr = JSONArray()
-                    entries.forEach { e ->
+                    snapshot.forEach { e ->
                         arr.put(JSONObject().apply {
                             put("positionMs", e.positionMs)
                             put("durationMs", e.durationMs)
@@ -826,118 +855,43 @@ class MusicApplication : Application() {
         return addedCount
     }
 
-    fun exportBackupJson(): String {
-        val likedArr = JSONArray()
-        mutableFavoriteTracks.value.values.forEach { likedArr.put(trackToJson(it)) }
-
-        val playlistsArr = JSONArray()
-        mutablePlaylists.value.forEach { pl ->
-            playlistsArr.put(JSONObject().apply {
-                put("id", pl.id)
-                put("name", pl.name)
-                put("createdAt", pl.createdAt)
-                val tArr = JSONArray()
-                pl.tracks.forEach { tArr.put(trackToJson(it)) }
-                put("tracks", tArr)
-            })
+    private fun mapBackupThemeId(raw: String): String? {
+        return when (raw.trim().lowercase()) {
+            "apple-liquid-glass", "liquid_glass" -> "LIQUID_GLASS"
+            "oled-dynamic", "oled_dynamic" -> "OLED_DYNAMIC"
+            "midnight-tonal", "midnight_tonal", "yt-dark", "yt_dark" -> "MIDNIGHT_TONAL"
+            "deep-obsidian", "deep_obsidian", "ios-glass-dark", "ios_glass_dark" -> "DEEP_OBSIDIAN"
+            "midnight-lime", "midnight_lime" -> "MIDNIGHT_LIME"
+            "aurora-cyan", "aurora_cyan" -> "AURORA_CYAN"
+            "obsidian-rose", "obsidian_rose" -> "OBSIDIAN_ROSE"
+            "amber-vinyl", "amber_vinyl" -> "AMBER_VINYL"
+            else -> com.fmmusic.client.ui.AppThemes.firstOrNull {
+                it.id.equals(raw.trim(), ignoreCase = true)
+            }?.id
         }
-
-        val settingsObj = JSONObject().apply {
-            put("theme", mutableThemeId.value)
-            put("accentHex", mutableAccentHex.value)
-            put("dynamicColorEnabled", mutableDynamicColorEnabled.value)
-            put("crossfadeSeconds", mutableCrossfadeSeconds.value)
-            put("playbackSpeed", mutablePlaybackSpeed.value.toDouble())
-        }
-
-        val exportedAt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
-            timeZone = java.util.TimeZone.getTimeZone("UTC")
-        }.format(java.util.Date())
-
-        return JSONObject().apply {
-            put("version", 1)
-            put("app", "FM Music")
-            put("exportedAt", exportedAt)
-            put("likedTracks", likedArr)
-            put("playlists", playlistsArr)
-            put("settings", settingsObj)
-        }.toString(2)
     }
 
-    fun importBackupJson(rawJson: String, replaceExisting: Boolean = false): Pair<Int, Int> {
-        val root = JSONObject(rawJson)
-        val likedArr = root.optJSONArray("likedTracks") ?: JSONArray()
-        val plArr = root.optJSONArray("playlists") ?: JSONArray()
-
-        val newFavMap = if (replaceExisting) mutableMapOf() else mutableFavoriteTracks.value.toMutableMap()
-        val newFavIds = if (replaceExisting) mutableSetOf() else mutableFavorites.value.toMutableSet()
-        var importedLikes = 0
-        for (i in 0 until likedArr.length()) {
-            val obj = likedArr.optJSONObject(i) ?: continue
-            val t = parseTrackFromJson(obj, defaultIsFavorite = true).copy(isFavorite = true)
-            if (t.id.isNotBlank() && !newFavIds.contains(t.id)) {
-                newFavIds.add(t.id)
-                newFavMap[t.id] = t
-                importedLikes++
-            } else if (t.id.isNotBlank() && replaceExisting) {
-                newFavIds.add(t.id)
-                newFavMap[t.id] = t
-                importedLikes++
-            }
+    private fun mapBackupAccentPresetHex(presetId: String): String? {
+        return when (presetId.trim().lowercase()) {
+            "platinum" -> "#F5F5F7"
+            "periwinkle" -> "#D4D4D8"
+            "soft-lavender" -> "#CFBDFE"
+            "rose-quartz" -> "#FFB4C8"
+            "sage-mint" -> "#9FE2BF"
+            "yt-red" -> "#FF0000"
+            "electric-lime" -> "#B9F36A"
+            "apple-azure" -> "#007AFF"
+            "emerald-mint" -> "#10B981"
+            "glacier-cyan" -> "#06B6D4"
+            "royal-purple" -> "#8B5CF6"
+            "sunset-orange" -> "#F97316"
+            "velvet-rose" -> "#FB7185"
+            "amber-gold" -> "#FBBF24"
+            else -> null
         }
-        mutableFavoriteTracks.value = newFavMap
-        mutableFavorites.value = newFavIds
-        saveFavorites()
-
-        val currentPlaylists = if (replaceExisting) mutableListOf() else mutablePlaylists.value.toMutableList()
-        val existingIds = currentPlaylists.mapTo(mutableSetOf()) { it.id }
-        var importedPlaylists = 0
-        for (i in 0 until plArr.length()) {
-            val pObj = plArr.optJSONObject(i) ?: continue
-            val pId = pObj.optString("id", UUID.randomUUID().toString()).ifBlank { UUID.randomUUID().toString() }
-            if (existingIds.contains(pId)) continue
-            val pName = pObj.optString("name", "Imported Playlist").ifBlank { "Imported Playlist" }
-            val createdAt = pObj.optLong("createdAt", System.currentTimeMillis())
-            val tArr = pObj.optJSONArray("tracks") ?: JSONArray()
-            val tracks = mutableListOf<MusicTrack>()
-            for (j in 0 until tArr.length()) {
-                val tObj = tArr.optJSONObject(j) ?: continue
-                val t = parseTrackFromJson(tObj, defaultIsFavorite = false)
-                if (t.id.isNotBlank()) tracks.add(t)
-            }
-            currentPlaylists.add(UserPlaylist(id = pId, name = pName, tracks = tracks, createdAt = createdAt))
-            existingIds.add(pId)
-            importedPlaylists++
-        }
-        mutablePlaylists.value = currentPlaylists
-        savePlaylists()
-
-        root.optJSONObject("settings")?.let { s ->
-            if (s.has("crossfadeSeconds")) {
-                setCrossfadeSeconds(s.optInt("crossfadeSeconds", mutableCrossfadeSeconds.value))
-            }
-            if (s.has("playbackSpeed")) {
-                setPlaybackSpeed(s.optDouble("playbackSpeed", mutablePlaybackSpeed.value.toDouble()).toFloat())
-            }
-            if (s.has("dynamicColorEnabled")) {
-                setDynamicColorEnabled(s.optBoolean("dynamicColorEnabled", true))
-            }
-        }
-
-        return importedLikes to importedPlaylists
     }
 
-    fun hasOverlayPermission(): Boolean {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
-    }
-
-    fun recordTrackPlay(track: MusicTrack) {
-        val updatedHistory = (listOf(track) + mutableHistory.value.filterNot { it.id == track.id }).take(50)
-        mutableHistory.value = updatedHistory
-        val updatedCounts = mutablePlayCounts.value.let { counts ->
-            counts + (track.id to ((counts[track.id] ?: 0) + 1))
-        }
-        mutablePlayCounts.value = updatedCounts
+    private fun saveHistoryAndPlayCounts() {
         appScope.launch(Dispatchers.IO) {
             prefsMutex.withLock {
                 try {
@@ -956,6 +910,400 @@ class MusicApplication : Application() {
                 } catch (_: Exception) {}
             }
         }
+    }
+
+    fun clearListeningHistory() {
+        mutableHistory.value = emptyList()
+        mutablePlayCounts.value = emptyMap()
+        saveHistoryAndPlayCounts()
+    }
+
+    suspend fun clearMediaCache(): Long = withContext(Dispatchers.IO) {
+        runCatching {
+            val keys = mediaCache.keys.toList()
+            keys.forEach { key ->
+                runCatching { mediaCache.removeResource(key) }
+            }
+            mediaCache.cacheSpace
+        }.getOrDefault(0L)
+    }
+
+    fun exportBackupJson(): String {
+        val likedArr = JSONArray()
+        mutableFavoriteTracks.value.values.forEach { likedArr.put(trackToJson(it)) }
+
+        val playlistsArr = JSONArray()
+        mutablePlaylists.value.forEach { pl ->
+            playlistsArr.put(JSONObject().apply {
+                put("id", pl.id)
+                put("name", pl.name)
+                put("createdAt", pl.createdAt)
+                val tArr = JSONArray()
+                pl.tracks.forEach { tArr.put(trackToJson(it)) }
+                put("tracks", tArr)
+            })
+        }
+
+        val historyArr = JSONArray()
+        mutableHistory.value.forEach { historyArr.put(trackToJson(it)) }
+
+        val countsObj = JSONObject()
+        mutablePlayCounts.value.forEach { (k, v) -> countsObj.put(k, v) }
+
+        val resumeObj = JSONObject()
+        synchronized(resumeLock) { mutableContinueListening.value }.forEach { entry ->
+            resumeObj.put(entry.track.id, JSONObject().apply {
+                put("track", trackToJson(entry.track))
+                put("positionSec", (entry.positionMs / 1000L).toInt())
+                put("durationSec", (entry.durationMs / 1000L).toInt())
+                put("positionMs", entry.positionMs)
+                put("durationMs", entry.durationMs)
+                put("updatedAt", entry.updatedAt)
+            })
+        }
+
+        val eqCustomArr = JSONArray().apply {
+            com.fmmusic.client.ui.MusicEqualizerController.customPresets.forEach { preset ->
+                put(JSONObject().apply {
+                    put("name", preset.name)
+                    put("bands", JSONArray().apply { preset.bandsDb.forEach { put(it.toDouble()) } })
+                })
+            }
+        }
+        val eqObj = JSONObject().apply {
+            put("enabled", com.fmmusic.client.ui.MusicEqualizerController.isEnabled)
+            put("selectedPresetName", com.fmmusic.client.ui.MusicEqualizerController.selectedPresetName)
+            put("bandsDb", JSONArray().apply {
+                com.fmmusic.client.ui.MusicEqualizerController.bandGainsDb.forEach { put(it.toDouble()) }
+            })
+            put("customPresets", eqCustomArr)
+        }
+
+        val settingsObj = JSONObject().apply {
+            put("theme", mutableThemeId.value)
+            put("accentHex", mutableAccentHex.value)
+            put("dynamicColorEnabled", mutableDynamicColorEnabled.value)
+            put("crossfadeSeconds", mutableCrossfadeSeconds.value)
+            put("playbackSpeed", mutablePlaybackSpeed.value.toDouble())
+            put("artworkStyle", mutableArtworkStyle.value)
+            put("hapticFeedbackEnabled", mutableHapticFeedbackEnabled.value)
+            put("loudnessNormalization", com.fmmusic.client.ui.MusicEqualizerController.loudnessNormalizationEnabled)
+            put("chartsRegion", mutableChartsRegion.value)
+            put("startupTab", mutableStartupTab.value)
+            put("showContinueListening", mutableShowContinueListening.value)
+            put("showPersonalMixes", mutableShowPersonalMixes.value)
+            put("showRegionalCharts", mutableShowRegionalCharts.value)
+            put("showMoodTiles", mutableShowMoodTiles.value)
+            put("lyricsTheme", mutableLyricsThemeId.value)
+            put("lyricsLanguage", mutableLyricsLanguageId.value)
+            put("lyricsFontScale", mutableLyricsFontScale.value)
+            put("lyricsAlign", mutableLyricsAlign.value)
+            put("lyricsOffsetMs", mutableLyricsOffsetMs.value)
+            put("equalizer", eqObj)
+        }
+
+        val exportedAt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date())
+
+        return JSONObject().apply {
+            put("version", 1)
+            put("app", "FM Music")
+            put("platform", "android")
+            put("exportedAt", exportedAt)
+            put("likedTracks", likedArr)
+            put("playlists", playlistsArr)
+            put("listeningHistory", historyArr)
+            put("playCounts", countsObj)
+            put("resumePositions", resumeObj)
+            put("settings", settingsObj)
+        }.toString(2)
+    }
+
+    fun importBackupJson(rawJson: String, replaceExisting: Boolean = false): Pair<Int, Int> {
+        val root = JSONObject(rawJson)
+        val hasKnownData = root.has("likedTracks") ||
+            root.has("playlists") ||
+            root.has("downloadedTracks") ||
+            root.has("listeningHistory") ||
+            root.has("resumePositions") ||
+            root.has("settings")
+        if (!hasKnownData) {
+            throw IllegalArgumentException("Backup does not contain recognized FM Music data.")
+        }
+
+        val likedArr = root.optJSONArray("likedTracks") ?: JSONArray()
+        val plArr = root.optJSONArray("playlists") ?: JSONArray()
+
+        val newFavMap = if (replaceExisting) mutableMapOf() else mutableFavoriteTracks.value.toMutableMap()
+        val newFavIds = if (replaceExisting) mutableSetOf() else mutableFavorites.value.toMutableSet()
+        var importedLikes = 0
+        for (i in 0 until likedArr.length()) {
+            val obj = likedArr.optJSONObject(i) ?: continue
+            val t = parseTrackFromJson(obj, defaultIsFavorite = true).copy(isFavorite = true)
+            if (t.id.isNotBlank() && (replaceExisting || !newFavIds.contains(t.id))) {
+                newFavIds.add(t.id)
+                newFavMap[t.id] = t
+                importedLikes++
+            }
+        }
+        mutableFavoriteTracks.value = newFavMap
+        mutableFavorites.value = newFavIds
+        saveFavorites()
+
+        val currentPlaylists = if (replaceExisting) mutableListOf() else mutablePlaylists.value.toMutableList()
+        var importedPlaylists = 0
+        for (i in 0 until plArr.length()) {
+            val pObj = plArr.optJSONObject(i) ?: continue
+            val pId = pObj.optString("id", UUID.randomUUID().toString()).ifBlank { UUID.randomUUID().toString() }
+            val pName = pObj.optString("name", "Imported Playlist").ifBlank { "Imported Playlist" }
+            val createdAt = pObj.optLong("createdAt", System.currentTimeMillis())
+            val tArr = pObj.optJSONArray("tracks") ?: JSONArray()
+            val tracks = mutableListOf<MusicTrack>()
+            for (j in 0 until tArr.length()) {
+                val tObj = tArr.optJSONObject(j) ?: continue
+                val t = parseTrackFromJson(tObj, defaultIsFavorite = false)
+                if (t.id.isNotBlank()) tracks.add(t)
+            }
+            val matchIdx = currentPlaylists.indexOfFirst {
+                it.id == pId || it.name.equals(pName, ignoreCase = true)
+            }
+            if (matchIdx >= 0) {
+                if (!replaceExisting) {
+                    val existingPl = currentPlaylists[matchIdx]
+                    val mergedTracks = (existingPl.tracks + tracks).distinctBy { it.id }
+                    if (mergedTracks.size > existingPl.tracks.size) {
+                        currentPlaylists[matchIdx] = existingPl.copy(tracks = mergedTracks)
+                        importedPlaylists++
+                    }
+                }
+            } else {
+                currentPlaylists.add(
+                    UserPlaylist(
+                        id = pId,
+                        name = pName,
+                        tracks = tracks.distinctBy { it.id },
+                        createdAt = createdAt
+                    )
+                )
+                importedPlaylists++
+            }
+        }
+        mutablePlaylists.value = currentPlaylists
+        savePlaylists()
+
+        // Restore listening history & play counts if present
+        var historyChanged = false
+        root.optJSONArray("listeningHistory")?.let { hArr ->
+            val parsedHistory = mutableListOf<MusicTrack>()
+            for (i in 0 until hArr.length()) {
+                val obj = hArr.optJSONObject(i) ?: continue
+                val t = parseTrackFromJson(obj, defaultIsFavorite = false).copy(isFavorite = false)
+                if (t.id.isNotBlank()) parsedHistory.add(t)
+            }
+            mutableHistory.value = if (replaceExisting) {
+                parsedHistory.distinctBy { it.id }.take(50)
+            } else {
+                (mutableHistory.value + parsedHistory).distinctBy { it.id }.take(50)
+            }
+            historyChanged = true
+        }
+
+        root.optJSONObject("playCounts")?.let { cObj ->
+            val mergedCounts = if (replaceExisting) {
+                mutableMapOf()
+            } else {
+                mutablePlayCounts.value.toMutableMap()
+            }
+            cObj.keys().forEach { key ->
+                val count = cObj.optInt(key, 0).coerceAtLeast(0)
+                if (key.isNotBlank() && count > 0) {
+                    mergedCounts[key] = maxOf(mergedCounts[key] ?: 0, count)
+                }
+            }
+            mutablePlayCounts.value = mergedCounts
+            historyChanged = true
+        }
+        if (historyChanged) {
+            saveHistoryAndPlayCounts()
+        }
+
+        // Restore Continue Listening / resume positions (supports both Web object-map and Android array)
+        val restoredResumes = mutableListOf<ResumeProgressEntry>()
+        fun parseResumeObj(obj: JSONObject?) {
+            if (obj == null) return
+            val tObj = obj.optJSONObject("track") ?: return
+            val track = parseTrackFromJson(tObj, defaultIsFavorite = false)
+            if (track.id.isBlank()) return
+            val posMs = when {
+                obj.has("positionMs") -> obj.optLong("positionMs", 0L)
+                obj.has("positionSec") -> obj.optLong("positionSec", 0L) * 1000L
+                else -> 0L
+            }
+            val durMs = when {
+                obj.has("durationMs") -> obj.optLong("durationMs", 0L)
+                obj.has("durationSec") -> obj.optLong("durationSec", 0L) * 1000L
+                else -> track.durationSeconds * 1000L
+            }
+            val upd = obj.optLong("updatedAt", System.currentTimeMillis())
+            if (posMs > 10_000L) {
+                restoredResumes.add(ResumeProgressEntry(track, posMs, durMs, upd))
+            }
+        }
+        root.optJSONObject("resumePositions")?.let { rMap ->
+            rMap.keys().forEach { k -> parseResumeObj(rMap.optJSONObject(k)) }
+        }
+        root.optJSONArray("resumePositions")?.let { rArr ->
+            for (i in 0 until rArr.length()) parseResumeObj(rArr.optJSONObject(i))
+        }
+        if (restoredResumes.isNotEmpty() || (replaceExisting && root.has("resumePositions"))) {
+            synchronized(resumeLock) {
+                val combined = if (replaceExisting) {
+                    restoredResumes
+                } else {
+                    (restoredResumes + mutableContinueListening.value)
+                }
+                val deduped = linkedMapOf<String, ResumeProgressEntry>()
+                combined.sortedByDescending { it.updatedAt }.forEach { entry ->
+                    deduped.putIfAbsent(entry.track.id, entry)
+                }
+                mutableContinueListening.value = deduped.values.take(15)
+            }
+            persistResumeList()
+        }
+
+        root.optJSONObject("settings")?.let { s ->
+            val cust = s.optJSONObject("customization") ?: s
+            val rawTheme = s.optString("theme", "")
+            if (rawTheme.isNotBlank()) {
+                mapBackupThemeId(rawTheme)?.let { setTheme(it) }
+            }
+            val rawAccentHex = s.optString("accentHex", "").trim()
+            if (rawAccentHex.matches(Regex("^#[0-9A-Fa-f]{6}$"))) {
+                setAccent(rawAccentHex.uppercase())
+            } else {
+                s.optJSONObject("accent")?.let { acc ->
+                    val mode = acc.optString("mode", "")
+                    val customHex = acc.optString("customHex", "").trim()
+                    val presetHex = mapBackupAccentPresetHex(acc.optString("presetId", ""))
+                    if (mode == "dynamic") {
+                        setDynamicColorEnabled(true)
+                    } else if (customHex.matches(Regex("^#[0-9A-Fa-f]{6}$"))) {
+                        setAccent(customHex.uppercase())
+                    } else if (presetHex != null) {
+                        setAccent(presetHex)
+                    }
+                }
+            }
+            if (cust.has("crossfadeSeconds")) {
+                setCrossfadeSeconds(cust.optInt("crossfadeSeconds", mutableCrossfadeSeconds.value))
+            }
+            if (cust.has("playbackSpeed")) {
+                setPlaybackSpeed(cust.optDouble("playbackSpeed", mutablePlaybackSpeed.value.toDouble()).toFloat())
+            } else if (cust.has("playbackRate")) {
+                setPlaybackSpeed(cust.optDouble("playbackRate", mutablePlaybackSpeed.value.toDouble()).toFloat())
+            }
+            if (cust.has("dynamicColorEnabled")) {
+                setDynamicColorEnabled(cust.optBoolean("dynamicColorEnabled", true))
+            }
+            if (cust.has("artworkStyle")) {
+                val art = cust.optString("artworkStyle", "").trim().uppercase()
+                if (art in listOf("CARD", "VINYL", "GLOW")) {
+                    setArtworkStyle(art)
+                }
+            }
+            if (cust.has("loudnessNormalization")) {
+                com.fmmusic.client.ui.MusicEqualizerController.setLoudnessNormalization(
+                    cust.optBoolean("loudnessNormalization", true)
+                )
+            }
+            if (cust.has("hapticFeedbackEnabled")) {
+                setHapticFeedbackEnabled(cust.optBoolean("hapticFeedbackEnabled", true))
+            }
+            if (cust.has("chartsRegion")) {
+                setChartsRegion(cust.optString("chartsRegion", mutableChartsRegion.value).uppercase())
+            }
+            if (cust.has("startupTab")) {
+                setStartupTab(cust.optString("startupTab", mutableStartupTab.value).uppercase())
+            }
+            setHomeSectionVisibility(
+                continueListening = if (cust.has("showContinueListening")) cust.optBoolean("showContinueListening", true) else null,
+                personalMixes = if (cust.has("showPersonalMixes")) cust.optBoolean("showPersonalMixes", true) else null,
+                regionalCharts = if (cust.has("showRegionalCharts")) cust.optBoolean("showRegionalCharts", true) else null,
+                moodTiles = if (cust.has("showMoodTiles")) cust.optBoolean("showMoodTiles", true) else null
+            )
+            if (s.has("lyricsTheme")) {
+                val lt = s.optString("lyricsTheme", "").trim()
+                if (lt.isNotBlank()) setLyricsTheme(lt)
+            }
+            if (s.has("lyricsLanguage")) {
+                val ll = s.optString("lyricsLanguage", "").trim()
+                if (ll.isNotBlank()) setLyricsLanguageId(ll)
+            }
+            if (s.has("lyricsFontScale")) {
+                setLyricsFontScale(s.optString("lyricsFontScale", mutableLyricsFontScale.value))
+            }
+            if (s.has("lyricsAlign")) {
+                setLyricsAlign(s.optString("lyricsAlign", mutableLyricsAlign.value))
+            }
+            if (s.has("lyricsOffsetMs")) {
+                setLyricsOffsetMs(s.optLong("lyricsOffsetMs", mutableLyricsOffsetMs.value))
+            }
+            s.optJSONObject("equalizer")?.let { eq ->
+                eq.optJSONArray("customPresets")?.let { customArr ->
+                    for (i in 0 until customArr.length()) {
+                        val pObj = customArr.optJSONObject(i) ?: continue
+                        val pName = pObj.optString("name", "").trim()
+                        val bArr = pObj.optJSONArray("bands") ?: continue
+                        if (pName.isNotBlank() && bArr.length() == com.fmmusic.client.ui.MusicEqualizerController.bandLabels.size) {
+                            val bands = List(bArr.length()) { idx ->
+                                bArr.optDouble(idx, 0.0).toFloat().coerceIn(-12f, 12f)
+                            }
+                            com.fmmusic.client.ui.MusicEqualizerController.selectPreset(
+                                com.fmmusic.client.ui.EqPresetSpec(pName, bands)
+                            )
+                            com.fmmusic.client.ui.MusicEqualizerController.saveCustomPreset(pName)
+                        }
+                    }
+                }
+                eq.optJSONArray("bandsDb")?.let { bArr ->
+                    for (idx in 0 until minOf(bArr.length(), com.fmmusic.client.ui.MusicEqualizerController.bandLabels.size)) {
+                        com.fmmusic.client.ui.MusicEqualizerController.setBandGainDb(
+                            idx,
+                            bArr.optDouble(idx, 0.0).toFloat()
+                        )
+                    }
+                }
+                val presetName = eq.optString("selectedPresetName", "")
+                if (presetName.isNotBlank()) {
+                    val found = (com.fmmusic.client.ui.EqualizerPresets +
+                        com.fmmusic.client.ui.MusicEqualizerController.customPresets)
+                        .firstOrNull { it.name.equals(presetName, ignoreCase = true) }
+                    if (found != null) {
+                        com.fmmusic.client.ui.MusicEqualizerController.selectPreset(found)
+                    }
+                }
+                if (eq.has("enabled")) {
+                    com.fmmusic.client.ui.MusicEqualizerController.setEqEnabled(eq.optBoolean("enabled", true))
+                }
+            }
+        }
+
+        return importedLikes to importedPlaylists
+    }
+
+    fun hasOverlayPermission(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
+    }
+
+    fun recordTrackPlay(track: MusicTrack) {
+        val updatedHistory = (listOf(track) + mutableHistory.value.filterNot { it.id == track.id }).take(50)
+        mutableHistory.value = updatedHistory
+        val updatedCounts = mutablePlayCounts.value.let { counts ->
+            counts + (track.id to ((counts[track.id] ?: 0) + 1))
+        }
+        mutablePlayCounts.value = updatedCounts
+        saveHistoryAndPlayCounts()
     }
 
     fun isFavorite(trackId: String): Boolean {
@@ -1136,12 +1484,41 @@ class MusicApplication : Application() {
             val f = File(stored.removePrefix("file://"))
             if (f.exists() && f.length() > 0) return f
         }
-        val legacy = File(getDownloadDir(), "$trackId.mp3")
-        return if (legacy.exists() && legacy.length() > 0) legacy else null
+        val dlDir = getDownloadDir()
+        for (ext in listOf("m4a", "mp3", "webm", "opus", "ogg")) {
+            val legacy = File(dlDir, "$trackId.$ext")
+            if (legacy.exists() && legacy.length() > 0) return legacy
+        }
+        return null
+    }
+
+    fun clearLastDownloadError() {
+        mutableLastDownloadError.value = null
+    }
+
+    fun clearFailedDownload(trackId: String) {
+        mutableFailedDownloads.update { it - trackId }
+        if (mutableLastDownloadError.value?.track?.id == trackId) {
+            mutableLastDownloadError.value = null
+        }
+    }
+
+    fun retryDownload(track: MusicTrack) {
+        clearFailedDownload(track.id)
+        triggerDownload(track)
+    }
+
+    fun retryAllFailedDownloads() {
+        val failedList = mutableFailedDownloads.value.values.map { it.track }
+        if (failedList.isEmpty()) return
+        mutableFailedDownloads.value = emptyMap()
+        mutableLastDownloadError.value = null
+        downloadAllTracks(failedList)
     }
 
     fun toggleDownload(track: MusicTrack) {
         val trackId = track.id
+        clearFailedDownload(trackId)
         if (mutableDownloads.value.contains(trackId)) {
             runCatching {
                 val stored = savedDownloadUris.remove(trackId)
@@ -1153,8 +1530,11 @@ class MusicApplication : Application() {
                         if (f.exists()) f.delete()
                     }
                 }
-                val legacy = File(getDownloadDir(), "$trackId.mp3")
-                if (legacy.exists()) legacy.delete()
+                val dlDir = getDownloadDir()
+                for (ext in listOf("m4a", "mp3", "webm", "opus", "ogg")) {
+                    val legacy = File(dlDir, "$trackId.$ext")
+                    if (legacy.exists()) legacy.delete()
+                }
             }
             mutableDownloads.update { it - trackId }
             mutableDownloadedTracksMap.update { it - trackId }
@@ -1194,8 +1574,10 @@ class MusicApplication : Application() {
     private suspend fun performDownload(track: MusicTrack) = withContext(Dispatchers.IO) {
         val trackId = track.id
         if (mutableDownloading.value.contains(trackId)) return@withContext
+        clearFailedDownload(trackId)
         mutableDownloading.update { it + trackId }
         val stagingFile = File(getStagingDir(), "${trackId}_${System.currentTimeMillis()}.tmp")
+        var failureReason: String? = null
         try {
             val excludedSources = mutableSetOf<String>()
             var resolvedExt = "m4a"
@@ -1206,17 +1588,29 @@ class MusicApplication : Application() {
                 if (stagingFile.exists()) {
                     runCatching { stagingFile.delete() }
                 }
-                val streamInfo = runCatching {
+                val streamResult = runCatching {
                     innerTubeService.extractPlayerStream(
                         videoId = track.youtubeId.ifBlank { track.id },
                         allowFallback = true,
                         forceAlternative = attempt > 0,
                         excludedSources = excludedSources.toSet()
                     )
-                }.getOrNull() ?: break
+                }
+                val streamInfo = streamResult.getOrElse { err ->
+                    failureReason = err.message?.takeIf { it.isNotBlank() }
+                        ?: "No ad-free audio stream found for this track."
+                    null
+                }
+                if (streamInfo == null) {
+                    if (failureReason == null) {
+                        failureReason = "No ad-free audio stream found for this track."
+                    }
+                    break
+                }
 
                 val streamUrl = streamInfo.streamUrl
                 if (!streamUrl.startsWith("http")) {
+                    failureReason = "Invalid stream URL returned."
                     if (streamInfo.source.isNotBlank()) {
                         excludedSources.add(streamInfo.source)
                     }
@@ -1228,6 +1622,7 @@ class MusicApplication : Application() {
                     .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
                     ?.value
                     ?: "com.google.android.youtube/20.01.35 (Linux; U; Android 11) gzip"
+                val extraHeaders = streamInfo.headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
 
                 val mimeLower = streamInfo.mimeType.lowercase()
                 resolvedExt = when {
@@ -1241,19 +1636,24 @@ class MusicApplication : Application() {
                     else -> "audio/mp4"
                 }
 
-                val attemptOk = runCatching {
+                val attemptResult = runCatching {
                     if (!isGoogleVideo) {
                         val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
                             connectTimeout = 15000
                             readTimeout = 20000
                             instanceFollowRedirects = true
                             setRequestProperty("User-Agent", userAgent)
+                            extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
                             connect()
                         }
                         try {
                             val code = conn.responseCode
                             if (code !in 200..299) {
                                 throw IllegalStateException("Download failed (HTTP $code)")
+                            }
+                            val respType = conn.contentType.orEmpty().lowercase()
+                            if (respType.contains("text/html") || respType.contains("application/json")) {
+                                throw IllegalStateException("Server returned non-audio response ($respType)")
                             }
                             val expectedLen = conn.contentLengthLong
                             val copied = conn.inputStream.use { input ->
@@ -1286,6 +1686,7 @@ class MusicApplication : Application() {
                                     readTimeout = 20000
                                     instanceFollowRedirects = true
                                     setRequestProperty("User-Agent", userAgent)
+                                    extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
                                     setRequestProperty("Range", "bytes=$startByte-$endByte")
                                     connect()
                                 }
@@ -1321,8 +1722,16 @@ class MusicApplication : Application() {
                             throw IllegalStateException("Incomplete chunked download ($startByte / $totalLength bytes)")
                         }
                     }
-                    stagingFile.exists() && stagingFile.length() > 4096L
-                }.getOrDefault(false)
+                    if (!stagingFile.exists() || stagingFile.length() <= 4096L) {
+                        throw IllegalStateException("Downloaded audio file was empty or truncated.")
+                    }
+                    true
+                }
+
+                val attemptOk = attemptResult.getOrElse { err ->
+                    failureReason = err.message?.takeIf { it.isNotBlank() } ?: "Audio download failed."
+                    false
+                }
 
                 if (attemptOk) {
                     downloadCompleted = true
@@ -1396,10 +1805,31 @@ class MusicApplication : Application() {
                     mutableDownloadedTracksMap.update { cur ->
                         cur + (trackId to track.copy(isDownloaded = true))
                     }
+                    clearFailedDownload(trackId)
                     saveDownloadMetadata()
+                } else {
+                    val errInfo = DownloadErrorInfo(
+                        track = track,
+                        message = failureReason ?: "Could not save audio file to Music/FM Music."
+                    )
+                    mutableFailedDownloads.update { it + (trackId to errInfo) }
+                    mutableLastDownloadError.value = errInfo
                 }
+            } else {
+                val errInfo = DownloadErrorInfo(
+                    track = track,
+                    message = failureReason ?: "No ad-free downloadable stream found for this track."
+                )
+                mutableFailedDownloads.update { it + (trackId to errInfo) }
+                mutableLastDownloadError.value = errInfo
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            val errInfo = DownloadErrorInfo(
+                track = track,
+                message = e.message?.takeIf { it.isNotBlank() } ?: "Download failed unexpectedly."
+            )
+            mutableFailedDownloads.update { it + (trackId to errInfo) }
+            mutableLastDownloadError.value = errInfo
         } finally {
             if (stagingFile.exists()) {
                 runCatching { stagingFile.delete() }

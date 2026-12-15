@@ -5,6 +5,7 @@ Unicode True
 !include "FileFunc.nsh"
 !insertmacro un.GetParameters
 !insertmacro un.GetOptions
+!insertmacro GetSize
 
 !ifndef APP_VERSION
   !define APP_VERSION "1.0.0"
@@ -65,15 +66,17 @@ FunctionEnd
 Section "FM Music" SecMain
   SectionIn RO
 
-  ; Close running instance before updating files
-  nsExec::ExecToLog 'taskkill /F /IM "${EXE_NAME}"'
+  ; Close running instance and child node runtime before updating files
+  nsExec::ExecToLog 'taskkill /F /T /IM "${EXE_NAME}"'
   Pop $0
+  Sleep 350
 
   Call EnsureWebView2Runtime
 
-  ; Replace old hashed frontend assets and server bundle cleanly without touching WebView2Data
+  ; Replace old hashed frontend assets, server bundle, and node runtime cleanly without touching WebView2Data
   RMDir /r "$INSTDIR\app\dist\assets"
   RMDir /r "$INSTDIR\app"
+  RMDir /r "$INSTDIR\runtime"
 
   SetOutPath "$INSTDIR"
   File /r "..\dist-win-stage\*.*"
@@ -95,11 +98,14 @@ Section "FM Music" SecMain
   WriteRegStr HKCU "${REG_UNINSTALL}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${REG_UNINSTALL}" "NoModify" 1
   WriteRegDWORD HKCU "${REG_UNINSTALL}" "NoRepair" 1
+  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  WriteRegDWORD HKCU "${REG_UNINSTALL}" "EstimatedSize" $0
 SectionEnd
 
 Section "Uninstall"
-  nsExec::ExecToLog 'taskkill /F /IM "${EXE_NAME}"'
+  nsExec::ExecToLog 'taskkill /F /T /IM "${EXE_NAME}"'
   Pop $0
+  Sleep 350
 
   Delete "$DESKTOP\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
@@ -131,6 +137,7 @@ Section "Uninstall"
 
   ${If} $R2 == "1"
     RMDir /r "$LOCALAPPDATA\FM Music\WebView2Data"
+    DeleteRegKey HKCU "Software\FM Music"
   ${EndIf}
 
   RMDir "$INSTDIR"

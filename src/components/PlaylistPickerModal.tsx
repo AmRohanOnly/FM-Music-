@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { X, Plus, Check, ListMusic } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
 import { UserPlaylist } from '../services/libraryStore';
@@ -20,6 +20,7 @@ export function PlaylistPickerModal({
   onCreatePlaylistWithTrack,
 }: PlaylistPickerModalProps) {
   const [newName, setNewName] = useState('');
+  const headingId = useId();
 
   useEffect(() => {
     setNewName('');
@@ -55,14 +56,14 @@ export function PlaylistPickerModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Add to playlist"
+        aria-labelledby={headingId}
         onClick={(e) => e.stopPropagation()}
         className="liquid-glass-strong w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 text-[var(--fm-text)] animate-scale-in max-h-[85vh] flex flex-col"
       >
         <div className="flex items-center justify-between pb-3 border-b border-[var(--fm-glass-border)]">
           <div className="flex items-center gap-2">
-            <ListMusic className="w-4 h-4 text-[var(--fm-accent)]" />
-            <h3 className="font-semibold text-base sm:text-lg">Add to playlist</h3>
+            <ListMusic className="w-4 h-4 text-[var(--fm-accent)]" aria-hidden="true" />
+            <h3 id={headingId} className="font-semibold text-base sm:text-lg">Add to playlist</h3>
           </div>
           <button
             type="button"
@@ -92,8 +93,9 @@ export function PlaylistPickerModal({
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="New playlist name"
+            aria-label="New playlist name"
             maxLength={60}
-            className="flex-1 min-w-0 h-11 px-3.5 rounded-xl liquid-glass-input text-sm text-[var(--fm-text)] placeholder-[var(--fm-text-muted)]/60 focus:outline-none focus:border-[var(--fm-accent)]"
+            className="flex-1 min-w-0 h-11 px-3.5 rounded-xl liquid-glass-input text-sm text-[var(--fm-text)] placeholder-[var(--fm-text-muted)]/60 focus-visible:outline-2 focus-visible:outline-[var(--fm-accent)] focus:border-[var(--fm-accent)]"
           />
           <button
             type="submit"
@@ -118,6 +120,7 @@ export function PlaylistPickerModal({
                 <button
                   key={pl.id}
                   type="button"
+                  aria-pressed={containsTrack}
                   onClick={() => onToggleTrackInPlaylist(pl.id, track)}
                   className={`w-full min-h-12 px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                     containsTrack

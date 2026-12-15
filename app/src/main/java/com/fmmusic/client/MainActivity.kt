@@ -106,6 +106,7 @@ import com.fmmusic.client.model.buildPersonalMixes
 import com.fmmusic.client.model.computeSoundCapsuleSummary
 import com.fmmusic.client.ui.ArtistAlbumBrowseSheet
 import com.fmmusic.client.ui.BrowseSheetTarget
+import com.fmmusic.client.ui.CloseIcon
 import com.fmmusic.client.ui.DefaultIdleAccent
 import com.fmmusic.client.ui.SoundCapsuleSheet
 import com.fmmusic.client.ui.WifiHandoffSheet
@@ -434,6 +435,7 @@ private fun ModernMusicAppRoot(
     val downloads by app.downloads.collectAsState()
     val downloadedTracksMap by app.downloadedTracksMap.collectAsState()
     val downloading by app.downloading.collectAsState()
+    val lastDownloadError by app.lastDownloadError.collectAsState()
     val localTracks by app.localTracks.collectAsState()
     val discoveredLocalFolders by app.discoveredLocalFolders.collectAsState()
     val selectedMediaFolders by app.selectedMediaFolders.collectAsState()
@@ -558,6 +560,14 @@ private fun ModernMusicAppRoot(
             delay(2200L)
             bottomPillMessage = null
             lastBackPressAtMs = 0L
+        }
+    }
+
+    LaunchedEffect(lastDownloadError) {
+        if (lastDownloadError != null) {
+            bottomPillMessage = null
+            delay(7000L)
+            app.clearLastDownloadError()
         }
     }
 
@@ -1042,7 +1052,7 @@ private fun ModernMusicAppRoot(
         }
 
         AnimatedVisibility(
-            visible = bottomPillMessage != null,
+            visible = bottomPillMessage != null && lastDownloadError == null,
             enter = fadeIn(animationSpec = tween(180)) + slideInVertically { it / 2 },
             exit = fadeOut(animationSpec = tween(180)) + slideOutVertically { it / 2 },
             modifier = Modifier
@@ -1081,6 +1091,77 @@ private fun ModernMusicAppRoot(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = lastDownloadError != null,
+            enter = fadeIn(animationSpec = tween(180)) + slideInVertically { it / 2 },
+            exit = fadeOut(animationSpec = tween(180)) + slideOutVertically { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 88.dp)
+        ) {
+            lastDownloadError?.let { dlErr ->
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0xF225181C),
+                    border = BorderStroke(1.dp, Color(0x66FF7B89)),
+                    shadowElevation = 14.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Download failed: ${dlErr.track.title}",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = dlErr.message,
+                                color = Color(0xFFFFA5B0),
+                                fontSize = 11.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(LocalAppPalette.current.accent)
+                                .clickable {
+                                    app.retryDownload(dlErr.track)
+                                    bottomPillMessage = "Retrying \"${dlErr.track.title}\"..."
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Retry",
+                                color = LocalAppPalette.current.onAccent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable { app.clearLastDownloadError() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CloseIcon(modifier = Modifier.size(13.dp), tint = Color(0xCCFFFFFF))
+                        }
+                    }
                 }
             }
         }
@@ -1184,6 +1265,7 @@ private fun ModernMusicAppRoot(
             onEnableNotifications = onEnableNotifications,
             onToggleDynamicIsland = onToggleDynamicIsland,
             onOpenUpdatesDialog = { showUpdateDialog = true },
+            cachedSizeBytes = cachedSizeBytes,
             onDismiss = { showProfileSheet = false }
         )
     }
@@ -1224,12 +1306,18 @@ private fun ModernMusicAppRoot(
             onOpenSleepTimer = { showSleepTimerDialog = true },
             onToggleFavorite = { app.toggleFavorite(selectedTrack) },
             onToggleDownload = {
-                val removing = downloads.contains(selectedTrack.id)
-                app.toggleDownload(selectedTrack)
-                bottomPillMessage = if (removing) {
-                    "Removed from Music/FM Music"
-                } else {
-                    "Saving to Internal Storage / Music / FM Music"
+                when {
+                    downloading.contains(selectedTrack.id) -> {
+                        bottomPillMessage = "Already downloading \"${selectedTrack.title}\"..."
+                    }
+                    downloads.contains(selectedTrack.id) -> {
+                        app.toggleDownload(selectedTrack)
+                        bottomPillMessage = "Removed from Music/FM Music"
+                    }
+                    else -> {
+                        app.toggleDownload(selectedTrack)
+                        bottomPillMessage = "Saving to Internal Storage / Music / FM Music"
+                    }
                 }
             },
             onAddToPlaylist = { addToPlaylistTrack = selectedTrack },

@@ -23,8 +23,8 @@ export function TrackArtwork({
   }, [src]);
 
   const trimmedSrc = src?.trim() || '';
-  const hasWidth = /\b(?:w|size)-(?:\d+|\[|auto|px|screen|fit|min|max|full)\b/.test(className);
-  const hasHeight = /\b(?:h|size)-(?:\d+|\[|auto|px|screen|fit|min|max|full)\b|\baspect-/.test(className);
+  const hasWidth = /\b(?:[a-z]+:)?(?:w|size)-(?:\d+|\[|auto|px|screen|fit|min|max|full|\d+\/\d+)\b/.test(className);
+  const hasHeight = /\b(?:[a-z]+:)?(?:h|size)-(?:\d+|\[|auto|px|screen|fit|min|max|full|\d+\/\d+)\b|\b(?:[a-z]+:)?aspect-/.test(className);
   const defaultSize = `${hasWidth ? '' : 'w-full'} ${hasHeight ? '' : 'h-full'}`.trim();
   const sizeClass = imgClassName || defaultSize;
 
@@ -35,7 +35,7 @@ export function TrackArtwork({
         aria-label={alt}
         className={`flex items-center justify-center bg-[var(--fm-bg-elevated)] text-[var(--fm-text-muted)] ${defaultSize} ${className}`}
       >
-        <Disc3 className={iconClassName} />
+        <Disc3 className={iconClassName} aria-hidden="true" />
       </div>
     );
   }

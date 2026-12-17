@@ -41,8 +41,8 @@ export function clampEqDb(value: number): number {
 
 class WebAudioEqualizerService {
   private audioCtx: AudioContext | null = null;
-  private sourceNode: MediaElementAudioSourceNode | null = null;
-  private attachedElement: HTMLAudioElement | null = null;
+  private sourceNodes = new WeakMap<HTMLAudioElement, MediaElementAudioSourceNode>();
+  private attachedCount = 0;
   private bassFilter: BiquadFilterNode | null = null;
   private midsFilter: BiquadFilterNode | null = null;
   private trebleFilter: BiquadFilterNode | null = null;
@@ -92,11 +92,11 @@ class WebAudioEqualizerService {
   }
 
   public isAttachedTo(audio: HTMLAudioElement | null): boolean {
-    return Boolean(audio && this.attachedElement === audio && this.sourceNode);
+    return Boolean(audio && this.sourceNodes.has(audio));
   }
 
   public attachAudioElement(audio: HTMLAudioElement): boolean {
-    if (this.attachedElement === audio && this.sourceNode) {
+    if (this.sourceNodes.has(audio)) {
       return true;
     }
 
@@ -104,9 +104,10 @@ class WebAudioEqualizerService {
     if (!ctx || !this.bassFilter) return false;
 
     try {
-      this.sourceNode = ctx.createMediaElementSource(audio);
-      this.sourceNode.connect(this.bassFilter);
-      this.attachedElement = audio;
+      const node = ctx.createMediaElementSource(audio);
+      node.connect(this.bassFilter);
+      this.sourceNodes.set(audio, node);
+      this.attachedCount += 1;
       this.syncFilterGains();
       return true;
     } catch {
@@ -184,7 +185,7 @@ class WebAudioEqualizerService {
     return {
       supported,
       contextState: this.audioCtx?.state || 'ready',
-      hasMediaSource: Boolean(this.sourceNode),
+      hasMediaSource: this.attachedCount > 0,
     };
   }
 

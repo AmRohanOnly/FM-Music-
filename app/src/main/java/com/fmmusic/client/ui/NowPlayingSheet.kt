@@ -58,6 +58,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -948,6 +950,8 @@ private fun FullScreenSyncedLyricsOverlay(
     var controlsExpanded by remember { mutableStateOf(false) }
     var showOptionsSheet by remember { mutableStateOf(false) }
     var refreshTrigger by remember(track.id) { mutableIntStateOf(0) }
+    var manualLyricsTitle by remember(track.id) { mutableStateOf<String?>(null) }
+    var manualLyricsArtist by remember(track.id) { mutableStateOf<String?>(null) }
     var isLoading by remember(track.id) { mutableStateOf(true) }
     var lyricsResult by remember(track.id) { mutableStateOf<LyricsResult?>(null) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
@@ -959,13 +963,15 @@ private fun FullScreenSyncedLyricsOverlay(
         }
     }
 
-    LaunchedEffect(track.id, track.artist, lyricsLangId, refreshTrigger) {
+    LaunchedEffect(track.id, track.artist, lyricsLangId, refreshTrigger, manualLyricsTitle, manualLyricsArtist) {
         isLoading = true
         lyricsResult = LyricsRepository.fetchLyrics(
             track = track,
             totalDurationMs = totalDurationMs,
             languageMode = lyricsLang,
-            forceRefresh = refreshTrigger > 0
+            forceRefresh = refreshTrigger > 0 || !manualLyricsTitle.isNullOrBlank(),
+            customTitle = manualLyricsTitle,
+            customArtist = manualLyricsArtist
         )
         isLoading = false
     }
@@ -1073,19 +1079,35 @@ private fun FullScreenSyncedLyricsOverlay(
                                     color = Color.White.copy(alpha = 0.6f)
                                 )
                                 Spacer(modifier = Modifier.height(16.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.14f))
-                                        .clickable { refreshTrigger++ }
-                                        .padding(horizontal = 18.dp, vertical = 9.dp)
-                                ) {
-                                    Text(
-                                        text = "Refetch Lyrics",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color.White
-                                    )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.14f))
+                                            .clickable { refreshTrigger++ }
+                                            .padding(horizontal = 18.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(
+                                            text = "Refetch Lyrics",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(palette.accent.copy(alpha = 0.24f))
+                                            .clickable { showOptionsSheet = true }
+                                            .padding(horizontal = 18.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(
+                                            text = "Search Manually",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1423,8 +1445,17 @@ private fun FullScreenSyncedLyricsOverlay(
                 showOptionsSheet = false
             },
             onRefetch = {
+                manualLyricsTitle = null
+                manualLyricsArtist = null
                 refreshTrigger++
                 statusNotice = "Refreshing lyrics..."
+                showOptionsSheet = false
+            },
+            onManualSearch = { customT, customA ->
+                manualLyricsTitle = customT.trim().takeIf { it.isNotBlank() }
+                manualLyricsArtist = customA.trim().takeIf { it.isNotBlank() }
+                refreshTrigger++
+                statusNotice = "Searching \"$customT\"..."
                 showOptionsSheet = false
             },
             onSelectLanguage = { mode ->
@@ -1495,6 +1526,7 @@ private fun LyricsOptionsModalSheet(
     lyricsOffsetMs: Long,
     onCopyAll: () -> Unit,
     onRefetch: () -> Unit,
+    onManualSearch: (String, String) -> Unit,
     onSelectLanguage: (LyricsLanguageMode) -> Unit,
     onSelectTheme: (String) -> Unit,
     onAdjustOffset: (Long) -> Unit,
@@ -1502,7 +1534,9 @@ private fun LyricsOptionsModalSheet(
 ) {
     val palette = LocalDynamicPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var showSourcesAndStyles by remember { mutableStateOf(false) }
+    var showSourcesAndStyles by remember { mutableStateOf(lyricsLines.isEmpty()) }
+    var searchTitleInput by remember(track.id) { mutableStateOf(track.title) }
+    var searchArtistInput by remember(track.id) { mutableStateOf(track.artist) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1635,6 +1669,59 @@ private fun LyricsOptionsModalSheet(
                                 )
                             }
                         }
+                    }
+                    Text("Manual Lyrics Query", fontSize = 12.sp, color = Color.White.copy(alpha = 0.7f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = searchTitleInput,
+                            onValueChange = { searchTitleInput = it },
+                            singleLine = true,
+                            label = { Text("Title", fontSize = 11.sp) },
+                            modifier = Modifier.weight(1f),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = palette.accent,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                                focusedLabelColor = palette.accent,
+                                unfocusedLabelColor = Color.White.copy(alpha = 0.6f)
+                            )
+                        )
+                        OutlinedTextField(
+                            value = searchArtistInput,
+                            onValueChange = { searchArtistInput = it },
+                            singleLine = true,
+                            label = { Text("Artist", fontSize = 11.sp) },
+                            modifier = Modifier.weight(0.85f),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = palette.accent,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                                focusedLabelColor = palette.accent,
+                                unfocusedLabelColor = Color.White.copy(alpha = 0.6f)
+                            )
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(palette.accent)
+                            .clickable(enabled = searchTitleInput.isNotBlank()) {
+                                onManualSearch(searchTitleInput, searchArtistInput)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "Search Lyrics",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.onAccent
+                        )
                     }
                 }
             }

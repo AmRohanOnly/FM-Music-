@@ -788,11 +788,22 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         return !cached.isExpired && cached.streamUrl.startsWith("http")
     }
 
-    suspend fun prefetchStream(videoId: String) {
+    suspend fun prefetchStream(
+        videoId: String,
+        title: String = "",
+        artist: String = "",
+        durationSec: Long = 0L
+    ) {
         val cleanId = videoId.trim()
         if (cleanId.isBlank() || hasValidCachedStream(cleanId)) return
         runCatching {
-            extractPlayerStream(videoId = cleanId, allowFallback = false)
+            extractPlayerStream(
+                videoId = cleanId,
+                allowFallback = false,
+                title = title,
+                artist = artist,
+                durationSec = durationSec
+            )
         }
     }
 

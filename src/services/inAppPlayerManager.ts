@@ -197,8 +197,12 @@ class InAppPlayerManager {
   private progressInterval: any = null;
   private sleepInterval: any = null;
   private fadeInterval: any = null;
+  private outgoingCrossfadeAudio: HTMLAudioElement | null = null;
+  private outgoingCrossfadeInterval: any = null;
   private activeExtractionRequestId = 0;
   private crossfadeTriggeredForTrackId: string | null = null;
+  private prefetchedTrackId: string | null = null;
+  private preselectedNextTrack: { forTrackId: string; track: Track } | null = null;
   private favoriteTrackIds = new Set<string>();
   private recentlySkipped = new Map<string, SkipRecord>();
   private recentHistory: string[] = [];
@@ -759,6 +763,7 @@ class InAppPlayerManager {
           this.state.duration = mediaDuration;
         }
         this.evaluateCrossfadeWindow();
+        this.maybePrefetchNextTrack();
         this.publishProgress();
       }
     });
@@ -1010,9 +1015,56 @@ class InAppPlayerManager {
       clearInterval(this.fadeInterval);
       this.fadeInterval = null;
     }
-    if (this.state.isCrossfading) {
+    if (this.state.isCrossfading && !this.outgoingCrossfadeInterval) {
       this.state.isCrossfading = false;
     }
+  }
+
+  private clearOutgoingCrossfadeDeck() {
+    if (this.outgoingCrossfadeInterval) {
+      clearInterval(this.outgoingCrossfadeInterval);
+      this.outgoingCrossfadeInterval = null;
+    }
+    if (this.outgoingCrossfadeAudio) {
+      const deck = this.outgoingCrossfadeAudio;
+      this.outgoingCrossfadeAudio = null;
+      try {
+        deck.pause();
+        deck.removeAttribute('src');
+        deck.load();
+      } catch {}
+    }
+    if (!this.fadeInterval && this.state.isCrossfading) {
+      this.state.isCrossfading = false;
+    }
+  }
+
+  private startOutgoingCrossfadeDeck(outgoing: HTMLAudioElement, durationMs: number) {
+    this.clearOutgoingCrossfadeDeck();
+    this.outgoingCrossfadeAudio = outgoing;
+    const initialVol = this.state.isMuted
+      ? 0
+      : Math.max(0, Math.min(1, outgoing.volume || this.state.volume / 100));
+    if (initialVol <= 0.01 || durationMs <= 150) {
+      this.clearOutgoingCrossfadeDeck();
+      return;
+    }
+    const steps = 18;
+    const stepMs = Math.max(45, Math.round(durationMs / steps));
+    let step = 0;
+    this.state.isCrossfading = true;
+
+    this.outgoingCrossfadeInterval = setInterval(() => {
+      step += 1;
+      const ratio = Math.max(0, 1 - step / steps);
+      try {
+        outgoing.volume = this.state.isMuted ? 0 : initialVol * ratio;
+      } catch {}
+      if (step >= steps) {
+        this.clearOutgoingCrossfadeDeck();
+        this.publish();
+      }
+    }, stepMs);
   }
 
   private fadeInIncoming(durationMs: number) {
@@ -1041,6 +1093,93 @@ class InAppPlayerManager {
     }, stepMs);
   }
 
+  private getNextAutoCandidate(): Track | null {
+    const cur = this.state.currentTrack;
+    if (!cur || this.state.sleepAtTrackEnd || this.state.repeatMode === 'one') {
+      return null;
+    }
+    if (this.preselectedNextTrack?.forTrackId === cur.id) {
+      return this.preselectedNextTrack.track;
+    }
+
+    const q = this.state.queue;
+    let chosen: Track | null = null;
+    if (this.state.shuffleMode === 'smart' && q.length > 1) {
+      if (this.state.queueIndex < q.length - 1 || this.state.repeatMode === 'all') {
+        const chosenIdx = pickSmartShuffleCandidate(q, cur.id, {
+          favoriteTrackIds: this.favoriteTrackIds,
+          recentlySkipped: this.recentlySkipped,
+          recentHistory: this.recentHistory,
+        });
+        if (chosenIdx >= 0) {
+          chosen = q[chosenIdx];
+        }
+      }
+    }
+    if (!chosen && this.state.queueIndex >= 0 && this.state.queueIndex < q.length - 1) {
+      chosen = q[this.state.queueIndex + 1];
+    }
+    if (!chosen && this.state.autoplayEnabled && this.state.suggestedTracks.length > 0 && this.state.repeatMode !== 'all') {
+      chosen = this.state.suggestedTracks[0];
+    }
+    if (!chosen && this.state.repeatMode === 'all' && q.length > 0) {
+      chosen = q[(this.state.queueIndex + 1) % q.length] || null;
+    }
+
+    if (chosen) {
+      this.preselectedNextTrack = { forTrackId: cur.id, track: chosen };
+    }
+    return chosen;
+  }
+
+  private maybePrefetchNextTrack() {
+    const cur = this.state.currentTrack;
+    if (!cur || !this.state.isPlaying) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const dur = this.state.duration || cur.duration || 0;
+    const remaining = dur - this.state.currentTime;
+    if (dur <= 18 || this.state.currentTime < 5 || remaining > 24 || remaining <= 0.5) {
+      return;
+    }
+
+    const upcoming = this.getNextAutoCandidate();
+    if (!upcoming || this.prefetchedTrackId === upcoming.id) return;
+    this.prefetchedTrackId = upcoming.id;
+
+    if (upcoming.fallbackAudio || this.isLocalOrOfflineTrack(upcoming)) {
+      return;
+    }
+
+    void getOfflineAudioPlaybackUrl(upcoming.id)
+      .then((offlineEntry) => {
+        if (offlineEntry?.url) return;
+        if (upcoming.youtubeId) {
+          return musicNetworkClient
+            .extractPlayerStreamUrl(upcoming.youtubeId, {
+              title: upcoming.title,
+              artist: upcoming.artist,
+              duration: upcoming.duration,
+            })
+            .catch(() => {});
+        }
+        return musicNetworkClient
+          .resolveAlternateVideoId(upcoming.title, upcoming.artist)
+          .then((resolvedId) => {
+            if (resolvedId) {
+              return musicNetworkClient
+                .extractPlayerStreamUrl(resolvedId, {
+                  title: upcoming.title,
+                  artist: upcoming.artist,
+                  duration: upcoming.duration,
+                })
+                .catch(() => {});
+            }
+          })
+          .catch(() => {});
+      })
+      .catch(() => {});
+  }
+
   private evaluateCrossfadeWindow() {
     const cf = this.state.crossfadeSeconds;
     const track = this.state.currentTrack;
@@ -1056,19 +1195,32 @@ class InAppPlayerManager {
       return;
     }
 
-    // Do not auto-crossfade off the last track if repeat is off
-    const isLastTrack = this.state.queueIndex >= this.state.queue.length - 1;
-    if (isLastTrack && this.state.repeatMode === 'off' && !this.state.isShuffle) {
+    const upcoming = this.getNextAutoCandidate();
+    if (!upcoming || upcoming.id === track.id) {
       return;
     }
 
     const remaining = this.state.duration - this.state.currentTime;
     if (remaining <= cf && remaining > 0) {
+      if (this.currentMode === 'audio' && this.audioFallback && !this.audioFallback.paused) {
+        if (this.crossfadeTriggeredForTrackId !== track.id && remaining > 0.35) {
+          this.crossfadeTriggeredForTrackId = track.id;
+          const overlapMs = Math.max(900, Math.round(Math.min(cf, remaining) * 1000));
+          const outgoing = this.audioFallback;
+          // Detach active reference so bindAudioFallbackElement ignores old deck events while it blends out
+          this.audioFallback = null;
+          this.startOutgoingCrossfadeDeck(outgoing, overlapMs);
+          this.recordTrackCompleted(track.id);
+          this.next(true, true, upcoming, overlapMs);
+        }
+        return;
+      }
+
       if (remaining <= 0.65 && this.crossfadeTriggeredForTrackId !== track.id) {
         this.crossfadeTriggeredForTrackId = track.id;
         this.state.isCrossfading = true;
         this.recordTrackCompleted(track.id);
-        this.next(true, true);
+        this.next(true, true, upcoming);
       } else if (remaining > 0.65 && this.crossfadeTriggeredForTrackId !== track.id) {
         this.state.isCrossfading = true;
         const ratio = Math.max(0.05, remaining / cf);
@@ -1105,6 +1257,7 @@ class InAppPlayerManager {
             this.state.duration = this.state.currentTrack.duration;
           }
           this.evaluateCrossfadeWindow();
+          this.maybePrefetchNextTrack();
           this.publishProgress();
         } catch {
           // ignore
@@ -1503,14 +1656,19 @@ class InAppPlayerManager {
     newQueue?: Track[],
     withFadeIn = false,
     initialTimeSec?: number,
-    options?: { isRecovery?: boolean }
+    options?: { isRecovery?: boolean; keepOutgoingCrossfade?: boolean; crossfadeDurationMs?: number }
   ) {
     const isRecovery = Boolean(options?.isRecovery);
     if (!isRecovery) {
       this.persistCurrentTrackResume(false);
     }
     this.clearActiveFade();
+    if (!options?.keepOutgoingCrossfade) {
+      this.clearOutgoingCrossfadeDeck();
+    }
     this.crossfadeTriggeredForTrackId = null;
+    this.prefetchedTrackId = null;
+    this.preselectedNextTrack = null;
     this.radioRequestId += 1;
     this.endedAutoplayRequestId += 1;
     this.isSeeking = false;
@@ -1603,8 +1761,12 @@ class InAppPlayerManager {
     this.syncOsMediaSession(track);
     this.publish();
 
-    if (withFadeIn && this.state.crossfadeSeconds > 0) {
-      this.fadeInIncoming(Math.min(this.state.crossfadeSeconds, 4) * 1000);
+    if (withFadeIn && (options?.crossfadeDurationMs || this.state.crossfadeSeconds > 0)) {
+      const fadeMs =
+        options?.crossfadeDurationMs && options.crossfadeDurationMs > 0
+          ? options.crossfadeDurationMs
+          : Math.min(this.state.crossfadeSeconds, 4) * 1000;
+      this.fadeInIncoming(fadeMs);
     } else {
       this.applyEffectiveVolume(this.state.isMuted ? 0 : this.state.volume);
     }
@@ -2073,14 +2235,18 @@ class InAppPlayerManager {
     return 0;
   }
 
-  public playSuggestedTrack(track: Track) {
+  public playSuggestedTrack(
+    track: Track,
+    withFadeIn = false,
+    options?: { keepOutgoingCrossfade?: boolean; crossfadeDurationMs?: number }
+  ) {
     const q = [...this.state.queue];
     if (!q.some((t) => t.id === track.id)) {
       const insertIdx = Math.max(0, Math.min(this.state.queueIndex + 1, q.length));
       q.splice(insertIdx, 0, track);
     }
     this.state.suggestedTracks = this.state.suggestedTracks.filter((t) => t.id !== track.id);
-    this.playTrack(track, q);
+    this.playTrack(track, q, withFadeIn, undefined, options);
   }
 
   public setRadioTuner(tuner: RadioTunerMode) {
@@ -2234,6 +2400,7 @@ class InAppPlayerManager {
     this.state.isReconnecting = false;
     this.state.interruptedPositionSec = undefined;
     this.clearActiveFade();
+    this.clearOutgoingCrossfadeDeck();
     if (this.currentMode === 'youtube' && this.ytPlayer && this.ytReady) {
       try {
         this.ytPlayer.pauseVideo?.();
@@ -2304,6 +2471,7 @@ class InAppPlayerManager {
     if (!Number.isFinite(seconds)) return;
     this.endedAutoplayRequestId += 1;
     this.clearActiveFade();
+    this.clearOutgoingCrossfadeDeck();
     this.crossfadeTriggeredForTrackId = null;
     this.applyEffectiveVolume(this.state.isMuted ? 0 : this.state.volume);
 
@@ -2461,10 +2629,28 @@ class InAppPlayerManager {
     this.publish();
   }
 
-  public next(withFadeIn = false, isAutoAdvance = false) {
+  public next(
+    withFadeIn = false,
+    isAutoAdvance = false,
+    preselectedTrack?: Track,
+    crossfadeDurationMs?: number
+  ) {
+    const playOpts = crossfadeDurationMs
+      ? { keepOutgoingCrossfade: true, crossfadeDurationMs }
+      : undefined;
+
+    if (preselectedTrack) {
+      if (this.state.queue.some((t) => t.id === preselectedTrack.id)) {
+        this.playTrack(preselectedTrack, undefined, withFadeIn, undefined, playOpts);
+      } else {
+        this.playSuggestedTrack(preselectedTrack, withFadeIn, playOpts);
+      }
+      return;
+    }
+
     if (this.state.queue.length === 0) {
       if (this.state.suggestedTracks.length > 0) {
-        this.playSuggestedTrack(this.state.suggestedTracks[0]);
+        this.playSuggestedTrack(this.state.suggestedTracks[0], withFadeIn, playOpts);
       }
       return;
     }
@@ -2490,14 +2676,14 @@ class InAppPlayerManager {
           }
         );
         if (chosenIdx >= 0) {
-          this.playTrack(this.state.queue[chosenIdx], undefined, withFadeIn);
+          this.playTrack(this.state.queue[chosenIdx], undefined, withFadeIn, undefined, playOpts);
           return;
         }
       }
     }
 
     if (this.state.queueIndex >= 0 && this.state.queueIndex < this.state.queue.length - 1) {
-      this.playTrack(this.state.queue[this.state.queueIndex + 1], undefined, withFadeIn);
+      this.playTrack(this.state.queue[this.state.queueIndex + 1], undefined, withFadeIn, undefined, playOpts);
       return;
     }
 
@@ -2506,13 +2692,13 @@ class InAppPlayerManager {
       this.state.suggestedTracks.length > 0 &&
       this.state.repeatMode !== 'all'
     ) {
-      this.playSuggestedTrack(this.state.suggestedTracks[0]);
+      this.playSuggestedTrack(this.state.suggestedTracks[0], withFadeIn, playOpts);
       return;
     }
 
     const nextIdx = (this.state.queueIndex + 1) % this.state.queue.length;
     const nextTrack = this.state.queue[nextIdx];
-    this.playTrack(nextTrack, undefined, withFadeIn);
+    this.playTrack(nextTrack, undefined, withFadeIn, undefined, playOpts);
   }
 
   public prev() {
@@ -2528,6 +2714,7 @@ class InAppPlayerManager {
 
   public setVolume(vol: number) {
     this.clearActiveFade();
+    this.clearOutgoingCrossfadeDeck();
     const clamped = Math.max(0, Math.min(100, Math.round(vol)));
     this.state.volume = clamped;
     this.state.isMuted = clamped === 0;
@@ -2537,6 +2724,7 @@ class InAppPlayerManager {
 
   public toggleMute() {
     this.clearActiveFade();
+    this.clearOutgoingCrossfadeDeck();
     if (this.state.isMuted) {
       const restoredVol = this.state.volume > 0 ? this.state.volume : 80;
       this.state.volume = restoredVol;
@@ -2666,6 +2854,7 @@ class InAppPlayerManager {
     if (this.seekDebounceTimeout) clearTimeout(this.seekDebounceTimeout);
     if (this.networkResumeTimer) clearTimeout(this.networkResumeTimer);
     this.clearActiveFade();
+    this.clearOutgoingCrossfadeDeck();
     if (this.audioFallback) {
       this.audioFallback.pause();
       this.audioFallback = null;

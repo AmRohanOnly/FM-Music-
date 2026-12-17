@@ -1413,7 +1413,12 @@ class ExoPlaybackManager(context: Context) {
         prefetchJob?.cancel()
         prefetchJob = scope.launch(Dispatchers.IO) {
             if (MusicApplication.instance.getLocalTrackFile(upcoming.id) != null) return@launch
-            MusicApplication.instance.innerTubeService.prefetchStream(vid)
+            MusicApplication.instance.innerTubeService.prefetchStream(
+                videoId = vid,
+                title = upcoming.title,
+                artist = upcoming.artist,
+                durationSec = upcoming.durationSeconds
+            )
         }
     }
 

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
 import { formatStorageBytes, UserPlaylist } from '../services/libraryStore';
+import { formatPlaylistAsM3u8 } from '../services/playlistImportParser';
 import { TrackArtwork } from './TrackArtwork';
 
 export interface DiscoveredLocalFolder {
@@ -532,6 +533,32 @@ export function LibraryView({
                     </button>
                   );
                 })()}
+              {baseTracks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const m3u = formatPlaylistAsM3u8(title, baseTracks);
+                    const safeFile = (title || 'playlist')
+                      .replace(/[^a-z0-9._-]+/gi, '-')
+                      .replace(/^-+|-+$/g, '')
+                      .toLowerCase() || 'playlist';
+                    const blob = new Blob([m3u], { type: 'audio/x-mpegurl;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `${safeFile}.m3u8`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  }}
+                  title="Export tracklist as .m3u8 playlist file"
+                  className="h-9 flex items-center gap-1.5 px-3.5 rounded-full bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[var(--fm-text)] text-xs font-medium hover:bg-[var(--fm-surface-hover)] transition-colors cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>Export .m3u8</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

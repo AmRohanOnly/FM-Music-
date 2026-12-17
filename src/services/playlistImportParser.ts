@@ -109,29 +109,41 @@ export function parseRawPlaylistTextOrFile(raw: string, fallbackName = 'Imported
 
   const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 
-  // 2. M3U / M3U8 playlist (#EXTINF:210,Artist - Title)
+  // 2. M3U / M3U8 playlist (#EXTINF:210,Artist - Title + optional URL/URI on next line)
   if (lines.some((l) => l.startsWith('#EXTINF:') || l.toUpperCase() === '#EXTM3U')) {
+    const playlistNameLine = lines.find((l) => l.startsWith('#PLAYLIST:'));
+    const parsedName = playlistNameLine ? playlistNameLine.slice('#PLAYLIST:'.length).trim() || fallbackName : fallbackName;
     const tracks: ImportedTrackStub[] = [];
-    for (const line of lines) {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
       if (!line.startsWith('#EXTINF:')) continue;
       const commaIdx = line.indexOf(',');
       if (commaIdx === -1) continue;
       const meta = line.slice(8, commaIdx).trim();
       const dur = parseInt(meta.split(/\s+/)[0] || '', 10);
       const label = line.slice(commaIdx + 1).trim();
+      const nextLine = i + 1 < lines.length && !lines[i + 1].startsWith('#') ? lines[i + 1] : '';
+      const ytMatch = nextLine.match(/(?:v=|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+      const youtubeId = ytMatch ? ytMatch[1] : undefined;
       const parts = label.split(/\s+[-–—]\s+/);
       if (parts.length >= 2) {
         tracks.push({
           artist: parts[0].trim(),
           title: parts.slice(1).join(' - ').trim(),
           durationSec: Number.isFinite(dur) && dur > 0 ? dur : undefined,
+          ...(youtubeId ? { youtubeId } : {}),
         });
       } else if (label) {
-        tracks.push({ title: label, artist: '' });
+        tracks.push({
+          title: label,
+          artist: '',
+          durationSec: Number.isFinite(dur) && dur > 0 ? dur : undefined,
+          ...(youtubeId ? { youtubeId } : {}),
+        });
       }
     }
     if (tracks.length > 0) {
-      return { playlistName: fallbackName, sourcePlatform: 'M3U / CSV', tracks };
+      return { playlistName: parsedName, sourcePlatform: 'M3U / CSV', tracks };
     }
   }
 
@@ -187,4 +199,62 @@ export function parseRawPlaylistTextOrFile(raw: string, fallbackName = 'Imported
     sourcePlatform: 'Text List',
     tracks,
   };
+}
+
+export interface ExportablePlaylistTrack {
+  id: string;
+  title: string;
+  artist: string;
+  album?: string;
+  duration?: number;
+  youtubeId?: string;
+  thumbnail?: string;
+}
+
+export function formatPlaylistAsM3u8(
+  playlistName: string,
+  tracks: ExportablePlaylistTrack[]
+): string {
+  const safeName = String(playlistName || 'FM Music Playlist').replace(/[\r\n]+/g, ' ').trim();
+  const out: string[] = ['#EXTM3U', `#PLAYLIST:${safeName}`];
+  for (const track of tracks) {
+    const dur =
+      typeof track.duration === 'number' && Number.isFinite(track.duration) && track.duration > 0
+        ? Math.round(track.duration)
+        : -1;
+    const artist = String(track.artist || 'Unknown Artist').replace(/[\r\n]+/g, ' ').trim();
+    const title = String(track.title || 'Unknown Track').replace(/[\r\n]+/g, ' ').trim();
+    out.push(`#EXTINF:${dur},${artist} - ${title}`);
+    const ytId = String(track.youtubeId || '').trim();
+    if (ytId) {
+      out.push(`https://music.youtube.com/watch?v=${encodeURIComponent(ytId)}`);
+    } else {
+      out.push(`fmmusic://track/${encodeURIComponent(String(track.id || title))}`);
+    }
+  }
+  return `${out.join('\n')}\n`;
+}
+
+export function formatPlaylistAsJson(
+  playlistName: string,
+  tracks: ExportablePlaylistTrack[]
+): string {
+  return JSON.stringify(
+    {
+      name: String(playlistName || 'FM Music Playlist').trim(),
+      exportedAt: new Date().toISOString(),
+      source: 'FM Music',
+      tracks: tracks.map((t) => ({
+        id: t.id,
+        title: t.title,
+        artist: t.artist,
+        album: t.album || '',
+        duration: typeof t.duration === 'number' ? Math.round(t.duration) : 0,
+        ...(t.youtubeId ? { youtubeId: t.youtubeId } : {}),
+        ...(t.thumbnail ? { thumbnail: t.thumbnail } : {}),
+      })),
+    },
+    null,
+    2
+  );
 }

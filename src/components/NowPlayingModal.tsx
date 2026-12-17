@@ -16,6 +16,7 @@ import {
   Radio,
   Repeat,
   Repeat1,
+  Search,
   Share2,
   Shuffle,
   SkipBack,
@@ -212,6 +213,13 @@ export function NowPlayingModal({
   const [lyricsLang, setLyricsLang] = useState<LyricsLanguageMode>(() => loadLyricsLang());
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricsData, setLyricsData] = useState<LyricsResult | null>(null);
+  const [manualLyricsQuery, setManualLyricsQuery] = useState<{
+    trackId: string;
+    title: string;
+    artist: string;
+  } | null>(null);
+  const [lyricsTitleInput, setLyricsTitleInput] = useState('');
+  const [lyricsArtistInput, setLyricsArtistInput] = useState('');
   const [copiedLyrics, setCopiedLyrics] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubSec, setScrubSec] = useState(0);
@@ -447,19 +455,24 @@ export function NowPlayingModal({
   useEffect(() => {
     setLyricsData(null);
     setCopiedLyrics(false);
+    setManualLyricsQuery(null);
+    setLyricsTitleInput(track?.title || '');
+    setLyricsArtistInput(track?.artist || '');
   }, [track?.id]);
 
   useEffect(() => {
     if (!track || !showSyncedLyrics) return;
     let cancelled = false;
     setLyricsLoading(true);
+    const activeOverride = manualLyricsQuery?.trackId === track.id ? manualLyricsQuery : null;
     fetchTrackLyrics({
-      title: track.title,
-      artist: track.artist,
-      videoId: track.youtubeId,
+      title: activeOverride ? activeOverride.title : track.title,
+      artist: activeOverride ? activeOverride.artist : track.artist,
+      videoId: activeOverride ? '' : track.youtubeId,
       duration: track.duration || Math.round(state.duration || 0),
       lang: lyricsLang,
-      fallbackLyrics: track.lyrics,
+      fallbackLyrics: activeOverride ? undefined : track.lyrics,
+      forceRefresh: lyricsRefreshTick > 0 || Boolean(activeOverride),
     })
       .then((res) => {
         if (!cancelled) setLyricsData(res);
@@ -470,7 +483,7 @@ export function NowPlayingModal({
     return () => {
       cancelled = true;
     };
-  }, [track?.id, lyricsLang, showSyncedLyrics, lyricsRefreshTick]);
+  }, [track?.id, lyricsLang, showSyncedLyrics, lyricsRefreshTick, manualLyricsQuery]);
 
   const isTrueSynced = Boolean(lyricsData?.found && lyricsData.syncedLines.length > 0);
 
@@ -746,6 +759,45 @@ export function NowPlayingModal({
                 </div>
               </div>
             )}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const qTitle = lyricsTitleInput.trim();
+                if (!qTitle || !track) return;
+                setManualLyricsQuery({
+                  trackId: track.id,
+                  title: qTitle,
+                  artist: lyricsArtistInput.trim(),
+                });
+                setLyricsRefreshTick((n) => n + 1);
+              }}
+              className="pt-2 border-t border-white/10 flex flex-wrap items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={lyricsTitleInput}
+                onChange={(e) => setLyricsTitleInput(e.target.value)}
+                placeholder="Song title..."
+                aria-label="Manual lyrics title"
+                className="flex-1 min-w-[110px] rounded-lg bg-white/10 border border-white/15 px-2.5 py-1 text-[11px] text-white placeholder:text-white/45 focus:outline-none focus:border-white/40"
+              />
+              <input
+                type="text"
+                value={lyricsArtistInput}
+                onChange={(e) => setLyricsArtistInput(e.target.value)}
+                placeholder="Artist (optional)"
+                aria-label="Manual lyrics artist"
+                className="w-28 sm:w-32 rounded-lg bg-white/10 border border-white/15 px-2.5 py-1 text-[11px] text-white placeholder:text-white/45 focus:outline-none focus:border-white/40"
+              />
+              <button
+                type="submit"
+                aria-label="Search lyrics with custom query"
+                className="px-2.5 py-1 rounded-lg bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <Search className="w-3 h-3" />
+                <span>Find</span>
+              </button>
+            </form>
           </div>
         )}
       </div>
@@ -764,8 +816,17 @@ export function NowPlayingModal({
             <div className="text-xs text-white/55 mt-1">
               {lyricsLoading
                 ? 'Fetching synced lines'
-                : 'Open options above to refetch or switch language'}
+                : 'Open options above to search manually, refetch, or switch language'}
             </div>
+            {!lyricsLoading && !showLyricsOptions && (
+              <button
+                type="button"
+                onClick={() => setShowLyricsOptions(true)}
+                className="mt-3 px-3.5 py-1.5 rounded-full bg-white/12 border border-white/20 text-xs font-semibold text-white hover:bg-white/20 transition-colors cursor-pointer"
+              >
+                Search manually
+              </button>
+            )}
           </div>
         )}
         {activeLineIdx === -1 && syncedLines.length > 0 && (

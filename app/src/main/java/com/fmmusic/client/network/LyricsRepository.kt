@@ -139,10 +139,16 @@ object LyricsRepository {
         track: MusicTrack,
         totalDurationMs: Long,
         languageMode: LyricsLanguageMode = LyricsLanguageMode.ORIGINAL,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        customTitle: String? = null,
+        customArtist: String? = null
     ): LyricsResult = withContext(Dispatchers.IO) {
-        val rawTitle = track.title.trim()
-        val rawArtist = track.artist.trim()
+        val rawTitle = customTitle?.trim()?.takeIf { it.isNotBlank() } ?: track.title.trim()
+        val rawArtist = if (!customTitle.isNullOrBlank()) {
+            customArtist?.trim().orEmpty()
+        } else {
+            customArtist?.trim()?.takeIf { it.isNotBlank() } ?: track.artist.trim()
+        }
         val cleanTitle = cleanTrackTitle(rawTitle).ifBlank { rawTitle }
         val cleanArtist = cleanArtistName(rawArtist)
         val rawCacheKey = "${track.id}:${cleanTitle.lowercase()}:${cleanArtist.lowercase()}"
@@ -166,10 +172,14 @@ object LyricsRepository {
 
         val durationSec = ((totalDurationMs.takeIf { it > 0L } ?: (track.durationSeconds * 1000L)) / 1000L)
             .coerceAtLeast(0L)
-        val videoId = listOf(track.youtubeId, track.id)
-            .firstOrNull { it.trim().matches(VIDEO_ID_REGEX) }
-            ?.trim()
-            .orEmpty()
+        val videoId = if (!customTitle.isNullOrBlank()) {
+            ""
+        } else {
+            listOf(track.youtubeId, track.id)
+                .firstOrNull { it.trim().matches(VIDEO_ID_REGEX) }
+                ?.trim()
+                .orEmpty()
+        }
 
         suspend fun resolveAndCache(base: LyricsResult): LyricsResult {
             if (base.found) {

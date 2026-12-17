@@ -26,6 +26,7 @@ export async function fetchTrackLyrics(params: {
   provider?: 'auto' | 'lrclib' | 'lyricsovh';
   lang?: LyricsLanguageMode;
   fallbackLyrics?: string[];
+  forceRefresh?: boolean;
 }): Promise<LyricsResult> {
   const {
     title,
@@ -35,9 +36,10 @@ export async function fetchTrackLyrics(params: {
     provider = 'auto',
     lang = 'original',
     fallbackLyrics,
+    forceRefresh = false,
   } = params;
   const cacheKey = `${provider}::${lang}::${videoId}::${title.toLowerCase()}::${artist.toLowerCase()}`;
-  const cached = lyricsCache.get(cacheKey);
+  const cached = !forceRefresh ? lyricsCache.get(cacheKey) : undefined;
   if (cached) return cached;
 
   try {

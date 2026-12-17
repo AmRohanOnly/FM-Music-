@@ -393,20 +393,45 @@ object PlaylistImportRepository {
         }
 
         if (lines.any { it.startsWith("#EXTINF:") || it.equals("#EXTM3U", ignoreCase = true) }) {
+            val playlistTitleLine = lines.firstOrNull { it.startsWith("#PLAYLIST:") }
+            val resolvedPlaylistName = playlistTitleLine
+                ?.removePrefix("#PLAYLIST:")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: fallbackName
+            val ytUrlRegex = Regex("""(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})""")
             val stubs = mutableListOf<ImportedStub>()
-            for (line in lines) {
+            for (i in lines.indices) {
+                val line = lines[i]
                 if (!line.startsWith("#EXTINF:")) continue
                 val commaIdx = line.indexOf(',')
                 if (commaIdx == -1) continue
+                val meta = line.substring(8, commaIdx).trim()
+                val durSec = meta.split(Regex("""\s+""")).firstOrNull()?.toIntOrNull()?.takeIf { it > 0 } ?: 210
                 val label = line.substring(commaIdx + 1).trim()
+                val nextLine = if (i + 1 < lines.size && !lines[i + 1].startsWith("#")) lines[i + 1] else ""
+                val extractedYtId = ytUrlRegex.find(nextLine)?.groupValues?.getOrNull(1).orEmpty()
                 val parts = label.split(Regex("""\s+[-–—]\s+"""), limit = 2)
                 if (parts.size == 2) {
-                    stubs.add(ImportedStub(title = parts[1].trim(), artist = parts[0].trim()))
+                    stubs.add(
+                        ImportedStub(
+                            title = parts[1].trim(),
+                            artist = parts[0].trim(),
+                            durationSec = durSec,
+                            youtubeId = extractedYtId
+                        )
+                    )
                 } else if (label.isNotBlank()) {
-                    stubs.add(ImportedStub(title = label))
+                    stubs.add(
+                        ImportedStub(
+                            title = label,
+                            durationSec = durSec,
+                            youtubeId = extractedYtId
+                        )
+                    )
                 }
             }
-            if (stubs.isNotEmpty()) return Triple(fallbackName, "M3U Playlist", stubs)
+            if (stubs.isNotEmpty()) return Triple(resolvedPlaylistName, "M3U Playlist", stubs)
         }
 
         if (lines.size >= 2 && lines.first().contains(",")) {

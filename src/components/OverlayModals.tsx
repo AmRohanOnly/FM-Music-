@@ -2241,12 +2241,25 @@ export function WifiHandoffModal({
 
   const copyLocalUrl = async (url: string) => {
     try {
-      await navigator.clipboard?.writeText(url);
+      if (navigator.clipboard?.writeText && window.isSecureContext) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const el = document.createElement('textarea');
+        el.value = url;
+        el.setAttribute('readonly', '');
+        el.style.position = 'fixed';
+        el.style.opacity = '0';
+        document.body.appendChild(el);
+        el.select();
+        const copied = document.execCommand('copy');
+        el.remove();
+        if (!copied) throw new Error('copy_failed');
+      }
       setCopiedUrl(true);
       if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = window.setTimeout(() => setCopiedUrl(false), 1800);
     } catch {
-      onNotify('Copy unavailable on this origin');
+      onNotify('Copy unavailable on this browser');
     }
   };
 

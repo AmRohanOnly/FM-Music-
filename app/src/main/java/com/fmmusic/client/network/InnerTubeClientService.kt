@@ -198,17 +198,24 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
     }
 
     fun startVisitorSession(): VisitorSessionState {
+        val initialToken = mutableVisitorData.value
+            ?.takeIf { it.isNotBlank() }
+            ?: ("Cgt" + UUID.randomUUID().toString().replace("-", "").take(11).uppercase())
         hasVerifiedVisitorData = false
         visitorDataFetchedAtMs = 0L
+        runCatching {
+            mutableVisitorData.value = initialToken
+            innerTube.visitorData = initialToken
+        }
 
         val newState = VisitorSessionState(
             isInitialized = true,
-            visitorData = mutableVisitorData.value,
+            visitorData = initialToken,
             clientName = "WEB_REMIX",
             clientVersion = "1.20260707.12.00",
             isPublicBrowsingActive = true,
             lastSessionStartTimestamp = System.currentTimeMillis(),
-            statusMessage = "Initializing visitor session"
+            statusMessage = "Visitor session active for public browsing"
         )
         mutableSessionState.value = newState
 
@@ -290,7 +297,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             return afterJoin
         }
 
-        return fetchAndStoreFreshVisitorData() ?: mutableVisitorData.value
+        return fetchAndStoreFreshVisitorData() ?: if (hasVerifiedVisitorData) mutableVisitorData.value else null
     }
 
     suspend fun searchTracks(query: String): List<MusicTrack> = withContext(Dispatchers.IO) {

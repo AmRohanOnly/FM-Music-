@@ -21,11 +21,15 @@ import io.ktor.http.contentType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Request
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -38,9 +42,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.HttpURLConnection
 import java.net.InetAddress
-import java.net.URL
 import java.net.URLEncoder
 import java.util.UUID
 import javax.crypto.Cipher
@@ -158,6 +160,9 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
     @Volatile
     private var hasVerifiedVisitorData = false
 
+    @Volatile
+    private var visitorDataFetchedAtMs = 0L
+
     private var visitorFetchJob: Job? = null
 
     private val streamCache = BoundedMemoryCache<String, PlayerStreamInfo>(maxEntries = 120)
@@ -191,80 +196,99 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
     }
 
     fun startVisitorSession(): VisitorSessionState {
-        val fallbackToken = "Cgt" + UUID.randomUUID().toString().replace("-", "").take(11).uppercase()
         hasVerifiedVisitorData = false
-        try {
-            innerTube.visitorData = fallbackToken
-            mutableVisitorData.value = fallbackToken
-        } catch (_: Exception) {}
+        visitorDataFetchedAtMs = 0L
 
         val newState = VisitorSessionState(
             isInitialized = true,
-            visitorData = fallbackToken,
+            visitorData = mutableVisitorData.value,
             clientName = "WEB_REMIX",
             clientVersion = "1.20260707.12.00",
             isPublicBrowsingActive = true,
             lastSessionStartTimestamp = System.currentTimeMillis(),
-            statusMessage = "Visitor session active for public browsing"
+            statusMessage = "Initializing visitor session"
         )
         mutableSessionState.value = newState
 
         visitorFetchJob?.cancel()
         visitorFetchJob = scope.launch(Dispatchers.IO) {
-            try {
-                val freshToken = withTimeoutOrNull(4500L) {
-                    innerTube.fetchFreshVisitorData()
-                }
-                if (!freshToken.isNullOrBlank()) {
-                    hasVerifiedVisitorData = true
-                    mutableVisitorData.value = freshToken
-                    innerTube.visitorData = freshToken
-                    mutableSessionState.value = newState.copy(
-                        visitorData = freshToken,
-                        statusMessage = "Visitor session verified and active"
-                    )
-                }
-            } catch (_: Exception) {
-                // Keep initialized fallback visitorData
-            }
+            fetchAndStoreFreshVisitorData(newState)
         }
 
         return newState
     }
 
+    private suspend fun fetchVisitorIdFromApi(): String? {
+        return runCatching {
+            val payload = buildJsonObject {
+                put("context", buildJsonObject {
+                    put("client", buildJsonObject {
+                        put("clientName", "WEB_REMIX")
+                        put("clientVersion", "1.20260707.12.00")
+                        put("hl", "en")
+                        put("gl", "US")
+                    })
+                })
+            }.toString()
+            val text = withTimeoutOrNull(4000L) {
+                httpClient.post("https://music.youtube.com/youtubei/v1/visitor_id?prettyPrint=false") {
+                    contentType(ContentType.Application.Json)
+                    header("User-Agent", YouTubeClient.USER_AGENT_WEB)
+                    header("X-YouTube-Client-Name", "67")
+                    header("X-YouTube-Client-Version", "1.20260707.12.00")
+                    header("Origin", "https://music.youtube.com")
+                    setBody(payload)
+                }.bodyAsText()
+            }.orEmpty().trim()
+            if (!text.startsWith("{")) return null
+            val root = json.parseToJsonElement(text).jsonObject
+            root["responseContext"]?.jsonObject?.get("visitorData")?.jsonPrimitive?.contentOrNull
+                ?.trim()?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    private suspend fun fetchAndStoreFreshVisitorData(baseState: VisitorSessionState? = null): String? {
+        val directToken = fetchVisitorIdFromApi()
+        val libToken = if (directToken.isNullOrBlank()) {
+            withTimeoutOrNull(4500L) {
+                runCatching { innerTube.fetchFreshVisitorData() }.getOrNull()
+            }?.trim()?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val freshToken = directToken ?: libToken
+        if (!freshToken.isNullOrBlank()) {
+            hasVerifiedVisitorData = true
+            visitorDataFetchedAtMs = System.currentTimeMillis()
+            mutableVisitorData.value = freshToken
+            innerTube.visitorData = freshToken
+            mutableSessionState.value = (baseState ?: mutableSessionState.value).copy(
+                visitorData = freshToken,
+                statusMessage = "Visitor session verified and active"
+            )
+            return freshToken
+        }
+        return null
+    }
+
     private suspend fun ensureRealVisitorData(): String? {
         val current = mutableVisitorData.value
-        if (hasVerifiedVisitorData && !current.isNullOrBlank()) {
+        val ageMs = System.currentTimeMillis() - visitorDataFetchedAtMs
+        if (hasVerifiedVisitorData && !current.isNullOrBlank() && ageMs in 0L until VISITOR_DATA_TTL_MS) {
             return current
         }
 
-        withTimeoutOrNull(3500L) {
+        withTimeoutOrNull(3000L) {
             visitorFetchJob?.join()
         }
 
-        if (hasVerifiedVisitorData && !mutableVisitorData.value.isNullOrBlank()) {
-            return mutableVisitorData.value
+        val afterJoin = mutableVisitorData.value
+        val afterJoinAge = System.currentTimeMillis() - visitorDataFetchedAtMs
+        if (hasVerifiedVisitorData && !afterJoin.isNullOrBlank() && afterJoinAge in 0L until VISITOR_DATA_TTL_MS) {
+            return afterJoin
         }
 
-        return try {
-            val fresh = withTimeoutOrNull(4500L) {
-                innerTube.fetchFreshVisitorData()
-            }
-            if (!fresh.isNullOrBlank()) {
-                hasVerifiedVisitorData = true
-                mutableVisitorData.value = fresh
-                innerTube.visitorData = fresh
-                mutableSessionState.value = mutableSessionState.value.copy(
-                    visitorData = fresh,
-                    statusMessage = "Visitor session verified and active"
-                )
-                fresh
-            } else {
-                mutableVisitorData.value
-            }
-        } catch (_: Exception) {
-            mutableVisitorData.value
-        }
+        return fetchAndStoreFreshVisitorData() ?: mutableVisitorData.value
     }
 
     suspend fun searchTracks(query: String): List<MusicTrack> = withContext(Dispatchers.IO) {
@@ -802,39 +826,27 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 allowFallback = false,
                 title = title,
                 artist = artist,
-                durationSec = durationSec
+                durationSec = durationSec,
+                allowAltLookup = false
             )
         }
     }
 
     suspend fun refreshVisitorData(): String? = withContext(Dispatchers.IO) {
         hasVerifiedVisitorData = false
-        try {
-            val fresh = withTimeoutOrNull(4500L) {
-                innerTube.fetchFreshVisitorData()
-            }
-            if (!fresh.isNullOrBlank()) {
-                hasVerifiedVisitorData = true
-                mutableVisitorData.value = fresh
-                innerTube.visitorData = fresh
-                mutableSessionState.value = mutableSessionState.value.copy(
-                    visitorData = fresh,
-                    statusMessage = "Visitor session refreshed"
-                )
-                return@withContext fresh
-            }
-        } catch (_: Exception) {}
-        mutableVisitorData.value
+        visitorDataFetchedAtMs = 0L
+        fetchAndStoreFreshVisitorData() ?: mutableVisitorData.value
     }
 
     /**
      * Resolves a direct playable audio stream URL + required HTTP headers for ExoPlayer.
      *
      * Stage 1: Unthrottled VISIONOS_0_1 & VISIONOS_1.02 profiles on music.youtube.com with verified visitorData
-     *          (streams 100% of tracks cleanly past the 1 MiB cutoff with full range seeking).
-     * Stage 2: InnerTubeX full cipher-deobfuscating StreamExtractor (handles age-restricted/explicit/WEB_REMIX).
-     * Stage 3: ANDROID progressive fallback (itag 18).
-     * Stage 4: Piped & Invidious public extractors.
+     * Stage 2: Parallel 320kbps ad-free JioSaavn match (www.jiosaavn.com + mirrors) when catalog metadata exists
+     * Stage 3: Native IOS profile (with/without visitorData)
+     * Stage 4: InnerTubeX StreamExtractor (cipher-deobfuscating fallback)
+     * Stage 5: ANDROID progressive fallback (itag 18) & Piped extractors
+     * Stage 6: Remote Cloudflare Worker stream/proxy relay when carrier IP is bot-challenged
      */
     suspend fun extractPlayerStream(
         videoId: String,
@@ -843,7 +855,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         excludedSources: Set<String> = emptySet(),
         title: String = "",
         artist: String = "",
-        durationSec: Long = 0L
+        durationSec: Long = 0L,
+        allowAltLookup: Boolean = true
     ): PlayerStreamInfo = withContext(Dispatchers.IO) {
         val cleanId = videoId.trim()
         val cached = streamCache[cleanId]
@@ -865,7 +878,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         }
 
         // Last-resort alternate official YouTube Music video ID lookup when primary videoId fails all sources
-        if (title.isNotBlank()) {
+        if (allowAltLookup && title.isNotBlank()) {
             val altCandidates = runCatching {
                 searchTracks("${title.trim()} ${artist.trim()}".trim())
             }.getOrDefault(emptyList())
@@ -912,7 +925,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         artist: String,
         durationSec: Long
     ): PlayerStreamInfo? {
-        val visitorToken = ensureRealVisitorData()
+        var visitorToken = ensureRealVisitorData()
+        var refreshedVisitorOnce = false
 
         data class ClientProfile(
             val label: String,
@@ -967,45 +981,48 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             profiles
         }
 
+        suspend fun postProfilePlayer(profile: ClientProfile, vd: String?): String? {
+            val payload = buildJsonObject {
+                put("context", buildJsonObject {
+                    put("client", buildJsonObject {
+                        put("clientName", profile.clientName)
+                        put("clientVersion", profile.clientVersion)
+                        put("hl", "en")
+                        put("gl", "US")
+                        profile.extraClientFields.forEach { (k, v) -> put(k, v) }
+                        if (!vd.isNullOrBlank()) {
+                            put("visitorData", vd)
+                        }
+                    })
+                })
+                put("videoId", cleanId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+            }.toString()
+
+            return withTimeoutOrNull(4500L) {
+                httpClient.post(profile.endpointUrl) {
+                    contentType(ContentType.Application.Json)
+                    header("User-Agent", profile.userAgent)
+                    header("X-Goog-Api-Format-Version", "1")
+                    header("X-YouTube-Client-Name", profile.clientId)
+                    header("X-YouTube-Client-Version", profile.clientVersion)
+                    header("Origin", profile.originUrl)
+                    header("Referer", "${profile.originUrl}/")
+                    if (!vd.isNullOrBlank()) {
+                        header("X-Goog-Visitor-Id", vd)
+                    }
+                    setBody(payload)
+                }.bodyAsText()
+            }
+        }
+
         // Stage 1: Primary VISIONOS profiles (full-song unthrottled adaptive audio)
         for (profile in rotatedProfiles) {
             if (profile.label in excludedSources) continue
             try {
-                val payload = buildJsonObject {
-                    put("context", buildJsonObject {
-                        put("client", buildJsonObject {
-                            put("clientName", profile.clientName)
-                            put("clientVersion", profile.clientVersion)
-                            put("hl", "en")
-                            put("gl", "US")
-                            profile.extraClientFields.forEach { (k, v) -> put(k, v) }
-                            if (!visitorToken.isNullOrBlank()) {
-                                put("visitorData", visitorToken)
-                            }
-                        })
-                    })
-                    put("videoId", cleanId)
-                    put("contentCheckOk", true)
-                    put("racyCheckOk", true)
-                }.toString()
-
-                val text = withTimeoutOrNull(5500L) {
-                    httpClient.post(profile.endpointUrl) {
-                        contentType(ContentType.Application.Json)
-                        header("User-Agent", profile.userAgent)
-                        header("X-Goog-Api-Format-Version", "1")
-                        header("X-YouTube-Client-Name", profile.clientId)
-                        header("X-YouTube-Client-Version", profile.clientVersion)
-                        header("Origin", profile.originUrl)
-                        header("Referer", "${profile.originUrl}/")
-                        if (!visitorToken.isNullOrBlank()) {
-                            header("X-Goog-Visitor-Id", visitorToken)
-                        }
-                        setBody(payload)
-                    }.bodyAsText()
-                } ?: continue
-
-                val parsed = parsePlayerResponse(
+                val text = postProfilePlayer(profile, visitorToken) ?: continue
+                val outcome = parsePlayerOutcome(
                     videoId = cleanId,
                     rawJson = text,
                     sourceLabel = profile.label,
@@ -1013,64 +1030,36 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                     allowProgressiveFallback = profile.allowProgressiveFallback,
                     skipAdaptiveFormats = profile.skipAdaptiveFormats
                 )
-                if (parsed != null) {
-                    return parsed
+                if (outcome.stream != null) {
+                    return outcome.stream
+                }
+                if (outcome.isBotOrLoginBlocked && !refreshedVisitorOnce) {
+                    refreshedVisitorOnce = true
+                    val freshVd = refreshVisitorData()
+                    if (!freshVd.isNullOrBlank() && freshVd != visitorToken) {
+                        visitorToken = freshVd
+                        val retriedText = postProfilePlayer(profile, freshVd)
+                        if (!retriedText.isNullOrBlank()) {
+                            val retryOutcome = parsePlayerOutcome(
+                                videoId = cleanId,
+                                rawJson = retriedText,
+                                sourceLabel = profile.label,
+                                streamHeaders = mapOf("User-Agent" to profile.userAgent),
+                                allowProgressiveFallback = profile.allowProgressiveFallback,
+                                skipAdaptiveFormats = profile.skipAdaptiveFormats
+                            )
+                            if (retryOutcome.stream != null) {
+                                return retryOutcome.stream
+                            }
+                        }
+                    }
                 }
             } catch (_: Exception) {
                 // Try next profile
             }
         }
 
-        // Stage 2: Native iOS InnerTube profile (clean headers without WEB_REMIX Origin or visitorData)
-        val iosLabel = "InnerTube (IOS)"
-        if (iosLabel !in excludedSources) {
-            try {
-                val iosUa = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)"
-                val payload = buildJsonObject {
-                    put("context", buildJsonObject {
-                        put("client", buildJsonObject {
-                            put("clientName", "IOS")
-                            put("clientVersion", "20.10.4")
-                            put("hl", "en")
-                            put("gl", "US")
-                            put("deviceMake", "Apple")
-                            put("deviceModel", "iPhone16,2")
-                            put("osName", "iPhone")
-                            put("osVersion", "18.3.2.22D82")
-                        })
-                    })
-                    put("videoId", cleanId)
-                    put("contentCheckOk", true)
-                    put("racyCheckOk", true)
-                }.toString()
-
-                val text = withTimeoutOrNull(5000L) {
-                    httpClient.post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false") {
-                        contentType(ContentType.Application.Json)
-                        header("User-Agent", iosUa)
-                        header("X-Goog-Api-Format-Version", "1")
-                        header("X-YouTube-Client-Name", "5")
-                        header("X-YouTube-Client-Version", "20.10.4")
-                        setBody(payload)
-                    }.bodyAsText()
-                }
-                if (!text.isNullOrBlank()) {
-                    val parsed = parsePlayerResponse(
-                        videoId = cleanId,
-                        rawJson = text,
-                        sourceLabel = iosLabel,
-                        streamHeaders = mapOf("User-Agent" to iosUa),
-                        allowProgressiveFallback = false,
-                        skipAdaptiveFormats = false
-                    )
-                    if (parsed != null) {
-                        return parsed
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-
-        // Stage 3: Ad-Free 320kbps Saavn fallback (handles Bollywood/YouTube bot-checks cleanly)
+        // Stage 2: Parallel Ad-Free 320kbps Saavn resolution (official JioSaavn India CDN + mirrors)
         val saavnLabel = "Saavn Ad-Free 320kbps"
         if (saavnLabel !in excludedSources) {
             val saavnStream = runCatching {
@@ -1083,6 +1072,64 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             }.getOrNull()
             if (saavnStream != null) {
                 return saavnStream
+            }
+        }
+
+        // Stage 3: Native iOS InnerTube profile (tries with fresh visitorData first, then clean without)
+        val iosLabel = "InnerTube (IOS)"
+        if (iosLabel !in excludedSources) {
+            val iosUa = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)"
+            val vdAttempts = listOfNotNull(visitorToken, "").distinct()
+            for (vdOpt in vdAttempts) {
+                try {
+                    val payload = buildJsonObject {
+                        put("context", buildJsonObject {
+                            put("client", buildJsonObject {
+                                put("clientName", "IOS")
+                                put("clientVersion", "20.10.4")
+                                put("hl", "en")
+                                put("gl", "US")
+                                put("deviceMake", "Apple")
+                                put("deviceModel", "iPhone16,2")
+                                put("osName", "iPhone")
+                                put("osVersion", "18.3.2.22D82")
+                                if (vdOpt.isNotBlank()) {
+                                    put("visitorData", vdOpt)
+                                }
+                            })
+                        })
+                        put("videoId", cleanId)
+                        put("contentCheckOk", true)
+                        put("racyCheckOk", true)
+                    }.toString()
+
+                    val text = withTimeoutOrNull(4500L) {
+                        httpClient.post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false") {
+                            contentType(ContentType.Application.Json)
+                            header("User-Agent", iosUa)
+                            header("X-Goog-Api-Format-Version", "1")
+                            header("X-YouTube-Client-Name", "5")
+                            header("X-YouTube-Client-Version", "20.10.4")
+                            if (vdOpt.isNotBlank()) {
+                                header("X-Goog-Visitor-Id", vdOpt)
+                            }
+                            setBody(payload)
+                        }.bodyAsText()
+                    }
+                    if (!text.isNullOrBlank()) {
+                        val parsed = parsePlayerResponse(
+                            videoId = cleanId,
+                            rawJson = text,
+                            sourceLabel = iosLabel,
+                            streamHeaders = mapOf("User-Agent" to iosUa),
+                            allowProgressiveFallback = false,
+                            skipAdaptiveFormats = false
+                        )
+                        if (parsed != null) {
+                            return parsed
+                        }
+                    }
+                } catch (_: Exception) {}
             }
         }
 
@@ -1105,7 +1152,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 add("IOS")
             }
 
-            val extracted = withTimeoutOrNull(9000L) {
+            val extracted = withTimeoutOrNull(7500L) {
                 innerTubeExtractor.extract(
                     videoId = cleanId,
                     hints = ContentHints().withStreamCapabilities(
@@ -1162,7 +1209,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                     put("racyCheckOk", true)
                 }.toString()
 
-                val text = withTimeoutOrNull(5000L) {
+                val text = withTimeoutOrNull(4500L) {
                     httpClient.post("https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false") {
                         contentType(ContentType.Application.Json)
                         header("User-Agent", androidClient.userAgent)
@@ -1206,6 +1253,13 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                         return parsed
                     }
                 } catch (_: Exception) {}
+            }
+        }
+
+        // Stage 7: Cloudflare Worker API / Audio Relay fallback when cellular IPs are bot-challenged
+        if ("FM Cloud Stream Relay" !in excludedSources) {
+            resolveViaWorkerRelay(cleanId, title, artist, durationSec)?.let { relayed ->
+                return relayed
             }
         }
 
@@ -1359,7 +1413,10 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
 
         suspend fun fetchMirror(baseUrl: String, query: String): List<SaavnCand> {
             val encoded = URLEncoder.encode(query, "UTF-8")
-            val text = withTimeoutOrNull(5000L) { httpClient.get("$baseUrl?query=$encoded&limit=6").bodyAsText() } ?: return emptyList()
+            val text = withTimeoutOrNull(4500L) {
+                httpClient.get("$baseUrl?query=$encoded&limit=6").bodyAsText()
+            }?.trim() ?: return emptyList()
+            if (!text.startsWith("{")) return emptyList()
             val results = JSONObject(text).optJSONObject("data")?.optJSONArray("results") ?: return emptyList()
             return buildList {
                 for (i in 0 until results.length()) {
@@ -1392,12 +1449,13 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         suspend fun fetchOfficial(query: String): List<SaavnCand> {
             val encoded = URLEncoder.encode(query, "UTF-8")
             val url = "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=6&p=1&q=$encoded"
-            val text = withTimeoutOrNull(5000L) {
+            val text = withTimeoutOrNull(4500L) {
                 httpClient.get(url) {
                     header("User-Agent", YouTubeClient.USER_AGENT_WEB)
                     header("Accept", "application/json")
                 }.bodyAsText()
-            } ?: return emptyList()
+            }?.trim() ?: return emptyList()
+            if (!text.startsWith("{")) return emptyList()
             val results = JSONObject(text).optJSONArray("results") ?: return emptyList()
             return buildList {
                 for (i in 0 until results.length()) {
@@ -1423,28 +1481,18 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         }
 
         for (q in queries) {
-            val pool = runCatching { fetchMirror("https://saavn.sumit.co/api/search/songs", q) }.getOrDefault(emptyList())
-                .ifEmpty { runCatching { fetchMirror("https://jiosaavn-api-privatecvc2.vercel.app/search/songs", q) }.getOrDefault(emptyList()) }
-                .ifEmpty { runCatching { fetchOfficial(q) }.getOrDefault(emptyList()) }
+            val pool = coroutineScope {
+                listOf(
+                    async { runCatching { fetchOfficial(q) }.getOrDefault(emptyList()) },
+                    async { runCatching { fetchMirror("https://saavn.sumit.co/api/search/songs", q) }.getOrDefault(emptyList()) },
+                    async { runCatching { fetchMirror("https://jiosaavn-api-privatecvc2.vercel.app/search/songs", q) }.getOrDefault(emptyList()) }
+                ).awaitAll().flatten()
+            }
 
             val ranked = pool.map { it to scoreCand(it) }.filter { it.second > 0 }.sortedByDescending { it.second }
-            for ((cand, _) in ranked.take(2)) {
+            for ((cand, _) in ranked.take(3)) {
                 for ((streamUrl, bitrate) in cand.urls) {
-                    val ok = runCatching {
-                        val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
-                            requestMethod = "GET"
-                            connectTimeout = 4000
-                            readTimeout = 4000
-                            setRequestProperty("User-Agent", YouTubeClient.USER_AGENT_WEB)
-                            setRequestProperty("Range", "bytes=0-1")
-                        }
-                        try {
-                            conn.responseCode in 200..299
-                        } finally {
-                            conn.disconnect()
-                        }
-                    }.getOrDefault(false)
-                    if (ok) {
+                    if (probeHttpRangeOk(streamUrl, YouTubeClient.USER_AGENT_WEB)) {
                         return PlayerStreamInfo(
                             videoId = videoId,
                             streamUrl = streamUrl,
@@ -1463,6 +1511,78 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         return null
     }
 
+    private fun probeHttpRangeOk(streamUrl: String, userAgent: String = YouTubeClient.USER_AGENT_WEB): Boolean {
+        return runCatching {
+            val req = Request.Builder()
+                .url(streamUrl)
+                .header("User-Agent", userAgent)
+                .header("Range", "bytes=0-1")
+                .build()
+            SharedNetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+                resp.code in 200..299
+            }
+        }.getOrDefault(false)
+    }
+
+    private suspend fun resolveViaWorkerRelay(
+        videoId: String,
+        title: String,
+        artist: String,
+        durationSec: Long
+    ): PlayerStreamInfo? {
+        return runCatching {
+            val encodedId = URLEncoder.encode(videoId, "UTF-8")
+            val qs = buildList {
+                if (title.isNotBlank()) add("title=${URLEncoder.encode(title.trim(), "UTF-8")}")
+                if (artist.isNotBlank()) add("artist=${URLEncoder.encode(artist.trim(), "UTF-8")}")
+                if (durationSec > 0L) add("duration=$durationSec")
+            }.joinToString("&")
+            val apiUrl = if (qs.isNotBlank()) {
+                "$WORKER_API_BASE/api/stream/$encodedId?$qs"
+            } else {
+                "$WORKER_API_BASE/api/stream/$encodedId"
+            }
+            val text = withTimeoutOrNull(6500L) {
+                httpClient.get(apiUrl) {
+                    header("User-Agent", YouTubeClient.USER_AGENT_WEB)
+                }.bodyAsText()
+            }?.trim() ?: return null
+            if (!text.startsWith("{")) return null
+            val obj = JSONObject(text)
+            val directUrl = obj.optString("url", "").trim()
+            val proxyPath = obj.optString("proxyUrl", "").trim()
+            val rawMime = obj.optString("mimeType", "audio/mp4").trim().ifBlank { "audio/mp4" }
+            val bitrate = obj.optInt("bitrate", 128000).takeIf { it > 0 } ?: 128000
+            val itag = obj.optInt("itag", 0).takeIf { it > 0 }
+            val expiresIn = obj.optLong("expiresInSeconds", 18000L).takeIf { it > 0L } ?: 18000L
+
+            val isIpBoundGoogleVideo = directUrl.contains("googlevideo.com") && directUrl.contains("ip=")
+            val chosenUrl = when {
+                directUrl.startsWith("https://") && (!isIpBoundGoogleVideo || probeHttpRangeOk(directUrl)) -> directUrl
+                proxyPath.startsWith("/") -> "$WORKER_API_BASE$proxyPath"
+                directUrl.startsWith("https://") -> directUrl
+                else -> return null
+            }
+
+            PlayerStreamInfo(
+                videoId = videoId,
+                streamUrl = chosenUrl,
+                mimeType = rawMime,
+                bitrate = bitrate,
+                itag = itag,
+                expiresInSeconds = expiresIn,
+                source = "FM Cloud Stream Relay",
+                isSigned = true,
+                headers = mapOf("User-Agent" to YouTubeClient.USER_AGENT_WEB)
+            )
+        }.getOrNull()
+    }
+
+    private data class PlayerParseOutcome(
+        val stream: PlayerStreamInfo? = null,
+        val isBotOrLoginBlocked: Boolean = false
+    )
+
     private fun parsePlayerResponse(
         videoId: String,
         rawJson: String,
@@ -1471,15 +1591,39 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         allowProgressiveFallback: Boolean = false,
         skipAdaptiveFormats: Boolean = false
     ): PlayerStreamInfo? {
+        return parsePlayerOutcome(
+            videoId = videoId,
+            rawJson = rawJson,
+            sourceLabel = sourceLabel,
+            streamHeaders = streamHeaders,
+            allowProgressiveFallback = allowProgressiveFallback,
+            skipAdaptiveFormats = skipAdaptiveFormats
+        ).stream
+    }
+
+    private fun parsePlayerOutcome(
+        videoId: String,
+        rawJson: String,
+        sourceLabel: String,
+        streamHeaders: Map<String, String>,
+        allowProgressiveFallback: Boolean = false,
+        skipAdaptiveFormats: Boolean = false
+    ): PlayerParseOutcome {
         try {
-            val root = json.parseToJsonElement(rawJson).jsonObject
+            val trimmed = rawJson.trim()
+            if (!trimmed.startsWith("{")) return PlayerParseOutcome()
+            val root = json.parseToJsonElement(trimmed).jsonObject
             val playability = root["playabilityStatus"]?.jsonObject
             val status = playability?.get("status")?.jsonPrimitive?.content
+            val reason = playability?.get("reason")?.jsonPrimitive?.contentOrNull.orEmpty()
             if (status != null && !status.equals("OK", ignoreCase = true)) {
-                return null
+                val botBlocked = status.equals("LOGIN_REQUIRED", ignoreCase = true) ||
+                    reason.contains("bot", ignoreCase = true) ||
+                    reason.contains("sign in", ignoreCase = true)
+                return PlayerParseOutcome(isBotOrLoginBlocked = botBlocked)
             }
 
-            val streamingData = root["streamingData"]?.jsonObject ?: return null
+            val streamingData = root["streamingData"]?.jsonObject ?: return PlayerParseOutcome()
             val expiresIn = streamingData["expiresInSeconds"]?.jsonPrimitive?.content?.toLongOrNull() ?: 21600L
 
             var bestUrl: String? = null
@@ -1552,21 +1696,23 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             }
 
             if (!bestUrl.isNullOrBlank()) {
-                return PlayerStreamInfo(
-                    videoId = videoId,
-                    streamUrl = bestUrl,
-                    mimeType = bestMime,
-                    bitrate = if (bestBitrate > 0) bestBitrate else 128000,
-                    itag = bestItag,
-                    contentLength = bestContentLength,
-                    expiresInSeconds = expiresIn,
-                    source = sourceLabel,
-                    isSigned = true,
-                    headers = streamHeaders
+                return PlayerParseOutcome(
+                    stream = PlayerStreamInfo(
+                        videoId = videoId,
+                        streamUrl = bestUrl,
+                        mimeType = bestMime,
+                        bitrate = if (bestBitrate > 0) bestBitrate else 128000,
+                        itag = bestItag,
+                        contentLength = bestContentLength,
+                        expiresInSeconds = expiresIn,
+                        source = sourceLabel,
+                        isSigned = true,
+                        headers = streamHeaders
+                    )
                 )
             }
         } catch (_: Exception) {}
-        return null
+        return PlayerParseOutcome()
     }
 
     private fun parsePipedResponse(videoId: String, rawJson: String): PlayerStreamInfo? {
@@ -2317,5 +2463,10 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         try {
             httpClient.close()
         } catch (_: Exception) {}
+    }
+
+    companion object {
+        private const val VISITOR_DATA_TTL_MS = 25 * 60_000L
+        private const val WORKER_API_BASE = "https://fm-music.amrohanonly.workers.dev"
     }
 }

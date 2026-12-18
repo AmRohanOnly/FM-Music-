@@ -34,6 +34,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -81,6 +82,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -281,7 +283,7 @@ fun NowPlayingExpandedSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 // 2. Centerpiece Artwork <-> Video Stage (Lyrics opens full-screen when user taps Lyrics)
                 var artSwipeX by remember { mutableFloatStateOf(0f) }
@@ -308,6 +310,7 @@ fun NowPlayingExpandedSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .clipToBounds()
                         .onSizeChanged { artWidthPx = it.width.toFloat().coerceAtLeast(1f) }
                         .pointerInput(track.id, hapticEnabled) {
                             detectTapGestures(
@@ -366,45 +369,50 @@ fun NowPlayingExpandedSheet(
                                 val isVinyl = artworkStyle == "VINYL"
                                 val isGlow = artworkStyle == "GLOW"
                                 val artShape = if (isVinyl) CircleShape else RoundedCornerShape(22.dp)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.88f)
-                                        .aspectRatio(1f)
-                                        .graphicsLayer {
-                                            translationX = (artSwipeX * 0.35f).coerceIn(-80f, 80f)
-                                            if (isVinyl) rotationZ = vinylRotation.value
-                                        }
-                                        .clip(artShape)
-                                        .border(
-                                            width = if (isGlow) 2.dp else if (isVinyl) 3.dp else 1.dp,
-                                            color = if (isGlow) palette.accent.copy(alpha = 0.72f) else Color(0x28FFFFFF),
-                                            shape = artShape
-                                        )
+                                BoxWithConstraints(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    TrackArtworkImage(
-                                        url = thumbUrl,
-                                        contentDescription = track.title,
-                                        modifier = Modifier.fillMaxSize(),
-                                        cornerRadius = if (isVinyl) 300.dp else 22.dp,
-                                        showBorder = false,
-                                        preferredMaxDimPx = 720
-                                    )
-                                    if (isVinyl) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.Center)
-                                                .size(54.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(0xD80A0A0C))
-                                                .border(2.dp, Color(0x44FFFFFF), CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
+                                    val side = minOf(maxWidth * 0.88f, maxHeight * 0.94f).coerceAtLeast(112.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(side)
+                                            .graphicsLayer {
+                                                translationX = (artSwipeX * 0.35f).coerceIn(-80f, 80f)
+                                                if (isVinyl) rotationZ = vinylRotation.value
+                                            }
+                                            .clip(artShape)
+                                            .border(
+                                                width = if (isGlow) 2.dp else if (isVinyl) 3.dp else 1.dp,
+                                                color = if (isGlow) palette.accent.copy(alpha = 0.72f) else Color(0x28FFFFFF),
+                                                shape = artShape
+                                            )
+                                    ) {
+                                        TrackArtworkImage(
+                                            url = thumbUrl,
+                                            contentDescription = track.title,
+                                            modifier = Modifier.fillMaxSize(),
+                                            cornerRadius = if (isVinyl) 300.dp else 22.dp,
+                                            showBorder = false,
+                                            preferredMaxDimPx = 720
+                                        )
+                                        if (isVinyl) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(14.dp)
+                                                    .align(Alignment.Center)
+                                                    .size(54.dp)
                                                     .clip(CircleShape)
-                                                    .background(Color(0xFFF5F5F7))
-                                            )
+                                                    .background(Color(0xD80A0A0C))
+                                                    .border(2.dp, Color(0x44FFFFFF), CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(14.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFFF5F5F7))
+                                                )
+                                            }
                                         }
                                     }
                                 }

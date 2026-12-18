@@ -705,8 +705,25 @@ export async function resolveAdFreeSaavnStream(params: {
 
   let ranked: Array<{ cand: NormalizedCandidate; score: number }> = [];
   for (const query of queries) {
-    const candidates = await querySaavnCandidates(query, browserOnly);
-    ranked = candidates
+    const fastCandidates = await querySaavnCandidates(query, browserOnly);
+    ranked = fastCandidates
+      .map((c) => ({ cand: c, score: scoreCandidate(title, artist, expectedDur, c, minScore) }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score);
+    if (ranked.length > 0) break;
+
+    // If fastest responder returned only non-matching decoys, query all providers in parallel so official JioSaavn isn't starved
+    const fullPool = await Promise.allSettled(
+      browserOnly
+        ? [fetchMirrorSaavnCandidates(query), fetchSumitSaavnCandidates(query)]
+        : [
+            fetchOfficialSaavnCandidates(query),
+            fetchMirrorSaavnCandidates(query),
+            fetchSumitSaavnCandidates(query),
+          ]
+    );
+    const mergedCandidates = fullPool.flatMap((res) => (res.status === 'fulfilled' ? res.value : []));
+    ranked = mergedCandidates
       .map((c) => ({ cand: c, score: scoreCandidate(title, artist, expectedDur, c, minScore) }))
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score);

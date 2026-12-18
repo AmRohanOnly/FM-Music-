@@ -1593,7 +1593,10 @@ class MusicApplication : Application() {
                         videoId = track.youtubeId.ifBlank { track.id },
                         allowFallback = true,
                         forceAlternative = attempt > 0,
-                        excludedSources = excludedSources.toSet()
+                        excludedSources = excludedSources.toSet(),
+                        title = track.title,
+                        artist = track.artist,
+                        durationSec = track.durationSeconds
                     )
                 }
                 val streamInfo = streamResult.getOrElse { err ->

@@ -868,8 +868,13 @@ let cachedVisitorToken: string | null = null;
 let visitorTokenFetchedAt = 0;
 let visitorTokenInFlight: Promise<string | null> | null = null;
 
-export async function ensureVisitorToken(): Promise<string | null> {
-  if (cachedVisitorToken && Date.now() - visitorTokenFetchedAt < 30 * 60_000) {
+export function invalidateVisitorToken(): void {
+  cachedVisitorToken = null;
+  visitorTokenFetchedAt = 0;
+}
+
+export async function ensureVisitorToken(forceRefresh = false): Promise<string | null> {
+  if (!forceRefresh && cachedVisitorToken && Date.now() - visitorTokenFetchedAt < 30 * 60_000) {
     return cachedVisitorToken;
   }
   if (visitorTokenInFlight) {
@@ -1360,6 +1365,12 @@ export async function extractBestAudioStream(
             });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const data = (await response.json()) as any;
+            if (
+              data?.playabilityStatus?.status === 'LOGIN_REQUIRED' ||
+              String(data?.playabilityStatus?.reason || '').toLowerCase().includes('bot')
+            ) {
+              invalidateVisitorToken();
+            }
             const entry = buildStreamEntryFromAdaptive(cleanId, data, profile.label, profile.userAgent, true);
             if (!entry) throw new Error('no_entry');
             return entry;

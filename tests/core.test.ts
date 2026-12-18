@@ -353,6 +353,80 @@ describe('saavnStreamResolver', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('recovers via official JioSaavn even when fastest mirror returns non-matching decoy songs (NYPD / Baggh-e SMG)', async () => {
+    const originalFetch = globalThis.fetch;
+    const encryptedNypd = encryptDesEcbBase64('http://aac.saavncdn.com/228/e63b61e4ddccd1a55b5b4fcc4280a05c_96.mp4');
+
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('saavn.sumit.co') || url.includes('vercel.app')) {
+        // Return fast non-empty decoy result so Promise.any resolves with non-matching scores
+        return new Response(
+          JSON.stringify({
+            data: {
+              results: [
+                {
+                  name: 'Unrelated Cover Track',
+                  duration: 180,
+                  primaryArtists: 'Random Cover Artist',
+                  downloadUrl: [{ quality: '320kbps', link: 'https://aac.saavncdn.com/999/decoy_320.mp4' }],
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.includes('www.jiosaavn.com/api.php')) {
+        // Simulate official JioSaavn answering slightly slower than mirrors
+        await new Promise((r) => setTimeout(r, 35));
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                title: 'NYPD',
+                subtitle: 'Baggh-e SMG, Farmaan SMG - F.A.T.H.E.R',
+                more_info: {
+                  '320kbps': 'true',
+                  encrypted_media_url: encryptedNypd,
+                  album: 'F.A.T.H.E.R',
+                  duration: '169',
+                  artistMap: {
+                    primary_artists: [{ name: 'Baggh-e SMG' }, { name: 'Farmaan SMG' }],
+                  },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.startsWith('https://aac.saavncdn.com/228/')) {
+        return new Response(new Uint8Array([0, 1]), {
+          status: 206,
+          headers: { 'content-range': 'bytes 0-1/6859257', 'content-type': 'audio/mp4' },
+        });
+      }
+      return new Response('', { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const resolved = await resolveAdFreeSaavnStream({
+        videoId: 'uplEN0YY7MM',
+        title: 'NYPD',
+        artist: 'Baggh-e SMG',
+        durationSec: 210,
+        browserOnly: false,
+      });
+      assert.ok(resolved, 'expected NYPD to fall back cleanly to parallel official JioSaavn');
+      assert.equal(resolved.url, 'https://aac.saavncdn.com/228/e63b61e4ddccd1a55b5b4fcc4280a05c_320.mp4');
+      assert.equal(resolved.bitrate, 320000);
+      assert.equal(resolved.contentLength, '6859257');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
 
 describe('musicBackendCore utilities', () => {

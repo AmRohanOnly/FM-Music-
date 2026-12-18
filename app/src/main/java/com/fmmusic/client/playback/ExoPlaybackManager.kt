@@ -210,7 +210,7 @@ class ExoPlaybackManager(context: Context) {
                     )
                 }
 
-                if (playbackState == Player.STATE_ENDED) {
+                if (playbackState == Player.STATE_ENDED && !awaitingNewMediaSource) {
                     pendingInitialSeekMs = 0L
                     pendingNetworkResume = null
                     val finishedTrack = mutableState.value.currentTrack
@@ -246,6 +246,10 @@ class ExoPlaybackManager(context: Context) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (awaitingNewMediaSource && loadTrackJob?.isActive == true) {
+                    // Ignore late teardown/stream errors coming from the outgoing track during a track switch.
+                    return
+                }
                 val track = mutableState.value.currentTrack
                 val currentPos = if (track != null) {
                     preservedPositionMsFor(track.id)
@@ -285,8 +289,16 @@ class ExoPlaybackManager(context: Context) {
                     return
                 }
 
+                val isTransientIoError = error.errorCode in setOf(
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                    PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                    PlaybackException.ERROR_CODE_TIMEOUT
+                )
                 val failedSource = mutableState.value.streamSource
-                if (!failedSource.isNullOrBlank()) {
+                // Only blacklist the active source after a retry or on a deterministic format/403 failure,
+                // so brief cellular handoffs don't lock out working 320kbps/VISIONOS sources.
+                if (!failedSource.isNullOrBlank() && (!isTransientIoError || retryCountForTrack >= 1)) {
                     failedSourcesForTrack.add(failedSource)
                 }
 
@@ -295,19 +307,26 @@ class ExoPlaybackManager(context: Context) {
                     val attemptNum = retryCountForTrack
                     val vid = track.youtubeId.ifBlank { track.id }
                     MusicApplication.instance.innerTubeService.invalidateStream(vid)
+                    // On the final retry, allow fresh resolution from any source if all were excluded.
+                    val excludedSnapshot = if (attemptNum >= MAX_STREAM_RETRIES && failedSourcesForTrack.size >= 2) {
+                        emptySet()
+                    } else {
+                        failedSourcesForTrack.toSet()
+                    }
                     retryDelayJob?.cancel()
                     retryDelayJob = scope.launch {
-                        if (attemptNum > 1) {
-                            delay(350L * attemptNum)
+                        val waitMs = if (isTransientIoError) 600L * attemptNum else if (attemptNum > 1) 350L * attemptNum else 0L
+                        if (waitMs > 0L) {
+                            delay(waitMs)
                         }
                         if (mutableState.value.currentTrack?.id == track.id) {
                             playTrack(
                                 track = track,
                                 queueList = mutableState.value.queue,
                                 isRetry = true,
-                                forceAlternative = true,
+                                forceAlternative = !isTransientIoError || attemptNum >= 2,
                                 initialPositionMs = currentPos,
-                                excludedSources = failedSourcesForTrack.toSet(),
+                                excludedSources = excludedSnapshot,
                                 isAutoAdvance = lastAdvanceWasAutomatic
                             )
                         }
@@ -406,12 +425,16 @@ class ExoPlaybackManager(context: Context) {
                             val pos = preservedPositionMsFor(cur.id)
                             lastKnownActiveTrackId = cur.id
                             lastKnownActivePositionMs = pos
-                            pendingNetworkResume = PendingNetworkResume(
-                                track = cur,
-                                queue = mutableState.value.queue,
-                                positionMs = pos,
-                                isAutoAdvance = lastAdvanceWasAutomatic
-                            )
+                            val bufferedAheadMs = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
+                            // Avoid marking healthy buffered audio as needing teardown during brief Wi-Fi/5G switches.
+                            if (!player.isPlaying || bufferedAheadMs < 4_000L) {
+                                pendingNetworkResume = PendingNetworkResume(
+                                    track = cur,
+                                    queue = mutableState.value.queue,
+                                    positionMs = pos,
+                                    isAutoAdvance = lastAdvanceWasAutomatic
+                                )
+                            }
                         }
                     }
                 }
@@ -424,10 +447,20 @@ class ExoPlaybackManager(context: Context) {
     private fun scheduleNetworkResume() {
         networkResumeJob?.cancel()
         networkResumeJob = scope.launch {
-            delay(450L)
+            delay(750L)
             if (!isNetworkConnected()) return@launch
+            if (awaitingNewMediaSource && loadTrackJob?.isActive == true) return@launch
             val cur = mutableState.value.currentTrack ?: return@launch
-            val pending = pendingNetworkResume ?: if (!mutableState.value.errorMessage.isNullOrBlank()) {
+            val hasError = !mutableState.value.errorMessage.isNullOrBlank()
+            if (!player.playWhenReady && !hasError && pendingNetworkResume == null) {
+                return@launch
+            }
+            val bufferedAheadMs = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
+            if ((player.isPlaying || (player.playWhenReady && (player.playbackState == Player.STATE_READY || bufferedAheadMs >= 2_500L))) && !hasError) {
+                pendingNetworkResume = null
+                return@launch
+            }
+            val pending = pendingNetworkResume ?: if (hasError) {
                 PendingNetworkResume(
                     track = cur,
                     queue = mutableState.value.queue,
@@ -436,10 +469,6 @@ class ExoPlaybackManager(context: Context) {
                 )
             } else null
             if (pending == null || pending.track.id != cur.id) return@launch
-            if ((player.isPlaying || (player.playbackState == Player.STATE_READY && player.playWhenReady)) && mutableState.value.errorMessage.isNullOrBlank()) {
-                pendingNetworkResume = null
-                return@launch
-            }
             val resumePositionMs = maxOf(pending.positionMs, preservedPositionMsFor(cur.id))
             pendingNetworkResume = null
             failedSourcesForTrack.clear()
@@ -459,7 +488,7 @@ class ExoPlaybackManager(context: Context) {
         try {
             val wl = resolveWakeLock ?: return
             if (!wl.isHeld) {
-                wl.acquire(20_000L)
+                wl.acquire(35_000L)
             }
         } catch (_: Exception) {}
     }
@@ -739,6 +768,9 @@ class ExoPlaybackManager(context: Context) {
                         )
                     }
                     return@launch
+                }
+                if (lastAdvanceWasAutomatic && mutableState.value.suggestedTracks.isEmpty() && suggestionsJob?.isActive == true) {
+                    withTimeoutOrNull(2500L) { suggestionsJob?.join() }
                 }
                 if (tryAdvancePastFailedTrack()) {
                     return@launch
@@ -1397,7 +1429,7 @@ class ExoPlaybackManager(context: Context) {
     }
 
     private fun maybePrefetchNextTrack(posMs: Long, durMs: Long) {
-        if (durMs <= 15_000L || posMs < 5_000L || (durMs - posMs) !in 1_000L..25_000L) {
+        if (durMs <= 20_000L || posMs < 8_000L || (durMs - posMs) !in 3_000L..22_000L) {
             return
         }
         val upcoming = nextCandidateTrack(mutableState.value) ?: return

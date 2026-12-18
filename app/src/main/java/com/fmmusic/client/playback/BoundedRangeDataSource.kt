@@ -6,6 +6,7 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 
 /**
@@ -143,7 +144,7 @@ class BoundedRangeDataSource(
                 var attempts = 0
                 var opened = false
 
-                while (attempts < 3 && !opened) {
+                while (attempts < 4 && !opened) {
                     attempts++
                     try {
                         val nextUpstream = upstreamFactory.createDataSource()
@@ -164,9 +165,16 @@ class BoundedRangeDataSource(
                             }
                         }
                     } catch (e: Exception) {
-                        if (attempts >= 3) throw e
+                        val nonTransientHttp = e is HttpDataSource.InvalidResponseCodeException &&
+                            e.responseCode in setOf(403, 404, 410)
+                        if (nonTransientHttp || attempts >= 4 || isClosed) throw e
                         try {
-                            Thread.sleep(100L * attempts)
+                            val backoffMs = when (attempts) {
+                                1 -> 180L
+                                2 -> 450L
+                                else -> 900L
+                            }
+                            Thread.sleep(backoffMs)
                         } catch (ie: InterruptedException) {
                             Thread.currentThread().interrupt()
                             throw java.io.InterruptedIOException("Stream retry interrupted").apply {
@@ -220,7 +228,7 @@ class BoundedRangeDataSource(
     }
 
     companion object {
-        const val DEFAULT_CHUNK_SIZE: Long = 256 * 1024L // 256 KB bounded chunk
+        const val DEFAULT_CHUNK_SIZE: Long = 512 * 1024L // 512 KB bounded chunk
     }
 }
 

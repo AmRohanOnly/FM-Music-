@@ -86,6 +86,7 @@ import com.fmmusic.client.model.RadioTunerMode
 import com.fmmusic.client.model.SoundCapsuleSummary
 import com.fmmusic.client.network.HandoffPullResult
 import com.fmmusic.client.network.LanPeerDevice
+import com.fmmusic.client.network.StreamDiagnosticsLog
 import com.fmmusic.client.update.ReleaseUpdateInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -755,6 +756,7 @@ fun ProfileSettingsSheet(
     val failedDownloads by app.failedDownloads.collectAsState()
     val lastDownloadError by app.lastDownloadError.collectAsState()
     val playbackState by app.playbackManager.state.collectAsState()
+    val streamDiagnostics by StreamDiagnosticsLog.events.collectAsState()
 
     var currentPage by remember { mutableStateOf(SettingsPage.DIRECTORY) }
     var replaceOnRestore by remember { mutableStateOf(false) }
@@ -2030,6 +2032,65 @@ fun ProfileSettingsSheet(
                                         lastDownloadError?.let { "${it.track.title}: ${it.message}" } ?: "None"
                                     )
 
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Stream Resolution Log (${streamDiagnostics.size})",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textSecondary
+                                        )
+                                        if (streamDiagnostics.isNotEmpty()) {
+                                            TextButton(
+                                                onClick = { StreamDiagnosticsLog.clear() },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Clear Log",
+                                                    fontSize = 11.sp,
+                                                    color = palette.accent
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.surfaceElevated.copy(alpha = 0.55f))
+                                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(10.dp))
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        if (streamDiagnostics.isEmpty()) {
+                                            Text(
+                                                text = "No stream events yet.",
+                                                fontSize = 10.sp,
+                                                color = palette.textSecondary
+                                            )
+                                        } else {
+                                            streamDiagnostics.take(8).forEach { entry ->
+                                                val lineColor = when {
+                                                    entry.status.startsWith("OK") || entry.status == "HIT" -> palette.accent
+                                                    entry.status == "FAILED" || entry.status == "ERR" || entry.status == "LOGIN_REQUIRED" -> Color(0xFFFF8A80)
+                                                    else -> palette.textSecondary
+                                                }
+                                                Text(
+                                                    text = entry.formattedLine(),
+                                                    fontSize = 10.sp,
+                                                    color = lineColor,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(6.dp))
                                     OutlinedButton(
                                         onClick = {
                                             val summary = buildString {
@@ -2040,6 +2101,9 @@ fun ProfileSettingsSheet(
                                                 appendLine("Cache: ${"%.1f".format(cacheMb)} MB | Downloads: $downloadCount | Failed: ${failedDownloads.size}")
                                                 appendLine("Playback Error: ${playbackState.errorMessage ?: "None"}")
                                                 appendLine("Download Error: ${lastDownloadError?.message ?: "None"}")
+                                                appendLine()
+                                                appendLine("Recent Stream Log:")
+                                                appendLine(StreamDiagnosticsLog.formatForClipboard(12))
                                             }.trim()
                                             clipboard.setText(AnnotatedString(summary))
                                             copiedDiagnostics = true

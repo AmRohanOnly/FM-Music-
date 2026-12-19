@@ -16,9 +16,11 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -27,6 +29,8 @@ import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
 import com.fmmusic.client.model.RadioTunerMode
 import com.fmmusic.client.model.RepeatMode
+import com.fmmusic.client.network.PlayerStreamInfo
+import com.fmmusic.client.network.StreamDiagnosticsLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -105,6 +109,16 @@ class ExoPlaybackManager(context: Context) {
     private var recordPlayJob: Job? = null
     private var prefetchJob: Job? = null
     private var fadeInJob: Job? = null
+    private var outgoingFadeJob: Job? = null
+    private var outgoingPlayer: ExoPlayer? = null
+    @Volatile
+    private var activeCacheWriter: CacheWriter? = null
+    @Volatile
+    private var lastActiveMediaItem: MediaItem? = null
+    @Volatile
+    private var lastActiveStreamInfo: PlayerStreamInfo? = null
+    @Volatile
+    private var lastActiveLocalUri: Uri? = null
     private var crossfadeAdvancedForTrackId: String? = null
     private var prefetchedTrackId: String? = null
     private val failedSourcesForTrack = mutableSetOf<String>()
@@ -289,16 +303,18 @@ class ExoPlaybackManager(context: Context) {
                     return
                 }
 
-                val isTransientIoError = error.errorCode in setOf(
-                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-                    PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
-                    PlaybackException.ERROR_CODE_TIMEOUT
-                )
+                val isTransientIoError = isTransientIoErrorCode(error.errorCode)
                 val failedSource = mutableState.value.streamSource
+                val errVid = track?.let { it.youtubeId.ifBlank { it.id } } ?: "unknown"
+                StreamDiagnosticsLog.record(
+                    videoId = errVid,
+                    stage = "ExoPlayer",
+                    status = error.errorCodeName,
+                    detail = "${failedSource ?: "unknown"} @ ${currentPos / 1000}s (retry $retryCountForTrack)"
+                )
                 // Only blacklist the active source after a retry or on a deterministic format/403 failure,
                 // so brief cellular handoffs don't lock out working 320kbps/VISIONOS sources.
-                if (!failedSource.isNullOrBlank() && (!isTransientIoError || retryCountForTrack >= 1)) {
+                if (!failedSource.isNullOrBlank() && shouldBlacklistStreamSource(error.errorCode, retryCountForTrack)) {
                     failedSourcesForTrack.add(failedSource)
                 }
 
@@ -509,7 +525,8 @@ class ExoPlaybackManager(context: Context) {
         forceAlternative: Boolean = false,
         initialPositionMs: Long = 0L,
         excludedSources: Set<String> = emptySet(),
-        isAutoAdvance: Boolean = false
+        isAutoAdvance: Boolean = false,
+        keepOutgoingCrossfade: Boolean = false
     ) {
         lastAdvanceWasAutomatic = isAutoAdvance
         val outgoingTrack = mutableState.value.currentTrack
@@ -546,8 +563,13 @@ class ExoPlaybackManager(context: Context) {
             }
         }
         loadTrackJob?.cancel()
+        activeCacheWriter?.cancel()
+        activeCacheWriter = null
         prefetchJob?.cancel()
         fadeInJob?.cancel()
+        if (!isAutoAdvance || !keepOutgoingCrossfade) {
+            clearOutgoingCrossfadePlayer()
+        }
         crossfadeAdvancedForTrackId = null
         prefetchedTrackId = null
         if (!isAutoAdvance || mutableState.value.crossfadeSeconds <= 0) {
@@ -637,6 +659,9 @@ class ExoPlaybackManager(context: Context) {
                     Player.REPEAT_MODE_OFF
                 }
                 awaitingNewMediaSource = false
+                lastActiveMediaItem = mediaItem
+                lastActiveLocalUri = playableLocalUri
+                lastActiveStreamInfo = null
                 if (effectiveInitialPositionMs > 0L) {
                     player.setMediaSource(localSource, effectiveInitialPositionMs)
                 } else {
@@ -712,6 +737,9 @@ class ExoPlaybackManager(context: Context) {
                     Player.REPEAT_MODE_OFF
                 }
                 awaitingNewMediaSource = false
+                lastActiveMediaItem = mediaItem
+                lastActiveStreamInfo = streamInfo
+                lastActiveLocalUri = null
                 if (effectiveInitialPositionMs > 0L) {
                     player.setMediaSource(mediaSource, effectiveInitialPositionMs)
                 } else {
@@ -831,7 +859,11 @@ class ExoPlaybackManager(context: Context) {
         }
     }
 
-    fun playSuggestedTrack(track: MusicTrack, isAutoAdvance: Boolean = false) {
+    fun playSuggestedTrack(
+        track: MusicTrack,
+        isAutoAdvance: Boolean = false,
+        keepOutgoingCrossfade: Boolean = false
+    ) {
         val currentQueue = mutableState.value.queue.toMutableList()
         val existingIdx = currentQueue.indexOfFirst { it.id == track.id }
         val targetQueue = if (existingIdx >= 0) {
@@ -844,7 +876,12 @@ class ExoPlaybackManager(context: Context) {
         mutableState.update { state ->
             state.copy(suggestedTracks = state.suggestedTracks.filterNot { it.id == track.id })
         }
-        playTrack(track, targetQueue, isAutoAdvance = isAutoAdvance)
+        playTrack(
+            track = track,
+            queueList = targetQueue,
+            isAutoAdvance = isAutoAdvance,
+            keepOutgoingCrossfade = keepOutgoingCrossfade
+        )
     }
 
     fun enqueueSuggestion(track: MusicTrack) {
@@ -960,6 +997,94 @@ class ExoPlaybackManager(context: Context) {
         return if (stateVal.isMuted) 0f else stateVal.volume.coerceIn(0f, 1f)
     }
 
+    private fun clearOutgoingCrossfadePlayer() {
+        outgoingFadeJob?.cancel()
+        outgoingFadeJob = null
+        val old = outgoingPlayer
+        outgoingPlayer = null
+        if (old != null) {
+            runCatching { old.stop() }
+            runCatching { old.release() }
+        }
+    }
+
+    private fun startOutgoingCrossfadeTail(posMs: Long, overlapMs: Long) {
+        val mediaItem = lastActiveMediaItem ?: return
+        val localUri = lastActiveLocalUri
+        val streamInfo = lastActiveStreamInfo
+        if (localUri == null && streamInfo == null) return
+
+        val base = currentBaseVolume()
+        if (base <= 0.01f) return
+
+        clearOutgoingCrossfadePlayer()
+
+        val sourceFactory = if (localUri != null) {
+            DefaultMediaSourceFactory(upstreamDataSourceFactory)
+        } else {
+            val headerMap = streamInfo!!.headers
+            val ua = headerMap.entries
+                .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                ?.value
+                ?: DEFAULT_USER_AGENT
+            val extraHeaders = headerMap.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+            val outHttpFactory = DefaultHttpDataSource.Factory()
+                .setUserAgent(ua)
+                .setConnectTimeoutMs(8_000)
+                .setReadTimeoutMs(12_000)
+                .setAllowCrossProtocolRedirects(true)
+                .setDefaultRequestProperties(extraHeaders)
+            val outUpstreamFactory = DefaultDataSource.Factory(appContext, outHttpFactory)
+            val outBoundedFactory = BoundedRangeDataSourceFactory(outUpstreamFactory)
+            val outCacheFactory = CacheDataSource.Factory()
+                .setCache(MusicApplication.instance.mediaCache)
+                .setUpstreamDataSourceFactory(outBoundedFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            DefaultMediaSourceFactory(outCacheFactory)
+        }
+
+        val tailPlayer = runCatching {
+            ExoPlayer.Builder(appContext)
+                .setMediaSourceFactory(sourceFactory)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .build()
+                .apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(C.USAGE_MEDIA)
+                            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                            .build(),
+                        false // Never steal AudioFocus from primary MediaSession player
+                    )
+                    volume = base
+                    setPlaybackSpeed(mutableState.value.playbackSpeed)
+                    setMediaSource(sourceFactory.createMediaSource(mediaItem), posMs.coerceAtLeast(0L))
+                    prepare()
+                    play()
+                }
+        }.getOrNull() ?: return
+
+        outgoingPlayer = tailPlayer
+        StreamDiagnosticsLog.record(
+            videoId = mediaItem.mediaId.ifBlank { "track" },
+            stage = "Crossfade",
+            status = "OVERLAP_START",
+            elapsedMs = overlapMs
+        )
+
+        outgoingFadeJob = scope.launch {
+            val steps = 16
+            val stepDelay = (overlapMs / steps).coerceAtLeast(45L)
+            for (step in 1..steps) {
+                val factor = (1f - (step.toFloat() / steps.toFloat())).coerceIn(0f, 1f)
+                val targetVol = currentBaseVolume() * factor
+                runCatching { tailPlayer.volume = targetVol }
+                delay(stepDelay)
+            }
+            clearOutgoingCrossfadePlayer()
+        }
+    }
+
     private fun startCrossfadeIn() {
         fadeInJob?.cancel()
         val cfSec = mutableState.value.crossfadeSeconds
@@ -967,13 +1092,13 @@ class ExoPlaybackManager(context: Context) {
             player.volume = currentBaseVolume()
             return
         }
-        val fadeMs = (cfSec * 1000L).coerceAtMost(2400L)
+        val fadeMs = (cfSec * 1000L).coerceAtMost(4000L)
         fadeInJob = scope.launch {
             val steps = 16
             val stepDelay = (fadeMs / steps).coerceAtLeast(40L)
             for (step in 1..steps) {
                 val base = currentBaseVolume()
-                val factor = 0.15f + (0.85f * (step.toFloat() / steps.toFloat()))
+                val factor = 0.12f + (0.88f * (step.toFloat() / steps.toFloat()))
                 player.volume = base * factor
                 delay(stepDelay)
             }
@@ -987,6 +1112,7 @@ class ExoPlaybackManager(context: Context) {
         mutableState.update { it.copy(crossfadeSeconds = clamped) }
         if (clamped == 0) {
             fadeInJob?.cancel()
+            clearOutgoingCrossfadePlayer()
             player.volume = currentBaseVolume()
         }
     }
@@ -1002,6 +1128,9 @@ class ExoPlaybackManager(context: Context) {
         fadeInJob?.cancel()
         val clamped = volume.coerceIn(0f, 1f)
         player.volume = clamped
+        if (clamped <= 0.001f) {
+            clearOutgoingCrossfadePlayer()
+        }
         volumePrefs.edit()
             .putFloat("pref_player_volume_v1", clamped)
             .putBoolean("pref_player_muted_v1", clamped <= 0.001f)
@@ -1022,6 +1151,7 @@ class ExoPlaybackManager(context: Context) {
                 .apply()
             mutableState.update { it.copy(volume = restored, isMuted = false) }
         } else {
+            clearOutgoingCrossfadePlayer()
             player.volume = 0f
             volumePrefs.edit().putBoolean("pref_player_muted_v1", true).apply()
             mutableState.update { it.copy(isMuted = true) }
@@ -1139,6 +1269,7 @@ class ExoPlaybackManager(context: Context) {
         if (player.isPlaying || activelyBuffering) {
             pendingNetworkResume = null
             networkResumeJob?.cancel()
+            clearOutgoingCrossfadePlayer()
             player.pause()
         } else if (
             pendingNetworkResume == null &&
@@ -1197,6 +1328,7 @@ class ExoPlaybackManager(context: Context) {
     }
 
     fun seekTo(positionMs: Long) {
+        clearOutgoingCrossfadePlayer()
         val maxDur = if (player.duration > 0) player.duration else mutableState.value.durationMs
         val clamped = positionMs.coerceIn(0L, maxDur.coerceAtLeast(0L))
         val seekToken = ++seekGeneration
@@ -1230,26 +1362,26 @@ class ExoPlaybackManager(context: Context) {
         }
     }
 
-    fun next(fromAutoAdvance: Boolean = false) {
+    fun next(fromAutoAdvance: Boolean = false, keepOutgoingCrossfade: Boolean = false) {
         val stateVal = mutableState.value
         val q = stateVal.queue
         if (q.isEmpty()) {
             val firstSug = stateVal.suggestedTracks.firstOrNull()
             if (firstSug != null) {
-                playSuggestedTrack(firstSug, isAutoAdvance = fromAutoAdvance)
+                playSuggestedTrack(firstSug, isAutoAdvance = fromAutoAdvance, keepOutgoingCrossfade = keepOutgoingCrossfade)
             } else if (stateVal.autoplayEnabled) {
                 advanceWithAutoplayAsync(isAutoAdvance = fromAutoAdvance)
             }
             return
         }
         if (stateVal.queueIndex in 0 until q.lastIndex) {
-            playTrack(q[stateVal.queueIndex + 1], isAutoAdvance = fromAutoAdvance)
+            playTrack(q[stateVal.queueIndex + 1], isAutoAdvance = fromAutoAdvance, keepOutgoingCrossfade = keepOutgoingCrossfade)
             return
         }
         if (stateVal.autoplayEnabled && stateVal.repeatMode != RepeatMode.ALL) {
             val firstSug = stateVal.suggestedTracks.firstOrNull()
             if (firstSug != null) {
-                playSuggestedTrack(firstSug, isAutoAdvance = fromAutoAdvance)
+                playSuggestedTrack(firstSug, isAutoAdvance = fromAutoAdvance, keepOutgoingCrossfade = keepOutgoingCrossfade)
             } else {
                 advanceWithAutoplayAsync(isAutoAdvance = fromAutoAdvance)
             }
@@ -1261,7 +1393,7 @@ class ExoPlaybackManager(context: Context) {
             return
         }
         val nextIdx = (stateVal.queueIndex + 1) % q.size
-        playTrack(q[nextIdx], isAutoAdvance = fromAutoAdvance)
+        playTrack(q[nextIdx], isAutoAdvance = fromAutoAdvance, keepOutgoingCrossfade = keepOutgoingCrossfade)
     }
 
     fun prev() {
@@ -1442,15 +1574,71 @@ class ExoPlaybackManager(context: Context) {
         }
 
         prefetchedTrackId = upcoming.id
+        activeCacheWriter?.cancel()
+        activeCacheWriter = null
         prefetchJob?.cancel()
         prefetchJob = scope.launch(Dispatchers.IO) {
             if (MusicApplication.instance.getLocalTrackFile(upcoming.id) != null) return@launch
-            MusicApplication.instance.innerTubeService.prefetchStream(
+            val info = MusicApplication.instance.innerTubeService.prefetchStream(
                 videoId = vid,
                 title = upcoming.title,
                 artist = upcoming.artist,
                 durationSec = upcoming.durationSeconds
-            )
+            ) ?: return@launch
+            if (!isActive || !info.streamUrl.startsWith("https://")) return@launch
+            val tPre = System.currentTimeMillis()
+            val headerMap = info.headers
+            val ua = headerMap.entries
+                .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                ?.value
+                ?: DEFAULT_USER_AGENT
+            val extraHeaders = headerMap.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+            val preHttpFactory = DefaultHttpDataSource.Factory()
+                .setUserAgent(ua)
+                .setConnectTimeoutMs(8_000)
+                .setReadTimeoutMs(12_000)
+                .setAllowCrossProtocolRedirects(true)
+                .setDefaultRequestProperties(extraHeaders)
+            val preUpstreamFactory = DefaultDataSource.Factory(appContext, preHttpFactory)
+            val preBoundedFactory = BoundedRangeDataSourceFactory(preUpstreamFactory)
+            val preCacheDataSource = CacheDataSource.Factory()
+                .setCache(MusicApplication.instance.mediaCache)
+                .setUpstreamDataSourceFactory(preBoundedFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                .createDataSource()
+            val preSpec = DataSpec.Builder()
+                .setUri(Uri.parse(info.streamUrl))
+                .setPosition(0L)
+                .setLength(PREFETCH_AUDIO_BYTES)
+                .build()
+            val writer = CacheWriter(preCacheDataSource, preSpec, null, null)
+            activeCacheWriter = writer
+            try {
+                writer.cache()
+                if (isActive) {
+                    StreamDiagnosticsLog.record(
+                        videoId = vid,
+                        stage = "Prefetch",
+                        status = "OK",
+                        elapsedMs = System.currentTimeMillis() - tPre,
+                        detail = "${PREFETCH_AUDIO_BYTES / 1024}KB warmed"
+                    )
+                }
+            } catch (e: Exception) {
+                if (isActive) {
+                    StreamDiagnosticsLog.record(
+                        videoId = vid,
+                        stage = "Prefetch",
+                        status = "ERR",
+                        elapsedMs = System.currentTimeMillis() - tPre,
+                        detail = e.javaClass.simpleName
+                    )
+                }
+            } finally {
+                if (activeCacheWriter === writer) {
+                    activeCacheWriter = null
+                }
+            }
         }
     }
 
@@ -1535,6 +1723,15 @@ class ExoPlaybackManager(context: Context) {
         val base = currentBaseVolume()
 
         if (remaining in 1L..cfMs) {
+            val canOverlap = nextCandidateTrack(stateVal) != null && lastActiveMediaItem != null &&
+                (lastActiveLocalUri != null || lastActiveStreamInfo != null)
+            if (canOverlap && crossfadeAdvancedForTrackId != curId) {
+                crossfadeAdvancedForTrackId = curId
+                val overlapMs = remaining.coerceIn(800L, cfMs)
+                startOutgoingCrossfadeTail(posMs, overlapMs)
+                next(fromAutoAdvance = true, keepOutgoingCrossfade = true)
+                return
+            }
             fadeInJob?.cancel()
             val factor = (remaining.toFloat() / cfMs.toFloat()).coerceIn(0.08f, 1.0f)
             player.volume = base * factor
@@ -1571,8 +1768,11 @@ class ExoPlaybackManager(context: Context) {
         loadTrackJob?.cancel()
         suggestionsJob?.cancel()
         recordPlayJob?.cancel()
+        activeCacheWriter?.cancel()
+        activeCacheWriter = null
         prefetchJob?.cancel()
         fadeInJob?.cancel()
+        clearOutgoingCrossfadePlayer()
         stopProgressTracker()
         sleepTimerJob?.cancel()
         releaseResolveWakeLock()
@@ -1584,7 +1784,19 @@ class ExoPlaybackManager(context: Context) {
     companion object {
         private const val MAX_STREAM_RETRIES = 4
         private const val MAX_CONSECUTIVE_TRACK_SKIPS = 3
+        private const val PREFETCH_AUDIO_BYTES = 768L * 1024L
         private const val DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
+
+        internal fun isTransientIoErrorCode(errorCode: Int): Boolean {
+            return errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                errorCode == PlaybackException.ERROR_CODE_TIMEOUT
+        }
+
+        internal fun shouldBlacklistStreamSource(errorCode: Int, retryCount: Int): Boolean {
+            return !isTransientIoErrorCode(errorCode) || retryCount >= 1
+        }
     }
 }

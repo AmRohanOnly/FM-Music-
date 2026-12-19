@@ -9,9 +9,13 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -20,6 +24,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,6 +88,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -259,7 +267,7 @@ fun NowPlayingExpandedSheet(
                             HeadphonesIcon(modifier = Modifier.size(15.dp), tint = tint)
                         }
                         MediaModePillSegment(
-                            label = "Video",
+                            label = "Visuals",
                             selected = mediaMode == NowPlayingMediaMode.VIDEO,
                             onClick = {
                                 mediaMode = NowPlayingMediaMode.VIDEO
@@ -357,6 +365,7 @@ fun NowPlayingExpandedSheet(
                             VideoModeStageCard(
                                 track = track,
                                 streamSource = state.streamSource,
+                                streamMimeType = state.streamMimeType,
                                 bitrate = state.streamBitrate,
                                 isPlaying = state.isPlaying
                             )
@@ -865,21 +874,139 @@ private fun MediaModePillSegment(
 private fun VideoModeStageCard(
     track: MusicTrack,
     streamSource: String?,
+    streamMimeType: String? = null,
     bitrate: Int?,
     isPlaying: Boolean
 ) {
     val palette = LocalDynamicPalette.current
+    val infinite = rememberInfiniteTransition(label = "visualsStageTransition")
+    val wavePhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * kotlin.math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart
+        ),
+        label = "eqWavePhase"
+    )
+    val glowPulse by infinite.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "ambientGlowPulse"
+    )
+    val artScale by animateFloatAsState(
+        targetValue = if (isPlaying) 1.0f + (glowPulse - 0.85f) * 0.22f else 0.96f,
+        animationSpec = tween(durationMillis = 360),
+        label = "stageArtScale"
+    )
+    val barActivity by animateFloatAsState(
+        targetValue = if (isPlaying) 1.0f else 0.22f,
+        animationSpec = tween(durationMillis = 420),
+        label = "eqBarActivity"
+    )
+
+    val codecLabel = remember(streamMimeType) {
+        val raw = streamMimeType.orEmpty().lowercase()
+        when {
+            raw.contains("opus") -> "Opus"
+            raw.contains("flac") -> "FLAC"
+            raw.contains("mp4") || raw.contains("aac") -> "AAC"
+            raw.contains("mpeg") || raw.contains("mp3") -> "MP3"
+            raw.contains("webm") -> "WebM"
+            else -> "Audio"
+        }
+    }
+    val kbps = ((bitrate ?: 128000) / 1000).coerceAtLeast(64)
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         color = palette.surfaceCard,
-        border = BorderStroke(1.dp, palette.borderSubtle)
+        border = BorderStroke(1.dp, palette.accent.copy(alpha = if (isPlaying) 0.28f else 0.14f))
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 10f)
+                .clip(RoundedCornerShape(24.dp))
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to palette.accent.copy(alpha = if (isPlaying) 0.22f * glowPulse else 0.10f),
+                        0.55f to palette.surfaceCard,
+                        1.0f to Color(0xFF0A0A0D)
+                    )
+                )
+        ) {
+            // Soft ambient radial glow behind centered artwork
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val center = Offset(size.width * 0.5f, size.height * 0.43f)
+                val radius = size.minDimension * (0.48f + if (isPlaying) (glowPulse - 0.85f) * 0.45f else 0f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            palette.accent.copy(alpha = if (isPlaying) 0.34f else 0.12f),
+                            palette.accent.copy(alpha = 0.0f)
+                        ),
+                        center = center,
+                        radius = radius
+                    ),
+                    radius = radius,
+                    center = center
+                )
+            }
+
+            // Status pill top-left
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0x88000000))
+                    .border(1.dp, palette.accent.copy(alpha = 0.28f), RoundedCornerShape(50))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (isPlaying) "VISUALS • LIVE" else "VISUALS • PAUSED",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.accent,
+                    letterSpacing = 0.6.sp
+                )
+            }
+
+            // Quality pill top-right
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0x88000000))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "$codecLabel • $kbps kbps",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = 0.88f)
+                )
+            }
+
+            // Centered breathing framed artwork
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(bottom = 34.dp)
+                    .size(116.dp)
+                    .graphicsLayer {
+                        scaleX = artScale
+                        scaleY = artScale
+                    }
+                    .clip(RoundedCornerShape(20.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(20.dp))
             ) {
                 TrackArtworkImage(
                     url = track.resolvedThumbnailUrl,
@@ -887,39 +1014,54 @@ private fun VideoModeStageCard(
                     modifier = Modifier.fillMaxSize(),
                     cornerRadius = 20.dp
                 )
-                Box(
+            }
+
+            // Symmetric animated EQ waveform bars across lower edge
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Canvas(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color.Transparent,
-                                1.0f to Color(0xC8000000)
-                            )
-                        )
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(12.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0x90000000))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .fillMaxWidth()
+                        .height(34.dp)
                 ) {
-                    Text(
-                        text = if (isPlaying) "ARTWORK STAGE • AUDIO" else "ARTWORK STAGE • PAUSED",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.accent
-                    )
+                    val barCount = 29
+                    val centerIdx = (barCount - 1) / 2f
+                    val gap = 4.dp.toPx()
+                    val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2.dp.toPx())
+                    val maxBarH = size.height
+                    val minBarH = 4.dp.toPx()
+
+                    for (i in 0 until barCount) {
+                        val distNorm = kotlin.math.abs(i - centerIdx) / centerIdx
+                        val envelope = (1f - distNorm * 0.58f).coerceIn(0.28f, 1f)
+                        val waveA = (kotlin.math.sin(wavePhase + i * 0.52f) + 1f) * 0.5f
+                        val waveB = (kotlin.math.sin(wavePhase * 1.85f - i * 0.37f) + 1f) * 0.5f
+                        val level = (0.16f + (0.62f * waveA + 0.38f * waveB) * 0.84f) * envelope * barActivity
+                        val barH = (minBarH + (maxBarH - minBarH) * level).coerceIn(minBarH, maxBarH)
+                        val left = i * (barWidth + gap)
+                        val top = (maxBarH - barH) * 0.5f
+                        val alpha = (0.35f + 0.65f * envelope).coerceIn(0.30f, 1.0f)
+
+                        drawRoundRect(
+                            color = palette.accent.copy(alpha = alpha),
+                            topLeft = Offset(left, top),
+                            size = Size(barWidth, barH),
+                            cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                        )
+                    }
                 }
-                val kbps = ((bitrate ?: 128000) / 1000).coerceAtLeast(64)
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "${streamSource ?: "Adaptive"} • $kbps kbps • Static artwork",
-                    fontSize = 12.sp,
-                    color = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(14.dp)
+                    text = "${streamSource ?: "Adaptive Stream"} • ${track.artist.ifBlank { "FM Music" }}",
+                    fontSize = 11.sp,
+                    color = Color.White.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

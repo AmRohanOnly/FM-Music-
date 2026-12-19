@@ -27,6 +27,11 @@ on:
         type: boolean
         required: false
         default: false
+      android_only:
+        description: 'Fast-path release: build and publish Android APK only (skip Windows/macOS/iOS)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -242,6 +247,7 @@ jobs:
   build-windows-setup:
     name: Build Lightweight Windows Setup (.exe)
     needs: meta
+    if: ${{ github.event.inputs.android_only != 'true' }}
     runs-on: windows-latest
 
     steps:
@@ -323,6 +329,7 @@ jobs:
   build-macos-electron:
     name: Build Unsigned macOS App (DMG & ZIP)
     needs: meta
+    if: ${{ github.event.inputs.android_only != 'true' }}
     runs-on: macos-latest
 
     steps:
@@ -372,7 +379,7 @@ jobs:
   build-ios-ipa:
     name: Build Unsigned iOS IPA (SwiftUI + AVPlayer)
     needs: [meta, build-macos-electron]
-    if: ${{ always() && needs.meta.result == 'success' }}
+    if: ${{ always() && needs.meta.result == 'success' && github.event.inputs.android_only != 'true' }}
     runs-on: macos-latest
     continue-on-error: true
 
@@ -440,7 +447,7 @@ jobs:
   publish-release:
     name: Publish Unified GitHub Release (All Platforms)
     needs: [meta, build-and-publish-apk, build-windows-setup, build-macos-electron, build-ios-ipa]
-    if: ${{ always() && needs.meta.result == 'success' && needs.build-and-publish-apk.result == 'success' && needs.build-windows-setup.result == 'success' }}
+    if: ${{ always() && needs.meta.result == 'success' && needs.build-and-publish-apk.result == 'success' && (github.event.inputs.android_only == 'true' || needs.build-windows-setup.result == 'success') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -454,19 +461,19 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.meta.outputs.tag_name }}
-          name: "FM Music v${{ needs.meta.outputs.version_name }} (Android, Windows, macOS & iOS)"
+          name: ${{ github.event.inputs.android_only == 'true' && format('FM Music v{0} (Android Hotfix)', needs.meta.outputs.version_name) || format('FM Music v{0} (Android, Windows, macOS & iOS)', needs.meta.outputs.version_name) }}
           make_latest: true
           body: |
             ### FM Music v${{ needs.meta.outputs.version_name }} (Build ${{ needs.meta.outputs.version_code }})
 
-            ${{ github.event.inputs.release_notes || 'Unified multi-platform release for Android, Windows PC, macOS (Apple Silicon & Intel), and iOS (sideloadable IPA).' }}
+            ${{ github.event.inputs.release_notes || (github.event.inputs.android_only == 'true' && 'Fast-path Android APK release.' || 'Unified multi-platform release for Android, Windows PC, macOS (Apple Silicon & Intel), and iOS (sideloadable IPA).') }}
 
             **Downloads**
             - **Android APK**: `FM-Music-v${{ needs.meta.outputs.version_name }}.apk` (`FM-Music-latest.apk`)
-            - **Windows PC Setup (x64)**: `FM-Music-Setup-${{ needs.meta.outputs.version_name }}.exe`
-            - **macOS Desktop (Apple Silicon / Intel)**: `FM-Music-macOS-${{ needs.meta.outputs.version_name }}-arm64.dmg` / `-x64.dmg` (and `.zip`)
+            - **Windows PC Setup (x64)**: `FM-Music-Setup-${{ needs.meta.outputs.version_name }}.exe` *(skipped on `android_only` runs)*
+            - **macOS Desktop (Apple Silicon / Intel)**: `FM-Music-macOS-${{ needs.meta.outputs.version_name }}-arm64.dmg` / `-x64.dmg` (and `.zip`) *(skipped on `android_only` runs)*
               - *If macOS Sequoia shows "Apple could not verify FM Music":* click **Done**, open **System Settings → Privacy & Security → Open Anyway**, or run `xattr -cr "/Applications/FM Music.app"`.
-            - **iOS Sideload IPA (iOS 16.0+)**: `FM-Music-iOS-${{ needs.meta.outputs.version_name }}.ipa` (`FM-Music-iOS-latest.ipa`)
+            - **iOS Sideload IPA (iOS 16.0+)**: `FM-Music-iOS-${{ needs.meta.outputs.version_name }}.ipa` (`FM-Music-iOS-latest.ipa`) *(skipped on `android_only` runs)*
               - *Free Apple ID install:* sideload via **Sideloadly**, **SideStore**, or **AltStore**, then trust your Apple ID in **Settings → General → VPN & Device Management** (and enable **Developer Mode** on iOS 16).
             - **GitHub Packages**: `com.fmmusic:fm-music-android:${{ needs.meta.outputs.version_name }}:apk`
           files: release-bundle/*

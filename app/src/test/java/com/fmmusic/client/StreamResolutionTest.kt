@@ -2,6 +2,7 @@ package com.fmmusic.client
 
 import androidx.media3.common.PlaybackException
 import com.fmmusic.client.network.InnerTubeClientService
+import com.fmmusic.client.network.LyricsRepository
 import com.fmmusic.client.network.StreamDiagnosticsLog
 import com.fmmusic.client.playback.ExoPlaybackManager
 import org.junit.Assert.assertEquals
@@ -243,5 +244,31 @@ class StreamResolutionTest {
                 retryCount = 0
             )
         )
+    }
+
+    @Test
+    fun testParseLyricsPlusJsonAndIntroOffsetForPlainLyrics() {
+        val raw = """
+            {
+              "metadata": { "source": "Apple" },
+              "lyrics": [
+                { "time": 9615, "duration": 6357, "text": "First line" },
+                { "time": 19123, "duration": 6995, "text": "Second line" }
+              ]
+            }
+        """.trimIndent()
+        val parsed = LyricsRepository.parseLyricsPlusJson(raw, durationMs = 268_000L)
+        assertNotNull(parsed)
+        assertTrue(parsed!!.found)
+        assertTrue(parsed.isTimeSynced)
+        assertEquals("LyricsPlus (Apple)", parsed.provider)
+        assertEquals(2, parsed.syncedLines.size)
+        assertEquals(9615L, parsed.syncedLines[0].timestampMs)
+        assertEquals("First line", parsed.syncedLines[0].text)
+        assertEquals(19123L, parsed.syncedLines[1].timestampMs)
+
+        val untimed = LyricsRepository.timePlainLines(listOf("Line A", "Line B"), durationMs = 200_000L)
+        assertEquals(2, untimed.size)
+        assertTrue("Expected intro offset so untimed lyrics don't start at 0:00", untimed[0].timestampMs >= 8_000L)
     }
 }

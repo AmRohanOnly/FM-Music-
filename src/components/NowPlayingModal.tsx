@@ -11,6 +11,7 @@ import {
   MessageSquareQuote,
   MoreHorizontal,
   MoreVertical,
+  Music,
   Pause,
   Play,
   Radio,
@@ -69,7 +70,7 @@ function loadLyricsTheme(): LyricsThemeId {
     const raw = localStorage.getItem(LYRICS_THEME_KEY) as LyricsThemeId | null;
     if (raw && LYRICS_THEMES.some((t) => t.id === raw)) return raw;
   } catch {}
-  return 'liquid-glass';
+  return 'amoled';
 }
 
 function loadLyricsLang(): LyricsLanguageMode {
@@ -95,9 +96,11 @@ function formatTimeSec(totalSeconds: number): string {
 function buildFallbackSyncedLines(track: Track, totalDurationSec: number): SyncedDisplayLine[] {
   const safeDur = Math.max(totalDurationSec || track.duration || 180, 120);
   if (track.lyrics && track.lyrics.length > 0) {
-    const step = Math.max(3.5, (safeDur * 0.88) / track.lyrics.length);
+    const introOffsetSec = Math.min(10, Math.round(safeDur * 0.06));
+    const usableDur = Math.max(safeDur - introOffsetSec, 60);
+    const step = Math.max(3.5, (usableDur * 0.88) / track.lyrics.length);
     return track.lyrics.map((text, idx) => ({
-      timeSec: Math.min(safeDur - 1, Math.round(idx * step)),
+      timeSec: Math.min(safeDur - 1, Math.round(introOffsetSec + idx * step)),
       text,
     }));
   }
@@ -495,9 +498,11 @@ export function NowPlayingModal({
         .sort((a, b) => a.timeSec - b.timeSec);
     }
     if (lyricsData?.found && lyricsData.plainLines.length > 0) {
-      const step = Math.max(3.5, (effectiveDuration * 0.88) / lyricsData.plainLines.length);
+      const introOffsetSec = Math.min(10, Math.round(effectiveDuration * 0.06));
+      const usableDur = Math.max(effectiveDuration - introOffsetSec, 60);
+      const step = Math.max(3.5, (usableDur * 0.88) / lyricsData.plainLines.length);
       return lyricsData.plainLines.map((text, idx) => ({
-        timeSec: Math.min(effectiveDuration - 1, Math.round(idx * step)),
+        timeSec: Math.min(effectiveDuration - 1, Math.round(introOffsetSec + idx * step)),
         text,
       }));
     }
@@ -830,8 +835,18 @@ export function NowPlayingModal({
           </div>
         )}
         {activeLineIdx === -1 && syncedLines.length > 0 && (
-          <div className="px-3.5 py-1.5 text-xs font-medium text-[var(--fm-np-accent)]/85">
-            {isTrueSynced ? 'Instrumental intro · Tap any line to jump' : 'Tap any line to jump'}
+          <div className={`px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-medium text-[var(--fm-np-accent)] ${lyricsAlign === 'center' ? 'justify-center' : ''}`}>
+            <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[var(--fm-np-accent)]/15 border border-[var(--fm-np-accent)]/30">
+              <Music className={`w-3.5 h-3.5 ${state.isPlaying ? 'animate-pulse' : ''}`} />
+            </span>
+            <span className="inline-flex items-center gap-1" aria-label="Instrumental intro">
+              <span className={`w-1.5 h-1.5 rounded-full bg-[var(--fm-np-accent)] ${state.isPlaying ? 'animate-bounce' : 'opacity-60'}`} style={{ animationDelay: '0ms' }} />
+              <span className={`w-1.5 h-1.5 rounded-full bg-[var(--fm-np-accent)] ${state.isPlaying ? 'animate-bounce' : 'opacity-60'}`} style={{ animationDelay: '150ms' }} />
+              <span className={`w-1.5 h-1.5 rounded-full bg-[var(--fm-np-accent)] ${state.isPlaying ? 'animate-bounce' : 'opacity-60'}`} style={{ animationDelay: '300ms' }} />
+            </span>
+            <span className="text-white/70">
+              {isTrueSynced ? 'Instrumental intro' : 'Tap any line to jump'}
+            </span>
           </div>
         )}
 
@@ -839,6 +854,17 @@ export function NowPlayingModal({
           const isCurrent = idx === activeLineIdx;
           const dist = activeLineIdx >= 0 ? Math.abs(idx - activeLineIdx) : idx + 1;
           const opacity = isCurrent ? 1 : dist === 1 ? 0.65 : 0.36;
+          const nextLine = syncedLines[idx + 1];
+          const gapSec = nextLine ? nextLine.timeSec - line.timeSec : 0;
+          const adjustedPos = liveProgress.currentTime + 0.15 + lyricsOffsetMs / 1000;
+          const showInstrumentalBreak = Boolean(
+            isTrueSynced &&
+            isCurrent &&
+            nextLine &&
+            gapSec >= 6 &&
+            adjustedPos >= line.timeSec + 3.2 &&
+            adjustedPos < nextLine.timeSec - 0.5
+          );
 
           const activeContainerClass =
             lyricsTheme === 'karaoke'
@@ -862,8 +888,8 @@ export function NowPlayingModal({
           const seekTargetSec = Math.max(0, Math.min(effectiveDuration, line.timeSec - lyricsOffsetMs / 1000));
 
           return (
+            <div key={`${line.timeSec}_${idx}`}>
             <button
-              key={`${line.timeSec}_${idx}`}
               type="button"
               ref={isCurrent ? activeLineRef : undefined}
               aria-current={isCurrent ? 'true' : undefined}
@@ -899,6 +925,20 @@ export function NowPlayingModal({
                 </span>
               )}
             </button>
+            {showInstrumentalBreak && (
+              <div
+                aria-label="Instrumental break"
+                className={`px-3.5 py-2 flex items-center gap-2 text-[var(--fm-np-accent)] ${lyricsAlign === 'center' ? 'justify-center' : ''}`}
+              >
+                <Music className={`w-4 h-4 ${state.isPlaying ? 'animate-pulse' : ''}`} />
+                <span className="inline-flex items-center gap-1">
+                  <span className={`w-1.5 h-1.5 rounded-full bg-[var(--fm-np-accent)] ${state.isPlaying ? 'animate-bounce' : 'opacity-60'}`} style={{ animationDelay: '0ms' }} />
+                  <span className={`w-1.5 h-1.5 rounded-full bg-[var(--fm-np-accent)] ${state.isPlaying ? 'animate-bounce' : 'opacity-60'}`} style={{ animationDelay: '150ms' }} />
+                  <span className={`w-1.5 h-1.5 rounded-full bg-[var(--fm-np-accent)] ${state.isPlaying ? 'animate-bounce' : 'opacity-60'}`} style={{ animationDelay: '300ms' }} />
+                </span>
+              </div>
+            )}
+          </div>
           );
         })}
       </div>

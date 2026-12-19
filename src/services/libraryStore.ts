@@ -662,6 +662,7 @@ const STORAGE_KEYS = {
   LISTENING_HISTORY: 'fm_listening_history',
   PLAY_COUNTS: 'fm_play_counts',
   OLED_MIGRATED: 'fm_oled_v1_migrated',
+  AMOLED_DEFAULT_MIGRATED: 'fm_amoled_default_v1',
   SCHEMA_VERSION: 'fm_storage_schema_v1',
 };
 
@@ -794,7 +795,18 @@ export function runStorageMigrations(): void {
     if (!localStorage.getItem(STORAGE_KEYS.OLED_MIGRATED)) {
       localStorage.setItem(STORAGE_KEYS.OLED_MIGRATED, '1');
       if (!rawTheme || rawTheme === 'yt-dark') {
-        localStorage.setItem(STORAGE_KEYS.THEME, 'apple-liquid-glass');
+        localStorage.setItem(STORAGE_KEYS.THEME, 'oled-dynamic');
+      }
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.AMOLED_DEFAULT_MIGRATED)) {
+      localStorage.setItem(STORAGE_KEYS.AMOLED_DEFAULT_MIGRATED, '1');
+      const cur = localStorage.getItem(STORAGE_KEYS.THEME);
+      if (!cur || cur === 'apple-liquid-glass' || cur === 'LIQUID_GLASS' || cur === 'yt-dark') {
+        localStorage.setItem(STORAGE_KEYS.THEME, 'oled-dynamic');
+      }
+      const curLyricsTheme = localStorage.getItem('fm_lyrics_theme_v1');
+      if (!curLyricsTheme || curLyricsTheme === 'liquid-glass') {
+        localStorage.setItem('fm_lyrics_theme_v1', 'amoled');
       }
     }
     const currentTheme = localStorage.getItem(STORAGE_KEYS.THEME);
@@ -828,19 +840,20 @@ export function getStoredTheme(): BaseThemeId {
     if (!localStorage.getItem(STORAGE_KEYS.OLED_MIGRATED)) {
       localStorage.setItem(STORAGE_KEYS.OLED_MIGRATED, '1');
       if (!val || val === 'yt-dark') {
-        safeSetStorageItem(STORAGE_KEYS.THEME, 'apple-liquid-glass');
-        return 'apple-liquid-glass';
+        safeSetStorageItem(STORAGE_KEYS.THEME, 'oled-dynamic');
+        return 'oled-dynamic';
       }
     }
     const normalized = normalizeLegacyThemeId(val);
     if (normalized) return normalized;
   } catch {}
-  return 'apple-liquid-glass';
+  return 'oled-dynamic';
 }
 
 export function setStoredTheme(themeId: BaseThemeId): void {
   try {
     localStorage.setItem(STORAGE_KEYS.OLED_MIGRATED, '1');
+    localStorage.setItem(STORAGE_KEYS.AMOLED_DEFAULT_MIGRATED, '1');
   } catch {}
   safeSetStorageItem(STORAGE_KEYS.THEME, themeId);
 }
@@ -1480,7 +1493,7 @@ export function parseBackupJson(rawText: string): FmMusicBackup {
     : [];
 
   const theme: BaseThemeId =
-    normalizeLegacyThemeId(parsed?.settings?.theme) || 'apple-liquid-glass';
+    normalizeLegacyThemeId(parsed?.settings?.theme) || 'oled-dynamic';
 
   let accent: AccentConfig | undefined = undefined;
   if (parsed?.settings?.accent && typeof parsed.settings.accent === 'object') {

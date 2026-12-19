@@ -1138,13 +1138,16 @@ private fun FullScreenSyncedLyricsOverlay(
     }
 
     var activeIdx by remember(track.id, lines, lyricsOffsetMs) { mutableIntStateOf(-1) }
+    var adjustedPosMs by remember(track.id, lines, lyricsOffsetMs) { mutableLongStateOf(0L) }
     LaunchedEffect(track.id, lines, lyricsOffsetMs) {
         if (lines.isEmpty()) {
             activeIdx = -1
+            adjustedPosMs = 0L
             return@LaunchedEffect
         }
         app.playbackManager.progressState.collect { (posMs, _) ->
             val adjusted = posMs + lyricsOffsetMs + 180L
+            adjustedPosMs = adjusted
             val nextIdx = lines.indexOfLast { adjusted >= it.timestampMs }
             if (nextIdx != activeIdx) {
                 activeIdx = nextIdx
@@ -1269,6 +1272,16 @@ private fun FullScreenSyncedLyricsOverlay(
                             contentPadding = PaddingValues(start = 26.dp, end = 26.dp, top = 56.dp, bottom = 64.dp),
                             verticalArrangement = Arrangement.spacedBy(20.dp)
                         ) {
+                            if (activeIdx == -1 && lines.isNotEmpty() && lines.first().timestampMs >= 2_000L) {
+                                item(key = "${track.id}_intro_beat") {
+                                    InstrumentalBeatIndicatorRow(
+                                        label = if (lyricsResult?.isTimeSynced == true) "Instrumental intro" else "Music playing",
+                                        isPlaying = state.isPlaying,
+                                        centered = lyricsAlign == "CENTER",
+                                        accent = palette.accent
+                                    )
+                                }
+                            }
                             itemsIndexed(
                                 items = lines,
                                 key = { index, line -> "${track.id}_${index}_${line.timestampMs}" },
@@ -1286,9 +1299,17 @@ private fun FullScreenSyncedLyricsOverlay(
                                     animationSpec = tween(durationMillis = 200),
                                     label = "fsLyricAlpha"
                                 )
-                                val nextMs = lines.getOrNull(index + 1)?.timestampMs
-                                    ?: (lyricLine.timestampMs + 4200L)
+                                val nextLine = lines.getOrNull(index + 1)
+                                val nextMs = nextLine?.timestampMs ?: (lyricLine.timestampMs + 4200L)
+                                val gapMs = if (nextLine != null) nextLine.timestampMs - lyricLine.timestampMs else 0L
+                                val showInterlude = isCurrent &&
+                                    lyricsResult?.isTimeSynced == true &&
+                                    nextLine != null &&
+                                    gapMs >= 6_000L &&
+                                    adjustedPosMs >= lyricLine.timestampMs + 3_200L &&
+                                    adjustedPosMs < nextLine.timestampMs - 500L
 
+                                Column(modifier = Modifier.fillMaxWidth()) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1341,6 +1362,16 @@ private fun FullScreenSyncedLyricsOverlay(
                                             color = Color.White,
                                             lineHeight = (inactiveSp.value + 7f).sp,
                                             modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                                    if (showInterlude) {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        InstrumentalBeatIndicatorRow(
+                                            label = null,
+                                            isPlaying = state.isPlaying,
+                                            centered = lyricsAlign == "CENTER",
+                                            accent = palette.accent
                                         )
                                     }
                                 }
@@ -1619,6 +1650,73 @@ private fun FullScreenSyncedLyricsOverlay(
             },
             onDismiss = { showOptionsSheet = false }
         )
+    }
+}
+
+@Composable
+private fun InstrumentalBeatIndicatorRow(
+    label: String?,
+    isPlaying: Boolean,
+    centered: Boolean,
+    accent: Color
+) {
+    val infinite = rememberInfiniteTransition(label = "instrumentalBeat")
+    val phase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * kotlin.math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart
+        ),
+        label = "beatPhase"
+    )
+    val noteScale = if (isPlaying) 0.94f + 0.14f * ((kotlin.math.sin(phase) + 1f) * 0.5f) else 0.95f
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = if (centered) Arrangement.Center else Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .graphicsLayer {
+                    scaleX = noteScale
+                    scaleY = noteScale
+                }
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.16f))
+                .border(1.dp, accent.copy(alpha = 0.34f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            MusicNoteLogo(modifier = Modifier.size(18.dp), tint = accent)
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            for (i in 0..2) {
+                val dotWave = if (isPlaying) ((kotlin.math.sin(phase - i * 0.9f) + 1f) * 0.5f) else 0.35f
+                Box(
+                    modifier = Modifier
+                        .size((6f + 3f * dotWave).dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.38f + 0.58f * dotWave))
+                )
+            }
+        }
+        if (!label.isNullOrBlank()) {
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = label,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = 0.65f)
+            )
+        }
     }
 }
 

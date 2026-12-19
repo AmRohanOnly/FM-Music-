@@ -23,9 +23,9 @@
     <script>
       (function() {
         try {
-          var savedTheme = localStorage.getItem('fm_theme_id') || 'apple-liquid-glass';
-          if (savedTheme === 'yt-dark' && !localStorage.getItem('fm_oled_v1_migrated')) {
-            savedTheme = 'apple-liquid-glass';
+          var savedTheme = localStorage.getItem('fm_theme_id') || 'oled-dynamic';
+          if ((savedTheme === 'yt-dark' || savedTheme === 'apple-liquid-glass') && !localStorage.getItem('fm_amoled_default_v1')) {
+            savedTheme = 'oled-dynamic';
           }
           document.documentElement.setAttribute('data-theme', savedTheme);
           if (savedTheme.indexOf('light') !== -1 || savedTheme === 'clean-light' || savedTheme === 'ios-frost') {

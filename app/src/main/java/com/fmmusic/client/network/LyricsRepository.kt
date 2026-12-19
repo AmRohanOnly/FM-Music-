@@ -126,10 +126,12 @@ object LyricsRepository {
         val cleaned = lines.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleaned.isEmpty()) return emptyList()
         val safeDur = durationMs.coerceAtLeast(120_000L)
-        val step = ((safeDur * 0.90) / cleaned.size).toLong().coerceAtLeast(2500L)
+        val introOffsetMs = (safeDur * 0.06).toLong().coerceAtMost(10_000L)
+        val usableDur = (safeDur - introOffsetMs).coerceAtLeast(60_000L)
+        val step = ((usableDur * 0.90) / cleaned.size).toLong().coerceAtLeast(2500L)
         return cleaned.mapIndexed { idx, line ->
             SyncedLyricLine(
-                timestampMs = (idx * step).coerceAtMost((safeDur - 1500L).coerceAtLeast(0L)),
+                timestampMs = (introOffsetMs + idx * step).coerceAtMost((safeDur - 1500L).coerceAtLeast(0L)),
                 text = line
             )
         }
@@ -263,6 +265,17 @@ object LyricsRepository {
             return@withContext resolveAndCache(lrclibFree)
         }
 
+        // 4b. LyricsPlus public aggregator (Apple Music, Deezer, QQ, Musixmatch word/line-synced)
+        val lyricsPlusResult = queryLyricsPlus(
+            title = cleanTitle,
+            artist = cleanArtist,
+            durationSec = durationSec,
+            durationMs = totalDurationMs
+        )
+        if (lyricsPlusResult != null && lyricsPlusResult.isTimeSynced) {
+            return@withContext resolveAndCache(lyricsPlusResult)
+        }
+
         // 5. YouTube Music official lyrics (InnerTube next -> MPLYt browse)
         val ytmResult = if (videoId.isNotBlank()) {
             queryYouTubeMusicLyrics(videoId = videoId, durationMs = totalDurationMs)
@@ -289,6 +302,7 @@ object LyricsRepository {
             ?: lrclibExactNoDur
             ?: lrclibStructured
             ?: lrclibFree
+            ?: lyricsPlusResult
             ?: ytmResult
             ?: neteaseResult
         if (bestExistingPlain != null) {
@@ -346,6 +360,64 @@ object LyricsRepository {
             plainLines = emptyList(),
             languageMode = languageMode
         )
+    }
+
+    internal fun parseLyricsPlusJson(rawJson: String, durationMs: Long): LyricsResult? {
+        val trimmed = rawJson.trim()
+        if (!trimmed.startsWith("{")) return null
+        val root = runCatching { json.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return null
+        val arr = root["lyrics"] as? JsonArray ?: return null
+        val synced = mutableListOf<SyncedLyricLine>()
+        val plain = mutableListOf<String>()
+        for (el in arr) {
+            val item = el as? JsonObject ?: continue
+            val text = item["text"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (text.isBlank()) continue
+            plain.add(text)
+            val timeMs = item["time"]?.jsonPrimitive?.longOrNull
+                ?: item["time"]?.jsonPrimitive?.doubleOrNull?.toLong()
+            if (timeMs != null && timeMs >= 0L) {
+                synced.add(SyncedLyricLine(timestampMs = timeMs, text = text))
+            }
+        }
+        if (synced.isEmpty() && plain.isEmpty()) return null
+        val sortedSynced = synced.sortedBy { it.timestampMs }
+        val upstream = (root["metadata"] as? JsonObject)
+            ?.get("source")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val label = when {
+            upstream.isNotBlank() -> "LyricsPlus ($upstream)"
+            sortedSynced.isNotEmpty() -> "LyricsPlus (Synced)"
+            else -> "LyricsPlus"
+        }
+        return LyricsResult(
+            found = true,
+            provider = label,
+            isTimeSynced = sortedSynced.isNotEmpty(),
+            syncedLines = if (sortedSynced.isNotEmpty()) sortedSynced else timePlainLines(plain, durationMs),
+            plainLines = if (plain.isNotEmpty()) plain else sortedSynced.map { it.text }
+        )
+    }
+
+    private suspend fun queryLyricsPlus(
+        title: String,
+        artist: String,
+        durationSec: Long,
+        durationMs: Long
+    ): LyricsResult? {
+        if (title.isBlank()) return null
+        return try {
+            val body = withTimeoutOrNull(5500L) {
+                httpClient.get("https://lyricsplus.binimum.org/v2/lyrics/get") {
+                    header("User-Agent", USER_AGENT)
+                    parameter("title", title)
+                    if (artist.isNotBlank()) parameter("artist", artist)
+                    if (durationSec > 0L) parameter("duration", durationSec.toString())
+                }.bodyAsText()
+            } ?: return null
+            parseLyricsPlusJson(body, durationMs)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private suspend fun queryLrclibExact(

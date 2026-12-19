@@ -120,7 +120,7 @@ class MusicApplication : Application() {
     private val mutableLastDownloadError = MutableStateFlow<DownloadErrorInfo?>(null)
     val lastDownloadError = mutableLastDownloadError.asStateFlow()
 
-    private val mutableThemeId = MutableStateFlow("LIQUID_GLASS")
+    private val mutableThemeId = MutableStateFlow("OLED_DYNAMIC")
     val currentThemeId = mutableThemeId.asStateFlow()
 
     private val mutableAccentHex = MutableStateFlow("#F5F5F7")
@@ -135,7 +135,7 @@ class MusicApplication : Application() {
     private val mutableDynamicColorEnabled = MutableStateFlow(true)
     val dynamicColorEnabled = mutableDynamicColorEnabled.asStateFlow()
 
-    private val mutableLyricsThemeId = MutableStateFlow("LIQUID_GLASS")
+    private val mutableLyricsThemeId = MutableStateFlow("AMOLED")
     val lyricsThemeId = mutableLyricsThemeId.asStateFlow()
 
     private val mutableLyricsLanguageId = MutableStateFlow("ORIGINAL")
@@ -218,10 +218,22 @@ class MusicApplication : Application() {
             prefs.getBoolean(PREF_CLEAN_SLATE_V47, false)
         }.getOrDefault(false)
 
+        val migratedAmoledDefault = runCatching {
+            prefs.getBoolean(PREF_AMOLED_DEFAULT_V1, false)
+        }.getOrDefault(false)
+
         // Load scalar preferences safely per-key so one corrupt value never aborts others
         runCatching {
-            val savedTheme = prefs.getString(PREF_THEME_ID, "LIQUID_GLASS") ?: "LIQUID_GLASS"
-            mutableThemeId.value = if (savedTheme == "YT_DARK") "LIQUID_GLASS" else savedTheme
+            val rawSavedTheme = prefs.getString(PREF_THEME_ID, null)
+            val resolvedTheme = when {
+                rawSavedTheme.isNullOrBlank() || rawSavedTheme == "YT_DARK" -> "OLED_DYNAMIC"
+                !migratedAmoledDefault && rawSavedTheme == "LIQUID_GLASS" -> "OLED_DYNAMIC"
+                else -> rawSavedTheme
+            }
+            mutableThemeId.value = resolvedTheme
+            if (!migratedAmoledDefault) {
+                prefs.edit().putString(PREF_THEME_ID, resolvedTheme).apply()
+            }
         }
         runCatching {
             val savedAccent = prefs.getString(PREF_ACCENT_HEX, "#F5F5F7") ?: "#F5F5F7"
@@ -232,7 +244,21 @@ class MusicApplication : Application() {
             }
         }
         runCatching { mutableDynamicColorEnabled.value = prefs.getBoolean(PREF_DYNAMIC_COLOR, true) }
-        runCatching { mutableLyricsThemeId.value = prefs.getString(PREF_LYRICS_THEME, "LIQUID_GLASS") ?: "LIQUID_GLASS" }
+        runCatching {
+            val rawLyricsTheme = prefs.getString(PREF_LYRICS_THEME, null)
+            val resolvedLyricsTheme = when {
+                rawLyricsTheme.isNullOrBlank() -> "AMOLED"
+                !migratedAmoledDefault && rawLyricsTheme == "LIQUID_GLASS" -> "AMOLED"
+                else -> rawLyricsTheme
+            }
+            mutableLyricsThemeId.value = resolvedLyricsTheme
+            if (!migratedAmoledDefault) {
+                prefs.edit()
+                    .putString(PREF_LYRICS_THEME, resolvedLyricsTheme)
+                    .putBoolean(PREF_AMOLED_DEFAULT_V1, true)
+                    .apply()
+            }
+        }
         runCatching { mutableLyricsLanguageId.value = prefs.getString(PREF_LYRICS_LANG, "ORIGINAL") ?: "ORIGINAL" }
         runCatching { mutableDynamicIslandEnabled.value = prefs.getBoolean(PREF_DYNAMIC_ISLAND, false) }
         runCatching { mutableCrossfadeSeconds.value = prefs.getInt(PREF_CROSSFADE_SECONDS, 0).coerceIn(0, 12) }
@@ -642,7 +668,10 @@ class MusicApplication : Application() {
 
     fun setTheme(themeId: String) {
         mutableThemeId.value = themeId
-        prefs.edit().putString(PREF_THEME_ID, themeId).apply()
+        prefs.edit()
+            .putString(PREF_THEME_ID, themeId)
+            .putBoolean(PREF_AMOLED_DEFAULT_V1, true)
+            .apply()
     }
 
     fun setAccent(accentHex: String) {
@@ -1885,6 +1914,7 @@ class MusicApplication : Application() {
         private const val PREF_HISTORY = "pref_history_v1"
         private const val PREF_PLAY_COUNTS = "pref_play_counts_v1"
         private const val PREF_CLEAN_SLATE_V47 = "pref_clean_slate_v47"
+        private const val PREF_AMOLED_DEFAULT_V1 = "pref_amoled_default_v1"
         private const val PREF_DOWNLOAD_URIS = "pref_download_uris_v1"
         private const val PREF_DOWNLOADED_TRACKS = "pref_downloaded_tracks_v1"
         private const val PREF_LOCAL_MEDIA_FOLDERS = "pref_local_media_folders_v1"

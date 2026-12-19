@@ -787,6 +787,48 @@ describe('libraryStore, lyricsService, and inAppPlayerManager', () => {
     }
   });
 
+  it('defaults to AMOLED (oled-dynamic) theme and parses LyricsPlus synced lines in fetchLyricsBundle', async () => {
+    storage.clear();
+    const { getStoredTheme } = await import('../src/services/libraryStore');
+    assert.equal(getStoredTheme(), 'oled-dynamic');
+
+    const { fetchLyricsBundle } = await import('../src/services/musicBackendCore');
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('lrclib.net')) {
+        return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('lyricsplus.binimum.org/v2/lyrics/get')) {
+        return new Response(
+          JSON.stringify({
+            metadata: { source: 'Apple' },
+            lyrics: [
+              { time: 9615, duration: 5000, text: 'First synced line' },
+              { time: 20500, duration: 4000, text: 'Second synced line' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+    try {
+      const res = await fetchLyricsBundle({
+        title: 'Demo Song',
+        artist: 'Demo Artist',
+        duration: 210,
+      });
+      assert.equal(res.found, true);
+      assert.equal(res.provider, 'LyricsPlus (Apple)');
+      assert.equal(res.syncedLines.length, 2);
+      assert.equal(res.syncedLines[0].time, 9.615);
+      assert.equal(res.syncedLines[1].text, 'Second synced line');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it('triggers next-track pre-fetch and dual-deck overlap crossfade cleanly', async () => {
     storage.clear();
     mockNavigator.onLine = true;

@@ -2058,8 +2058,58 @@ export async function fetchLyricsBundle(params: {
     return { found: false, provider: 'Lyrics.ovh', syncedLines: [], plainLines: [] };
   }
 
+  const tryLyricsPlus = async () => {
+    const targetTitle = cleanTitle || rawTitle;
+    if (!targetTitle) return null;
+    try {
+      const qs = new URLSearchParams({
+        title: targetTitle,
+        ...(cleanArtist ? { artist: cleanArtist } : {}),
+        ...(duration > 0 ? { duration: String(Math.round(duration)) } : {}),
+      });
+      const r = await fetch(`https://lyricsplus.binimum.org/v2/lyrics/get?${qs.toString()}`, {
+        headers: { 'User-Agent': 'FM-Music-Player/1.0 (https://github.com/fm-music)' },
+        signal: AbortSignal.timeout(5500),
+      });
+      if (!r.ok) return null;
+      const data: any = await r.json();
+      const rawLines = Array.isArray(data?.lyrics) ? data.lyrics : [];
+      if (rawLines.length === 0) return null;
+      const syncedLines: Array<{ time: number; text: string }> = [];
+      const plainLines: string[] = [];
+      for (const entry of rawLines) {
+        const text = String(entry?.text || '').trim();
+        if (!text) continue;
+        plainLines.push(text);
+        const timeMs = Number(entry?.time);
+        if (Number.isFinite(timeMs) && timeMs >= 0) {
+          syncedLines.push({ time: timeMs / 1000, text });
+        }
+      }
+      if (syncedLines.length === 0 && plainLines.length === 0) return null;
+      syncedLines.sort((a, b) => a.time - b.time);
+      const upstream = String(data?.metadata?.source || '').trim();
+      const label = upstream
+        ? `LyricsPlus (${upstream})`
+        : syncedLines.length > 0
+          ? 'LyricsPlus (Synced)'
+          : 'LyricsPlus';
+      return {
+        found: true,
+        provider: label,
+        syncedLines,
+        plainLines: plainLines.length > 0 ? plainLines : syncedLines.map((l) => l.text),
+      };
+    } catch {
+      return null;
+    }
+  };
+
   const lrc = await tryLrclib();
   if (lrc && lrc.syncedLines.length > 0) return finishWithLanguage(lrc);
+
+  const lyricsPlus = providerPref !== 'lrclib' ? await tryLyricsPlus() : null;
+  if (lyricsPlus && lyricsPlus.syncedLines.length > 0) return finishWithLanguage(lyricsPlus);
 
   const ytm = providerPref !== 'lrclib' ? await tryYouTubeMusicLyrics() : null;
   if (ytm && ytm.syncedLines.length > 0) return finishWithLanguage(ytm);
@@ -2068,6 +2118,7 @@ export async function fetchLyricsBundle(params: {
   if (netease && netease.syncedLines.length > 0) return finishWithLanguage(netease);
 
   if (lrc) return finishWithLanguage(lrc);
+  if (lyricsPlus) return finishWithLanguage(lyricsPlus);
   if (ytm) return finishWithLanguage(ytm);
   if (netease) return finishWithLanguage(netease);
 

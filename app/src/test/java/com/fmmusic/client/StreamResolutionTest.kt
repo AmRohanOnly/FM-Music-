@@ -124,7 +124,7 @@ class StreamResolutionTest {
         val coreTitle = InnerTubeClientService.extractCoreSaavnTitleHelper("NYPD (Official Audio)", "Baggh-e SMG")
         assertEquals("nypd", coreTitle)
 
-        val good = InnerTubeClientService.SaavnCandidate(
+        val good = InnerTubeClientService.Companion.SaavnCandidate(
             title = "NYPD",
             artists = "Baggh-e SMG",
             album = "F.A.T.H.E.R",

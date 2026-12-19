@@ -1132,18 +1132,18 @@ export function NowPlayingModal({
               )}
             </div>
 
-            {recoveryState.isReconnecting && !state.errorMessage && (
+            {recoveryState.isReconnecting && (
               <div
                 role="status"
                 aria-live="polite"
-                className="w-full my-2 rounded-[16px] bg-white/10 border border-white/20 px-4 py-2 flex items-center justify-between gap-3"
+                className="w-full my-2 rounded-[16px] bg-white/10 border border-white/20 px-4 py-2.5 flex items-center justify-between gap-3"
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--fm-np-accent)] shrink-0" />
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Loader2 className="w-4 h-4 animate-spin text-[var(--fm-np-accent)] shrink-0" />
                   <span className="text-xs text-white/90 truncate tabular-nums">
                     {displayTime > 2
-                      ? `Reconnecting stream at ${formatTimeSec(displayTime)}...`
-                      : 'Reconnecting stream...'}
+                      ? `Loading stream at ${formatTimeSec(displayTime)}...`
+                      : 'Loading stream...'}
                   </span>
                 </div>
                 <button
@@ -1156,15 +1156,16 @@ export function NowPlayingModal({
               </div>
             )}
 
-            {state.errorMessage && (
+            {state.errorMessage && !recoveryState.isReconnecting && (
               <div
-                role="alert"
-                className="w-full my-2 rounded-[16px] bg-rose-500/20 border border-rose-500/40 px-4 py-2.5 flex items-center justify-between gap-3"
+                role="status"
+                aria-live="polite"
+                className="w-full my-2 rounded-[16px] bg-white/10 border border-white/20 px-4 py-2.5 flex items-center justify-between gap-3"
               >
                 <div className="min-w-0">
-                  <div className="text-xs text-white leading-snug">{state.errorMessage}</div>
+                  <div className="text-xs text-white/90 leading-snug truncate">{state.errorMessage}</div>
                   {displayTime > 2 && (
-                    <div className="text-[11px] text-white/75 tabular-nums mt-0.5">
+                    <div className="text-[11px] text-white/70 tabular-nums mt-0.5">
                       Position saved at {formatTimeSec(displayTime)}
                     </div>
                   )}
@@ -1174,7 +1175,7 @@ export function NowPlayingModal({
                   onClick={onRetryTrack}
                   className="shrink-0 px-3.5 py-1.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-semibold cursor-pointer"
                 >
-                  Retry
+                  Play
                 </button>
               </div>
             )}

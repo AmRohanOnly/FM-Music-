@@ -230,6 +230,8 @@ class InAppPlayerManager {
     wasPlaying: boolean;
   } | null = null;
   private networkResumeTimer: any = null;
+  private autoRetryTimer: any = null;
+  private autoRetryAttempt = 0;
   private pendingSeekAttempts = 0;
   private audioLoadSeq = 0;
   private awaitingSrcAssignment = false;
@@ -491,6 +493,53 @@ class InAppPlayerManager {
     );
   }
 
+  private clearAutoRetryTimer(resetAttempt = false) {
+    if (this.autoRetryTimer) {
+      clearTimeout(this.autoRetryTimer);
+      this.autoRetryTimer = null;
+    }
+    if (resetAttempt) {
+      this.autoRetryAttempt = 0;
+    }
+  }
+
+  private scheduleAutoReconnect(track: Track, resumeSec: number) {
+    this.clearAutoRetryTimer(false);
+    const delaySteps = [2500, 4000, 6000, 10000, 15000];
+    const delayMs = delaySteps[Math.min(this.autoRetryAttempt, delaySteps.length - 1)];
+    this.autoRetryAttempt += 1;
+    this.autoRetryTimer = setTimeout(() => {
+      this.autoRetryTimer = null;
+      if (this.state.currentTrack?.id !== track.id) return;
+      if (!this.lastActiveWasPlaying && !this.pendingNetworkResume) return;
+      if (this.isAudioActivelyPlayingFromBuffer()) {
+        this.pendingNetworkResume = null;
+        this.clearAutoRetryTimer(true);
+        this.state.isReconnecting = false;
+        this.state.isBuffering = false;
+        this.state.errorMessage = null;
+        this.state.interruptedPositionSec = undefined;
+        this.publish();
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        // Stay in loading state and re-check gently until connectivity returns
+        this.scheduleAutoReconnect(track, resumeSec);
+        return;
+      }
+      const latestResumeSec = Math.max(
+        resumeSec,
+        this.getPreservedTrackPositionSec(track.id, this.audioFallback)
+      );
+      this.failedSourcesForTrack.clear();
+      this.streamRecoveryCount = 0;
+      this.isRecoveringStream = false;
+      this.pendingNetworkResume = null;
+      this.playTrack(track, [...this.state.queue], false, latestResumeSec, { isRecovery: true });
+    }, delayMs);
+    (this.autoRetryTimer as any)?.unref?.();
+  }
+
   private markConnectionLostWaiting(track: Track, resumeSec: number) {
     const safeSec = Math.max(0, Math.floor(resumeSec));
     this.lastKnownActiveTrackId = track.id;
@@ -504,10 +553,11 @@ class InAppPlayerManager {
     this.state.currentTime = safeSec;
     this.state.interruptedPositionSec = safeSec > 0 ? safeSec : undefined;
     this.state.isPlaying = false;
-    this.state.isBuffering = false;
+    this.state.isBuffering = true;
     this.state.isReconnecting = true;
-    this.state.errorMessage = 'Connection lost — waiting to resume...';
+    this.state.errorMessage = null;
     this.persistCurrentTrackResume(true);
+    this.scheduleAutoReconnect(track, safeSec);
     this.publish();
   }
 
@@ -586,6 +636,7 @@ class InAppPlayerManager {
         this.getPreservedTrackPositionSec(pending.track.id, this.audioFallback)
       );
       this.pendingNetworkResume = null;
+      this.clearAutoRetryTimer(true);
       this.failedSourcesForTrack.clear();
       this.streamRecoveryCount = 0;
       this.isRecoveringStream = false;
@@ -657,6 +708,7 @@ class InAppPlayerManager {
       this.state.isBuffering = false;
       this.state.isReconnecting = false;
       this.state.errorMessage = null;
+      this.clearAutoRetryTimer(true);
       this.lastActiveWasPlaying = true;
       audio.playbackRate = this.state.playbackRate;
       if (this.state.currentTrack) {
@@ -799,6 +851,7 @@ class InAppPlayerManager {
         this.state.errorMessage = null;
         this.state.interruptedPositionSec = undefined;
         this.pendingNetworkResume = null;
+        this.clearAutoRetryTimer(true);
         this.lastActiveWasPlaying = true;
         this.publish();
       }
@@ -1414,8 +1467,11 @@ class InAppPlayerManager {
     this.state.currentTime = resumeSec;
     this.state.interruptedPositionSec = resumeSec > 0 ? resumeSec : undefined;
     this.state.isReconnecting = true;
+    this.state.isBuffering = true;
+    this.state.errorMessage = null;
     this.awaitingSrcAssignment = resumeSec > 2;
     this.awaitingMetadataLoadSeq = 0;
+    this.publish();
     try {
       const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
       if (isOffline) {
@@ -1425,7 +1481,9 @@ class InAppPlayerManager {
       }
 
       const currentSource = String(this.state.streamSource || '').trim();
-      if (currentSource) {
+      // Keep the active source eligible on the first recovery pass (handles brief TCP/CDN drops
+      // without locking out a healthy 320kbps stream like saavn_adfree_320).
+      if (currentSource && this.streamRecoveryCount >= 1) {
         this.failedSourcesForTrack.add(currentSource);
       }
 
@@ -1493,6 +1551,12 @@ class InAppPlayerManager {
           break;
         }
         this.streamRecoveryCount += 1;
+        if (this.streamRecoveryCount > 1) {
+          await new Promise((r) => setTimeout(r, 350 * this.streamRecoveryCount));
+          if (this.activeExtractionRequestId !== expectedReqId || this.state.currentTrack?.id !== track.id) {
+            return;
+          }
+        }
         const excludedList = [...this.failedSourcesForTrack];
 
         if (track.youtubeId) {
@@ -1620,30 +1684,30 @@ class InAppPlayerManager {
       Math.floor(Math.max(startSec, this.lastKnownActiveTrackId === track.id ? this.lastKnownActiveTimeSec : 0))
     );
     if (!this.adFreeOnly && track.youtubeId) {
+      this.clearAutoRetryTimer(true);
       this.state.isReconnecting = false;
       this.state.interruptedPositionSec = undefined;
       this.playViaYouTubeIframe(track, preservedSec);
       return;
     }
-    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
     this.lastKnownActiveTrackId = track.id;
     this.lastKnownActiveTimeSec = preservedSec;
     this.state.currentTime = preservedSec;
     this.state.interruptedPositionSec = preservedSec > 0 ? preservedSec : undefined;
     this.state.isPlaying = false;
-    this.state.isBuffering = false;
-    this.state.isReconnecting = isOffline;
-    this.state.errorMessage = isOffline
-      ? 'Connection lost — waiting to resume...'
-      : 'No ad-free audio stream found for this track.';
-    if (!this.pendingNetworkResume && (preservedSec > 0 || isOffline)) {
-      this.pendingNetworkResume = {
-        track,
-        queue: [...this.state.queue],
-        resumeSec: preservedSec,
-        wasPlaying: true,
-      };
-    }
+    // Stay in loading / reconnecting state instead of showing an error banner,
+    // and auto-retry in the background so playback resumes seamlessly at the saved position.
+    this.state.isBuffering = true;
+    this.state.isReconnecting = true;
+    this.state.errorMessage = null;
+    this.pendingNetworkResume = {
+      track,
+      queue: [...this.state.queue],
+      resumeSec: preservedSec,
+      wasPlaying: true,
+    };
+    this.persistCurrentTrackResume(true);
+    this.scheduleAutoReconnect(track, preservedSec);
     this.publish();
   }
 
@@ -1706,9 +1770,11 @@ class InAppPlayerManager {
     this.lastActiveWasPlaying = true;
     if (!isRecovery) {
       this.pendingNetworkResume = null;
+      this.clearAutoRetryTimer(true);
       this.state.isReconnecting = false;
       this.state.interruptedPositionSec = undefined;
     } else {
+      this.clearAutoRetryTimer(false);
       this.state.isReconnecting = true;
       this.state.interruptedPositionSec = startSec > 0 ? startSec : undefined;
     }
@@ -2273,6 +2339,7 @@ class InAppPlayerManager {
     if (!track) return;
     const resumeSec = this.getPreservedTrackPositionSec(track.id, this.audioFallback);
     this.pendingNetworkResume = null;
+    this.clearAutoRetryTimer(true);
     this.failedSourcesForTrack.clear();
     this.streamRecoveryCount = 0;
     this.isRecoveringStream = false;
@@ -2393,11 +2460,14 @@ class InAppPlayerManager {
     this.endedAutoplayRequestId += 1;
     this.lastActiveWasPlaying = false;
     this.pendingNetworkResume = null;
+    this.clearAutoRetryTimer(true);
     if (this.networkResumeTimer) {
       clearTimeout(this.networkResumeTimer);
       this.networkResumeTimer = null;
     }
     this.state.isReconnecting = false;
+    this.state.isBuffering = false;
+    this.state.errorMessage = null;
     this.state.interruptedPositionSec = undefined;
     this.clearActiveFade();
     this.clearOutgoingCrossfadeDeck();
@@ -2853,6 +2923,7 @@ class InAppPlayerManager {
     if (this.sleepInterval) clearInterval(this.sleepInterval);
     if (this.seekDebounceTimeout) clearTimeout(this.seekDebounceTimeout);
     if (this.networkResumeTimer) clearTimeout(this.networkResumeTimer);
+    this.clearAutoRetryTimer(true);
     this.clearActiveFade();
     this.clearOutgoingCrossfadeDeck();
     if (this.audioFallback) {

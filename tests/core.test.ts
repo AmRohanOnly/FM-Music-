@@ -743,6 +743,50 @@ describe('libraryStore, lyricsService, and inAppPlayerManager', () => {
     }
   });
 
+  it('stays in loading/reconnecting state with auto-retry instead of showing ad-free error when network fails while navigator.onLine is true', async () => {
+    storage.clear();
+    mockNavigator.onLine = true;
+    const { inAppPlayer } = await import('../src/services/inAppPlayerManager');
+
+    const track = {
+      id: 'peekaboo-test',
+      youtubeId: 'peekaboo123',
+      title: 'Peekaboo',
+      artist: 'Apeksha Dandekar, Benny Dayal & Mandeep Sethi',
+      vibe: 'Chill' as const,
+      duration: 342,
+      durationFormatted: '5:42',
+      thumbnail: 'https://i.ytimg.com/vi/dX3k_QDnzHE/hqdefault.jpg',
+    };
+
+    try {
+      inAppPlayer.setAdFreeOnly(true);
+      (inAppPlayer as any).state.currentTrack = track;
+      (inAppPlayer as any).state.queue = [track];
+      (inAppPlayer as any).state.queueIndex = 0;
+      (inAppPlayer as any).lastKnownActiveTrackId = track.id;
+      (inAppPlayer as any).lastKnownActiveTimeSec = 197;
+
+      // Simulate exhaustion of fetch attempts while browser still reports navigator.onLine === true
+      (inAppPlayer as any).handleAdFreeStreamUnavailable(track, 197);
+
+      const s = inAppPlayer.getState();
+      assert.equal(s.errorMessage, null);
+      assert.equal(s.isReconnecting, true);
+      assert.equal(s.isBuffering, true);
+      assert.equal(s.currentTime, 197);
+      assert.equal(s.interruptedPositionSec, 197);
+      assert.ok((inAppPlayer as any).autoRetryTimer, 'expected background auto-retry timer to be scheduled');
+
+      inAppPlayer.pause();
+      assert.equal((inAppPlayer as any).autoRetryTimer, null);
+      assert.equal(inAppPlayer.getState().isReconnecting, false);
+      assert.equal(inAppPlayer.getState().isBuffering, false);
+    } finally {
+      inAppPlayer.destroy();
+    }
+  });
+
   it('triggers next-track pre-fetch and dual-deck overlap crossfade cleanly', async () => {
     storage.clear();
     mockNavigator.onLine = true;

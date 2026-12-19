@@ -39,7 +39,8 @@ class StreamResolutionTest {
         val lines = clip.lines()
         assertEquals(3, lines.size)
         assertTrue(lines[0].contains("vid$total"))
-        assertTrue(lines[0].contains("Stage$total: OK"))
+        val expectedLatestStatus = if (total % 2 == 0) "OK" else "MISS"
+        assertTrue(lines[0].contains("Stage$total: $expectedLatestStatus"))
 
         StreamDiagnosticsLog.clear()
         assertTrue(StreamDiagnosticsLog.events.value.isEmpty())

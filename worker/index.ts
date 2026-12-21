@@ -5,12 +5,15 @@ import {
   fetchLyricsBundle,
   fetchRegionalCharts,
   fetchReleaseCatalog,
+  fetchSuggestionsBundle,
   fetchUpNextSuggestions,
   fetchYouTubeMusicAlbumPage,
   fetchYouTubeMusicArtistPage,
   fetchYouTubeMusicSearchSuggestions,
   importExternalPlaylist,
   isAllowedArtworkUrl,
+  isSpotifyApiConfigured,
+  normalizeSearchMode,
   OFFICIAL_GITHUB_REPO,
   searchYouTubeMusic,
   USER_AGENT,
@@ -27,6 +30,8 @@ interface WorkerEnv {
   GITHUB_REPO?: string;
   FM_APP_VERSION?: string;
   PAGES_ORIGIN?: string;
+  SPOTIFY_CLIENT_ID?: string;
+  SPOTIFY_CLIENT_SECRET?: string;
 }
 
 const CORS_HEADERS: Record<string, string> = {
@@ -75,15 +80,16 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
 
   if (path === '/api/search') {
     const query = getParam(url, 'q');
+    const mode = normalizeSearchMode(getParam(url, 'mode', 'songs'));
     if (!query) {
       return jsonResponse({ error: 'Search query is required' }, 400);
     }
     try {
-      const items = await searchYouTubeMusic(query, 20);
-      return jsonResponse({ query, totalResults: items.length, items });
+      const items = await searchYouTubeMusic(query, 20, mode);
+      return jsonResponse({ query, mode, totalResults: items.length, items });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Search failed';
-      return jsonResponse({ error: message, items: [] }, 500);
+      return jsonResponse({ error: message, mode, items: [] }, 500);
     }
   }
 
@@ -172,23 +178,87 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
     }
   }
 
-  if (path.startsWith('/api/suggestions/')) {
-    const cleanId = decodeURIComponent(path.slice('/api/suggestions/'.length)).trim();
-    if (!cleanId) {
-      return jsonResponse({ tracks: [] });
-    }
-    const mode = getParam(url, 'mode');
+  const parseExcludeIds = (raw: string): string[] =>
+    raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  const spotifyEnv = {
+    clientId: env.SPOTIFY_CLIENT_ID,
+    clientSecret: env.SPOTIFY_CLIENT_SECRET,
+  };
+
+  if (path === '/api/suggestions') {
+    const source = getParam(url, 'source', 'auto');
+    const limit = Number(getParam(url, 'limit', '0')) || undefined;
     try {
-      const tracks = await fetchUpNextSuggestions(cleanId, getParam(url, 'q'), {
-        targetCount: mode === 'radio' ? 24 : 20,
+      const bundle = await fetchSuggestionsBundle({
+        videoId: getParam(url, 'videoId'),
+        q: getParam(url, 'q'),
         artist: getParam(url, 'artist'),
         title: getParam(url, 'title'),
         vibe: getParam(url, 'vibe'),
+        mode: getParam(url, 'mode'),
         tuner: getParam(url, 'tuner', 'all'),
+        source,
+        excludeIds: parseExcludeIds(getParam(url, 'exclude')),
+        limit,
+        spotifyEnv,
       });
-      return jsonResponse({ videoId: cleanId, tracks });
+      return jsonResponse(bundle);
     } catch {
-      return jsonResponse({ videoId: cleanId, tracks: [] });
+      return jsonResponse({
+        source: source === 'spotify' ? 'spotify' : source === 'ytm' ? 'ytm' : 'auto',
+        resolvedSource: 'youtube_music',
+        spotifyConfigured: isSpotifyApiConfigured(spotifyEnv),
+        spotifyMode: 'none',
+        tracks: [],
+        spotifyTracks: [],
+      });
+    }
+  }
+
+  if (path.startsWith('/api/suggestions/')) {
+    const cleanId = decodeURIComponent(path.slice('/api/suggestions/'.length)).trim();
+    const source = getParam(url, 'source', 'auto');
+    const limit = Number(getParam(url, 'limit', '0')) || undefined;
+    if (!cleanId) {
+      return jsonResponse({
+        source: 'auto',
+        resolvedSource: 'youtube_music',
+        spotifyConfigured: isSpotifyApiConfigured(spotifyEnv),
+        spotifyMode: 'none',
+        tracks: [],
+        spotifyTracks: [],
+      });
+    }
+    const mode = getParam(url, 'mode');
+    try {
+      const bundle = await fetchSuggestionsBundle({
+        videoId: cleanId,
+        q: getParam(url, 'q'),
+        artist: getParam(url, 'artist'),
+        title: getParam(url, 'title'),
+        vibe: getParam(url, 'vibe'),
+        mode,
+        tuner: getParam(url, 'tuner', 'all'),
+        source,
+        excludeIds: parseExcludeIds(getParam(url, 'exclude')),
+        limit,
+        spotifyEnv,
+      });
+      return jsonResponse(bundle);
+    } catch {
+      return jsonResponse({
+        videoId: cleanId,
+        source: source === 'spotify' ? 'spotify' : source === 'ytm' ? 'ytm' : 'auto',
+        resolvedSource: 'youtube_music',
+        spotifyConfigured: isSpotifyApiConfigured(spotifyEnv),
+        spotifyMode: 'none',
+        tracks: [],
+        spotifyTracks: [],
+      });
     }
   }
 
@@ -198,6 +268,7 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
     const artist = getParam(url, 'artist');
     const vibe = getParam(url, 'vibe');
     const tuner = getParam(url, 'tuner', 'all');
+    const excludeIds = parseExcludeIds(getParam(url, 'exclude'));
     const q = getParam(url, 'q', `${artist} ${title}`.trim());
     if (!videoId && !q) {
       return jsonResponse({ tracks: [] });
@@ -209,6 +280,7 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         title,
         vibe,
         tuner,
+        excludeIds,
       });
       return jsonResponse({ tracks });
     } catch {

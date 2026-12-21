@@ -60,6 +60,15 @@ export class BoundedLruCache<K, V> {
   }
 }
 
+export type SearchMode = 'songs' | 'youtube';
+export type SuggestionSource = 'auto' | 'spotify' | 'ytm';
+export type SpotifyMode = 'api' | 'public_embed' | 'none';
+
+export interface SpotifyEnvConfig {
+  clientId?: string;
+  clientSecret?: string;
+}
+
 export interface ParsedMusicTrack {
   id: string;
   youtubeId: string;
@@ -69,7 +78,23 @@ export interface ParsedMusicTrack {
   duration: string;
   durationSeconds: number;
   thumbnailUrl: string;
-  source: 'youtube_music' | 'youtube_video';
+  source: 'youtube_music' | 'youtube_video' | 'spotify_api' | 'spotify_embed';
+  isSpotify?: boolean;
+  spotifyId?: string;
+  spotifyUri?: string;
+  spotifyUrl?: string;
+  spotifyPlaylist?: string;
+}
+
+export interface SuggestionsBundle {
+  videoId?: string;
+  source: SuggestionSource;
+  resolvedSource: 'spotify_api' | 'spotify_embed' | 'youtube_music' | 'mixed';
+  spotifyConfigured: boolean;
+  spotifyMode: SpotifyMode;
+  spotifyPlaylist?: string;
+  tracks: ParsedMusicTrack[];
+  spotifyTracks: ParsedMusicTrack[];
 }
 
 export interface ExtractedStreamEntry {
@@ -742,12 +767,301 @@ export async function fetchRegionalCharts(
   }
 }
 
-export async function searchYouTubeMusic(
+export function normalizeSearchMode(raw?: string): SearchMode {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (clean === 'youtube' || clean === 'video' || clean === 'videos' || clean === 'yt' || clean === 'all') {
+    return 'youtube';
+  }
+  return 'songs';
+}
+
+export function normalizeSuggestionSource(raw?: string): SuggestionSource {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (clean === 'spotify') return 'spotify';
+  if (clean === 'ytm' || clean === 'youtube' || clean === 'youtube_music') return 'ytm';
+  return 'auto';
+}
+
+const NON_MUSIC_TITLE_RE =
+  /(?:\b(?:podcast|full\s+podcast|vlog|reaction|interview|trailer|teaser|making\s+of|behind\s+the\s+scenes|full\s+episode|full\s+movie|whatsapp\s+status|status\s+video|tutorial|explained|unboxing|gameplay|walkthrough|news\s+update|press\s+conference|stand[\s-]?up\s+comedy|movie\s+review|book\s+summary)\b|#shorts\b|\byt\s*shorts\b)/i;
+
+const SHORT_CLIP_TITLE_RE =
+  /(?:\b(?:short\s+clip|30\s*sec|15\s*sec|ringtone|dialogue\s+status)\b|#shorts\b)/i;
+
+export function isLikelyMusicSongTrack(
+  track: Pick<ParsedMusicTrack, 'title' | 'artist' | 'durationSeconds'>,
+  options: { minDurationSec?: number; maxDurationSec?: number } = {}
+): boolean {
+  const title = String(track.title || '').trim();
+  if (!title) return false;
+  const minDurationSec = options.minDurationSec ?? 45;
+  const maxDurationSec = options.maxDurationSec ?? 720; // 12 minutes
+  const dur = Number(track.durationSeconds);
+  if (Number.isFinite(dur) && dur > 0) {
+    if (dur < minDurationSec || dur > maxDurationSec) return false;
+  }
+  if (NON_MUSIC_TITLE_RE.test(title) || SHORT_CLIP_TITLE_RE.test(title)) {
+    return false;
+  }
+  return true;
+}
+
+export function extractPrimaryArtist(rawArtist: string): string {
+  const clean = String(rawArtist || '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return '';
+  const first = clean
+    .split(/\s*(?:,|;|&|\bfeat\.?|\bft\.?|\bfeaturing\b|\bwith\b|\bx\b|×|\||•)\s*/i)[0]
+    ?.trim();
+  return (first || clean).toLowerCase();
+}
+
+export function normalizeSuggestionKey(
+  rawTitle: string,
+  rawArtist: string
+): { normalizedTitle: string; primaryArtist: string; signature: string } {
+  const strippedTitle = String(rawTitle || '')
+    .toLowerCase()
+    .replace(/\u00A0/g, ' ')
+    .replace(
+      /[\(\[\{]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric(?:s)?\s*video|visualizer|hd|4k|mv)|lyric(?:s)?(?:\s*video)?|audio(?:\s*only)?|visualizer|hd|hq|4k|remaster(?:ed)?(?:\s*\d{4})?|full\s*(?:song|video|audio)|from\s*["'“”]?[^)\]}]*|feat\.?[^)\]}]*|ft\.?[^)\]}]*)\s*[\)\]\}]/gi,
+      ' '
+    )
+    .replace(
+      /\s*[-–—|•]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric(?:s)?\s*video|visualizer|hd|4k|mv)|lyric(?:s)?(?:\s*video)?|audio(?:\s*only)?|visualizer|full\s*(?:song|video|audio)|remaster(?:ed)?(?:\s*\d{4})?)\s*$/gi,
+      ' '
+    )
+    .replace(/\b(?:feat\.?|ft\.?|featuring)\s+[^-|•]+/gi, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const primaryArtist = extractPrimaryArtist(rawArtist)
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const signature = `${strippedTitle}|${primaryArtist}`;
+  return { normalizedTitle: strippedTitle, primaryArtist, signature };
+}
+
+export function diversifySuggestionsByArtist<T extends { artist: string }>(
+  tracks: T[],
+  options: { maxPerArtist?: number } = {}
+): T[] {
+  if (tracks.length <= 2) return [...tracks];
+  const maxPerArtist = Math.max(1, options.maxPerArtist ?? Math.max(2, Math.min(3, Math.ceil(tracks.length / 5))));
+  const remaining = tracks.map((track, idx) => ({
+    track,
+    artistKey: extractPrimaryArtist(track.artist) || `__unknown_${idx}`,
+  }));
+
+  const ordered: T[] = [];
+  const artistCounts = new Map<string, number>();
+  let lastArtist = '';
+
+  const pickNextIndex = (allowRepeatLast: boolean, respectCap: boolean): number => {
+    for (let i = 0; i < remaining.length; i++) {
+      const candidate = remaining[i];
+      const count = artistCounts.get(candidate.artistKey) ?? 0;
+      if (respectCap && count >= maxPerArtist) continue;
+      if (!allowRepeatLast && candidate.artistKey === lastArtist) continue;
+      return i;
+    }
+    return -1;
+  };
+
+  while (remaining.length > 0) {
+    let idx = pickNextIndex(false, true);
+    if (idx === -1) idx = pickNextIndex(true, true);
+    if (idx === -1) break;
+    const [picked] = remaining.splice(idx, 1);
+    ordered.push(picked.track);
+    artistCounts.set(picked.artistKey, (artistCounts.get(picked.artistKey) ?? 0) + 1);
+    lastArtist = picked.artistKey;
+  }
+
+  // Only relax the per-artist cap if the entire candidate pool had fewer than 4
+  // unique-capped tracks (e.g. a single-artist catalog search).
+  const minFallbackFill = Math.min(tracks.length, 4);
+  while (remaining.length > 0 && ordered.length < minFallbackFill) {
+    let idx = pickNextIndex(false, false);
+    if (idx === -1) idx = 0;
+    const [picked] = remaining.splice(idx, 1);
+    ordered.push(picked.track);
+    lastArtist = picked.artistKey;
+  }
+
+  return ordered;
+}
+
+export function optimizeSuggestionTracks(
+  tracks: ParsedMusicTrack[],
+  options: {
+    excludeIds?: Iterable<string>;
+    excludeSignatures?: Iterable<string>;
+    seedArtist?: string;
+    tuner?: string;
+    targetCount?: number;
+    maxPerArtist?: number;
+    minDurationSec?: number;
+    maxDurationSec?: number;
+  } = {}
+): ParsedMusicTrack[] {
+  const seenIds = new Set<string>();
+  for (const id of options.excludeIds || []) {
+    const clean = String(id || '').trim();
+    if (clean) seenIds.add(clean);
+  }
+  const seenSignatures = new Set<string>();
+  for (const sig of options.excludeSignatures || []) {
+    const clean = String(sig || '').trim().toLowerCase();
+    if (clean) seenSignatures.add(clean);
+  }
+  const seedArtistLower = extractPrimaryArtist(options.seedArtist || '');
+  const tuner = String(options.tuner || 'all').trim().toLowerCase();
+  const targetCount = Math.min(Math.max(options.targetCount ?? 20, 1), 40);
+
+  const filtered: ParsedMusicTrack[] = [];
+  for (const candidate of tracks) {
+    if (!candidate || !candidate.title) continue;
+    const vid = String(candidate.youtubeId || '').trim();
+    const idKey = String(candidate.id || '').trim();
+    if ((vid && seenIds.has(vid)) || (idKey && seenIds.has(idKey))) continue;
+    if (
+      !isLikelyMusicSongTrack(candidate, {
+        minDurationSec: options.minDurationSec ?? 45,
+        maxDurationSec: options.maxDurationSec ?? 720,
+      })
+    ) {
+      continue;
+    }
+    const { normalizedTitle, primaryArtist, signature } = normalizeSuggestionKey(
+      candidate.title,
+      candidate.artist
+    );
+    if (!normalizedTitle || seenSignatures.has(signature)) continue;
+    if (tuner === 'discover' && seedArtistLower && primaryArtist.includes(seedArtistLower)) {
+      continue;
+    }
+    if (vid) seenIds.add(vid);
+    if (idKey) seenIds.add(idKey);
+    seenSignatures.add(signature);
+    filtered.push(candidate);
+  }
+
+  const diversified = diversifySuggestionsByArtist(filtered, {
+    maxPerArtist: options.maxPerArtist,
+  });
+  return diversified.slice(0, targetCount);
+}
+
+async function searchYouTubeVideos(
   query: string,
   limit = 20
 ): Promise<ParsedMusicTrack[]> {
   const results: ParsedMusicTrack[] = [];
   const seenIds = new Set<string>();
+
+  try {
+    const res = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': USER_AGENT,
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: 'WEB',
+            clientVersion: '2.20240101.01.00',
+            hl: 'en',
+            gl: 'US',
+          },
+        },
+        query,
+      }),
+      signal: AbortSignal.timeout(7500),
+    });
+
+    if (res.ok) {
+      const data = (await res.json()) as any;
+      const videoNodes: any[] = [];
+      collectInnerTubeNodes(data, 'videoRenderer', videoNodes);
+      for (const node of videoNodes) {
+        const videoId = String(node?.videoId || '').trim();
+        if (!videoId || seenIds.has(videoId)) continue;
+        // Skip explicit /shorts/ entries only if tagged as reel
+        const navUrl = String(
+          node?.navigationEndpoint?.commandMetadata?.webCommandMetadata?.url || ''
+        );
+        if (navUrl.startsWith('/shorts/')) continue;
+
+        const titleRuns = Array.isArray(node?.title?.runs) ? node.title.runs : [];
+        const title =
+          titleRuns.map((r: { text?: string }) => r.text || '').join('').trim() ||
+          String(node?.title?.simpleText || '').trim();
+        if (!title) continue;
+
+        const ownerRuns = Array.isArray(node?.ownerText?.runs)
+          ? node.ownerText.runs
+          : Array.isArray(node?.longBylineText?.runs)
+            ? node.longBylineText.runs
+            : [];
+        const artist =
+          ownerRuns.map((r: { text?: string }) => r.text || '').join('').trim() || 'YouTube';
+
+        const durText = String(node?.lengthText?.simpleText || '').trim();
+        const hasDur = /^\d+:\d{2}(:\d{2})?$/.test(durText);
+        const duration = hasDur ? durText : '3:30';
+        const durationSeconds = hasDur ? parseDurationToSeconds(durText) : 210;
+
+        const thumbs = Array.isArray(node?.thumbnail?.thumbnails)
+          ? node.thumbnail.thumbnails
+          : [];
+        const rawThumb = String(thumbs[thumbs.length - 1]?.url || '');
+
+        seenIds.add(videoId);
+        results.push({
+          id: `yt_${videoId}`,
+          youtubeId: videoId,
+          title,
+          artist,
+          album: 'YouTube',
+          duration,
+          durationSeconds,
+          thumbnailUrl: rawThumb || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          source: 'youtube_video',
+        });
+        if (results.length >= limit) break;
+      }
+    }
+  } catch {
+    // Fall through to unfiltered YT Music search
+  }
+
+  return results;
+}
+
+export async function searchYouTubeMusic(
+  query: string,
+  limit = 20,
+  mode: SearchMode = 'songs'
+): Promise<ParsedMusicTrack[]> {
+  const normalizedMode = normalizeSearchMode(mode);
+  const results: ParsedMusicTrack[] = [];
+  const seenIds = new Set<string>();
+
+  if (normalizedMode === 'youtube') {
+    const ytVideos = await searchYouTubeVideos(query, limit);
+    for (const v of ytVideos) {
+      if (!seenIds.has(v.youtubeId)) {
+        seenIds.add(v.youtubeId);
+        results.push(v);
+        if (results.length >= limit) return results;
+      }
+    }
+  }
 
   const runSearchRequest = async (withSongFilter: boolean) => {
     const res = await fetch('https://music.youtube.com/youtubei/v1/search?prettyPrint=false', {
@@ -780,9 +1094,13 @@ export async function searchYouTubeMusic(
       const parsed = parseInnerTubeTrackItem(
         item,
         withSongFilter ? 'YouTube Music Artist' : 'YouTube Music',
-        withSongFilter ? 'Single' : 'YouTube Music'
+        withSongFilter ? 'Single' : 'YouTube'
       );
       if (!parsed || seenIds.has(parsed.youtubeId)) return;
+      if (normalizedMode === 'songs' && !isLikelyMusicSongTrack(parsed)) return;
+      if (normalizedMode === 'youtube') {
+        parsed.source = 'youtube_video';
+      }
       seenIds.add(parsed.youtubeId);
       results.push(parsed);
     };
@@ -803,19 +1121,22 @@ export async function searchYouTubeMusic(
           if (hasDur) filtered.pop();
           const thumbs = card?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
           const rawThumb = thumbs[thumbs.length - 1]?.url || '';
-          seenIds.add(cardVid);
-          results.push({
-            id: `ytm_${cardVid}`,
+          const candidate: ParsedMusicTrack = {
+            id: normalizedMode === 'youtube' ? `yt_${cardVid}` : `ytm_${cardVid}`,
             youtubeId: cardVid,
             title: cardTitle,
             artist: filtered[0] || 'YouTube Music Artist',
-            album: filtered[1] || 'Single',
+            album: filtered[1] || (normalizedMode === 'youtube' ? 'YouTube' : 'Single'),
             duration,
             durationSeconds,
             thumbnailUrl: upgradeThumbnailUrl(rawThumb, cardVid),
-            source: 'youtube_music',
-          });
-          if (results.length >= limit) break;
+            source: normalizedMode === 'youtube' ? 'youtube_video' : 'youtube_music',
+          };
+          if (normalizedMode !== 'songs' || isLikelyMusicSongTrack(candidate)) {
+            seenIds.add(cardVid);
+            results.push(candidate);
+            if (results.length >= limit) break;
+          }
         }
         const cardContents = card?.contents || [];
         for (const cEntry of cardContents) {
@@ -847,10 +1168,12 @@ export async function searchYouTubeMusic(
     }
   };
 
-  try {
-    await runSearchRequest(true);
-  } catch {
-    // Fall through
+  if (normalizedMode === 'songs') {
+    try {
+      await runSearchRequest(true);
+    } catch {
+      // Fall through
+    }
   }
 
   if (results.length === 0) {
@@ -861,7 +1184,7 @@ export async function searchYouTubeMusic(
     }
   }
 
-  return results;
+  return results.slice(0, limit);
 }
 
 let cachedVisitorToken: string | null = null;
@@ -978,41 +1301,55 @@ const suggestionsInFlight = new Map<string, Promise<ParsedMusicTrack[]>>();
 export async function fetchUpNextSuggestions(
   videoId: string,
   fallbackQuery?: string,
-  options: { targetCount?: number; artist?: string; title?: string; vibe?: string; tuner?: string } = {}
+  options: {
+    targetCount?: number;
+    artist?: string;
+    title?: string;
+    vibe?: string;
+    tuner?: string;
+    excludeIds?: string[];
+  } = {}
 ): Promise<ParsedMusicTrack[]> {
   const cleanId = videoId.trim();
   const tuner = String(options.tuner || 'all').trim().toLowerCase() || 'all';
   const targetCount = Math.min(Math.max(options.targetCount ?? 20, 6), 30);
+  const excludeIds = (options.excludeIds || [])
+    .map((id) => String(id || '').trim())
+    .filter(Boolean);
   const cacheKey = `${cleanId}::${tuner}::${targetCount}`;
+
+  const finalize = (rawTracks: ParsedMusicTrack[]): ParsedMusicTrack[] =>
+    optimizeSuggestionTracks(rawTracks, {
+      excludeIds: cleanId ? [cleanId, ...excludeIds] : excludeIds,
+      excludeSignatures:
+        options.title && options.artist
+          ? [normalizeSuggestionKey(options.title, options.artist).signature]
+          : undefined,
+      seedArtist: options.artist,
+      tuner,
+      targetCount,
+    });
+
   if (cleanId && targetCount <= 20) {
     const cached = suggestionsCache.get(cacheKey);
-    if (cached && cached.length > 0) return cached;
+    if (cached && cached.length > 0) {
+      const filteredCached = finalize(cached);
+      if (filteredCached.length >= Math.min(6, targetCount)) {
+        return filteredCached;
+      }
+    }
   }
 
   const inFlightKey = `${cacheKey}::${(fallbackQuery || '').trim().toLowerCase()}::${(options.artist || '').trim().toLowerCase()}::${(options.title || '').trim().toLowerCase()}`;
   const existing = cleanId ? suggestionsInFlight.get(inFlightKey) : undefined;
-  if (existing) return existing;
+  if (existing) {
+    const res = await existing;
+    return excludeIds.length > 0 ? finalize(res) : res;
+  }
 
   const run = async (): Promise<ParsedMusicTrack[]> => {
-    const tracks: ParsedMusicTrack[] = [];
-    const seen = new Set<string>(cleanId ? [cleanId] : []);
-    const seenSignatures = new Set<string>();
-    const seedArtistLower = String(options.artist || '').trim().toLowerCase();
-    const pushUnique = (candidate: ParsedMusicTrack) => {
-      const vid = String(candidate.youtubeId || '').trim();
-      const sig = `${candidate.title.toLowerCase().trim()}|${candidate.artist.toLowerCase().trim()}`;
-      if (!candidate.title || (vid && seen.has(vid)) || seenSignatures.has(sig)) return;
-      if (
-        tuner === 'discover' &&
-        seedArtistLower &&
-        candidate.artist.toLowerCase().includes(seedArtistLower)
-      ) {
-        return;
-      }
-      if (vid) seen.add(vid);
-      seenSignatures.add(sig);
-      tracks.push(candidate);
-    };
+    const rawCandidates: ParsedMusicTrack[] = [];
+    const rawSeenIds = new Set<string>(cleanId ? [cleanId] : []);
 
     if (
       tuner !== 'chill' &&
@@ -1020,7 +1357,8 @@ export async function fetchUpNextSuggestions(
       tuner !== 'deep_cuts' &&
       cleanId &&
       !cleanId.startsWith('local_') &&
-      !cleanId.startsWith('uploaded_')
+      !cleanId.startsWith('uploaded_') &&
+      !cleanId.startsWith('seed_')
     ) {
       const visitorToken = await ensureVisitorToken();
       try {
@@ -1058,7 +1396,10 @@ export async function fetchUpNextSuggestions(
           const rawPanelTracks: ParsedMusicTrack[] = [];
           collectPanelVideoRenderers(data, rawPanelTracks, new Set(cleanId ? [cleanId] : []));
           for (const item of rawPanelTracks) {
-            pushUnique(item);
+            if (!rawSeenIds.has(item.youtubeId)) {
+              rawSeenIds.add(item.youtubeId);
+              rawCandidates.push(item);
+            }
           }
         }
       } catch {
@@ -1066,7 +1407,18 @@ export async function fetchUpNextSuggestions(
       }
     }
 
-    if (tracks.length < Math.min(tuner === 'all' ? 12 : targetCount, targetCount)) {
+    let optimized = optimizeSuggestionTracks(rawCandidates, {
+      excludeIds: cleanId ? [cleanId] : [],
+      excludeSignatures:
+        options.title && options.artist
+          ? [normalizeSuggestionKey(options.title, options.artist).signature]
+          : undefined,
+      seedArtist: options.artist,
+      tuner,
+      targetCount: Math.max(targetCount, 20),
+    });
+
+    if (optimized.length < Math.min(tuner === 'all' ? 12 : targetCount, targetCount)) {
       const tunerQueries =
         tuner === 'familiar'
           ? [options.artist ? `${options.artist} top hits best songs` : '']
@@ -1092,27 +1444,39 @@ export async function fetchUpNextSuggestions(
         options.artist ? `${options.artist} mix songs` : '',
         fallbackQuery ? fallbackQuery.trim() : '',
         options.vibe && options.vibe !== 'Top hits' ? `${options.vibe} music mix` : '',
+        'top trending songs mix',
       ].filter((q, idx, arr) => q.length >= 2 && arr.indexOf(q) === idx);
 
       for (const q of queryCandidates) {
-        if (tracks.length >= targetCount) break;
+        if (optimized.length >= Math.max(targetCount, 20)) break;
         try {
-          const found = await searchYouTubeMusic(q, 16);
+          const found = await searchYouTubeMusic(q, 18, 'songs');
           for (const item of found) {
-            pushUnique(item);
-            if (tracks.length >= targetCount) break;
+            if (!rawSeenIds.has(item.youtubeId)) {
+              rawSeenIds.add(item.youtubeId);
+              rawCandidates.push(item);
+            }
           }
+          optimized = optimizeSuggestionTracks(rawCandidates, {
+            excludeIds: cleanId ? [cleanId] : [],
+            excludeSignatures:
+              options.title && options.artist
+                ? [normalizeSuggestionKey(options.title, options.artist).signature]
+                : undefined,
+            seedArtist: options.artist,
+            tuner,
+            targetCount: Math.max(targetCount, 20),
+          });
         } catch {
           // Ignore
         }
       }
     }
 
-    const sliced = tracks.slice(0, targetCount);
-    if (sliced.length > 0 && cleanId) {
-      suggestionsCache.set(cacheKey, sliced);
+    if (optimized.length > 0 && cleanId && !cleanId.startsWith('seed_')) {
+      suggestionsCache.set(cacheKey, optimized);
     }
-    return sliced;
+    return finalize(rawCandidates);
   };
 
   if (!cleanId) return run();
@@ -1123,6 +1487,566 @@ export async function fetchUpNextSuggestions(
   } finally {
     suggestionsInFlight.delete(inFlightKey);
   }
+}
+
+function getDefaultSpotifyEnv(): SpotifyEnvConfig {
+  const proc = (
+    globalThis as { process?: { env?: Record<string, string | undefined> } }
+  ).process;
+  if (proc?.env) {
+    return {
+      clientId: proc.env.SPOTIFY_CLIENT_ID,
+      clientSecret: proc.env.SPOTIFY_CLIENT_SECRET,
+    };
+  }
+  return {};
+}
+
+export function isSpotifyApiConfigured(env?: SpotifyEnvConfig): boolean {
+  const resolved = env || getDefaultSpotifyEnv();
+  return Boolean(resolved.clientId?.trim() && resolved.clientSecret?.trim());
+}
+
+function encodeBase64(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+let spotifyTokenCache: { key: string; token: string; expiresAt: number } | null = null;
+
+async function getSpotifyClientToken(env: SpotifyEnvConfig): Promise<string | null> {
+  const clientId = env.clientId?.trim() || '';
+  const clientSecret = env.clientSecret?.trim() || '';
+  if (!clientId || !clientSecret) return null;
+  const cacheKey = `${clientId.slice(0, 6)}:${clientId.length}`;
+  if (
+    spotifyTokenCache &&
+    spotifyTokenCache.key === cacheKey &&
+    Date.now() < spotifyTokenCache.expiresAt - 30_000
+  ) {
+    return spotifyTokenCache.token;
+  }
+
+  try {
+    const basic = encodeBase64(`${clientId}:${clientSecret}`);
+    const res = await fetch('https://accounts.spotify.com/api/token', {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${basic}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: 'grant_type=client_credentials',
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { access_token?: string; expires_in?: number };
+    const token = String(data?.access_token || '').trim();
+    if (!token) return null;
+    const expiresInSec = Number(data?.expires_in) || 3600;
+    spotifyTokenCache = {
+      key: cacheKey,
+      token,
+      expiresAt: Date.now() + expiresInSec * 1000,
+    };
+    return token;
+  } catch {
+    return null;
+  }
+}
+
+interface SpotifyEditorialPlaylist {
+  id: string;
+  label: string;
+  tags: string[];
+}
+
+// Verified public Spotify editorial playlists accessible via official open.spotify.com/embed/playlist/<id>
+const SPOTIFY_EDITORIAL_PLAYLISTS: SpotifyEditorialPlaylist[] = [
+  { id: '37i9dQZF1DX0XUfTFmNBRM', label: 'Hot Hits Hindi', tags: ['hindi', 'bollywood', 'arijit', 'pritam', 'shreya', 'sonu', 'kesariya', 'dilwale', 'rom', 'india', 'desh', 'tum', 'pyaar'] },
+  { id: '37i9dQZF1DWXVJK4aT7pmk', label: 'Hot Hits Punjabi', tags: ['punjabi', 'diljit', 'ap dhillon', 'karan aujla', 'sidhu', 'shubh', 'bhangra', 'talwiinder'] },
+  { id: '37i9dQZF1DX4WYpdgoIcn6', label: 'Chill Hits', tags: ['chill', 'calm', 'relax', 'acoustic', 'sleep', 'night', 'ambient', 'soft'] },
+  { id: '37i9dQZF1DWWQRwui0ExPn', label: 'lofi beats', tags: ['lofi', 'lo-fi', 'study', 'focus', 'beats', 'instrumental'] },
+  { id: '37i9dQZF1DWUa8ZRTfalHk', label: 'Pop Rising', tags: ['upbeat', 'party', 'dance', 'workout', 'gym', 'pop', 'energy', 'remix'] },
+  { id: '37i9dQZF1DX5Ejj0EkURtP', label: 'All Out 2010s', tags: ['2010s', 'throwback', 'classic', 'retro', 'nostalgia', 'old'] },
+  { id: '37i9dQZF1DXcBWIGoYBM5M', label: 'Today’s Top Hits', tags: ['global', 'hits', 'top', 'trending', 'all'] },
+  { id: '37i9dQZEVXbMDoHDwVN2tF', label: 'Top 50 - Global', tags: ['global', 'chart', 'top', 'popular', 'all'] },
+];
+
+export function selectSpotifyEditorialPlaylists(context: {
+  q?: string;
+  artist?: string;
+  title?: string;
+  vibe?: string;
+  tuner?: string;
+}): SpotifyEditorialPlaylist[] {
+  const haystack = `${context.q || ''} ${context.artist || ''} ${context.title || ''} ${context.vibe || ''} ${context.tuner || ''}`
+    .toLowerCase()
+    .trim();
+
+  const scored = SPOTIFY_EDITORIAL_PLAYLISTS.map((pl) => {
+    let score = 0;
+    if (haystack) {
+      for (const tag of pl.tags) {
+        if (tag !== 'all' && haystack.includes(tag)) {
+          score += tag.length >= 5 ? 3 : 2;
+        }
+      }
+    }
+    return { pl, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  const topMatched = scored.filter((s) => s.score > 0).map((s) => s.pl);
+  if (topMatched.length >= 2) return topMatched.slice(0, 2);
+  if (topMatched.length === 1) {
+    const fallback = SPOTIFY_EDITORIAL_PLAYLISTS.find((p) => p.id !== topMatched[0].id && p.id === '37i9dQZF1DXcBWIGoYBM5M');
+    return fallback ? [topMatched[0], fallback] : [topMatched[0]];
+  }
+  return [
+    SPOTIFY_EDITORIAL_PLAYLISTS.find((p) => p.id === '37i9dQZF1DXcBWIGoYBM5M')!,
+    SPOTIFY_EDITORIAL_PLAYLISTS.find((p) => p.id === '37i9dQZEVXbMDoHDwVN2tF')!,
+  ];
+}
+
+function formatDurationMs(ms: number): { duration: string; durationSeconds: number } {
+  const sec = Math.max(0, Math.round((Number(ms) || 210_000) / 1000));
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return {
+    duration: `${mins}:${rem.toString().padStart(2, '0')}`,
+    durationSeconds: sec,
+  };
+}
+
+const spotifyEmbedCache = new BoundedLruCache<
+  string,
+  { name: string; coverUrl: string; tracks: ParsedMusicTrack[] }
+>(16, 30 * 60_000);
+const spotifyEmbedInFlight = new Map<
+  string,
+  Promise<{ name: string; coverUrl: string; tracks: ParsedMusicTrack[] } | null>
+>();
+
+export function clearSpotifyCaches(): void {
+  spotifyEmbedCache.clear();
+  spotifyEmbedInFlight.clear();
+  spotifyTokenCache = null;
+}
+
+async function fetchSpotifyPublicEmbedPlaylist(
+  playlistId: string,
+  fallbackLabel: string
+): Promise<{ name: string; coverUrl: string; tracks: ParsedMusicTrack[] } | null> {
+  const cached = spotifyEmbedCache.get(playlistId);
+  if (cached && cached.tracks.length > 0) return cached;
+
+  const existing = spotifyEmbedInFlight.get(playlistId);
+  if (existing) return existing;
+
+  const task = (async () => {
+    try {
+      const res = await fetch(`https://open.spotify.com/embed/playlist/${encodeURIComponent(playlistId)}`, {
+        headers: {
+          'User-Agent': USER_AGENT,
+          Accept: 'text/html,application/xhtml+xml',
+        },
+        signal: AbortSignal.timeout(6500),
+      });
+      if (!res.ok) return null;
+      const html = await res.text();
+      const nextMatch = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/i);
+      if (!nextMatch) return null;
+      const nextJson = JSON.parse(nextMatch[1]);
+      const entity = nextJson?.props?.pageProps?.state?.data?.entity;
+      const name = String(entity?.name || fallbackLabel).trim();
+      const coverUrl = String(
+        entity?.visualIdentity?.image?.[0]?.url ||
+          entity?.coverArt?.sources?.[0]?.url ||
+          ''
+      ).trim();
+      const rawList = Array.isArray(entity?.trackList) ? entity.trackList : [];
+      const tracks: ParsedMusicTrack[] = [];
+
+      for (const item of rawList) {
+        const title = String(item?.title || '').trim();
+        const artist = String(item?.subtitle || '').replace(/\u00A0/g, ' ').trim();
+        if (!title) continue;
+        const uri = String(item?.uri || '').trim();
+        const idMatch = uri.match(/spotify:track:([A-Za-z0-9]+)/);
+        const spotifyId = idMatch ? idMatch[1] : String(item?.uid || '').trim();
+        const { duration, durationSeconds } = formatDurationMs(Number(item?.duration) || 210_000);
+        tracks.push({
+          id: spotifyId ? `sp_${spotifyId}` : `sp_${tracks.length}`,
+          youtubeId: '',
+          title,
+          artist: artist || 'Spotify Artist',
+          album: name,
+          duration,
+          durationSeconds,
+          thumbnailUrl: coverUrl,
+          source: 'spotify_embed',
+          isSpotify: true,
+          spotifyId: spotifyId || undefined,
+          spotifyUri: uri || undefined,
+          spotifyUrl: spotifyId ? `https://open.spotify.com/track/${spotifyId}` : undefined,
+          spotifyPlaylist: name,
+        });
+      }
+
+      if (tracks.length === 0) return null;
+      const payload = { name, coverUrl, tracks };
+      spotifyEmbedCache.set(playlistId, payload);
+      return payload;
+    } catch {
+      return null;
+    }
+  })();
+
+  spotifyEmbedInFlight.set(playlistId, task);
+  try {
+    return await task;
+  } finally {
+    spotifyEmbedInFlight.delete(playlistId);
+  }
+}
+
+async function resolvePlayableYoutubeMatches(
+  tracks: ParsedMusicTrack[],
+  maxResolve = 6
+): Promise<ParsedMusicTrack[]> {
+  if (tracks.length === 0 || maxResolve <= 0) return tracks;
+  const out = [...tracks];
+  const targets = out.slice(0, Math.min(maxResolve, out.length));
+  const concurrency = 3;
+
+  for (let i = 0; i < targets.length; i += concurrency) {
+    const batch = targets.slice(i, i + concurrency);
+    await Promise.all(
+      batch.map(async (track, offset) => {
+        if (track.youtubeId) return;
+        try {
+          const matches = await searchYouTubeMusic(`${track.title} ${track.artist}`.trim(), 2, 'songs');
+          const best = matches[0];
+          if (best?.youtubeId) {
+            out[i + offset] = {
+              ...track,
+              youtubeId: best.youtubeId,
+              thumbnailUrl: best.thumbnailUrl || track.thumbnailUrl,
+              duration: best.duration || track.duration,
+              durationSeconds: best.durationSeconds || track.durationSeconds,
+            };
+          }
+        } catch {
+          // Keep Spotify track metadata even if YouTube match lookup times out
+        }
+      })
+    );
+  }
+  return out;
+}
+
+export interface SpotifySuggestionsResult {
+  spotifyConfigured: boolean;
+  spotifyMode: SpotifyMode;
+  spotifyPlaylist?: string;
+  tracks: ParsedMusicTrack[];
+}
+
+export async function fetchSpotifySuggestions(params: {
+  q?: string;
+  artist?: string;
+  title?: string;
+  vibe?: string;
+  tuner?: string;
+  excludeIds?: string[];
+  targetCount?: number;
+  resolvePlayableCount?: number;
+  spotifyEnv?: SpotifyEnvConfig;
+}): Promise<SpotifySuggestionsResult> {
+  const env = params.spotifyEnv || getDefaultSpotifyEnv();
+  const configured = isSpotifyApiConfigured(env);
+  const targetCount = Math.min(Math.max(params.targetCount ?? 12, 4), 25);
+  const seedQuery = `${params.artist || ''} ${params.title || ''} ${params.q || ''} ${params.vibe && params.vibe !== 'Top hits' ? params.vibe : ''}`.trim();
+
+  // Tier 1: Official Spotify Web API when SPOTIFY_CLIENT_ID & SPOTIFY_CLIENT_SECRET are configured
+  if (configured) {
+    try {
+      const token = await getSpotifyClientToken(env);
+      if (token) {
+        const searchQ = seedQuery || 'top hits';
+        const apiUrl = `https://api.spotify.com/v1/search?q=${encodeURIComponent(searchQ)}&type=track&limit=${Math.min(targetCount * 2, 30)}`;
+        const res = await fetch(apiUrl, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(5500),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as any;
+          const items = Array.isArray(data?.tracks?.items) ? data.tracks.items : [];
+          const mapped: ParsedMusicTrack[] = [];
+          for (const item of items) {
+            const title = String(item?.name || '').trim();
+            const spotifyId = String(item?.id || '').trim();
+            if (!title || !spotifyId) continue;
+            const artist = Array.isArray(item?.artists)
+              ? item.artists.map((a: any) => a?.name).filter(Boolean).join(', ')
+              : 'Spotify Artist';
+            const images = Array.isArray(item?.album?.images) ? item.album.images : [];
+            const cover = String(images[0]?.url || images[images.length - 1]?.url || '');
+            const { duration, durationSeconds } = formatDurationMs(Number(item?.duration_ms) || 210_000);
+            mapped.push({
+              id: `sp_${spotifyId}`,
+              youtubeId: '',
+              title,
+              artist: artist || 'Spotify Artist',
+              album: String(item?.album?.name || 'Spotify'),
+              duration,
+              durationSeconds,
+              thumbnailUrl: cover,
+              source: 'spotify_api',
+              isSpotify: true,
+              spotifyId,
+              spotifyUri: String(item?.uri || `spotify:track:${spotifyId}`),
+              spotifyUrl: String(item?.external_urls?.spotify || `https://open.spotify.com/track/${spotifyId}`),
+            });
+          }
+
+          const optimized = optimizeSuggestionTracks(mapped, {
+            excludeIds: params.excludeIds,
+            excludeSignatures:
+              params.title && params.artist
+                ? [normalizeSuggestionKey(params.title, params.artist).signature]
+                : undefined,
+            seedArtist: params.artist,
+            tuner: params.tuner,
+            targetCount,
+          });
+          if (optimized.length > 0) {
+            const withPlayable = await resolvePlayableYoutubeMatches(
+              optimized,
+              params.resolvePlayableCount ?? 4
+            );
+            return {
+              spotifyConfigured: true,
+              spotifyMode: 'api',
+              tracks: withPlayable,
+            };
+          }
+        }
+      }
+    } catch {
+      // Fall through cleanly to Tier 2 public embed playlists
+    }
+  }
+
+  // Tier 2: Official public Spotify editorial embed playlists (HTTP 200, no login/bypass)
+  const selectedPlaylists = selectSpotifyEditorialPlaylists({
+    q: params.q,
+    artist: params.artist,
+    title: params.title,
+    vibe: params.vibe,
+    tuner: params.tuner,
+  });
+
+  const fetched = await Promise.all(
+    selectedPlaylists.map((pl) => fetchSpotifyPublicEmbedPlaylist(pl.id, pl.label))
+  );
+  const validPlaylists = fetched.filter((p): p is NonNullable<typeof p> => Boolean(p && p.tracks.length > 0));
+  if (validPlaylists.length === 0) {
+    return {
+      spotifyConfigured: configured,
+      spotifyMode: 'none',
+      tracks: [],
+    };
+  }
+
+  const combined = validPlaylists.flatMap((p) => p.tracks);
+  const seedTokens = seedQuery
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3);
+
+  const ranked =
+    seedTokens.length > 0
+      ? [...combined].sort((a, b) => {
+          const hayA = `${a.title} ${a.artist}`.toLowerCase();
+          const hayB = `${b.title} ${b.artist}`.toLowerCase();
+          const scoreA = seedTokens.reduce((acc, tok) => acc + (hayA.includes(tok) ? 1 : 0), 0);
+          const scoreB = seedTokens.reduce((acc, tok) => acc + (hayB.includes(tok) ? 1 : 0), 0);
+          return scoreB - scoreA;
+        })
+      : combined;
+
+  const optimized = optimizeSuggestionTracks(ranked, {
+    excludeIds: params.excludeIds,
+    excludeSignatures:
+      params.title && params.artist
+        ? [normalizeSuggestionKey(params.title, params.artist).signature]
+        : undefined,
+    seedArtist: params.artist,
+    tuner: params.tuner,
+    targetCount,
+  });
+
+  if (optimized.length === 0) {
+    return {
+      spotifyConfigured: configured,
+      spotifyMode: 'none',
+      tracks: [],
+    };
+  }
+
+  const withPlayable = await resolvePlayableYoutubeMatches(
+    optimized,
+    params.resolvePlayableCount ?? 4
+  );
+  return {
+    spotifyConfigured: configured,
+    spotifyMode: 'public_embed',
+    spotifyPlaylist: validPlaylists.map((p) => p.name).join(' · '),
+    tracks: withPlayable,
+  };
+}
+
+export async function fetchSuggestionsBundle(params: {
+  videoId?: string;
+  q?: string;
+  artist?: string;
+  title?: string;
+  vibe?: string;
+  tuner?: string;
+  mode?: string;
+  source?: string;
+  excludeIds?: string[];
+  limit?: number;
+  spotifyEnv?: SpotifyEnvConfig;
+}): Promise<SuggestionsBundle> {
+  const source = normalizeSuggestionSource(params.source);
+  const cleanId = String(params.videoId || '').trim();
+  const targetCount = Math.min(Math.max(params.limit ?? (params.mode === 'radio' ? 24 : 20), 6), 30);
+  const excludeIds = (params.excludeIds || [])
+    .map((id) => String(id || '').trim())
+    .filter(Boolean);
+  const spotifyConfigured = isSpotifyApiConfigured(params.spotifyEnv);
+
+  if (source === 'ytm') {
+    const tracks = await fetchUpNextSuggestions(cleanId || `seed_${Date.now()}`, params.q || '', {
+      targetCount,
+      artist: params.artist,
+      title: params.title,
+      vibe: params.vibe,
+      tuner: params.tuner,
+      excludeIds,
+    });
+    return {
+      videoId: cleanId || undefined,
+      source,
+      resolvedSource: 'youtube_music',
+      spotifyConfigured,
+      spotifyMode: 'none',
+      tracks,
+      spotifyTracks: [],
+    };
+  }
+
+  if (source === 'spotify') {
+    const sp = await fetchSpotifySuggestions({
+      q: params.q,
+      artist: params.artist,
+      title: params.title,
+      vibe: params.vibe,
+      tuner: params.tuner,
+      excludeIds,
+      targetCount,
+      resolvePlayableCount: Math.min(targetCount, 6),
+      spotifyEnv: params.spotifyEnv,
+    });
+    if (sp.tracks.length > 0) {
+      return {
+        videoId: cleanId || undefined,
+        source,
+        resolvedSource: sp.spotifyMode === 'api' ? 'spotify_api' : 'spotify_embed',
+        spotifyConfigured: sp.spotifyConfigured,
+        spotifyMode: sp.spotifyMode,
+        spotifyPlaylist: sp.spotifyPlaylist,
+        tracks: sp.tracks,
+        spotifyTracks: sp.tracks,
+      };
+    }
+
+    // Honest fallback to YouTube Music (NEVER labeled as Spotify!)
+    const fallbackTracks = await fetchUpNextSuggestions(
+      cleanId || `seed_${Date.now()}`,
+      params.q || `${params.artist || ''} ${params.title || ''}`.trim(),
+      {
+        targetCount,
+        artist: params.artist,
+        title: params.title,
+        vibe: params.vibe,
+        tuner: params.tuner,
+        excludeIds,
+      }
+    );
+    return {
+      videoId: cleanId || undefined,
+      source,
+      resolvedSource: 'youtube_music',
+      spotifyConfigured: sp.spotifyConfigured,
+      spotifyMode: 'none',
+      tracks: fallbackTracks,
+      spotifyTracks: [],
+    };
+  }
+
+  // source === 'auto': fetch optimized YouTube Music + Spotify suggestions in parallel
+  const [ytmTracks, sp] = await Promise.all([
+    fetchUpNextSuggestions(
+      cleanId || `seed_${Date.now()}`,
+      params.q || `${params.artist || ''} ${params.title || ''}`.trim(),
+      {
+        targetCount,
+        artist: params.artist,
+        title: params.title,
+        vibe: params.vibe,
+        tuner: params.tuner,
+        excludeIds,
+      }
+    ),
+    fetchSpotifySuggestions({
+      q: params.q,
+      artist: params.artist,
+      title: params.title,
+      vibe: params.vibe,
+      tuner: params.tuner,
+      excludeIds,
+      targetCount: Math.min(targetCount, 12),
+      resolvePlayableCount: 4,
+      spotifyEnv: params.spotifyEnv,
+    }),
+  ]);
+
+  const resolvedSource: SuggestionsBundle['resolvedSource'] =
+    sp.tracks.length > 0 && ytmTracks.length > 0
+      ? 'mixed'
+      : sp.tracks.length > 0
+        ? sp.spotifyMode === 'api'
+          ? 'spotify_api'
+          : 'spotify_embed'
+        : 'youtube_music';
+
+  return {
+    videoId: cleanId || undefined,
+    source,
+    resolvedSource,
+    spotifyConfigured: sp.spotifyConfigured,
+    spotifyMode: sp.spotifyMode,
+    spotifyPlaylist: sp.spotifyPlaylist,
+    tracks: ytmTracks.length > 0 ? ytmTracks : sp.tracks,
+    spotifyTracks: sp.tracks,
+  };
 }
 
 const serverStreamCache = new BoundedLruCache<string, ExtractedStreamEntry>(200, 0);

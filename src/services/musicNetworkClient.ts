@@ -19,6 +19,14 @@ export function youtubeMusicSearchUrl(query: string): string {
   return `https://music.youtube.com/search?q=${encoded}`;
 }
 
+export type SearchMode = 'songs' | 'youtube';
+export type SuggestionSource = 'auto' | 'spotify' | 'ytm';
+
+export interface SearchOptions {
+  mode?: SearchMode;
+  limit?: number;
+}
+
 export interface CatalogSearchItem {
   id: string;
   youtubeId: string;
@@ -30,13 +38,30 @@ export interface CatalogSearchItem {
   durationSeconds: number;
   thumbnailUrl: string;
   streamUrl?: string;
-  source: 'youtube_music' | 'online_itunes' | 'youtube_video' | 'catalog';
+  source: 'youtube_music' | 'online_itunes' | 'youtube_video' | 'catalog' | 'spotify_api' | 'spotify_embed';
+  isSpotify?: boolean;
+  spotifyId?: string;
+  spotifyUri?: string;
+  spotifyUrl?: string;
+  spotifyPlaylist?: string;
 }
 
 export interface SearchResponse {
   query: string;
+  mode?: SearchMode;
   items: CatalogSearchItem[];
   totalResults: number;
+}
+
+export interface SuggestionsBundleResult {
+  videoId?: string;
+  source: SuggestionSource;
+  resolvedSource: 'spotify_api' | 'spotify_embed' | 'youtube_music' | 'mixed';
+  spotifyConfigured: boolean;
+  spotifyMode: 'api' | 'public_embed' | 'none';
+  spotifyPlaylist?: string;
+  tracks: any[];
+  spotifyTracks: any[];
 }
 
 /**
@@ -115,16 +140,25 @@ class BoundedTtlCache<K, V> {
 }
 
 function mapApiTrackItem(item: any, defaultAlbum: string) {
+  const source = String(item?.source || 'youtube_music');
+  const isSpotify = Boolean(item?.isSpotify || source === 'spotify_api' || source === 'spotify_embed');
   return {
-    id: String(item.id || `ytm_${item.youtubeId}`),
+    id: String(item.id || (item.youtubeId ? `ytm_${item.youtubeId}` : `sp_${item.spotifyId || Date.now()}`)),
     youtubeId: String(item.youtubeId || ''),
     title: String(item.title || 'Unknown Title'),
-    artist: String(item.artist || 'YouTube Music'),
+    artist: String(item.artist || (isSpotify ? 'Spotify Artist' : 'YouTube Music')),
     album: String(item.album || defaultAlbum),
     vibe: 'Top hits' as const,
     duration: Number(item.durationSeconds) || 210,
     durationFormatted: String(item.duration || '3:30'),
     thumbnail: String(item.thumbnailUrl || ''),
+    source,
+    isSpotify,
+    spotifyId: item.spotifyId ? String(item.spotifyId) : undefined,
+    spotifyUri: item.spotifyUri ? String(item.spotifyUri) : undefined,
+    spotifyUrl: item.spotifyUrl ? String(item.spotifyUrl) : undefined,
+    spotifyPlaylist: item.spotifyPlaylist ? String(item.spotifyPlaylist) : undefined,
+    isOnlineTrack: true,
   };
 }
 
@@ -160,13 +194,14 @@ export class InnerTubeCatalogClient {
     this.inFlightSearches.clear();
   }
 
-  async search(query: string): Promise<SearchResponse> {
+  async search(query: string, options: SearchOptions = {}): Promise<SearchResponse> {
     if (!query || !query.trim()) {
       throw new Error('Search query must not be blank.');
     }
 
     const trimmed = query.trim();
-    const cacheKey = trimmed.toLowerCase();
+    const mode: SearchMode = options.mode === 'youtube' ? 'youtube' : 'songs';
+    const cacheKey = `${mode}::${trimmed.toLowerCase()}`;
     const cached = this.searchCache.get(cacheKey);
     if (cached) {
       return cached;
@@ -177,7 +212,7 @@ export class InnerTubeCatalogClient {
       return existing;
     }
 
-    const task = this.executeSearch(trimmed, cacheKey);
+    const task = this.executeSearch(trimmed, cacheKey, mode, options.limit);
     this.inFlightSearches.set(cacheKey, task);
     try {
       return await task;
@@ -186,7 +221,12 @@ export class InnerTubeCatalogClient {
     }
   }
 
-  private async executeSearch(trimmed: string, cacheKey: string): Promise<SearchResponse> {
+  private async executeSearch(
+    trimmed: string,
+    cacheKey: string,
+    mode: SearchMode = 'songs',
+    limit?: number
+  ): Promise<SearchResponse> {
     // 1. Check if the query is a direct YouTube URL or Video ID
     const directVideoId = parseYouTubeVideoId(trimmed);
     if (directVideoId) {
@@ -200,6 +240,7 @@ export class InnerTubeCatalogClient {
           const oembedData = await oembedRes.json();
           const resPayload: SearchResponse = {
             query: trimmed,
+            mode,
             totalResults: 1,
             items: [
               {
@@ -227,6 +268,7 @@ export class InnerTubeCatalogClient {
 
       return {
         query: trimmed,
+        mode,
         totalResults: 1,
         items: [
           {
@@ -245,33 +287,40 @@ export class InnerTubeCatalogClient {
       };
     }
 
-    // 2. Primary: Query our backend YouTube Music InnerTube Search (/api/search)
-    // Returns authentic full-length songs with real videoId, artist, album, and exact track duration
+    // 2. Primary: Query our backend YouTube Music / YouTube Search (/api/search?q=...&mode=...)
     if (typeof window !== 'undefined') {
       try {
+        const searchParams = new URLSearchParams({ q: trimmed, mode });
         const apiRes = await fetchWithTimeout(
-          apiUrl(`/api/search?q=${encodeURIComponent(trimmed)}`),
+          apiUrl(`/api/search?${searchParams.toString()}`),
           {},
           7500
         );
         if (apiRes.ok) {
           const apiData = await apiRes.json();
           if (Array.isArray(apiData.items) && apiData.items.length > 0) {
-            const items: CatalogSearchItem[] = apiData.items.map((item: any) => ({
-              id: item.id || `ytm_${item.youtubeId}`,
+            const rawItems: CatalogSearchItem[] = apiData.items.map((item: any) => ({
+              id: item.id || `${mode === 'youtube' ? 'yt' : 'ytm'}_${item.youtubeId}`,
               youtubeId: item.youtubeId,
               title: item.title || trimmed,
-              artist: item.artist || 'YouTube Music Artist',
-              album: item.album || 'Single',
+              artist: item.artist || (mode === 'youtube' ? 'YouTube' : 'YouTube Music Artist'),
+              album: item.album || (mode === 'youtube' ? 'YouTube' : 'Single'),
               type: 'song',
               duration: item.duration || '3:30',
               durationSeconds: item.durationSeconds || 210,
               thumbnailUrl:
                 item.thumbnailUrl || `https://i.ytimg.com/vi/${item.youtubeId}/hqdefault.jpg`,
-              source: 'youtube_music',
+              source:
+                item.source === 'youtube_video'
+                  ? 'youtube_video'
+                  : mode === 'youtube'
+                    ? 'youtube_video'
+                    : 'youtube_music',
             }));
+            const items = limit && limit > 0 ? rawItems.slice(0, limit) : rawItems;
             const resPayload: SearchResponse = {
               query: trimmed,
+              mode: apiData.mode === 'youtube' ? 'youtube' : mode,
               items,
               totalResults: items.length,
             };
@@ -284,52 +333,56 @@ export class InnerTubeCatalogClient {
       }
     }
 
-    // 3. Fallback: iTunes metadata search (kept only as metadata fallback when backend is unreachable)
-    try {
-      const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
-        trimmed
-      )}&entity=song&limit=15`;
-      const res = await fetchWithTimeout(itunesUrl, {}, 4500);
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.results) && data.results.length > 0) {
-          const items: CatalogSearchItem[] = data.results.map((song: any, idx: number) => {
-            const durationSec = Math.round((song.trackTimeMillis || 210000) / 1000);
-            const mins = Math.floor(durationSec / 60);
-            const secs = durationSec % 60;
-            const durationFormatted = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
-            const artworkHighRes = (song.artworkUrl100 || '').replace('100x100bb.jpg', '600x600bb.jpg');
+    // 3. Fallback: iTunes metadata search (only for songs mode when backend is unreachable)
+    if (mode === 'songs') {
+      try {
+        const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
+          trimmed
+        )}&entity=song&limit=15`;
+        const res = await fetchWithTimeout(itunesUrl, {}, 4500);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.results) && data.results.length > 0) {
+            const items: CatalogSearchItem[] = data.results.map((song: any, idx: number) => {
+              const durationSec = Math.round((song.trackTimeMillis || 210000) / 1000);
+              const mins = Math.floor(durationSec / 60);
+              const secs = durationSec % 60;
+              const durationFormatted = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+              const artworkHighRes = (song.artworkUrl100 || '').replace('100x100bb.jpg', '600x600bb.jpg');
 
-            return {
-              id: `online_song_${song.trackId || idx}`,
-              youtubeId: '',
-              title: song.trackName || trimmed,
-              artist: song.artistName || 'Various Artists',
-              album: song.collectionName || 'Single',
-              type: 'song',
-              duration: durationFormatted,
-              durationSeconds: durationSec,
-              thumbnailUrl: artworkHighRes || song.artworkUrl100 || '',
-              streamUrl: song.previewUrl,
-              source: 'online_itunes',
+              return {
+                id: `online_song_${song.trackId || idx}`,
+                youtubeId: '',
+                title: song.trackName || trimmed,
+                artist: song.artistName || 'Various Artists',
+                album: song.collectionName || 'Single',
+                type: 'song',
+                duration: durationFormatted,
+                durationSeconds: durationSec,
+                thumbnailUrl: artworkHighRes || song.artworkUrl100 || '',
+                streamUrl: song.previewUrl,
+                source: 'online_itunes',
+              };
+            });
+
+            const resPayload: SearchResponse = {
+              query: trimmed,
+              mode,
+              items: limit && limit > 0 ? items.slice(0, limit) : items,
+              totalResults: limit && limit > 0 ? Math.min(items.length, limit) : items.length,
             };
-          });
-
-          const resPayload: SearchResponse = {
-            query: trimmed,
-            items,
-            totalResults: items.length,
-          };
-          this.searchCache.set(cacheKey, resPayload);
-          return resPayload;
+            this.searchCache.set(cacheKey, resPayload);
+            return resPayload;
+          }
         }
+      } catch {
+        // Fallback
       }
-    } catch {
-      // Fallback
     }
 
     return {
       query: trimmed,
+      mode,
       items: [],
       totalResults: 0,
     };
@@ -978,14 +1031,14 @@ export class MusicNetworkClient {
   /**
    * Search for online tracks and transform them directly into Track models.
    */
-  async searchOnlineTracks(query: string): Promise<any[]> {
-    const res = await this.catalog.search(query);
+  async searchOnlineTracks(query: string, options?: SearchOptions): Promise<any[]> {
+    const res = await this.catalog.search(query, options);
     return res.items.map((item) => ({
       id: item.id,
       youtubeId: item.youtubeId,
       title: item.title,
       artist: item.artist,
-      album: item.album || 'Online Discovery',
+      album: item.album || (options?.mode === 'youtube' ? 'YouTube' : 'Online Discovery'),
       vibe: 'Top hits' as const,
       duration: item.durationSeconds || 210,
       durationFormatted: item.duration || '3:30',
@@ -996,10 +1049,111 @@ export class MusicNetworkClient {
     }));
   }
 
+  async fetchSuggestionsBundle(
+    options: {
+      videoId?: string;
+      q?: string;
+      artist?: string;
+      title?: string;
+      vibe?: string;
+      tuner?: string;
+      source?: SuggestionSource;
+      mode?: 'upnext' | 'radio';
+      excludeIds?: string[];
+      limit?: number;
+    } = {}
+  ): Promise<SuggestionsBundleResult> {
+    const source: SuggestionSource =
+      options.source === 'spotify' ? 'spotify' : options.source === 'ytm' ? 'ytm' : 'auto';
+    const empty: SuggestionsBundleResult = {
+      videoId: options.videoId?.trim() || undefined,
+      source,
+      resolvedSource: 'youtube_music',
+      spotifyConfigured: false,
+      spotifyMode: 'none',
+      tracks: [],
+      spotifyTracks: [],
+    };
+    if (typeof window === 'undefined') return empty;
+
+    const params = new URLSearchParams();
+    if (options.q) params.set('q', options.q);
+    if (options.mode) params.set('mode', options.mode);
+    if (options.artist) params.set('artist', options.artist);
+    if (options.title) params.set('title', options.title);
+    if (options.vibe) params.set('vibe', options.vibe);
+    if (options.tuner && options.tuner !== 'all') params.set('tuner', options.tuner);
+    if (source !== 'auto') params.set('source', source);
+    if (options.limit && options.limit > 0) params.set('limit', String(options.limit));
+    if (options.excludeIds && options.excludeIds.length > 0) {
+      params.set('exclude', options.excludeIds.filter(Boolean).join(','));
+    }
+
+    const cleanId = options.videoId?.trim();
+    const endpoint = cleanId
+      ? `/api/suggestions/${encodeURIComponent(cleanId)}?${params.toString()}`
+      : `/api/suggestions?${params.toString()}`;
+
+    try {
+      const res = await fetchWithTimeout(apiUrl(endpoint), {}, 9500);
+      if (res.ok) {
+        const data = await res.json();
+        const rawTracks = Array.isArray(data?.tracks) ? data.tracks : [];
+        const rawSpotify = Array.isArray(data?.spotifyTracks) ? data.spotifyTracks : [];
+        const mappedTracks = rawTracks.map((item: any) => mapApiTrackItem(item, 'Up Next'));
+        const mappedSpotify = rawSpotify.map((item: any) =>
+          mapApiTrackItem({ ...item, isSpotify: true }, item?.spotifyPlaylist || 'Spotify Picks')
+        );
+        return {
+          videoId: data?.videoId ? String(data.videoId) : cleanId || undefined,
+          source: data?.source === 'spotify' ? 'spotify' : data?.source === 'ytm' ? 'ytm' : source,
+          resolvedSource:
+            data?.resolvedSource === 'spotify_api' ||
+            data?.resolvedSource === 'spotify_embed' ||
+            data?.resolvedSource === 'mixed'
+              ? data.resolvedSource
+              : 'youtube_music',
+          spotifyConfigured: Boolean(data?.spotifyConfigured),
+          spotifyMode:
+            data?.spotifyMode === 'api' || data?.spotifyMode === 'public_embed'
+              ? data.spotifyMode
+              : 'none',
+          spotifyPlaylist: data?.spotifyPlaylist ? String(data.spotifyPlaylist) : undefined,
+          tracks: mappedTracks,
+          spotifyTracks: mappedSpotify,
+        };
+      }
+    } catch {
+      // Ignore network timeout
+    }
+    return empty;
+  }
+
+  async fetchSpotifySuggestions(
+    options: {
+      q?: string;
+      artist?: string;
+      title?: string;
+      vibe?: string;
+      tuner?: string;
+      excludeIds?: string[];
+      limit?: number;
+    } = {}
+  ): Promise<SuggestionsBundleResult> {
+    return this.fetchSuggestionsBundle({ ...options, source: 'spotify' });
+  }
+
   async fetchUpNextSuggestions(
     videoId: string,
     fallbackQuery = '',
-    options: { mode?: 'upnext' | 'radio'; artist?: string; title?: string; vibe?: string; tuner?: string } = {}
+    options: {
+      mode?: 'upnext' | 'radio';
+      artist?: string;
+      title?: string;
+      vibe?: string;
+      tuner?: string;
+      excludeIds?: string[];
+    } = {}
   ): Promise<any[]> {
     const cleanId = videoId.trim();
     if (!cleanId || typeof window === 'undefined') return [];
@@ -1011,6 +1165,9 @@ export class MusicNetworkClient {
     if (options.title) params.set('title', options.title);
     if (options.vibe) params.set('vibe', options.vibe);
     if (options.tuner && options.tuner !== 'all') params.set('tuner', options.tuner);
+    if (options.excludeIds && options.excludeIds.length > 0) {
+      params.set('exclude', options.excludeIds.filter(Boolean).join(','));
+    }
 
     const requestKey = `${cleanId}::${params.toString()}`;
     const existing = this.upNextInFlight.get(requestKey);

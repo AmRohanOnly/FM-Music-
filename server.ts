@@ -21,12 +21,14 @@ import {
   fetchLyricsBundle,
   fetchRegionalCharts,
   fetchReleaseCatalog,
+  fetchSuggestionsBundle,
   fetchUpNextSuggestions,
   fetchYouTubeMusicAlbumPage,
   fetchYouTubeMusicArtistPage,
   fetchYouTubeMusicSearchSuggestions,
   importExternalPlaylist,
   isAllowedArtworkUrl,
+  normalizeSearchMode,
   searchYouTubeMusic,
   USER_AGENT,
 } from './src/services/musicBackendCore.ts';
@@ -350,23 +352,25 @@ export async function startServer(
     });
   });
 
-  // 1. Live YouTube Music Full-Length Song Search
+  // 1. Live YouTube Music Full-Length Song Search & Broad YouTube Video Search
   app.get('/api/search', async (req, res) => {
     const query = String(req.query.q || '').trim();
+    const mode = normalizeSearchMode(String(req.query.mode || 'songs'));
     if (!query) {
       return res.status(400).json({ error: 'Search query is required' });
     }
 
     try {
-      const items = await searchYouTubeMusic(query, 20);
+      const items = await searchYouTubeMusic(query, 20, mode);
       return res.json({
         query,
+        mode,
         totalResults: items.length,
         items,
       });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Search failed';
-      return res.status(500).json({ error: message, items: [] });
+      return res.status(500).json({ error: message, mode, items: [] });
     }
   });
 
@@ -457,7 +461,50 @@ export async function startServer(
     }
   });
 
-  // 2b. YouTube Music /next Up Next Suggestions & Start Radio Endpoints
+  const parseExcludeIds = (raw: unknown): string[] =>
+    String(raw || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  // 2b. Optimized Up Next & Spotify Suggestions Endpoints
+  app.get('/api/suggestions', async (req, res) => {
+    const videoId = String(req.query.videoId || '').trim();
+    const q = String(req.query.q || '').trim();
+    const artist = String(req.query.artist || '').trim();
+    const title = String(req.query.title || '').trim();
+    const vibe = String(req.query.vibe || '').trim();
+    const mode = String(req.query.mode || '').trim();
+    const tuner = String(req.query.tuner || 'all').trim();
+    const source = String(req.query.source || 'auto').trim();
+    const limit = Number(req.query.limit || 0) || undefined;
+    const excludeIds = parseExcludeIds(req.query.exclude);
+    try {
+      const bundle = await fetchSuggestionsBundle({
+        videoId,
+        q,
+        artist,
+        title,
+        vibe,
+        mode,
+        tuner,
+        source,
+        excludeIds,
+        limit,
+      });
+      return res.json(bundle);
+    } catch {
+      return res.json({
+        source: source === 'spotify' ? 'spotify' : source === 'ytm' ? 'ytm' : 'auto',
+        resolvedSource: 'youtube_music',
+        spotifyConfigured: Boolean(process.env.SPOTIFY_CLIENT_ID && process.env.SPOTIFY_CLIENT_SECRET),
+        spotifyMode: 'none',
+        tracks: [],
+        spotifyTracks: [],
+      });
+    }
+  });
+
   app.get('/api/suggestions/:videoId', async (req, res) => {
     const cleanId = String(req.params.videoId || '').trim();
     const q = String(req.query.q || '').trim();
@@ -466,20 +513,43 @@ export async function startServer(
     const vibe = String(req.query.vibe || '').trim();
     const mode = String(req.query.mode || '').trim();
     const tuner = String(req.query.tuner || 'all').trim();
+    const source = String(req.query.source || 'auto').trim();
+    const limit = Number(req.query.limit || 0) || undefined;
+    const excludeIds = parseExcludeIds(req.query.exclude);
     if (!cleanId) {
-      return res.json({ tracks: [] });
+      return res.json({
+        source: 'auto',
+        resolvedSource: 'youtube_music',
+        spotifyConfigured: Boolean(process.env.SPOTIFY_CLIENT_ID && process.env.SPOTIFY_CLIENT_SECRET),
+        spotifyMode: 'none',
+        tracks: [],
+        spotifyTracks: [],
+      });
     }
     try {
-      const tracks = await fetchUpNextSuggestions(cleanId, q, {
-        targetCount: mode === 'radio' ? 24 : 20,
+      const bundle = await fetchSuggestionsBundle({
+        videoId: cleanId,
+        q,
         artist,
         title,
         vibe,
+        mode,
         tuner,
+        source,
+        excludeIds,
+        limit,
       });
-      return res.json({ videoId: cleanId, tracks });
+      return res.json(bundle);
     } catch {
-      return res.json({ videoId: cleanId, tracks: [] });
+      return res.json({
+        videoId: cleanId,
+        source: source === 'spotify' ? 'spotify' : source === 'ytm' ? 'ytm' : 'auto',
+        resolvedSource: 'youtube_music',
+        spotifyConfigured: Boolean(process.env.SPOTIFY_CLIENT_ID && process.env.SPOTIFY_CLIENT_SECRET),
+        spotifyMode: 'none',
+        tracks: [],
+        spotifyTracks: [],
+      });
     }
   });
 
@@ -489,6 +559,7 @@ export async function startServer(
     const artist = String(req.query.artist || '').trim();
     const vibe = String(req.query.vibe || '').trim();
     const tuner = String(req.query.tuner || 'all').trim();
+    const excludeIds = parseExcludeIds(req.query.exclude);
     const q = String(req.query.q || `${artist} ${title}`.trim()).trim();
     if (!videoId && !q) {
       return res.json({ tracks: [] });
@@ -500,6 +571,7 @@ export async function startServer(
         title,
         vibe,
         tuner,
+        excludeIds,
       });
       return res.json({ tracks });
     } catch {

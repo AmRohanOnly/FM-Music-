@@ -2654,7 +2654,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             val cleaned = raw
                 .replace("&amp;", "&")
                 .replace(Regex("\\s*-\\s*topic\\b", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("\\bvevo\\b", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("(?:\\b|(?<=[\\p{L}\\p{N}]))vevo\\s*$", RegexOption.IGNORE_CASE), "")
                 .trim()
             val primary = cleaned.split(ARTIST_SPLIT_REGEX).firstOrNull()?.trim().orEmpty()
             return primary
@@ -2760,13 +2760,19 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             var consecutiveCount = 0
 
             while (remaining.isNotEmpty() && result.size < maxResults) {
-                val strictIdx = remaining.indexOfFirst { track ->
-                    val artistKey = extractPrimaryArtist(track.artist)
-                    val count = if (artistKey.isNotBlank()) artistCounts[artistKey] ?: 0 else 0
-                    val withinCap = artistKey.isBlank() || count < maxPerArtist
-                    val diversityOk = artistKey.isBlank() || artistKey != lastArtist || consecutiveCount < maxConsecutiveSameArtist
-                    withinCap && diversityOk
-                }
+                // Prefer an eligible artist not equal to lastArtist, breaking ties by lowest count so fresh artists surface first
+                val strictIdx = remaining.indices
+                    .filter { i ->
+                        val artistKey = extractPrimaryArtist(remaining[i].artist)
+                        val count = if (artistKey.isNotBlank()) artistCounts[artistKey] ?: 0 else 0
+                        val withinCap = artistKey.isBlank() || count < maxPerArtist
+                        val diversityOk = artistKey.isBlank() || artistKey != lastArtist || consecutiveCount < maxConsecutiveSameArtist
+                        withinCap && diversityOk
+                    }
+                    .minByOrNull { i ->
+                        val artistKey = extractPrimaryArtist(remaining[i].artist)
+                        if (artistKey.isNotBlank()) artistCounts[artistKey] ?: 0 else 0
+                    } ?: -1
                 val pickIdx = when {
                     strictIdx >= 0 -> strictIdx
                     else -> {

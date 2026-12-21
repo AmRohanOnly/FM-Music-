@@ -92,6 +92,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
+import com.fmmusic.client.model.SearchMode
 import com.fmmusic.client.model.UserPlaylist
 import com.fmmusic.client.playback.ExoPlaybackManager
 import com.fmmusic.client.playback.PlaybackService
@@ -480,11 +481,17 @@ private fun ModernMusicAppRoot(
     var isLoadingCharts by remember { mutableStateOf(false) }
 
     var searchQuery by remember { mutableStateOf("") }
+    var searchMode by remember { mutableStateOf(SearchMode.SONGS) }
     var searchResults by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var searchSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     var suppressSuggestionsForQuery by remember { mutableStateOf<String?>(null) }
     var isSearching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
+
+    var spotifySuggestions by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    var isGenuineSpotifySuggestions by remember { mutableStateOf(false) }
+    var spotifyPlaylistLabel by remember { mutableStateOf<String?>(null) }
+    var lastSpotifySeedKey by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         isLoadingHomeDiscovery = true
@@ -670,8 +677,8 @@ private fun ModernMusicAppRoot(
         }
     }
 
-    // Search query live discovery via InnerTube
-    LaunchedEffect(searchQuery, homeDiscoveryTracks) {
+    // Search query live discovery via InnerTube (re-runs immediately when searchMode toggles)
+    LaunchedEffect(searchQuery, searchMode, homeDiscoveryTracks) {
         val trimmed = searchQuery.trim()
         if (trimmed.isEmpty()) {
             searchResults = homeDiscoveryTracks
@@ -683,13 +690,32 @@ private fun ModernMusicAppRoot(
             searchResults = emptyList()
             delay(320)
             try {
-                val remote = app.innerTubeService.searchTracks(trimmed)
+                val remote = app.innerTubeService.searchTracks(trimmed, searchMode)
                 searchResults = remote
             } catch (e: Exception) {
                 searchError = e.message ?: "Unable to fetch remote results right now."
             }
             isSearching = false
         }
+    }
+
+    // Optional Spotify suggestions relay (gracefully empty/unlabeled if unavailable)
+    LaunchedEffect(activeTrackId, currentTab == NavigationTab.HOME || currentTab == NavigationTab.SEARCH) {
+        if (currentTab != NavigationTab.HOME && currentTab != NavigationTab.SEARCH) return@LaunchedEffect
+        val current = playbackManager.state.value.currentTrack
+        val seedKey = current?.youtubeId?.ifBlank { current.id }.orEmpty().ifBlank { "__default__" }
+        if (seedKey == lastSpotifySeedKey) return@LaunchedEffect
+        lastSpotifySeedKey = seedKey
+        val result = runCatching {
+            app.innerTubeService.fetchSpotifySuggestions(
+                videoId = current?.youtubeId?.ifBlank { current.id }.orEmpty(),
+                seedTrack = current,
+                limit = 12
+            )
+        }.getOrNull()
+        spotifySuggestions = if (result?.isGenuineSpotify == true) result.tracks else emptyList()
+        isGenuineSpotifySuggestions = result?.isGenuineSpotify == true
+        spotifyPlaylistLabel = if (result?.isGenuineSpotify == true) result.spotifyPlaylist else null
     }
 
     var libraryAllKnownTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
@@ -916,6 +942,9 @@ private fun ModernMusicAppRoot(
                             favoriteTracks = favoriteTracksList,
                             listeningHistory = listeningHistory,
                             suggestedTracks = suggestedTracks,
+                            spotifySuggestions = spotifySuggestions,
+                            isGenuineSpotifySuggestions = isGenuineSpotifySuggestions,
+                            spotifyPlaylistLabel = spotifyPlaylistLabel,
                             continueListening = continueListening,
                             onRepeatTracks = personalMixes.onRepeat,
                             forgottenFavorites = personalMixes.forgottenFavorites,
@@ -966,17 +995,23 @@ private fun ModernMusicAppRoot(
                     KeepAliveTab(visible = currentTab == NavigationTab.SEARCH) {
                         SearchScreen(
                             query = searchQuery,
+                            searchMode = searchMode,
                             isSearching = isSearching,
                             searchError = searchError,
                             results = searchResults,
                             favorites = favorites,
                             activeTrackId = if (currentTab == NavigationTab.SEARCH) activeTrackId else null,
                             suggestions = if (searchQuery.trim() == suppressSuggestionsForQuery) emptyList() else searchSuggestions,
+                            spotifySuggestions = spotifySuggestions,
+                            isGenuineSpotifySuggestions = isGenuineSpotifySuggestions,
+                            spotifyPlaylistLabel = spotifyPlaylistLabel,
+                            isTabVisible = currentTab == NavigationTab.SEARCH,
                             bottomContentPadding = floatingBottomPad,
                             onQueryChange = {
                                 suppressSuggestionsForQuery = null
                                 onQueryChangeCb(it)
                             },
+                            onSearchModeChange = { searchMode = it },
                             onSubmitSearch = {
                                 suppressSuggestionsForQuery = it.trim()
                                 searchSuggestions = emptyList()

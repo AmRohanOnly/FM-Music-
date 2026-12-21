@@ -107,6 +107,9 @@ fun HomeScreen(
     favoriteTracks: List<MusicTrack>,
     listeningHistory: List<MusicTrack>,
     suggestedTracks: List<MusicTrack>,
+    spotifySuggestions: List<MusicTrack> = emptyList(),
+    isGenuineSpotifySuggestions: Boolean = false,
+    spotifyPlaylistLabel: String? = null,
     continueListening: List<ResumeProgressEntry> = emptyList(),
     onRepeatTracks: List<MusicTrack> = emptyList(),
     forgottenFavorites: List<MusicTrack> = emptyList(),
@@ -593,6 +596,71 @@ fun HomeScreen(
                                 track = track,
                                 isPlayingThis = activeTrackId == track.id,
                                 onClick = { onPlayTrack(track, listOf(track)) },
+                                onQueueClick = { onEnqueueTrack(track) },
+                                onMoreClick = { onOpenTrackOptions(track) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
+
+            // 4a. Spotify Picks (only shown when genuinely sourced from Spotify)
+            if (isGenuineSpotifySuggestions && spotifySuggestions.isNotEmpty()) {
+                item(key = "home_spotify_picks") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Spotify Picks",
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.textPrimary
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color(0xFF1DB954).copy(alpha = 0.16f))
+                                        .border(1.dp, Color(0xFF1DB954).copy(alpha = 0.5f), RoundedCornerShape(50))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "Spotify",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF1DB954)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = spotifyPlaylistLabel?.takeIf { it.isNotBlank() } ?: "Suggested tracks from Spotify",
+                                fontSize = 12.sp,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(spotifySuggestions, key = { "sp_${it.id}" }, contentType = { "sq_card" }) { track ->
+                            HomeMediumSquareCard(
+                                track = track,
+                                isPlayingThis = activeTrackId == track.id,
+                                onClick = { onPlayTrack(track, spotifySuggestions) },
                                 onQueueClick = { onEnqueueTrack(track) },
                                 onMoreClick = { onOpenTrackOptions(track) }
                             )

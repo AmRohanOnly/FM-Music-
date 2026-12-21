@@ -1,5 +1,10 @@
 package com.fmmusic.client.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,11 +35,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +57,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fmmusic.client.model.MusicTrack
+import com.fmmusic.client.model.SearchMode
 
 private val TrendingSearchChips = listOf(
     "Arijit Singh",
@@ -59,15 +73,21 @@ private val TrendingSearchChips = listOf(
 @Composable
 fun SearchScreen(
     query: String,
+    searchMode: SearchMode = SearchMode.SONGS,
     isSearching: Boolean,
     searchError: String?,
     results: List<MusicTrack>,
     favorites: Set<String>,
     activeTrackId: String?,
     suggestions: List<String> = emptyList(),
+    spotifySuggestions: List<MusicTrack> = emptyList(),
+    isGenuineSpotifySuggestions: Boolean = false,
+    spotifyPlaylistLabel: String? = null,
+    isTabVisible: Boolean = true,
     listState: LazyListState = rememberLazyListState(),
     bottomContentPadding: Dp,
     onQueryChange: (String) -> Unit,
+    onSearchModeChange: (SearchMode) -> Unit = {},
     onSubmitSearch: (String) -> Unit,
     onSelectSuggestion: (String) -> Unit = { onSubmitSearch(it) },
     onClearQuery: () -> Unit,
@@ -77,11 +97,22 @@ fun SearchScreen(
 ) {
     val palette = LocalAppPalette.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val focusRequester = remember { FocusRequester() }
+    var isSearchFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isTabVisible) {
+        if (!isTabVisible) {
+            isSearchFocused = false
+            focusManager.clearFocus(force = true)
+        }
+    }
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) {
             keyboardController?.hide()
         }
     }
+    val showSearchModeToggle = isTabVisible && (isSearchFocused || query.isNotBlank())
 
     Column(
         modifier = Modifier
@@ -139,7 +170,12 @@ fun SearchScreen(
                                 onSubmitSearch(query)
                             }
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                            .onFocusChanged { focusState ->
+                                isSearchFocused = focusState.isFocused
+                            }
                     )
                 }
                 if (isSearching) {
@@ -161,6 +197,66 @@ fun SearchScreen(
                     ) {
                         Text("×", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
+                }
+            }
+
+            // Search Mode toggle (Songs vs YouTube) — ONLY visible when search is focused or active
+            AnimatedVisibility(
+                visible = showSearchModeToggle,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(palette.surfaceCard)
+                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SearchMode.entries.forEach { mode ->
+                            val selected = searchMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selected) palette.accent else Color.Transparent)
+                                    .clickable {
+                                        onSearchModeChange(mode)
+                                        if (query.isBlank()) {
+                                            runCatching { focusRequester.requestFocus() }
+                                        }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) palette.onAccent else palette.textSecondary
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = if (searchMode == SearchMode.SONGS) {
+                            "Music tracks only"
+                        } else {
+                            "Live, covers, remixes & videos"
+                        },
+                        fontSize = 11.sp,
+                        color = palette.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -271,6 +367,85 @@ fun SearchScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomContentPadding + 24.dp)
         ) {
+            if (query.isBlank() && isGenuineSpotifySuggestions && spotifySuggestions.isNotEmpty()) {
+                item(key = "srch_spotify_shelf") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = spotifyPlaylistLabel?.takeIf { it.isNotBlank() } ?: "From Spotify",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color(0xFF1DB954).copy(alpha = 0.16f))
+                                    .border(1.dp, Color(0xFF1DB954).copy(alpha = 0.5f), RoundedCornerShape(50))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "Spotify",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF1DB954)
+                                )
+                            }
+                        }
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(spotifySuggestions, key = { "srch_sp_${it.id}" }) { track ->
+                                val isActive = track.id == activeTrackId
+                                Column(
+                                    modifier = Modifier
+                                        .width(124.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onPlayTrack(track, spotifySuggestions) }
+                                ) {
+                                    TrackArtworkImage(
+                                        url = track.resolvedThumbnailUrl,
+                                        contentDescription = track.title,
+                                        modifier = Modifier.size(124.dp),
+                                        cornerRadius = 14.dp
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = track.title,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isActive) palette.accent else palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = track.artist,
+                                        fontSize = 11.sp,
+                                        color = palette.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 Row(
                     modifier = Modifier
@@ -279,16 +454,17 @@ fun SearchScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = when {
-                            query.isNotBlank() -> "Results (${results.size})"
-                            results.isNotEmpty() -> "Trending now"
-                            else -> "Discover"
-                        },
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary
-                    )
+                        Text(
+                            text = when {
+                                query.isNotBlank() && searchMode == SearchMode.YOUTUBE -> "YouTube (${results.size})"
+                                query.isNotBlank() -> "Songs (${results.size})"
+                                results.isNotEmpty() -> "Trending now"
+                                else -> "Discover"
+                            },
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary
+                        )
                     if (results.isNotEmpty()) {
                         Box(
                             modifier = Modifier

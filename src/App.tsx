@@ -77,6 +77,14 @@ import { TrackArtwork } from './components/TrackArtwork';
 import { HomeView } from './components/HomeView';
 import { DiscoveredLocalFolder, LibraryView } from './components/LibraryView';
 import { SearchView } from './components/SearchView';
+import { DesktopNavSidebar } from './components/DesktopNavSidebar';
+import { DesktopTopHeader } from './components/DesktopTopHeader';
+import type { SearchMode } from './components/SearchModeToggle';
+import type { SpotifyMode, TrackWithSource } from './components/SpotifySuggestionsSection';
+import {
+  fetchSuggestionsWithSpotify,
+  searchTracksWithMode,
+} from './components/searchSuggestionsClient';
 import type { RestoreMode } from './components/SettingsModal';
 import type { RadioTunerMode } from './services/libraryStore';
 import {
@@ -299,9 +307,31 @@ export function App() {
   const [isLoadingMood, setIsLoadingMood] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchMode, setSearchMode] = useState<SearchMode>('songs');
   const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const immediateSearchRef = useRef(false);
+
+  // Desktop auto-hiding left sidebar state (default collapsed/auto-hide)
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isSidebarPinned, setIsSidebarPinned] = useState(false);
+
+  // Spotify / optimized suggestions state
+  const [spotifyBundle, setSpotifyBundle] = useState<{
+    tracks: TrackWithSource[];
+    spotifyConfigured: boolean;
+    spotifyMode: SpotifyMode;
+    spotifyPlaylist?: string;
+    hasLoaded: boolean;
+  }>({
+    tracks: [],
+    spotifyConfigured: false,
+    spotifyMode: 'none',
+    hasLoaded: false,
+  });
+  const [isLoadingSpotify, setIsLoadingSpotify] = useState(false);
+  const spotifyLoadedKeyRef = useRef('');
 
   // Modals / Sheets
   const [showNowPlaying, setShowNowPlaying] = useState(false);
@@ -917,7 +947,7 @@ export function App() {
     }
   }, [searchQuery, homeDiscoveryTracks]);
 
-  // Search query live InnerTube fetch
+  // Search query live InnerTube / YouTube fetch respecting active SearchMode
   useEffect(() => {
     if (isWebsiteRoute) return;
     const trimmed = searchQuery.trim();
@@ -928,9 +958,11 @@ export function App() {
     setSearchError(null);
     setSearchResults([]);
 
+    const delayMs = immediateSearchRef.current ? 0 : 320;
+    immediateSearchRef.current = false;
+
     const timer = setTimeout(() => {
-      musicNetworkClient
-        .searchOnlineTracks(trimmed)
+      searchTracksWithMode(trimmed, searchMode)
         .then((remote) => {
           if (!cancelled) {
             setSearchResults(remote);
@@ -944,13 +976,66 @@ export function App() {
         .finally(() => {
           if (!cancelled) setIsSearching(false);
         });
-    }, 320);
+    }, delayMs);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [isWebsiteRoute, searchQuery]);
+  }, [isWebsiteRoute, searchQuery, searchMode]);
+
+  const handleSearchModeChange = useCallback((nextMode: SearchMode) => {
+    setSearchMode((prev) => {
+      if (prev === nextMode) return prev;
+      immediateSearchRef.current = true;
+      return nextMode;
+    });
+  }, []);
+
+  const loadSpotifySuggestions = useCallback(
+    async (force = false) => {
+      if (isWebsiteRoute) return;
+      const seedTrack = playerState.currentTrack;
+      const key = seedTrack?.id || 'home_discovery';
+      if (!force && spotifyLoadedKeyRef.current === key) return;
+      spotifyLoadedKeyRef.current = key;
+
+      setIsLoadingSpotify(true);
+      try {
+        const bundle = await fetchSuggestionsWithSpotify({
+          videoId: seedTrack?.youtubeId || undefined,
+          q: seedTrack ? `${seedTrack.artist} ${seedTrack.title}`.trim() : 'trending music',
+          artist: seedTrack?.artist,
+          title: seedTrack?.title,
+          vibe: seedTrack?.vibe,
+          source: 'spotify',
+          limit: 12,
+        });
+        const displayTracks =
+          bundle.spotifyTracks.length > 0 ? bundle.spotifyTracks : bundle.tracks;
+        setSpotifyBundle({
+          tracks: displayTracks,
+          spotifyConfigured: bundle.spotifyConfigured,
+          spotifyMode: bundle.spotifyTracks.length > 0 ? bundle.spotifyMode : 'none',
+          spotifyPlaylist: bundle.spotifyPlaylist,
+          hasLoaded: true,
+        });
+      } catch {
+        setSpotifyBundle((prev) => ({ ...prev, hasLoaded: true }));
+      } finally {
+        setIsLoadingSpotify(false);
+      }
+    },
+    [isWebsiteRoute, playerState.currentTrack]
+  );
+
+  useEffect(() => {
+    if (isWebsiteRoute) return;
+    const t = setTimeout(() => {
+      void loadSpotifySuggestions(false);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [isWebsiteRoute, playerState.currentTrack?.id, loadSpotifySuggestions]);
 
   const favoriteIds = useMemo(() => new Set(likedTracks.map((t) => t.id)), [likedTracks]);
   const downloadedIds = useMemo(
@@ -1531,7 +1616,7 @@ export function App() {
       {/* Custom Desktop Drag Bar (offset for macOS traffic lights, hidden when native Win32 dark titlebar is used) */}
       {isElectron && !hasNativeTitleBar && (
         <div
-          className={`relative z-10 h-9 shrink-0 ${
+          className={`relative z-40 h-9 shrink-0 ${
             (window as any)?.fmDesktop?.platform === 'darwin' ? 'pl-20 pr-4' : 'px-4'
           } flex items-center gap-2 border-b border-[var(--fm-glass-border)] bg-black/80 backdrop-blur-md`}
           style={{ WebkitAppRegion: 'drag' } as any}
@@ -1543,8 +1628,77 @@ export function App() {
         </div>
       )}
 
-      {/* Main Content Area */}
-      <main className={`relative z-10 flex-1 min-h-0 overflow-hidden ${!isElectron ? 'fm-safe-top' : ''}`}>
+      {/* Auto-hiding PC Desktop Left Navigation Sidebar (hidden during fullscreen Now Playing) */}
+      {!(showNowPlaying && playerState.currentTrack) && (
+        <DesktopNavSidebar
+          currentTab={currentTab}
+          isPinned={isSidebarPinned}
+          isOpen={isSidebarOpen}
+          hasCurrentTrack={Boolean(playerState.currentTrack)}
+          queueCount={playerState.queue.length}
+          updateAvailable={Boolean(updateResult?.updateAvailable)}
+          topOffsetPx={isElectron && !hasNativeTitleBar ? 36 : 0}
+          onOpenChange={setIsSidebarOpen}
+          onTogglePin={() => setIsSidebarPinned((p) => !p)}
+          onSelectTab={setCurrentTab}
+          onFocusSearch={() => setSearchFocusTick((n) => n + 1)}
+          onOpenQueue={() => setShowQueue(true)}
+          onOpenHistory={() => setShowHistory(true)}
+          onOpenCommunity={() => setShowCommunity(true)}
+          onOpenSoundCapsule={() => setShowSoundCapsule(true)}
+          onOpenImportPlaylist={() => setShowImportPlaylist(true)}
+          onOpenEqualizer={() => setShowEqualizer(true)}
+          onOpenProfile={() => setShowProfile(true)}
+          onInstallApp={!isElectron && !isInstalledPwa ? handleTriggerNativeInstall : undefined}
+        />
+      )}
+
+      {/* Main Content Area (shifts smoothly only when desktop sidebar is pinned) */}
+      <div
+        className={`relative z-10 flex-1 min-h-0 flex flex-col overflow-hidden transition-[padding] duration-200 ${
+          isSidebarPinned && !(showNowPlaying && playerState.currentTrack) ? 'md:pl-[232px]' : ''
+        }`}
+      >
+        {/* Persistent PC Desktop Header with always-available Search Bar (hidden during fullscreen Now Playing) */}
+        {!(showNowPlaying && playerState.currentTrack) && (
+          <DesktopTopHeader
+            query={searchQuery}
+            searchMode={searchMode}
+            isSearching={isSearching}
+            isSearchTabActive={currentTab === 'search'}
+            isSidebarPinned={isSidebarPinned}
+            isSidebarOpen={isSidebarOpen}
+            updateAvailable={Boolean(updateResult?.updateAvailable)}
+            focusSignal={searchFocusTick}
+            onQueryChange={(q) => {
+              setSearchQuery(q);
+              if (q.trim() && currentTab !== 'search') {
+                setCurrentTab('search');
+              }
+            }}
+            onSearchModeChange={handleSearchModeChange}
+            onSubmitSearch={(q) => {
+              setSearchQuery(q);
+              immediateSearchRef.current = true;
+              if (currentTab !== 'search') {
+                setCurrentTab('search');
+              }
+            }}
+            onClearQuery={() => setSearchQuery('')}
+            onToggleSidebar={() => {
+              if (isSidebarPinned) {
+                setIsSidebarPinned(false);
+                setIsSidebarOpen(false);
+              } else {
+                setIsSidebarOpen((o) => !o);
+              }
+            }}
+            onOpenHistory={() => setShowHistory(true)}
+            onOpenProfile={() => setShowProfile(true)}
+          />
+        )}
+
+      <main className={`relative flex-1 min-h-0 overflow-hidden ${!isElectron ? 'fm-safe-top md:pt-0' : ''}`}>
         {currentTab === 'home' && (
           <HomeView
             catalogTracks={homeDiscoveryTracks}
@@ -1552,6 +1706,13 @@ export function App() {
             favoriteTracks={likedTracks}
             listeningHistory={listeningHistory}
             suggestedTracks={playerState.suggestedTracks}
+            spotifyTracks={spotifyBundle.tracks}
+            spotifyConfigured={spotifyBundle.spotifyConfigured}
+            spotifyMode={spotifyBundle.spotifyMode}
+            spotifyPlaylist={spotifyBundle.spotifyPlaylist}
+            isLoadingSpotify={isLoadingSpotify || !spotifyBundle.hasLoaded}
+            onRefreshSpotify={() => void loadSpotifySuggestions(true)}
+            hasDesktopHeader={!(showNowPlaying && playerState.currentTrack)}
             continueListening={continueListening}
             onRepeatTracks={personalMixes.onRepeat}
             forgottenFavorites={personalMixes.forgottenFavorites}
@@ -1600,16 +1761,28 @@ export function App() {
         {currentTab === 'search' && (
           <SearchView
             query={searchQuery}
+            searchMode={searchMode}
             isSearching={isSearching}
             searchError={searchError}
             results={searchResults}
             favoriteIds={favoriteIds}
             activeTrackId={playerState.currentTrack?.id}
             focusSignal={searchFocusTick}
+            spotifyTracks={spotifyBundle.tracks}
+            spotifyConfigured={spotifyBundle.spotifyConfigured}
+            spotifyMode={spotifyBundle.spotifyMode}
+            spotifyPlaylist={spotifyBundle.spotifyPlaylist}
+            isLoadingSpotify={isLoadingSpotify}
+            onRefreshSpotify={() => void loadSpotifySuggestions(true)}
             onQueryChange={setSearchQuery}
-            onSubmitSearch={setSearchQuery}
+            onSearchModeChange={handleSearchModeChange}
+            onSubmitSearch={(q) => {
+              immediateSearchRef.current = true;
+              setSearchQuery(q);
+            }}
             onClearQuery={() => setSearchQuery('')}
             onPlayTrack={handlePlayTrack}
+            onEnqueueTrack={handleEnqueueTrack}
             onToggleFavorite={handleToggleFavorite}
             onOpenTrackOptions={setOptionsTrack}
           />
@@ -1658,6 +1831,7 @@ export function App() {
           />
         )}
       </main>
+      </div>
 
       {/* Bottom Dock: Floating Liquid Glass Mini-Player + Stadium Pill Navigation */}
       <div
@@ -1866,12 +2040,12 @@ export function App() {
           </div>
         )}
 
-        {/* Material 3 / iOS 26 Liquid Glass Stadium Navigation Pill */}
+        {/* Material 3 / iOS 26 Liquid Glass Stadium Navigation Pill (mobile only; desktop uses auto-hiding left sidebar) */}
         <nav
           className={
             themeId === 'apple-liquid-glass'
-              ? 'pointer-events-auto w-full max-w-[440px] rounded-full fm-liquid-capsule p-1.5 flex items-center justify-between gap-1'
-              : 'border-t border-[var(--fm-glass-border)] bg-[var(--fm-header-bg)] backdrop-blur-xl px-4 py-2 flex items-center justify-around'
+              ? 'md:hidden pointer-events-auto w-full max-w-[440px] rounded-full fm-liquid-capsule p-1.5 flex items-center justify-between gap-1'
+              : 'md:hidden border-t border-[var(--fm-glass-border)] bg-[var(--fm-header-bg)] backdrop-blur-xl px-4 py-2 flex items-center justify-around'
           }
         >
           {(

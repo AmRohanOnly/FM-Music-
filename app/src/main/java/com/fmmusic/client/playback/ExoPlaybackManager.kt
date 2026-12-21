@@ -831,12 +831,22 @@ class ExoPlaybackManager(context: Context) {
         suggestionsJob = scope.launch {
             try {
                 val vid = seedTrack.youtubeId.ifBlank { seedTrack.id }
+                val queuedIds = currentQueue.mapTo(mutableSetOf()) { it.youtubeId.ifBlank { it.id } }
+                val recentPlayedIds = MusicApplication.instance.listeningHistory.value
+                    .take(15)
+                    .mapNotNullTo(mutableSetOf()) { it.youtubeId.ifBlank { it.id }.takeIf(String::isNotBlank) }
+                val excludedForSuggestions = buildSet {
+                    addAll(queuedIds)
+                    addAll(recentPlayedIds)
+                    add(seedTrack.id)
+                    if (vid.isNotBlank()) add(vid)
+                }
                 val fetched = MusicApplication.instance.innerTubeService.fetchUpNextSuggestions(
                     videoId = vid,
                     seedTrack = seedTrack,
-                    tunerMode = mutableState.value.radioTuner
+                    tunerMode = mutableState.value.radioTuner,
+                    excludedIds = excludedForSuggestions
                 )
-                val queuedIds = currentQueue.mapTo(mutableSetOf()) { it.youtubeId.ifBlank { it.id } }
                 val currentVid = seedTrack.youtubeId.ifBlank { seedTrack.id }
                 val freshSuggestions = fetched.filter { candidate ->
                     val candVid = candidate.youtubeId.ifBlank { candidate.id }
@@ -1176,9 +1186,13 @@ class ExoPlaybackManager(context: Context) {
         }
         suggestionsJob?.cancel()
         suggestionsJob = scope.launch {
+            val recentPlayedIds = MusicApplication.instance.listeningHistory.value
+                .take(15)
+                .mapNotNullTo(mutableSetOf()) { it.youtubeId.ifBlank { it.id }.takeIf(String::isNotBlank) }
             val radioTracks = MusicApplication.instance.innerTubeService.fetchRadioTracks(
                 seedTrack = seedTrack,
-                tunerMode = mutableState.value.radioTuner
+                tunerMode = mutableState.value.radioTuner,
+                excludedIds = recentPlayedIds
             )
             val anchor = mutableState.value.currentTrack ?: seedTrack
             val updatedQueue = listOf(anchor) + radioTracks.filterNot { it.id == anchor.id }

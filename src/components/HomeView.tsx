@@ -17,6 +17,13 @@ import {
 import { Track } from '../data/musicCatalog';
 import { ChartsRegionCode, ResumeProgressEntry } from '../services/libraryStore';
 import { TrackArtwork } from './TrackArtwork';
+import {
+  SpotifyBadge,
+  SpotifyMode,
+  SuggestedPicksSection,
+  TrackWithSource,
+  isSpotifyTrack,
+} from './SpotifySuggestionsSection';
 
 const HOME_MOOD_FILTERS = [
   'Podcasts',
@@ -54,6 +61,13 @@ interface HomeViewProps {
   favoriteTracks: Track[];
   listeningHistory: Track[];
   suggestedTracks: Track[];
+  spotifyTracks?: TrackWithSource[];
+  spotifyConfigured?: boolean;
+  spotifyMode?: SpotifyMode;
+  spotifyPlaylist?: string;
+  isLoadingSpotify?: boolean;
+  onRefreshSpotify?: () => void;
+  hasDesktopHeader?: boolean;
   continueListening?: ResumeProgressEntry[];
   onRepeatTracks?: Track[];
   forgottenFavorites?: Track[];
@@ -96,6 +110,13 @@ export function HomeView({
   favoriteTracks,
   listeningHistory,
   suggestedTracks,
+  spotifyTracks = [],
+  spotifyConfigured = false,
+  spotifyMode = 'none',
+  spotifyPlaylist,
+  isLoadingSpotify = false,
+  onRefreshSpotify,
+  hasDesktopHeader = false,
   continueListening = [],
   onRepeatTracks = [],
   forgottenFavorites = [],
@@ -192,7 +213,7 @@ export function HomeView({
           <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight text-[var(--fm-text)]">
             Home
           </h1>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className={`flex items-center gap-2 shrink-0 ${hasDesktopHeader ? 'md:hidden' : ''}`}>
             {onInstallApp && (
               <button
                 type="button"
@@ -593,14 +614,31 @@ export function HomeView({
                     >
                       {track.title}
                     </div>
-                    <div className="text-xs text-[var(--fm-text-muted)] truncate mt-0.5">
-                      {track.artist || 'Unknown artist'}
+                    <div className="text-xs text-[var(--fm-text-muted)] truncate mt-0.5 flex items-center gap-1.5">
+                      <span className="truncate">{track.artist || 'Unknown artist'}</span>
+                      {isSpotifyTrack(track as TrackWithSource) && <SpotifyBadge compact />}
                     </div>
                   </div>
                 );
               })}
             </div>
           </section>
+        )}
+
+        {/* Spotify / Optimized Picks */}
+        {(isLoadingSpotify || spotifyTracks.length > 0 || (!spotifyConfigured && spotifyMode === 'none')) && (
+          <SuggestedPicksSection
+            tracks={spotifyTracks}
+            spotifyConfigured={spotifyConfigured}
+            spotifyMode={spotifyMode}
+            spotifyPlaylist={spotifyPlaylist}
+            isLoading={isLoadingSpotify}
+            activeTrackId={currentTrack?.id}
+            onPlayTrack={onPlayTrack}
+            onEnqueueTrack={onEnqueueTrack}
+            onOpenTrackOptions={onOpenTrackOptions}
+            onRefresh={onRefreshSpotify}
+          />
         )}
 
         {/* Continue Listening */}

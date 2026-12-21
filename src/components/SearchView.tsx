@@ -9,6 +9,12 @@ import {
 } from '../services/libraryStore';
 import { musicNetworkClient } from '../services/musicNetworkClient';
 import { TrackArtwork } from './TrackArtwork';
+import { SearchMode, SearchModeToggle } from './SearchModeToggle';
+import {
+  SpotifyMode,
+  SuggestedPicksSection,
+  TrackWithSource,
+} from './SpotifySuggestionsSection';
 
 const TRENDING_SEARCH_CHIPS = [
   'Arijit Singh',
@@ -23,32 +29,50 @@ const TRENDING_SEARCH_CHIPS = [
 
 interface SearchViewProps {
   query: string;
+  searchMode: SearchMode;
   isSearching: boolean;
   searchError: string | null;
   results: Track[];
   favoriteIds: Set<string>;
   activeTrackId?: string;
   focusSignal?: number;
+  spotifyTracks?: TrackWithSource[];
+  spotifyConfigured?: boolean;
+  spotifyMode?: SpotifyMode;
+  spotifyPlaylist?: string;
+  isLoadingSpotify?: boolean;
+  onRefreshSpotify?: () => void;
   onQueryChange: (q: string) => void;
+  onSearchModeChange: (mode: SearchMode) => void;
   onSubmitSearch: (q: string) => void;
   onClearQuery: () => void;
   onPlayTrack: (track: Track, explicitQueue?: Track[]) => void;
+  onEnqueueTrack?: (track: Track) => void;
   onToggleFavorite: (track: Track) => void;
   onOpenTrackOptions: (track: Track) => void;
 }
 
 export function SearchView({
   query,
+  searchMode,
   isSearching,
   searchError,
   results,
   favoriteIds,
   activeTrackId,
   focusSignal,
+  spotifyTracks = [],
+  spotifyConfigured = false,
+  spotifyMode = 'none',
+  spotifyPlaylist,
+  isLoadingSpotify = false,
+  onRefreshSpotify,
   onQueryChange,
+  onSearchModeChange,
   onSubmitSearch,
   onClearQuery,
   onPlayTrack,
+  onEnqueueTrack,
   onToggleFavorite,
   onOpenTrackOptions,
 }: SearchViewProps) {
@@ -128,9 +152,17 @@ export function SearchView({
   return (
     <div className="h-full overflow-y-auto px-4 sm:px-6 md:px-8 pt-4 pb-[calc(13.5rem+env(safe-area-inset-bottom,0px))]">
       <div className="max-w-[1440px] mx-auto">
-        <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight text-[var(--fm-text)] mb-4">
-          Search
-        </h1>
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight text-[var(--fm-text)]">
+            Search
+          </h1>
+          <SearchModeToggle
+            mode={searchMode}
+            onChange={onSearchModeChange}
+            size="sm"
+            className="md:hidden"
+          />
+        </div>
 
         <div
           ref={searchBoxRef}
@@ -201,7 +233,11 @@ export function SearchView({
                 setShowSuggestions(true);
                 onQueryChange(e.target.value);
               }}
-              placeholder="Songs, artists, podcasts, or links"
+              placeholder={
+                searchMode === 'youtube'
+                  ? 'Search YouTube videos, live, covers, remixes'
+                  : 'Songs, artists, podcasts, or links'
+              }
               className="flex-1 min-w-0 bg-transparent text-sm text-[var(--fm-text)] placeholder:text-[var(--fm-text-muted)] focus:outline-none"
             />
             {isSearching ? (
@@ -334,7 +370,9 @@ export function SearchView({
         <div className="flex items-center justify-between gap-3 mb-3">
           <h2 className="text-base font-semibold text-[var(--fm-text)] tabular-nums">
             {query.trim()
-              ? `Results (${results.length})`
+              ? searchMode === 'youtube'
+                ? `YouTube results (${results.length})`
+                : `Songs (${results.length})`
               : results.length > 0
                 ? 'Trending now'
                 : 'Discover'}
@@ -384,9 +422,10 @@ export function SearchView({
 
         {/* Results List */}
         <div className="space-y-1">
-          {results.map((track) => {
+              {results.map((track) => {
             const isLiked = favoriteIds.has(track.id);
             const isActive = track.id === activeTrackId;
+            const trackSource = (track as TrackWithSource).source;
             return (
               <div
                 key={`srch_${track.id}`}
@@ -427,6 +466,11 @@ export function SearchView({
                     {track.durationFormatted && (
                       <span className="shrink-0 tabular-nums">· {track.durationFormatted}</span>
                     )}
+                    {searchMode === 'youtube' && trackSource === 'youtube_video' && (
+                      <span className="shrink-0 px-1.5 py-0.5 rounded bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[10px] font-medium text-[var(--fm-text-muted)]">
+                        Video
+                      </span>
+                    )}
                   </div>
                 </div>
                 <button
@@ -463,6 +507,24 @@ export function SearchView({
             );
           })}
         </div>
+
+        {/* Spotify / Optimized Suggestions Shelf when browsing Search */}
+        {!query.trim() && (isLoadingSpotify || spotifyTracks.length > 0) && (
+          <div className="mt-7">
+            <SuggestedPicksSection
+              tracks={spotifyTracks}
+              spotifyConfigured={spotifyConfigured}
+              spotifyMode={spotifyMode}
+              spotifyPlaylist={spotifyPlaylist}
+              isLoading={isLoadingSpotify}
+              activeTrackId={activeTrackId}
+              onPlayTrack={onPlayTrack}
+              onEnqueueTrack={onEnqueueTrack}
+              onOpenTrackOptions={onOpenTrackOptions}
+              onRefresh={onRefreshSpotify}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

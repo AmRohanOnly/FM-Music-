@@ -2,6 +2,8 @@ package com.fmmusic.client.network
 
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.RadioTunerMode
+import com.fmmusic.client.model.SearchMode
+import com.fmmusic.client.model.SpotifySuggestionsResult
 import com.fmmusic.client.model.UserPlaylist
 import com.metrolist.innertubex.InnerTube
 import com.metrolist.innertubex.cipher.YouTubeCipherService
@@ -300,29 +302,100 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         return fetchAndStoreFreshVisitorData() ?: if (hasVerifiedVisitorData) mutableVisitorData.value else null
     }
 
-    suspend fun searchTracks(query: String): List<MusicTrack> = withContext(Dispatchers.IO) {
+    suspend fun searchTracks(
+        query: String,
+        mode: SearchMode = SearchMode.SONGS
+    ): List<MusicTrack> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext emptyList()
 
-        try {
-            val response = withTimeoutOrNull(10_000L) {
-                innerTube.search(
-                    client = YouTubeClient.WEB_REMIX,
-                    query = trimmed
-                )
-            }
-            if (response != null) {
-                val responseText = response.bodyAsText()
-                val parsedTracks = parseInnerTubeSearchResponse(responseText)
-                if (parsedTracks.isNotEmpty()) {
-                    return@withContext parsedTracks
+        if (mode == SearchMode.SONGS) {
+            try {
+                val filteredRaw = postWebRemix("search", timeoutMs = 10_000L) {
+                    put("query", trimmed)
+                    put("params", SONGS_SEARCH_PARAMS)
                 }
+                if (!filteredRaw.isNullOrBlank()) {
+                    val parsedTracks = parseInnerTubeSearchResponse(filteredRaw)
+                    val songsOnly = filterTracksForSearchMode(parsedTracks, SearchMode.SONGS)
+                    if (songsOnly.isNotEmpty()) {
+                        return@withContext songsOnly
+                    }
+                    if (parsedTracks.isNotEmpty()) {
+                        return@withContext parsedTracks
+                    }
+                }
+            } catch (_: Exception) {
+                // Fall through to standard WEB_REMIX search with strict song filtering
             }
-        } catch (_: Exception) {
-            // Fall through gracefully
+
+            try {
+                val response = withTimeoutOrNull(10_000L) {
+                    innerTube.search(
+                        client = YouTubeClient.WEB_REMIX,
+                        query = trimmed
+                    )
+                }
+                if (response != null) {
+                    val parsedTracks = parseInnerTubeSearchResponse(response.bodyAsText())
+                    val songsOnly = filterTracksForSearchMode(parsedTracks, SearchMode.SONGS)
+                    if (songsOnly.isNotEmpty()) {
+                        return@withContext songsOnly
+                    }
+                }
+            } catch (_: Exception) {
+                // Fall through gracefully
+            }
+            return@withContext emptyList()
         }
 
-        return@withContext emptyList()
+        // SearchMode.YOUTUBE: search broadly across all YouTube videos (live, covers, remixes, full videos)
+        val combined = mutableListOf<MusicTrack>()
+        try {
+            val payload = buildJsonObject {
+                put("context", buildJsonObject {
+                    put("client", buildJsonObject {
+                        put("clientName", "WEB")
+                        put("clientVersion", "2.20250601.00.00")
+                        put("hl", "en")
+                        put("gl", "US")
+                    })
+                })
+                put("query", trimmed)
+            }.toString()
+            val ytWebRaw = withTimeoutOrNull(10_000L) {
+                httpClient.post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false") {
+                    contentType(ContentType.Application.Json)
+                    header("User-Agent", YouTubeClient.USER_AGENT_WEB)
+                    header("Origin", "https://www.youtube.com")
+                    header("Referer", "https://www.youtube.com/")
+                    setBody(payload)
+                }.bodyAsText()
+            }
+            if (!ytWebRaw.isNullOrBlank()) {
+                combined.addAll(parseYouTubeVideoSearchResponse(ytWebRaw))
+            }
+        } catch (_: Exception) {
+            // Fall through to unfiltered WEB_REMIX search
+        }
+
+        if (combined.size < 10) {
+            try {
+                val response = withTimeoutOrNull(10_000L) {
+                    innerTube.search(
+                        client = YouTubeClient.WEB_REMIX,
+                        query = trimmed
+                    )
+                }
+                if (response != null) {
+                    combined.addAll(parseInnerTubeSearchResponse(response.bodyAsText()))
+                }
+            } catch (_: Exception) {
+                // Fall through gracefully
+            }
+        }
+
+        return@withContext filterTracksForSearchMode(combined, SearchMode.YOUTUBE)
     }
 
     @Volatile
@@ -358,31 +431,59 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
 
     /**
      * Fetches YouTube Music "Up Next / Radio" suggestions for a seed track via InnerTube `/next`
-     * with `playlistId = RDAMVM<videoId>`, falling back cleanly to curated vibe recommendations offline.
+     * with `playlistId = RDAMVM<videoId>`, deduplicated, junk-filtered, and artist-diversified.
      */
     suspend fun fetchUpNextSuggestions(
         videoId: String,
         seedTrack: MusicTrack? = null,
-        tunerMode: RadioTunerMode = RadioTunerMode.ALL
+        tunerMode: RadioTunerMode = RadioTunerMode.ALL,
+        excludedIds: Set<String> = emptySet()
     ): List<MusicTrack> = withContext(Dispatchers.IO) {
         val cleanId = videoId.trim()
+        val effectiveExcluded = buildSet {
+            addAll(excludedIds)
+            if (cleanId.isNotBlank()) add(cleanId)
+            seedTrack?.id?.takeIf { it.isNotBlank() }?.let { add(it) }
+            seedTrack?.youtubeId?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }
         if (cleanId.isBlank()) {
-            return@withContext buildCatalogSuggestions(seedTrack)
+            return@withContext deduplicateAndDiversifySuggestions(
+                candidates = buildCatalogSuggestions(seedTrack),
+                seedTrack = seedTrack,
+                excludedIds = effectiveExcluded,
+                maxResults = 16
+            )
         }
         val cacheKey = "${cleanId}::${tunerMode.id}"
         suggestionsCache[cacheKey]?.let { cached ->
-            if (cached.isNotEmpty()) return@withContext cached
+            if (cached.isNotEmpty()) {
+                val filteredCached = deduplicateAndDiversifySuggestions(
+                    candidates = cached,
+                    seedTrack = seedTrack,
+                    excludedIds = effectiveExcluded,
+                    maxResults = 20,
+                    excludeSeedArtist = tunerMode == RadioTunerMode.DISCOVER
+                )
+                if (filteredCached.isNotEmpty()) {
+                    return@withContext filteredCached
+                }
+            }
         }
 
         if (tunerMode == RadioTunerMode.CHILL || tunerMode == RadioTunerMode.UPBEAT || tunerMode == RadioTunerMode.DEEP_CUTS) {
             val tunerQuery = buildTunerQuery(seedTrack, tunerMode)
             if (tunerQuery.isNotBlank()) {
-                val tuned = runCatching { searchTracks(tunerQuery) }.getOrDefault(emptyList())
-                    .filter { it.id != seedTrack?.id && (it.youtubeId.ifBlank { it.id }) != cleanId }
-                if (tuned.isNotEmpty()) {
-                    val result = tuned.take(16)
-                    suggestionsCache[cacheKey] = result
-                    return@withContext result
+                val tuned = runCatching { searchTracks(tunerQuery, SearchMode.SONGS) }.getOrDefault(emptyList())
+                val optimized = deduplicateAndDiversifySuggestions(
+                    candidates = tuned,
+                    seedTrack = seedTrack,
+                    excludedIds = effectiveExcluded,
+                    maxResults = 16,
+                    excludeSeedArtist = false
+                )
+                if (optimized.isNotEmpty()) {
+                    suggestionsCache[cacheKey] = optimized
+                    return@withContext optimized
                 }
             }
         }
@@ -426,9 +527,16 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
 
             if (!responseText.isNullOrBlank()) {
                 val parsed = parseUpNextRadioResponse(responseText, excludeVideoId = cleanId)
-                if (parsed.isNotEmpty()) {
-                    suggestionsCache[cleanId] = parsed
-                    return@withContext parsed
+                val optimized = deduplicateAndDiversifySuggestions(
+                    candidates = parsed,
+                    seedTrack = seedTrack,
+                    excludedIds = effectiveExcluded,
+                    maxResults = 20,
+                    excludeSeedArtist = tunerMode == RadioTunerMode.DISCOVER
+                )
+                if (optimized.isNotEmpty()) {
+                    suggestionsCache[cacheKey] = optimized
+                    return@withContext optimized
                 }
             }
         } catch (_: Exception) {}
@@ -444,14 +552,26 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             }
             if (resp != null) {
                 val parsed = parseUpNextRadioResponse(resp.bodyAsText(), excludeVideoId = cleanId)
-                if (parsed.isNotEmpty()) {
-                    suggestionsCache[cleanId] = parsed
-                    return@withContext parsed
+                val optimized = deduplicateAndDiversifySuggestions(
+                    candidates = parsed,
+                    seedTrack = seedTrack,
+                    excludedIds = effectiveExcluded,
+                    maxResults = 20,
+                    excludeSeedArtist = tunerMode == RadioTunerMode.DISCOVER
+                )
+                if (optimized.isNotEmpty()) {
+                    suggestionsCache[cacheKey] = optimized
+                    return@withContext optimized
                 }
             }
         } catch (_: Exception) {}
 
-        val cachedPool = buildCatalogSuggestions(seedTrack, excludeId = cleanId)
+        val cachedPool = deduplicateAndDiversifySuggestions(
+            candidates = buildCatalogSuggestions(seedTrack, excludeId = cleanId),
+            seedTrack = seedTrack,
+            excludedIds = effectiveExcluded,
+            maxResults = 16
+        )
         if (cachedPool.isNotEmpty()) {
             return@withContext cachedPool
         }
@@ -459,13 +579,75 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         val fallbackQuery = seedTrack?.artist?.takeIf { it.isNotBlank() }
             ?: seedTrack?.title?.takeIf { it.isNotBlank() }
             ?: "trending music hits"
-        val searched = runCatching { searchTracks(fallbackQuery) }
+        val searched = runCatching { searchTracks(fallbackQuery, SearchMode.SONGS) }
             .getOrDefault(emptyList())
-            .filter {
-                val candVid = it.youtubeId.ifBlank { it.id }
-                it.id != seedTrack?.id && candVid != cleanId
+        return@withContext deduplicateAndDiversifySuggestions(
+            candidates = searched,
+            seedTrack = seedTrack,
+            excludedIds = effectiveExcluded,
+            maxResults = 12,
+            excludeSeedArtist = tunerMode == RadioTunerMode.DISCOVER
+        )
+    }
+
+    /**
+     * Optional Spotify suggestions relay via the FM Music Cloudflare Worker endpoint.
+     * Gracefully returns empty/unavailable when Spotify credentials are not configured on the worker
+     * and never labels non-Spotify fallback tracks as "Spotify".
+     */
+    suspend fun fetchSpotifySuggestions(
+        videoId: String = "",
+        seedTrack: MusicTrack? = null,
+        limit: Int = 12
+    ): SpotifySuggestionsResult = withContext(Dispatchers.IO) {
+        val cleanId = videoId.ifBlank { seedTrack?.youtubeId.orEmpty() }.trim()
+        val safeLimit = limit.coerceIn(1, 25)
+        val params = buildList {
+            add("source=spotify")
+            add("limit=$safeLimit")
+            if (cleanId.isNotBlank()) add("videoId=${URLEncoder.encode(cleanId, "UTF-8")}")
+            seedTrack?.title?.trim()?.takeIf { it.isNotBlank() }?.let {
+                add("title=${URLEncoder.encode(it, "UTF-8")}")
             }
-        return@withContext searched.take(12)
+            seedTrack?.artist?.trim()?.takeIf { it.isNotBlank() }?.let {
+                add("artist=${URLEncoder.encode(it, "UTF-8")}")
+            }
+        }.joinToString("&")
+
+        val url = "$WORKER_API_BASE/api/suggestions?$params"
+        return@withContext runCatching {
+            val raw = withTimeoutOrNull(5_000L) {
+                httpClient.get(url) {
+                    header("User-Agent", YouTubeClient.USER_AGENT_WEB)
+                    header("Accept", "application/json")
+                }.bodyAsText()
+            }?.trim().orEmpty()
+            if (raw.isBlank()) {
+                return@runCatching SpotifySuggestionsResult(
+                    tracks = emptyList(),
+                    spotifyConfigured = false,
+                    isGenuineSpotify = false,
+                    source = "unavailable",
+                    message = "Spotify suggestions unavailable right now."
+                )
+            }
+            val parsed = parseSpotifySuggestionsResponse(raw)
+            val diversified = deduplicateAndDiversifySuggestions(
+                candidates = parsed.tracks,
+                seedTrack = seedTrack,
+                excludedIds = setOfNotNull(cleanId.takeIf { it.isNotBlank() }),
+                maxResults = safeLimit
+            )
+            parsed.copy(tracks = diversified)
+        }.getOrElse {
+            SpotifySuggestionsResult(
+                tracks = emptyList(),
+                spotifyConfigured = false,
+                isGenuineSpotify = false,
+                source = "unavailable",
+                message = "Spotify suggestions unavailable right now."
+            )
+        }
     }
 
     /**
@@ -486,14 +668,24 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
 
     suspend fun fetchRadioTracks(
         seedTrack: MusicTrack,
-        tunerMode: RadioTunerMode = RadioTunerMode.ALL
+        tunerMode: RadioTunerMode = RadioTunerMode.ALL,
+        excludedIds: Set<String> = emptySet()
     ): List<MusicTrack> = withContext(Dispatchers.IO) {
         val vid = seedTrack.youtubeId.ifBlank { seedTrack.id }.trim()
+        val effectiveExcluded = buildSet {
+            addAll(excludedIds)
+            if (vid.isNotBlank()) add(vid)
+            if (seedTrack.id.isNotBlank()) add(seedTrack.id)
+        }
         val combined = mutableListOf<MusicTrack>()
 
         if (vid.matches(Regex("[a-zA-Z0-9_-]{11}"))) {
             suggestionsCache.remove("${vid}::${tunerMode.id}")
-            combined.addAll(runCatching { fetchUpNextSuggestions(vid, seedTrack, tunerMode) }.getOrDefault(emptyList()))
+            combined.addAll(
+                runCatching {
+                    fetchUpNextSuggestions(vid, seedTrack, tunerMode, effectiveExcluded)
+                }.getOrDefault(emptyList())
+            )
         }
 
         if (combined.size < 14 || tunerMode != RadioTunerMode.ALL) {
@@ -518,26 +710,34 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             }.distinct()
 
             for (q in extraQueries) {
-                val found = runCatching { searchTracks(q) }.getOrDefault(emptyList())
+                val found = runCatching { searchTracks(q, SearchMode.SONGS) }.getOrDefault(emptyList())
                 combined.addAll(found)
-                if (combined.size >= 24) break
+                if (combined.size >= 28) break
             }
         }
 
-        val seedTitleLower = seedTrack.title.trim().lowercase()
-        val seedArtistLower = seedTrack.artist.trim().lowercase()
-        val seenIds = mutableSetOf<String>()
-        if (vid.isNotBlank()) seenIds.add(vid)
-        seenIds.add(seedTrack.id)
-
-        val filtered = combined.filter { cand ->
-            val key = cand.youtubeId.ifBlank { cand.id }
-            key.isNotBlank() &&
-                seenIds.add(key) &&
-                !cand.title.trim().lowercase().equals(seedTitleLower) &&
-                (tunerMode != RadioTunerMode.DISCOVER || !cand.artist.trim().lowercase().contains(seedArtistLower))
+        val optimized = deduplicateAndDiversifySuggestions(
+            candidates = combined,
+            seedTrack = seedTrack,
+            excludedIds = effectiveExcluded,
+            maxResults = 25,
+            maxConsecutiveSameArtist = 1,
+            maxPerArtist = 3,
+            excludeSeedArtist = tunerMode == RadioTunerMode.DISCOVER
+        )
+        if (optimized.isNotEmpty()) {
+            optimized
+        } else {
+            deduplicateAndDiversifySuggestions(
+                candidates = combined,
+                seedTrack = seedTrack,
+                excludedIds = effectiveExcluded,
+                maxResults = 25,
+                maxConsecutiveSameArtist = 1,
+                maxPerArtist = 3,
+                excludeSeedArtist = false
+            )
         }
-        (filtered.ifEmpty { combined.distinctBy { it.id } }).take(25)
     }
 
     private fun buildCatalogSuggestions(
@@ -560,15 +760,11 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             findPlaylistPanelVideoRenderers(root, rawTracks)
         } catch (_: Exception) {}
 
-        val seenIds = mutableSetOf(excludeVideoId)
-        val result = mutableListOf<MusicTrack>()
-        for (track in rawTracks) {
-            val key = track.youtubeId.ifBlank { track.id }
-            if (key.isNotBlank() && seenIds.add(key)) {
-                result.add(track)
-            }
-        }
-        return result.take(25)
+        return deduplicateAndDiversifySuggestions(
+            candidates = rawTracks,
+            excludedIds = setOf(excludeVideoId),
+            maxResults = 25
+        )
     }
 
     private fun findPlaylistPanelVideoRenderers(
@@ -2412,8 +2608,419 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
     companion object {
         private const val VISITOR_DATA_TTL_MS = 25 * 60_000L
         private const val WORKER_API_BASE = "https://fm-music.amrohanonly.workers.dev"
+        // Decoded JSON body equivalent of YouTube Music Songs filter params (EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D)
+        internal const val SONGS_SEARCH_PARAMS = "EgWKAQIIAWoKEAMQBBAJEAoQBQ=="
+        internal const val MIN_SUGGESTION_DURATION_SEC = 45L
+        internal const val MAX_SUGGESTION_DURATION_SEC = 12L * 60L
+        internal const val MAX_SONG_SEARCH_DURATION_SEC = 15L * 60L
 
         private val pureJson = Json { ignoreUnknownKeys = true; isLenient = true }
+        private val JUNK_SUGGESTION_REGEX = Regex(
+            "(?:#shorts?\\b|\\byt\\s*shorts?\\b|\\bwhatsapp\\s+status\\b|\\bstatus\\s+video\\b|\\bringtone\\b|\\bteaser\\b|\\btrailer\\b|\\bfull\\s+movie\\b|\\bnon[-\\s]?stop\\s+jukebox\\b|\\bjukebox\\b)",
+            RegexOption.IGNORE_CASE
+        )
+        private val NON_SONG_SEARCH_REGEX = Regex(
+            "(?:#shorts?\\b|\\byt\\s*shorts?\\b|\\bwhatsapp\\s+status\\b|\\bstatus\\s+video\\b|\\bfull\\s+movie\\b|\\btrailer\\b|\\bteaser\\b|\\bfull\\s+podcast\\b|\\bpodcast\\s+episode\\b|\\bfull\\s+interview\\b|\\breaction\\s+video\\b|\\bunboxing\\b|\\bgameplay\\b|\\bdaily\\s+vlog\\b)",
+            RegexOption.IGNORE_CASE
+        )
+        private val SUGGESTION_PAREN_NOISE_REGEX = Regex(
+            "\\((?:feat|ft|from|official|lyric|lyrics|lyrical|audio|video|full song|full video|4k|hd|remastered|visualizer|music video)[^)]*\\)",
+            RegexOption.IGNORE_CASE
+        )
+        private val SUGGESTION_BRACKET_NOISE_REGEX = Regex("\\[[^\\]]*\\]")
+        private val SUGGESTION_PHRASE_NOISE_REGEX = Regex(
+            "\\b(?:official\\s+(?:music\\s+)?video|official\\s+audio|lyric(?:al)?\\s+video|full\\s+(?:audio|video|song)|audio\\s+song|video\\s+song|music\\s+video|4k\\s+video|hd\\s+video)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        private val ARTIST_SPLIT_REGEX = Regex("\\s*(?:,|;|\\||&|\\bx\\b|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bwith\\b)\\s*", RegexOption.IGNORE_CASE)
+
+        internal fun normalizeSuggestionTitle(raw: String): String {
+            return raw
+                .replace("&amp;", "&")
+                .replace("&quot;", "\"")
+                .replace("&#039;", "'")
+                .replace("&#39;", "'")
+                .replace(SUGGESTION_PAREN_NOISE_REGEX, " ")
+                .replace(SUGGESTION_BRACKET_NOISE_REGEX, " ")
+                .replace(SUGGESTION_PHRASE_NOISE_REGEX, " ")
+                .substringBefore('|')
+                .lowercase()
+                .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+
+        internal fun extractPrimaryArtist(raw: String): String {
+            val cleaned = raw
+                .replace("&amp;", "&")
+                .replace(Regex("\\s*-\\s*topic\\b", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\bvevo\\b", RegexOption.IGNORE_CASE), "")
+                .trim()
+            val primary = cleaned.split(ARTIST_SPLIT_REGEX).firstOrNull()?.trim().orEmpty()
+            return primary
+                .lowercase()
+                .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+
+        internal fun isLikelyJunkTrack(
+            track: MusicTrack,
+            minDurationSec: Long = MIN_SUGGESTION_DURATION_SEC,
+            maxDurationSec: Long = MAX_SUGGESTION_DURATION_SEC
+        ): Boolean {
+            if (track.title.isBlank() || track.youtubeId.ifBlank { track.id }.isBlank()) return true
+            if (track.durationSeconds in 1L until minDurationSec) return true
+            if (maxDurationSec > 0L && track.durationSeconds > maxDurationSec) return true
+            if (JUNK_SUGGESTION_REGEX.containsMatchIn(track.title)) return true
+            return false
+        }
+
+        internal fun isLikelyMusicSong(track: MusicTrack): Boolean {
+            if (track.isPodcast) return false
+            if (track.title.isBlank() || track.youtubeId.ifBlank { track.id }.isBlank()) return false
+            if (track.durationSeconds in 1L until MIN_SUGGESTION_DURATION_SEC) return false
+            if (track.durationSeconds > MAX_SONG_SEARCH_DURATION_SEC) return false
+            if (NON_SONG_SEARCH_REGEX.containsMatchIn(track.title)) return false
+            val albumLower = track.album.lowercase()
+            if (albumLower == "podcast" || albumLower == "episode") return false
+            return true
+        }
+
+        internal fun filterTracksForSearchMode(tracks: List<MusicTrack>, mode: SearchMode): List<MusicTrack> {
+            val seenIds = mutableSetOf<String>()
+            val result = mutableListOf<MusicTrack>()
+            for (track in tracks) {
+                val key = track.youtubeId.ifBlank { track.id }.trim()
+                if (key.isBlank() || track.title.isBlank()) continue
+                if (!seenIds.add(key)) continue
+                if (mode == SearchMode.SONGS && !isLikelyMusicSong(track)) continue
+                result.add(track)
+            }
+            return result
+        }
+
+        internal fun deduplicateAndDiversifySuggestions(
+            candidates: List<MusicTrack>,
+            seedTrack: MusicTrack? = null,
+            excludedIds: Set<String> = emptySet(),
+            maxResults: Int = 20,
+            maxConsecutiveSameArtist: Int = 1,
+            maxPerArtist: Int = 3,
+            minDurationSec: Long = MIN_SUGGESTION_DURATION_SEC,
+            maxDurationSec: Long = MAX_SUGGESTION_DURATION_SEC,
+            excludeSeedArtist: Boolean = false
+        ): List<MusicTrack> {
+            if (candidates.isEmpty() || maxResults <= 0) return emptyList()
+
+            val blockedIds = mutableSetOf<String>()
+            excludedIds.forEach { if (it.isNotBlank()) blockedIds.add(it.trim()) }
+            seedTrack?.id?.trim()?.takeIf { it.isNotBlank() }?.let { blockedIds.add(it) }
+            seedTrack?.youtubeId?.trim()?.takeIf { it.isNotBlank() }?.let { blockedIds.add(it) }
+
+            val seedPrimaryArtist = seedTrack?.artist?.let { extractPrimaryArtist(it) }.orEmpty()
+            val seenTitleArtists = mutableSetOf<String>()
+            if (seedTrack != null) {
+                val seedNormTitle = normalizeSuggestionTitle(seedTrack.title)
+                if (seedNormTitle.isNotBlank()) {
+                    seenTitleArtists.add("$seedNormTitle|$seedPrimaryArtist")
+                }
+            }
+
+            val seenIds = mutableSetOf<String>()
+            val uniquePool = mutableListOf<MusicTrack>()
+            for (cand in candidates) {
+                val candId = cand.id.trim()
+                val candVid = cand.youtubeId.ifBlank { candId }.trim()
+                if (candId.isBlank() && candVid.isBlank()) continue
+                if (candId in blockedIds || candVid in blockedIds) continue
+                if (!seenIds.add(candVid) || (candId.isNotBlank() && candId != candVid && !seenIds.add(candId))) continue
+                if (isLikelyJunkTrack(cand, minDurationSec = minDurationSec, maxDurationSec = maxDurationSec)) continue
+
+                val primaryArtist = extractPrimaryArtist(cand.artist)
+                if (excludeSeedArtist && seedPrimaryArtist.isNotBlank() && primaryArtist.isNotBlank() &&
+                    (primaryArtist == seedPrimaryArtist || primaryArtist.contains(seedPrimaryArtist) || seedPrimaryArtist.contains(primaryArtist))
+                ) {
+                    continue
+                }
+
+                val normTitle = normalizeSuggestionTitle(cand.title)
+                val dedupeKey = if (normTitle.isNotBlank()) "$normTitle|$primaryArtist" else ""
+                if (dedupeKey.isNotBlank() && !seenTitleArtists.add(dedupeKey)) continue
+
+                uniquePool.add(cand)
+            }
+
+            if (uniquePool.size <= 1) return uniquePool.take(maxResults)
+
+            val remaining = uniquePool.toMutableList()
+            val result = mutableListOf<MusicTrack>()
+            val artistCounts = mutableMapOf<String, Int>()
+            var lastArtist = ""
+            var consecutiveCount = 0
+
+            while (remaining.isNotEmpty() && result.size < maxResults) {
+                val strictIdx = remaining.indexOfFirst { track ->
+                    val artistKey = extractPrimaryArtist(track.artist)
+                    val count = if (artistKey.isNotBlank()) artistCounts[artistKey] ?: 0 else 0
+                    val withinCap = artistKey.isBlank() || count < maxPerArtist
+                    val diversityOk = artistKey.isBlank() || artistKey != lastArtist || consecutiveCount < maxConsecutiveSameArtist
+                    withinCap && diversityOk
+                }
+                val pickIdx = when {
+                    strictIdx >= 0 -> strictIdx
+                    else -> {
+                        val capIdx = remaining.indexOfFirst { track ->
+                            val artistKey = extractPrimaryArtist(track.artist)
+                            artistKey.isBlank() || (artistCounts[artistKey] ?: 0) < maxPerArtist
+                        }
+                        if (capIdx >= 0) {
+                            capIdx
+                        } else {
+                            val diffArtistIdx = remaining.indexOfFirst { track ->
+                                val artistKey = extractPrimaryArtist(track.artist)
+                                artistKey.isBlank() || artistKey != lastArtist
+                            }
+                            if (diffArtistIdx >= 0) diffArtistIdx else 0
+                        }
+                    }
+                }
+
+                val picked = remaining.removeAt(pickIdx)
+                result.add(picked)
+                val artistKey = extractPrimaryArtist(picked.artist)
+                if (artistKey.isNotBlank()) {
+                    artistCounts[artistKey] = (artistCounts[artistKey] ?: 0) + 1
+                    if (artistKey == lastArtist) {
+                        consecutiveCount++
+                    } else {
+                        lastArtist = artistKey
+                        consecutiveCount = 1
+                    }
+                } else {
+                    lastArtist = ""
+                    consecutiveCount = 0
+                }
+            }
+
+            return result
+        }
+
+        private fun parsePureDurationToSeconds(durationText: String?): Long {
+            if (durationText.isNullOrBlank()) return 210L
+            val parts = durationText.trim().split(":")
+            return when (parts.size) {
+                2 -> ((parts[0].toLongOrNull() ?: 3L) * 60L) + (parts[1].toLongOrNull() ?: 30L)
+                3 -> ((parts[0].toLongOrNull() ?: 0L) * 3600L) + ((parts[1].toLongOrNull() ?: 3L) * 60L) + (parts[2].toLongOrNull() ?: 30L)
+                else -> 210L
+            }
+        }
+
+        private fun collectPureJsonObjectsByKey(
+            element: JsonElement?,
+            key: String,
+            out: MutableList<JsonObject>
+        ) {
+            when (element) {
+                is JsonObject -> {
+                    (element[key] as? JsonObject)?.let { out.add(it) }
+                    for ((_, v) in element) collectPureJsonObjectsByKey(v, key, out)
+                }
+                is JsonArray -> {
+                    for (item in element) collectPureJsonObjectsByKey(item, key, out)
+                }
+                else -> {}
+            }
+        }
+
+        private fun joinPureRunsText(obj: JsonObject?): String {
+            if (obj == null) return ""
+            val runs = obj["runs"] as? JsonArray
+            if (runs != null) {
+                val joined = runs.mapNotNull {
+                    (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull
+                }.joinToString("").trim()
+                if (joined.isNotBlank()) return joined
+            }
+            return obj["simpleText"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        }
+
+        internal fun parseYouTubeVideoSearchResponse(rawJson: String): List<MusicTrack> {
+            val trimmed = rawJson.trim()
+            if (!trimmed.startsWith("{")) return emptyList()
+            val root = runCatching { pureJson.parseToJsonElement(trimmed) }.getOrNull() ?: return emptyList()
+            val renderers = mutableListOf<JsonObject>()
+            collectPureJsonObjectsByKey(root, "videoRenderer", renderers)
+
+            val seenIds = mutableSetOf<String>()
+            return buildList {
+                for (r in renderers) {
+                    val videoId = r["videoId"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    if (videoId.isBlank() || !seenIds.add(videoId)) continue
+                    val title = joinPureRunsText(r["title"] as? JsonObject).ifBlank { continue }
+                    val channel = joinPureRunsText(
+                        (r["ownerText"] as? JsonObject) ?: (r["longBylineText"] as? JsonObject)
+                    ).ifBlank { "YouTube" }
+                    val lengthText = joinPureRunsText(r["lengthText"] as? JsonObject)
+                    val durationSec = parsePureDurationToSeconds(lengthText)
+                    val thumbs = (r["thumbnail"] as? JsonObject)?.get("thumbnails") as? JsonArray
+                    val rawThumb = thumbs?.lastOrNull()?.let {
+                        (it as? JsonObject)?.get("url")?.jsonPrimitive?.contentOrNull
+                    }.orEmpty()
+                    val thumb = when {
+                        rawThumb.startsWith("//") -> "https:$rawThumb"
+                        rawThumb.startsWith("http://") -> "https://" + rawThumb.removePrefix("http://")
+                        rawThumb.startsWith("https://") -> rawThumb
+                        else -> "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+                    }
+                    add(
+                        MusicTrack(
+                            id = videoId,
+                            title = title,
+                            artist = channel,
+                            album = "YouTube",
+                            durationSeconds = durationSec,
+                            vibe = "YouTube",
+                            youtubeId = videoId,
+                            streamUrl = "",
+                            thumbnailUrl = thumb
+                        )
+                    )
+                }
+            }
+        }
+
+        private fun parseJsonTrackElement(obj: JsonObject): MusicTrack? {
+            fun strField(key: String): String =
+                (obj[key] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+
+            val title = strField("title").ifBlank { strField("name") }
+            if (title.isBlank()) return null
+
+            val youtubeId = strField("youtubeId")
+            val spotifyId = strField("spotifyId")
+            val rawId = strField("id")
+            val id = when {
+                rawId.isNotBlank() -> rawId
+                youtubeId.isNotBlank() -> youtubeId
+                spotifyId.isNotBlank() -> "sp_$spotifyId"
+                else -> return null
+            }
+
+            val artist = strField("artist").ifBlank { strField("artists") }.ifBlank { "Unknown Artist" }
+            val album = strField("album").ifBlank { "Suggested" }
+            val durationSec = strField("duration").toLongOrNull()
+                ?: strField("durationSeconds").toLongOrNull()
+                ?: 210L
+            val thumb = strField("thumbnail").ifBlank { strField("thumbnailUrl") }
+            val vibe = strField("vibe").ifBlank { "Suggested" }
+
+            return MusicTrack(
+                id = id,
+                title = title,
+                artist = artist,
+                album = album,
+                durationSeconds = durationSec.coerceAtLeast(1L),
+                vibe = vibe,
+                youtubeId = youtubeId,
+                streamUrl = "",
+                thumbnailUrl = thumb
+            )
+        }
+
+        internal fun parseSpotifySuggestionsResponse(rawJson: String): SpotifySuggestionsResult {
+            val trimmed = rawJson.trim()
+            if (!trimmed.startsWith("{")) {
+                return SpotifySuggestionsResult(
+                    tracks = emptyList(),
+                    spotifyConfigured = false,
+                    isGenuineSpotify = false,
+                    source = "unavailable"
+                )
+            }
+            val root = runCatching { pureJson.parseToJsonElement(trimmed).jsonObject }.getOrNull()
+                ?: return SpotifySuggestionsResult(
+                    tracks = emptyList(),
+                    spotifyConfigured = false,
+                    isGenuineSpotify = false,
+                    source = "unavailable"
+                )
+
+            val spotifyConfigured = (root["spotifyConfigured"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
+                ?.equals("true", ignoreCase = true) == true
+            val spotifyMode = (root["spotifyMode"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim()?.lowercase().orEmpty()
+                .ifBlank { if (spotifyConfigured) "api" else "none" }
+            val resolvedSource = (root["resolvedSource"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim()?.lowercase().orEmpty()
+            val topSource = (root["source"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim()?.lowercase().orEmpty()
+            val spotifyPlaylist = (root["spotifyPlaylist"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+            val message = (root["message"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+
+            val validSpotifySources = setOf("spotify", "spotify_api", "spotify_embed")
+            val spotifySourceAllowed = spotifyConfigured ||
+                spotifyMode == "api" ||
+                spotifyMode == "public_embed" ||
+                resolvedSource in validSpotifySources ||
+                topSource in validSpotifySources
+
+            fun isTrackObjectGenuineSpotify(obj: JsonObject): Boolean {
+                val explicitFlag = (obj["isSpotify"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.lowercase()
+                if (explicitFlag == "false") return false
+                if (explicitFlag == "true") return true
+                val trackSrc = (obj["source"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim()?.lowercase().orEmpty()
+                if (trackSrc.isNotBlank()) return trackSrc in validSpotifySources
+                return spotifySourceAllowed
+            }
+
+            val spotifyArray = root["spotifyTracks"] as? JsonArray
+            val genericArray = root["tracks"] as? JsonArray
+
+            val spotifyParsed = spotifyArray
+                ?.mapNotNull { it as? JsonObject }
+                ?.filter { isTrackObjectGenuineSpotify(it) }
+                ?.mapNotNull { parseJsonTrackElement(it) }
+                .orEmpty()
+
+            if (spotifyParsed.isNotEmpty()) {
+                return SpotifySuggestionsResult(
+                    tracks = spotifyParsed,
+                    spotifyConfigured = spotifyConfigured,
+                    isGenuineSpotify = true,
+                    source = if (resolvedSource in validSpotifySources) resolvedSource else "spotify",
+                    spotifyMode = if (spotifyMode == "none") {
+                        if (spotifyConfigured) "api" else "public_embed"
+                    } else spotifyMode,
+                    spotifyPlaylist = spotifyPlaylist,
+                    message = message
+                )
+            }
+
+            val genericRawObjects = genericArray?.mapNotNull { it as? JsonObject }.orEmpty()
+            val genericTracks = genericRawObjects.mapNotNull { parseJsonTrackElement(it) }
+            val allTaggedSpotify = genericRawObjects.isNotEmpty() && genericRawObjects.all {
+                val explicitTrue = (it["isSpotify"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.equals("true", ignoreCase = true) == true
+                val src = (it["source"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim()?.lowercase().orEmpty()
+                explicitTrue || src in validSpotifySources
+            }
+            val genuineSpotify = genericTracks.isNotEmpty() && allTaggedSpotify
+
+            return SpotifySuggestionsResult(
+                tracks = genericTracks,
+                spotifyConfigured = spotifyConfigured,
+                isGenuineSpotify = genuineSpotify,
+                source = when {
+                    genuineSpotify -> if (resolvedSource in validSpotifySources) resolvedSource else "spotify"
+                    resolvedSource.isNotBlank() && resolvedSource !in validSpotifySources -> resolvedSource
+                    topSource.isNotBlank() && topSource !in validSpotifySources -> topSource
+                    genericTracks.isNotEmpty() -> "fallback"
+                    else -> "unavailable"
+                },
+                spotifyMode = if (genuineSpotify && spotifyMode == "none") {
+                    if (spotifyConfigured) "api" else "public_embed"
+                } else spotifyMode,
+                spotifyPlaylist = if (genuineSpotify) spotifyPlaylist else null,
+                message = message
+            )
+        }
 
         internal data class SaavnCandidate(
             val title: String,

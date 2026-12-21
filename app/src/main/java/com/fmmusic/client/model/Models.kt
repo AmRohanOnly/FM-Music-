@@ -72,6 +72,22 @@ enum class RadioTunerMode(val id: String, val label: String) {
     UPBEAT("upbeat", "Upbeat")
 }
 
+enum class SearchMode(val id: String, val label: String) {
+    SONGS("songs", "Songs"),
+    YOUTUBE("youtube", "YouTube")
+}
+
+@Immutable
+data class SpotifySuggestionsResult(
+    val tracks: List<MusicTrack> = emptyList(),
+    val spotifyConfigured: Boolean = false,
+    val isGenuineSpotify: Boolean = false,
+    val source: String = "unavailable",
+    val spotifyMode: String = "none",
+    val spotifyPlaylist: String? = null,
+    val message: String? = null
+)
+
 @Immutable
 data class ResumeProgressEntry(
     val track: MusicTrack,

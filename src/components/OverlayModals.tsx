@@ -52,6 +52,7 @@ import { EqualizerConfig } from '../services/webAudioEqualizer';
 import { AppUpdateCheckResult, canUseNativeWindowsUpdater, formatApkSize, WindowsUpdateInstallProgress } from '../services/appUpdateService';
 import { EqualizerPanel } from './EqualizerPanel';
 import { TrackArtwork } from './TrackArtwork';
+import { SpotifyBadge, TrackWithSource, isSpotifyTrack } from './SpotifySuggestionsSection';
 
 async function fetchWithTimeout(input: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<Response> {
   const { timeoutMs = 5000, ...rest } = init;
@@ -465,8 +466,9 @@ export function UpNextQueueModal({
               <div className="text-sm font-semibold text-[var(--fm-text)] truncate">
                 {sug.title}
               </div>
-              <div className="text-xs text-[var(--fm-text-muted)] truncate tabular-nums">
-                {sug.artist} · {sug.durationFormatted}
+              <div className="text-xs text-[var(--fm-text-muted)] truncate tabular-nums flex items-center gap-1.5">
+                <span className="truncate">{sug.artist} · {sug.durationFormatted}</span>
+                {isSpotifyTrack(sug as TrackWithSource) && <SpotifyBadge compact />}
               </div>
             </div>
             <button

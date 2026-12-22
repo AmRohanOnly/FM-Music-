@@ -51,9 +51,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fmmusic.client.model.DailyMixShelf
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
 import com.fmmusic.client.model.ResumeProgressEntry
+import com.fmmusic.client.model.isTrackBlocked
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -113,6 +115,10 @@ fun HomeScreen(
     continueListening: List<ResumeProgressEntry> = emptyList(),
     onRepeatTracks: List<MusicTrack> = emptyList(),
     forgottenFavorites: List<MusicTrack> = emptyList(),
+    dailyMixes: List<DailyMixShelf> = emptyList(),
+    followedArtists: Set<String> = emptySet(),
+    blockedTrackIds: Set<String> = emptySet(),
+    blockedArtists: Set<String> = emptySet(),
     chartsRegion: String = "ZZ",
     regionalCharts: List<MusicTrack> = emptyList(),
     isLoadingCharts: Boolean = false,
@@ -123,6 +129,7 @@ fun HomeScreen(
     onSelectChartsRegion: (String) -> Unit = {},
     onResumeTrack: (ResumeProgressEntry) -> Unit = {},
     onDismissContinue: (String) -> Unit = {},
+    onOpenArtist: (String) -> Unit = {},
     activeTrackId: String?,
     autoplayEnabled: Boolean,
     isTabVisible: Boolean = true,
@@ -158,9 +165,26 @@ fun HomeScreen(
         }
     }
 
-    val combinedPool = remember(catalogTracks, favoriteTracks, pinnedHistory) {
+    val combinedPool = remember(catalogTracks, favoriteTracks, pinnedHistory, blockedTrackIds, blockedArtists) {
         (pinnedHistory + favoriteTracks + catalogTracks)
             .distinctBy { it.id }
+            .filterNot { isTrackBlocked(it, blockedTrackIds, blockedArtists) }
+    }
+
+    val visibleSuggestedTracks = remember(suggestedTracks, blockedTrackIds, blockedArtists) {
+        suggestedTracks.filterNot { isTrackBlocked(it, blockedTrackIds, blockedArtists) }
+    }
+
+    val visibleSpotifySuggestions = remember(spotifySuggestions, blockedTrackIds, blockedArtists) {
+        spotifySuggestions.filterNot { isTrackBlocked(it, blockedTrackIds, blockedArtists) }
+    }
+
+    val visibleOnRepeat = remember(onRepeatTracks, blockedTrackIds, blockedArtists) {
+        onRepeatTracks.filterNot { isTrackBlocked(it, blockedTrackIds, blockedArtists) }
+    }
+
+    val visibleForgotten = remember(forgottenFavorites, blockedTrackIds, blockedArtists) {
+        forgottenFavorites.filterNot { isTrackBlocked(it, blockedTrackIds, blockedArtists) }
     }
 
     // Build 3x3 Speed Dial pages; slot #9 on page 0 is always the Randomize dice tile
@@ -179,22 +203,28 @@ fun HomeScreen(
         listOf(pageOneSlots) + extraPages
     }
 
-    val quickPicks = remember(catalogTracks, moodTracks, selectedMood) {
+    val quickPicks = remember(catalogTracks, moodTracks, selectedMood, blockedTrackIds, blockedArtists) {
         val source = if (selectedMood != null && moodTracks.isNotEmpty()) moodTracks else catalogTracks
         source.ifEmpty { catalogTracks }
+            .filterNot { isTrackBlocked(it, blockedTrackIds, blockedArtists) }
     }
 
-    val popularEpisodesAndTrending = remember(combinedPool, moodTracks, selectedMood, regionalCharts) {
+    val quickPickPages = remember(quickPicks) {
+        quickPicks.take(20).chunked(4)
+    }
+
+    val popularEpisodesAndTrending = remember(combinedPool, moodTracks, selectedMood, regionalCharts, blockedTrackIds, blockedArtists) {
         val chartBase = if (regionalCharts.isNotEmpty()) regionalCharts else combinedPool
         val base = if (selectedMood == "Podcasts" && moodTracks.isNotEmpty()) {
             moodTracks
         } else {
             (chartBase + combinedPool.filter { it.isPodcast }).distinctBy { it.id }
-        }
+        }.filterNot { isTrackBlocked(it, blockedTrackIds, blockedArtists) }
         base.take(12).chunked(3)
     }
 
     val speedDialPagerState = rememberPagerState(pageCount = { speedDialPages.size.coerceAtLeast(1) })
+    val quickPicksPagerState = rememberPagerState(pageCount = { quickPickPages.size.coerceAtLeast(1) })
     val trendingPagerState = rememberPagerState(pageCount = { popularEpisodesAndTrending.size.coerceAtLeast(1) })
 
     val prefetchUrls = remember(catalogTracks, favoriteTracks) {
@@ -314,6 +344,43 @@ fun HomeScreen(
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                 color = if (isSelected) palette.onAccent else palette.textPrimary
                             )
+                        }
+                    }
+                }
+            }
+
+            // 2b. Followed Artists Pills (only visible when user follows artists)
+            if (followedArtists.isNotEmpty()) {
+                item(key = "home_followed_artists", contentType = "artist_chips") {
+                    val artistList = remember(followedArtists) { followedArtists.toList() }
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 16.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(artistList, key = { "follow_chip_$it" }) { artistName ->
+                            Row(
+                                modifier = Modifier
+                                    .clip(PillShape)
+                                    .background(palette.accentContainer)
+                                    .border(1.dp, palette.accent.copy(alpha = 0.35f), PillShape)
+                                    .clickable { onOpenArtist(artistName) }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                PersonProfileIcon(modifier = Modifier.size(13.dp), tint = palette.accent)
+                                Text(
+                                    text = artistName,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -539,7 +606,7 @@ fun HomeScreen(
             }
 
             // 4. Recommended Next (YouTube Up Next integration)
-            if (suggestedTracks.isNotEmpty()) {
+            if (visibleSuggestedTracks.isNotEmpty()) {
                 item(key = "home_rec_next") {
                     Row(
                         modifier = Modifier
@@ -591,7 +658,7 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(suggestedTracks, key = { "rec_${it.id}" }, contentType = { "sq_card" }) { track ->
+                        items(visibleSuggestedTracks, key = { "rec_${it.id}" }, contentType = { "sq_card" }) { track ->
                             HomeMediumSquareCard(
                                 track = track,
                                 isPlayingThis = activeTrackId == track.id,
@@ -606,7 +673,7 @@ fun HomeScreen(
             }
 
             // 4a. Spotify Picks (only shown when genuinely sourced from Spotify)
-            if (isGenuineSpotifySuggestions && spotifySuggestions.isNotEmpty()) {
+            if (isGenuineSpotifySuggestions && visibleSpotifySuggestions.isNotEmpty()) {
                 item(key = "home_spotify_picks") {
                     Row(
                         modifier = Modifier
@@ -656,11 +723,11 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(spotifySuggestions, key = { "sp_${it.id}" }, contentType = { "sq_card" }) { track ->
+                        items(visibleSpotifySuggestions, key = { "sp_${it.id}" }, contentType = { "sq_card" }) { track ->
                             HomeMediumSquareCard(
                                 track = track,
                                 isPlayingThis = activeTrackId == track.id,
-                                onClick = { onPlayTrack(track, spotifySuggestions) },
+                                onClick = { onPlayTrack(track, visibleSpotifySuggestions) },
                                 onQueueClick = { onEnqueueTrack(track) },
                                 onMoreClick = { onOpenTrackOptions(track) }
                             )
@@ -752,85 +819,218 @@ fun HomeScreen(
                 }
             }
 
-            // 4c. Auto-Generated Personal Mixes
-            if (showPersonalMixes && onRepeatTracks.isNotEmpty()) {
-                item(key = "home_on_repeat") {
+            // 4c. Auto-Generated Daily Mixes & Personal Mixes
+            if (showPersonalMixes && dailyMixes.isNotEmpty()) {
+                item(key = "home_daily_mixes") {
                     HomeSectionHeader(
-                        title = "On repeat",
-                        subtitle = "Your most replayed tracks",
-                        onAction = { onRepeatTracks.firstOrNull()?.let { onPlayTrack(it, onRepeatTracks) } }
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(onRepeatTracks, key = { "rep_${it.id}" }) { track ->
-                            HomeMediumSquareCard(
-                                track = track,
-                                isPlayingThis = activeTrackId == track.id,
-                                onClick = { onPlayTrack(track, onRepeatTracks) },
-                                onQueueClick = null,
-                                onMoreClick = { onOpenTrackOptions(track) }
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(24.dp))
-                }
-            }
-
-            if (showPersonalMixes && forgottenFavorites.isNotEmpty()) {
-                item(key = "home_forgotten_favorites") {
-                    HomeSectionHeader(
-                        title = "Forgotten favorites",
-                        subtitle = "Liked & older picks to revisit",
-                        onAction = { onShuffleMix(forgottenFavorites) }
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(forgottenFavorites, key = { "fg_${it.id}" }) { track ->
-                            HomeMediumSquareCard(
-                                track = track,
-                                isPlayingThis = activeTrackId == track.id,
-                                onClick = { onPlayTrack(track, forgottenFavorites) },
-                                onQueueClick = null,
-                                onMoreClick = { onOpenTrackOptions(track) }
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(24.dp))
-                }
-            }
-
-            // 5. Quick Picks Horizontal Carousel
-            if (quickPicks.isNotEmpty()) {
-                item(key = "home_quick_picks") {
-                    HomeSectionHeader(
-                        title = if (selectedMood != null) "$selectedMood Picks" else "Quick Picks",
-                        subtitle = "Live tracks ready to play",
+                        title = "Daily Mixes",
+                        subtitle = "Made for your listening taste",
                         onAction = {
-                            quickPicks.firstOrNull()?.let { first ->
-                                onPlayTrack(first, quickPicks)
+                            dailyMixes.firstOrNull()?.tracks?.firstOrNull()?.let { first ->
+                                onPlayTrack(first, dailyMixes.first().tracks)
                             }
                         }
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(quickPicks, key = { "qp_${it.id}" }, contentType = { "sq_card" }) { track ->
+                        items(dailyMixes, key = { "dm_${it.id}" }) { mix ->
+                            val leadThumb = mix.tracks.firstOrNull()?.resolvedThumbnailUrl.orEmpty()
+                            Column(
+                                modifier = Modifier
+                                    .width(152.dp)
+                                    .clickable {
+                                        mix.tracks.firstOrNull()?.let { onPlayTrack(it, mix.tracks) }
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(152.dp)
+                                        .clip(SquareCardShape)
+                                        .background(palette.surfaceCard)
+                                        .border(1.dp, palette.borderSubtle, SquareCardShape)
+                                ) {
+                                    TrackArtworkImage(
+                                        url = leadThumb,
+                                        contentDescription = mix.title,
+                                        modifier = Modifier.fillMaxSize(),
+                                        cornerRadius = 18.dp,
+                                        showBorder = false
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(SpeedDialScrimBrush)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(10.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(palette.accent)
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = "${mix.tracks.size} songs",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = palette.onAccent
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(10.dp)
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.accent),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        PlayIcon(modifier = Modifier.size(14.dp), tint = palette.onAccent)
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = mix.title,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = mix.subtitle,
+                                    fontSize = 12.sp,
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
+
+            if (showPersonalMixes && visibleOnRepeat.isNotEmpty()) {
+                item(key = "home_on_repeat") {
+                    HomeSectionHeader(
+                        title = "On repeat",
+                        subtitle = "Your most replayed tracks",
+                        onAction = { visibleOnRepeat.firstOrNull()?.let { onPlayTrack(it, visibleOnRepeat) } }
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(visibleOnRepeat, key = { "rep_${it.id}" }) { track ->
                             HomeMediumSquareCard(
                                 track = track,
                                 isPlayingThis = activeTrackId == track.id,
-                                onClick = { onPlayTrack(track, listOf(track)) },
+                                onClick = { onPlayTrack(track, visibleOnRepeat) },
                                 onQueueClick = null,
                                 onMoreClick = { onOpenTrackOptions(track) }
                             )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
+
+            if (showPersonalMixes && visibleForgotten.isNotEmpty()) {
+                item(key = "home_forgotten_favorites") {
+                    HomeSectionHeader(
+                        title = "Forgotten favorites",
+                        subtitle = "Liked & older picks to revisit",
+                        onAction = { onShuffleMix(visibleForgotten) }
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(visibleForgotten, key = { "fg_${it.id}" }) { track ->
+                            HomeMediumSquareCard(
+                                track = track,
+                                isPlayingThis = activeTrackId == track.id,
+                                onClick = { onPlayTrack(track, visibleForgotten) },
+                                onQueueClick = null,
+                                onMoreClick = { onOpenTrackOptions(track) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
+
+            // 5. Quick Picks 4-Row Swipeable Grid
+            if (quickPickPages.isNotEmpty()) {
+                item(key = "home_quick_picks") {
+                    HomeSectionHeader(
+                        title = if (selectedMood != null) "$selectedMood Picks" else "Quick Picks",
+                        subtitle = "Swipe for more live tracks",
+                        onAction = {
+                            val nextPage = (quickPicksPagerState.currentPage + 1) % quickPickPages.size.coerceAtLeast(1)
+                            scope.launch { quickPicksPagerState.animateScrollToPage(nextPage) }
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    HorizontalPager(
+                        state = quickPicksPagerState,
+                        beyondViewportPageCount = 1,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        pageSpacing = 12.dp
+                    ) { pageIdx ->
+                        val rows = quickPickPages.getOrElse(pageIdx) { emptyList() }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            color = palette.surfaceCard,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp)
+                            ) {
+                                rows.forEach { track ->
+                                    CompactTrendingRow(
+                                        track = track,
+                                        isActive = activeTrackId == track.id,
+                                        onClick = { onPlayTrack(track, quickPicks) },
+                                        onMoreClick = { onOpenTrackOptions(track) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (quickPickPages.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            repeat(quickPickPages.size) { idx ->
+                                val selected = idx == quickPicksPagerState.currentPage
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = 3.dp)
+                                        .width(if (selected) 18.dp else 6.dp)
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            if (selected) palette.accent else palette.textMuted.copy(alpha = 0.45f)
+                                        )
+                                )
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.height(26.dp))

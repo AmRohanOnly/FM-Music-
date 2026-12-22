@@ -133,6 +133,137 @@ data class PersonalMixesResult(
     val forgottenFavorites: List<MusicTrack>
 )
 
+@Immutable
+data class DailyMixShelf(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val tracks: List<MusicTrack>
+)
+
+fun normalizeArtistKey(artist: String): String {
+    return artist
+        .trim()
+        .lowercase()
+        .substringBefore(" feat.")
+        .substringBefore(" feat ")
+        .substringBefore(" ft.")
+        .substringBefore(" ft ")
+        .substringBefore(" & ")
+        .substringBefore(" x ")
+        .substringBefore(",")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+}
+
+fun isTrackBlocked(
+    track: MusicTrack,
+    blockedTrackIds: Set<String>,
+    blockedArtists: Set<String>
+): Boolean {
+    if (track.id in blockedTrackIds) return true
+    if (track.youtubeId.isNotBlank() && track.youtubeId in blockedTrackIds) return true
+    if (blockedArtists.isEmpty()) return false
+    val rawArtist = track.artist.trim().lowercase()
+    if (rawArtist.isBlank()) return false
+    val primaryArtist = normalizeArtistKey(track.artist)
+    return blockedArtists.any { blocked ->
+        val key = normalizeArtistKey(blocked)
+        key.isNotBlank() && (
+            primaryArtist == key ||
+                rawArtist == key ||
+                rawArtist.contains(key)
+            )
+    }
+}
+
+fun buildTasteDailyMixes(
+    history: List<MusicTrack>,
+    likedTracks: List<MusicTrack>,
+    catalog: List<MusicTrack>,
+    followedArtists: Set<String>,
+    blockedTrackIds: Set<String>,
+    blockedArtists: Set<String>
+): List<DailyMixShelf> {
+    val allowedPool = (history + likedTracks + catalog)
+        .distinctBy { it.id }
+        .filterNot { isTrackBlocked(it, blockedTrackIds, blockedArtists) }
+    if (allowedPool.isEmpty()) return emptyList()
+
+    val mixes = mutableListOf<DailyMixShelf>()
+    val usedLeadArtistKeys = mutableSetOf<String>()
+
+    // 1. Followed Artists Mix (when the user follows any artists)
+    val followedNorm = followedArtists.map(::normalizeArtistKey).filter { it.isNotBlank() }.toSet()
+    if (followedNorm.isNotEmpty()) {
+        val followedTracks = allowedPool.filter { t ->
+            val key = normalizeArtistKey(t.artist)
+            val raw = t.artist.trim().lowercase()
+            followedNorm.any { f -> key == f || raw.contains(f) }
+        }.take(16)
+        if (followedTracks.size >= 2) {
+            mixes.add(
+                DailyMixShelf(
+                    id = "mix_followed",
+                    title = "Following Mix",
+                    subtitle = "Latest from artists you follow",
+                    tracks = followedTracks
+                )
+            )
+        }
+    }
+
+    // 2. Top Artist Mixes from history + likes
+    val artistScores = linkedMapOf<String, Pair<String, Int>>()
+    (likedTracks + history).forEach { track ->
+        if (isTrackBlocked(track, blockedTrackIds, blockedArtists)) return@forEach
+        val key = normalizeArtistKey(track.artist)
+        if (key.isBlank() || key == "fm music" || key == "unknown artist") return@forEach
+        val weight = if (likedTracks.any { it.id == track.id }) 2 else 1
+        val prev = artistScores[key]
+        val displayName = prev?.first ?: track.artist.substringBefore(",").substringBefore(" & ").trim().ifBlank { track.artist.trim() }
+        artistScores[key] = displayName to ((prev?.second ?: 0) + weight)
+    }
+
+    artistScores.entries
+        .sortedByDescending { it.value.second }
+        .take(3)
+        .forEachIndexed { idx, entry ->
+            val key = entry.key
+            val displayName = entry.value.first
+            val artistTracks = allowedPool.filter { t ->
+                val tk = normalizeArtistKey(t.artist)
+                tk == key || t.artist.lowercase().contains(key)
+            }
+            if (artistTracks.size >= 2 && usedLeadArtistKeys.add(key)) {
+                mixes.add(
+                    DailyMixShelf(
+                        id = "mix_artist_${idx + 1}",
+                        title = "Daily Mix ${idx + 1}",
+                        subtitle = displayName,
+                        tracks = artistTracks.take(15)
+                    )
+                )
+            }
+        }
+
+    // 3. Discovery Mix (fresh catalog tracks not in top history)
+    val recentIds = history.take(10).mapTo(mutableSetOf()) { it.id }
+    val discover = allowedPool.filter { it.id !in recentIds }.take(16)
+    if (discover.size >= 4 && mixes.size < 4) {
+        mixes.add(
+            DailyMixShelf(
+                id = "mix_discover",
+                title = "Discover Mix",
+                subtitle = "Fresh picks tailored to you",
+                tracks = discover
+            )
+        )
+    }
+
+    return mixes.take(4)
+}
+
 fun computeSoundCapsuleSummary(
     history: List<MusicTrack>,
     playCounts: Map<String, Int>,

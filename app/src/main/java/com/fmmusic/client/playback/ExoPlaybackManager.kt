@@ -874,11 +874,16 @@ class ExoPlaybackManager(context: Context) {
                 val currentVid = seedTrack.youtubeId.ifBlank { seedTrack.id }
                 val freshSuggestions = fetched.filter { candidate ->
                     val candVid = candidate.youtubeId.ifBlank { candidate.id }
-                    candidate.id != seedTrack.id && candVid != currentVid && candVid !in queuedIds
+                    candidate.id != seedTrack.id &&
+                        candVid != currentVid &&
+                        candVid !in queuedIds &&
+                        !MusicApplication.instance.isTrackBlocked(candidate)
                 }.ifEmpty {
                     fetched.filter { candidate ->
                         val candVid = candidate.youtubeId.ifBlank { candidate.id }
-                        candidate.id != seedTrack.id && candVid != currentVid
+                        candidate.id != seedTrack.id &&
+                            candVid != currentVid &&
+                            !MusicApplication.instance.isTrackBlocked(candidate)
                     }
                 }
                 mutableState.update {
@@ -951,6 +956,14 @@ class ExoPlaybackManager(context: Context) {
 
     fun toggleAutoplay() {
         mutableState.update { it.copy(autoplayEnabled = !it.autoplayEnabled) }
+    }
+
+    fun pruneBlockedSuggestions() {
+        mutableState.update { st ->
+            st.copy(
+                suggestedTracks = st.suggestedTracks.filterNot { MusicApplication.instance.isTrackBlocked(it) }
+            )
+        }
     }
 
     fun playNext(track: MusicTrack) {
@@ -1533,7 +1546,7 @@ class ExoPlaybackManager(context: Context) {
             return q[stateVal.queueIndex + 1]
         }
         if (stateVal.autoplayEnabled && stateVal.suggestedTracks.isNotEmpty() && stateVal.repeatMode != RepeatMode.ALL) {
-            return stateVal.suggestedTracks.first()
+            stateVal.suggestedTracks.firstOrNull { !MusicApplication.instance.isTrackBlocked(it) }?.let { return it }
         }
         if (q.size > 1 && stateVal.repeatMode == RepeatMode.ALL) {
             val nextIdx = (stateVal.queueIndex + 1) % q.size
@@ -1561,9 +1574,12 @@ class ExoPlaybackManager(context: Context) {
             return true
         }
         if (stateVal.autoplayEnabled && stateVal.suggestedTracks.isNotEmpty()) {
-            consecutiveTrackFailures++
-            playSuggestedTrack(stateVal.suggestedTracks.first(), isAutoAdvance = true)
-            return true
+            val nextAllowed = stateVal.suggestedTracks.firstOrNull { !MusicApplication.instance.isTrackBlocked(it) }
+            if (nextAllowed != null) {
+                consecutiveTrackFailures++
+                playSuggestedTrack(nextAllowed, isAutoAdvance = true)
+                return true
+            }
         }
         return false
     }
@@ -1578,7 +1594,9 @@ class ExoPlaybackManager(context: Context) {
                 withTimeoutOrNull(4500L) {
                     suggestionsJob?.join()
                 }
-                val fromState = mutableState.value.suggestedTracks.firstOrNull { it.id != cur?.id }
+                val fromState = mutableState.value.suggestedTracks.firstOrNull {
+                    it.id != cur?.id && !MusicApplication.instance.isTrackBlocked(it)
+                }
                 val picked = fromState ?: run {
                     val vid = cur?.youtubeId?.ifBlank { cur.id }.orEmpty()
                     val fetched = if (vid.isNotBlank()) {
@@ -1702,7 +1720,7 @@ class ExoPlaybackManager(context: Context) {
                 if (stateVal.queueIndex in 0 until q.lastIndex) {
                     next(fromAutoAdvance = true)
                 } else if (stateVal.autoplayEnabled) {
-                    val firstSug = stateVal.suggestedTracks.firstOrNull()
+                    val firstSug = stateVal.suggestedTracks.firstOrNull { !MusicApplication.instance.isTrackBlocked(it) }
                     if (firstSug != null) {
                         playSuggestedTrack(firstSug, isAutoAdvance = true)
                     } else {

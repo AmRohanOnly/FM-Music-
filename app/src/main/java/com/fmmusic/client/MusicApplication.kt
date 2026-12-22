@@ -168,6 +168,15 @@ class MusicApplication : Application() {
     private val mutableAutoSyncWifiOnly = MutableStateFlow(true)
     val autoSyncWifiOnly = mutableAutoSyncWifiOnly.asStateFlow()
 
+    private val mutableFollowedArtists = MutableStateFlow<Set<String>>(emptySet())
+    val followedArtists = mutableFollowedArtists.asStateFlow()
+
+    private val mutableBlockedTrackIds = MutableStateFlow<Set<String>>(emptySet())
+    val blockedTrackIds = mutableBlockedTrackIds.asStateFlow()
+
+    private val mutableBlockedArtists = MutableStateFlow<Set<String>>(emptySet())
+    val blockedArtists = mutableBlockedArtists.asStateFlow()
+
     private val mutableContinueListening = MutableStateFlow<List<ResumeProgressEntry>>(emptyList())
     val continueListening = mutableContinueListening.asStateFlow()
 
@@ -291,6 +300,39 @@ class MusicApplication : Application() {
         runCatching { mutableSkipSilenceEnabled.value = prefs.getBoolean(PREF_SKIP_SILENCE_ENABLED, false) }
         runCatching { mutableLoudnessNormEnabled.value = prefs.getBoolean(PREF_LOUDNESS_NORM_ENABLED, true) }
         runCatching { mutableAutoSyncWifiOnly.value = prefs.getBoolean(PREF_AUTOSYNC_WIFI_ONLY, true) }
+        runCatching {
+            val raw = prefs.getString(PREF_FOLLOWED_ARTISTS, null)
+            if (!raw.isNullOrBlank()) {
+                val arr = JSONArray(raw)
+                val out = linkedSetOf<String>()
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).trim().takeIf { it.isNotBlank() }?.let(out::add)
+                }
+                mutableFollowedArtists.value = out
+            }
+        }
+        runCatching {
+            val raw = prefs.getString(PREF_BLOCKED_TRACK_IDS, null)
+            if (!raw.isNullOrBlank()) {
+                val arr = JSONArray(raw)
+                val out = linkedSetOf<String>()
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).trim().takeIf { it.isNotBlank() }?.let(out::add)
+                }
+                mutableBlockedTrackIds.value = out
+            }
+        }
+        runCatching {
+            val raw = prefs.getString(PREF_BLOCKED_ARTISTS, null)
+            if (!raw.isNullOrBlank()) {
+                val arr = JSONArray(raw)
+                val out = linkedSetOf<String>()
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).trim().takeIf { it.isNotBlank() }?.let(out::add)
+                }
+                mutableBlockedArtists.value = out
+            }
+        }
 
         // Isolate each JSON preference key so one corrupt JSON field never aborts loading favorites/playlists/downloads
         runCatching {
@@ -710,6 +752,79 @@ class MusicApplication : Application() {
     fun setAutoSyncWifiOnly(wifiOnly: Boolean) {
         mutableAutoSyncWifiOnly.value = wifiOnly
         prefs.edit().putBoolean(PREF_AUTOSYNC_WIFI_ONLY, wifiOnly).apply()
+    }
+
+    private fun persistStringSetPref(key: String, values: Set<String>) {
+        val arr = JSONArray()
+        values.forEach { arr.put(it) }
+        prefs.edit().putString(key, arr.toString()).apply()
+    }
+
+    fun isArtistFollowed(artist: String): Boolean {
+        val target = com.fmmusic.client.model.normalizeArtistKey(artist)
+        if (target.isBlank()) return false
+        return mutableFollowedArtists.value.any {
+            com.fmmusic.client.model.normalizeArtistKey(it) == target
+        }
+    }
+
+    fun toggleFollowArtist(artist: String): Boolean {
+        val clean = artist.trim()
+        val key = com.fmmusic.client.model.normalizeArtistKey(clean)
+        if (key.isBlank()) return false
+        val current = mutableFollowedArtists.value.toMutableSet()
+        val existing = current.firstOrNull { com.fmmusic.client.model.normalizeArtistKey(it) == key }
+        val nowFollowing = if (existing != null) {
+            current.remove(existing)
+            false
+        } else {
+            current.add(clean)
+            true
+        }
+        mutableFollowedArtists.value = current
+        persistStringSetPref(PREF_FOLLOWED_ARTISTS, current)
+        return nowFollowing
+    }
+
+    fun blockTrack(trackId: String) {
+        val clean = trackId.trim()
+        if (clean.isBlank()) return
+        val updated = mutableBlockedTrackIds.value + clean
+        mutableBlockedTrackIds.value = updated
+        persistStringSetPref(PREF_BLOCKED_TRACK_IDS, updated)
+    }
+
+    fun unblockTrack(trackId: String) {
+        val clean = trackId.trim()
+        if (clean.isBlank()) return
+        val updated = mutableBlockedTrackIds.value - clean
+        mutableBlockedTrackIds.value = updated
+        persistStringSetPref(PREF_BLOCKED_TRACK_IDS, updated)
+    }
+
+    fun blockArtist(artist: String) {
+        val clean = artist.trim()
+        val key = com.fmmusic.client.model.normalizeArtistKey(clean)
+        if (key.isBlank()) return
+        val updated = mutableBlockedArtists.value + key
+        mutableBlockedArtists.value = updated
+        persistStringSetPref(PREF_BLOCKED_ARTISTS, updated)
+    }
+
+    fun unblockArtist(artist: String) {
+        val key = com.fmmusic.client.model.normalizeArtistKey(artist)
+        if (key.isBlank()) return
+        val updated = mutableBlockedArtists.value - key
+        mutableBlockedArtists.value = updated
+        persistStringSetPref(PREF_BLOCKED_ARTISTS, updated)
+    }
+
+    fun isTrackBlocked(track: MusicTrack): Boolean {
+        return com.fmmusic.client.model.isTrackBlocked(
+            track = track,
+            blockedTrackIds = mutableBlockedTrackIds.value,
+            blockedArtists = mutableBlockedArtists.value
+        )
     }
 
     fun setAccent(accentHex: String) {
@@ -1957,6 +2072,9 @@ class MusicApplication : Application() {
         private const val PREF_SKIP_SILENCE_ENABLED = "pref_skip_silence_enabled_v1"
         private const val PREF_LOUDNESS_NORM_ENABLED = "pref_loudness_norm_enabled_v1"
         private const val PREF_AUTOSYNC_WIFI_ONLY = "pref_autosync_wifi_only_v1"
+        private const val PREF_FOLLOWED_ARTISTS = "pref_followed_artists_v1"
+        private const val PREF_BLOCKED_TRACK_IDS = "pref_blocked_track_ids_v1"
+        private const val PREF_BLOCKED_ARTISTS = "pref_blocked_artists_v1"
         private const val PREF_DOWNLOAD_URIS = "pref_download_uris_v1"
         private const val PREF_DOWNLOADED_TRACKS = "pref_downloaded_tracks_v1"
         private const val PREF_LOCAL_MEDIA_FOLDERS = "pref_local_media_folders_v1"

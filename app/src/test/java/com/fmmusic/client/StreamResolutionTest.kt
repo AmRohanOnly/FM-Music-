@@ -1,6 +1,10 @@
 package com.fmmusic.client
 
 import androidx.media3.common.PlaybackException
+import com.fmmusic.client.model.MusicTrack
+import com.fmmusic.client.model.buildTasteDailyMixes
+import com.fmmusic.client.model.isTrackBlocked
+import com.fmmusic.client.model.normalizeArtistKey
 import com.fmmusic.client.network.InnerTubeClientService
 import com.fmmusic.client.network.LyricsRepository
 import com.fmmusic.client.network.SponsorBlockRepository
@@ -314,5 +318,37 @@ class StreamResolutionTest {
         assertEquals(1.0f, ExoPlaybackManager.computeLoudnessGain(-18.0))
         val attenuated = ExoPlaybackManager.computeLoudnessGain(-8.0)
         assertTrue("Expected louder track to attenuate below 1.0, got $attenuated", attenuated in 0.45f..0.7f)
+    }
+
+    @Test
+    fun testTasteBlockFollowAndDailyMixes() {
+        assertEquals("arijit singh", normalizeArtistKey("  Arijit Singh feat. Shreya Ghoshal  "))
+        assertEquals("pritam", normalizeArtistKey("Pritam & Arijit Singh"))
+
+        val t1 = MusicTrack(id = "t1", youtubeId = "yt1", title = "Song A", artist = "Arijit Singh")
+        val t2 = MusicTrack(id = "t2", youtubeId = "yt2", title = "Song B", artist = "Arijit Singh & Pritam")
+        val t3 = MusicTrack(id = "t3", youtubeId = "yt3", title = "Song C", artist = "The Weeknd")
+        val t4 = MusicTrack(id = "t4", youtubeId = "yt4", title = "Song D", artist = "The Weeknd")
+        val t5 = MusicTrack(id = "t5", youtubeId = "yt5", title = "Song E", artist = "Blocked Artist")
+        val t6 = MusicTrack(id = "t6", youtubeId = "yt6", title = "Song F", artist = "Fresh Artist")
+
+        assertTrue(isTrackBlocked(t1, blockedTrackIds = setOf("t1"), blockedArtists = emptySet()))
+        assertTrue(isTrackBlocked(t1, blockedTrackIds = setOf("yt1"), blockedArtists = emptySet()))
+        assertTrue(isTrackBlocked(t2, blockedTrackIds = emptySet(), blockedArtists = setOf("Arijit Singh")))
+        assertFalse(isTrackBlocked(t3, blockedTrackIds = setOf("t1"), blockedArtists = setOf("Blocked Artist")))
+
+        val mixes = buildTasteDailyMixes(
+            history = listOf(t1, t2, t5),
+            likedTracks = listOf(t3, t4),
+            catalog = listOf(t1, t2, t3, t4, t5, t6),
+            followedArtists = setOf("Arijit Singh"),
+            blockedTrackIds = emptySet(),
+            blockedArtists = setOf("Blocked Artist")
+        )
+        assertTrue("Expected at least Following Mix and Daily Mix", mixes.size >= 2)
+        val allMixTrackIds = mixes.flatMap { it.tracks }.map { it.id }.toSet()
+        assertFalse("Blocked artist track must not appear in Daily Mixes", "t5" in allMixTrackIds)
+        assertEquals("mix_followed", mixes.first().id)
+        assertEquals(2, mixes.first().tracks.size)
     }
 }

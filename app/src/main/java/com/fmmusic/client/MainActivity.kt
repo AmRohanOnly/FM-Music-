@@ -458,6 +458,9 @@ private fun ModernMusicAppRoot(
     val showPersonalMixes by app.showPersonalMixes.collectAsState()
     val showRegionalCharts by app.showRegionalCharts.collectAsState()
     val showMoodTiles by app.showMoodTiles.collectAsState()
+    val followedArtists by app.followedArtists.collectAsState()
+    val blockedTrackIds by app.blockedTrackIds.collectAsState()
+    val blockedArtists by app.blockedArtists.collectAsState()
 
     val updateManager = app.updateManager
     val updateState by updateManager.state.collectAsState()
@@ -936,6 +939,23 @@ private fun ModernMusicAppRoot(
                         val personalMixes = remember(listeningHistory, playCounts, favoriteTracksVal) {
                             buildPersonalMixes(listeningHistory, playCounts, favoriteTracksVal)
                         }
+                        val dailyMixes = remember(
+                            listeningHistory,
+                            favoriteTracksVal,
+                            homeDiscoveryTracks,
+                            followedArtists,
+                            blockedTrackIds,
+                            blockedArtists
+                        ) {
+                            com.fmmusic.client.model.buildTasteDailyMixes(
+                                history = listeningHistory,
+                                likedTracks = favoriteTracksVal,
+                                catalog = homeDiscoveryTracks,
+                                followedArtists = followedArtists,
+                                blockedTrackIds = blockedTrackIds,
+                                blockedArtists = blockedArtists
+                            )
+                        }
                         HomeScreen(
                             catalogTracks = homeDiscoveryTracks,
                             isLoadingHome = isLoadingHomeDiscovery,
@@ -948,6 +968,10 @@ private fun ModernMusicAppRoot(
                             continueListening = continueListening,
                             onRepeatTracks = personalMixes.onRepeat,
                             forgottenFavorites = personalMixes.forgottenFavorites,
+                            dailyMixes = dailyMixes,
+                            followedArtists = followedArtists,
+                            blockedTrackIds = blockedTrackIds,
+                            blockedArtists = blockedArtists,
                             chartsRegion = chartsRegion,
                             regionalCharts = regionalCharts,
                             isLoadingCharts = isLoadingCharts,
@@ -964,6 +988,7 @@ private fun ModernMusicAppRoot(
                                 )
                             },
                             onDismissContinue = { app.dismissContinueListening(it) },
+                            onOpenArtist = { artist -> browseTarget = BrowseSheetTarget.Artist(artist) },
                             activeTrackId = activeTrackId,
                             autoplayEnabled = autoplayEnabled,
                             isTabVisible = currentTab == NavigationTab.HOME,
@@ -1313,12 +1338,16 @@ private fun ModernMusicAppRoot(
         val sleepTimerMinutes by remember(playbackManager) {
             playbackManager.state.map { it.sleepTimerMinutesRemaining }.distinctUntilChanged()
         }.collectAsState(initial = playbackManager.state.value.sleepTimerMinutesRemaining)
+        val isSelArtistFollowed = remember(selectedTrack.artist, followedArtists) {
+            app.isArtistFollowed(selectedTrack.artist)
+        }
         TrackOptionsSheet(
             track = selectedTrack,
             isFavorite = favorites.contains(selectedTrack.id),
             isDownloaded = downloads.contains(selectedTrack.id),
             isDownloading = downloading.contains(selectedTrack.id),
             sleepTimerMinutesRemaining = sleepTimerMinutes,
+            isArtistFollowed = isSelArtistFollowed,
             onPlayNow = { playbackManager.playTrack(selectedTrack, listOf(selectedTrack)) },
             onPlayNext = {
                 playbackManager.playNext(selectedTrack)
@@ -1358,6 +1387,20 @@ private fun ModernMusicAppRoot(
             onAddToPlaylist = { addToPlaylistTrack = selectedTrack },
             onOpenArtist = { artist -> browseTarget = BrowseSheetTarget.Artist(artist) },
             onOpenAlbum = { album, artist -> browseTarget = BrowseSheetTarget.Album(album, artist) },
+            onToggleFollowArtist = { artist ->
+                val nowFollowing = app.toggleFollowArtist(artist)
+                bottomPillMessage = if (nowFollowing) "Following $artist" else "Unfollowed $artist"
+            },
+            onNotInterested = {
+                app.blockTrack(selectedTrack.id)
+                playbackManager.pruneBlockedSuggestions()
+                bottomPillMessage = "Hidden \"${selectedTrack.title}\" from recommendations"
+            },
+            onBlockArtist = { artist ->
+                app.blockArtist(artist)
+                playbackManager.pruneBlockedSuggestions()
+                bottomPillMessage = "Won't recommend $artist anymore"
+            },
             onSendToDesktop = { showHandoffSheet = true },
             onShare = { shareTrackIntent(context, selectedTrack) },
             onDismiss = { optionsSheetTrack = null }
@@ -1365,11 +1408,19 @@ private fun ModernMusicAppRoot(
     }
 
     browseTarget?.let { target ->
+        val isTargetFollowed = remember(target, followedArtists) {
+            target is BrowseSheetTarget.Artist && app.isArtistFollowed(target.name)
+        }
         ArtistAlbumBrowseSheet(
             target = target,
             activeTrackId = activeTrackId,
             downloadedIds = downloads,
             downloadingIds = downloading,
+            isArtistFollowed = isTargetFollowed,
+            onToggleFollowArtist = { artist ->
+                val nowFollowing = app.toggleFollowArtist(artist)
+                bottomPillMessage = if (nowFollowing) "Following $artist" else "Unfollowed $artist"
+            },
             onFetchArtist = { name, browseId -> app.innerTubeService.browseArtist(name, browseId) },
             onFetchAlbum = { title, artist, browseId -> app.innerTubeService.browseAlbum(title, artist, browseId) },
             onPlayTrack = onPlayTrack,

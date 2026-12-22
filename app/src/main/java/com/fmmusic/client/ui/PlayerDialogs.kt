@@ -2879,6 +2879,7 @@ fun TrackOptionsSheet(
     isDownloaded: Boolean,
     isDownloading: Boolean,
     sleepTimerMinutesRemaining: Int? = null,
+    isArtistFollowed: Boolean = false,
     onPlayNow: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit = {},
@@ -2890,6 +2891,9 @@ fun TrackOptionsSheet(
     onAddToPlaylist: () -> Unit,
     onOpenArtist: ((String) -> Unit)? = null,
     onOpenAlbum: ((String, String) -> Unit)? = null,
+    onToggleFollowArtist: ((String) -> Unit)? = null,
+    onNotInterested: (() -> Unit)? = null,
+    onBlockArtist: ((String) -> Unit)? = null,
     onSendToDesktop: (() -> Unit)? = null,
     onShare: () -> Unit,
     onDismiss: () -> Unit
@@ -2991,6 +2995,28 @@ fun TrackOptionsSheet(
                     PersonProfileIcon(modifier = Modifier.size(18.dp), tint = palette.accent)
                 }
             }
+            if (onToggleFollowArtist != null && track.artist.isNotBlank()) {
+                OptionSheetRow(
+                    if (isArtistFollowed) "Following ${track.artist}" else "Follow ${track.artist}",
+                    { onToggleFollowArtist(track.artist); onDismiss() }
+                ) {
+                    if (isArtistFollowed) {
+                        CheckIcon(modifier = Modifier.size(18.dp), tint = palette.accent)
+                    } else {
+                        PlusIcon(modifier = Modifier.size(18.dp), tint = palette.accent)
+                    }
+                }
+            }
+            if (onNotInterested != null) {
+                OptionSheetRow("Not interested in this track", { onNotInterested(); onDismiss() }) {
+                    CloseIcon(modifier = Modifier.size(16.dp), tint = palette.textSecondary)
+                }
+            }
+            if (onBlockArtist != null && track.artist.isNotBlank()) {
+                OptionSheetRow("Don't recommend ${track.artist}", { onBlockArtist(track.artist); onDismiss() }) {
+                    CloseIcon(modifier = Modifier.size(16.dp), tint = Color(0xFFFF6B6B))
+                }
+            }
             val ignoredAlbums = setOf("Single", "FM Music", "YouTube Music", "Search", "Up Next Radio", "Saved Track", "Podcast", "Album")
             if (onOpenAlbum != null && track.album.isNotBlank() && track.album !in ignoredAlbums) {
                 OptionSheetRow("View Album (${track.album})", { onDismiss(); onOpenAlbum(track.album, track.artist) }) {
@@ -3022,6 +3048,8 @@ fun ArtistAlbumBrowseSheet(
     activeTrackId: String?,
     downloadedIds: Set<String> = emptySet(),
     downloadingIds: Set<String> = emptySet(),
+    isArtistFollowed: Boolean = false,
+    onToggleFollowArtist: ((String) -> Unit)? = null,
     onFetchArtist: suspend (String, String) -> com.fmmusic.client.network.ArtistDetailResult,
     onFetchAlbum: suspend (String, String, String) -> com.fmmusic.client.network.AlbumDetailResult,
     onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
@@ -3171,6 +3199,37 @@ fun ArtistAlbumBrowseSheet(
                                     ShuffleIcon(modifier = Modifier.size(15.dp), tint = palette.textPrimary)
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Shuffle", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                }
+                            }
+                        }
+                        if (target is BrowseSheetTarget.Artist && onToggleFollowArtist != null) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (isArtistFollowed) palette.accentContainer else palette.surfaceCard)
+                                        .border(
+                                            1.dp,
+                                            if (isArtistFollowed) palette.accent.copy(alpha = 0.5f) else palette.borderSubtle,
+                                            RoundedCornerShape(50)
+                                        )
+                                        .clickable { onToggleFollowArtist(headerTitle) }
+                                        .padding(horizontal = 15.dp, vertical = 9.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (isArtistFollowed) {
+                                            CheckIcon(modifier = Modifier.size(14.dp), tint = palette.accent)
+                                        } else {
+                                            PlusIcon(modifier = Modifier.size(14.dp), tint = palette.textPrimary)
+                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            if (isArtistFollowed) "Following" else "Follow",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isArtistFollowed) palette.accent else palette.textPrimary
+                                        )
+                                    }
                                 }
                             }
                         }

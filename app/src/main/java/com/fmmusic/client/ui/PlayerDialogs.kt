@@ -1416,7 +1416,7 @@ fun ProfileSettingsSheet(
                                             .background(palette.surfaceElevated)
                                             .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
                                             .clickable {
-                                                val next = !MusicEqualizerController.loudnessNormalizationEnabled
+                                                val next = !(loudnessNormEnabled && MusicEqualizerController.loudnessNormalizationEnabled)
                                                 MusicEqualizerController.setLoudnessNormalization(next)
                                                 app.setLoudnessNormalizationEnabled(next)
                                             }
@@ -1429,7 +1429,7 @@ fun ProfileSettingsSheet(
                                             Text("Consistent loudness via loudnessDb & LoudnessEnhancer", fontSize = 11.sp, color = palette.textSecondary)
                                         }
                                         Switch(
-                                            checked = loudnessNormEnabled || MusicEqualizerController.loudnessNormalizationEnabled,
+                                            checked = loudnessNormEnabled && MusicEqualizerController.loudnessNormalizationEnabled,
                                             onCheckedChange = {
                                                 MusicEqualizerController.setLoudnessNormalization(it)
                                                 app.setLoudnessNormalizationEnabled(it)

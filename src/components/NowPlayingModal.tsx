@@ -1172,48 +1172,17 @@ export function NowPlayingModal({
               )}
             </div>
 
-            {recoveryState.isReconnecting && (
+            {state.errorMessage === 'Tap Play to start audio.' && !recoveryState.isReconnecting && (
               <div
                 role="status"
                 aria-live="polite"
-                className="w-full my-2 rounded-[16px] bg-white/10 border border-white/20 px-4 py-2.5 flex items-center justify-between gap-3"
+                className="w-full my-2 rounded-[16px] bg-white/10 border border-white/20 px-4 py-2 flex items-center justify-between gap-3"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Loader2 className="w-4 h-4 animate-spin text-[var(--fm-np-accent)] shrink-0" />
-                  <span className="text-xs text-white/90 truncate tabular-nums">
-                    {displayTime > 2
-                      ? `Loading stream at ${formatTimeSec(displayTime)}...`
-                      : 'Loading stream...'}
-                  </span>
-                </div>
+                <span className="text-xs text-white/90 truncate">{state.errorMessage}</span>
                 <button
                   type="button"
                   onClick={onRetryTrack}
-                  className="shrink-0 px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition-colors cursor-pointer"
-                >
-                  Retry now
-                </button>
-              </div>
-            )}
-
-            {state.errorMessage && !recoveryState.isReconnecting && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="w-full my-2 rounded-[16px] bg-white/10 border border-white/20 px-4 py-2.5 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="text-xs text-white/90 leading-snug truncate">{state.errorMessage}</div>
-                  {displayTime > 2 && (
-                    <div className="text-[11px] text-white/70 tabular-nums mt-0.5">
-                      Position saved at {formatTimeSec(displayTime)}
-                    </div>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={onRetryTrack}
-                  className="shrink-0 px-3.5 py-1.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-semibold cursor-pointer"
+                  className="shrink-0 px-3.5 py-1 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-semibold cursor-pointer"
                 >
                   Play
                 </button>

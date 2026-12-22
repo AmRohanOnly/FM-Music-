@@ -204,7 +204,7 @@ export async function fetchSuggestionsWithSpotify(params: {
         qs.set('limit', String(params.limit));
       }
       const res = await fetch(apiUrl(`/api/suggestions?${qs.toString()}`), {
-        signal: AbortSignal.timeout(9000),
+        signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return fallbackEmpty;
       raw = await res.json();

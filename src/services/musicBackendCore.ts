@@ -1721,31 +1721,31 @@ async function resolvePlayableYoutubeMatches(
   if (tracks.length === 0 || maxResolve <= 0) return tracks;
   const out = [...tracks];
   const targets = out.slice(0, Math.min(maxResolve, out.length));
-  const concurrency = 3;
 
-  for (let i = 0; i < targets.length; i += concurrency) {
-    const batch = targets.slice(i, i + concurrency);
-    await Promise.all(
-      batch.map(async (track, offset) => {
-        if (track.youtubeId) return;
-        try {
-          const matches = await searchYouTubeMusic(`${track.title} ${track.artist}`.trim(), 2, 'songs');
-          const best = matches[0];
-          if (best?.youtubeId) {
-            out[i + offset] = {
-              ...track,
-              youtubeId: best.youtubeId,
-              thumbnailUrl: best.thumbnailUrl || track.thumbnailUrl,
-              duration: best.duration || track.duration,
-              durationSeconds: best.durationSeconds || track.durationSeconds,
-            };
-          }
-        } catch {
-          // Keep Spotify track metadata even if YouTube match lookup times out
+  // Resolve top Spotify picks in parallel so desktop/Worker endpoints respond quickly (~1.5-2.5s)
+  await Promise.all(
+    targets.map(async (track, idx) => {
+      if (track.youtubeId) return;
+      try {
+        const matches = await Promise.race([
+          searchYouTubeMusic(`${track.title} ${track.artist}`.trim(), 2, 'songs'),
+          new Promise<ParsedMusicTrack[]>((resolve) => setTimeout(() => resolve([]), 4500)),
+        ]);
+        const best = matches[0];
+        if (best?.youtubeId) {
+          out[idx] = {
+            ...track,
+            youtubeId: best.youtubeId,
+            thumbnailUrl: best.thumbnailUrl || track.thumbnailUrl,
+            duration: best.duration || track.duration,
+            durationSeconds: best.durationSeconds || track.durationSeconds,
+          };
         }
-      })
-    );
-  }
+      } catch {
+        // Keep Spotify track metadata even if YouTube match lookup times out
+      }
+    })
+  );
   return out;
 }
 

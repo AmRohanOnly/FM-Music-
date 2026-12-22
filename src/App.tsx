@@ -1930,19 +1930,9 @@ export function App() {
                   <div className="text-sm font-semibold text-[var(--fm-text)] truncate">
                     {playerState.currentTrack.title}
                   </div>
-                  {(playerState as InAppPlayerState & { isReconnecting?: boolean }).isReconnecting ? (
-                    <div className="text-xs text-[var(--fm-accent)] truncate">
-                      Reconnecting stream...
-                    </div>
-                  ) : playerState.errorMessage ? (
-                    <div className="text-xs text-rose-500 dark:text-rose-400 truncate">
-                      {playerState.errorMessage}
-                    </div>
-                  ) : (
-                    <div className="text-xs text-[var(--fm-text-muted)] truncate">
-                      {playerState.currentTrack.artist}
-                    </div>
-                  )}
+                  <div className="text-xs text-[var(--fm-text-muted)] truncate">
+                    {playerState.currentTrack.artist}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">

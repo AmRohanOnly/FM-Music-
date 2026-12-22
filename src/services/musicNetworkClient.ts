@@ -1094,17 +1094,27 @@ export class MusicNetworkClient {
       ? `/api/suggestions/${encodeURIComponent(cleanId)}?${params.toString()}`
       : `/api/suggestions?${params.toString()}`;
 
-    try {
-      const res = await fetchWithTimeout(apiUrl(endpoint), {}, 9500);
-      if (res.ok) {
+    const candidates: string[] = [apiUrl(endpoint)];
+    const workerRelayEndpoint = `https://fm-music.amrohanonly.workers.dev${endpoint}`;
+    if (source === 'spotify' && !candidates[0].startsWith('https://fm-music.amrohanonly.workers.dev')) {
+      candidates.push(workerRelayEndpoint);
+    }
+
+    let bestNonSpotify: SuggestionsBundleResult | null = null;
+    for (const targetUrl of candidates) {
+      try {
+        const res = await fetchWithTimeout(targetUrl, {}, 15000);
+        if (!res.ok) continue;
         const data = await res.json();
         const rawTracks = Array.isArray(data?.tracks) ? data.tracks : [];
         const rawSpotify = Array.isArray(data?.spotifyTracks) ? data.spotifyTracks : [];
         const mappedTracks = rawTracks.map((item: any) => mapApiTrackItem(item, 'Up Next'));
-        const mappedSpotify = rawSpotify.map((item: any) =>
-          mapApiTrackItem({ ...item, isSpotify: true }, item?.spotifyPlaylist || 'Spotify Picks')
-        );
-        return {
+        const mappedSpotify = rawSpotify
+          .filter((item: any) => item?.isSpotify !== false)
+          .map((item: any) =>
+            mapApiTrackItem({ ...item, isSpotify: true }, item?.spotifyPlaylist || 'Spotify Picks')
+          );
+        const result: SuggestionsBundleResult = {
           videoId: data?.videoId ? String(data.videoId) : cleanId || undefined,
           source: data?.source === 'spotify' ? 'spotify' : data?.source === 'ytm' ? 'ytm' : source,
           resolvedSource:
@@ -1122,11 +1132,17 @@ export class MusicNetworkClient {
           tracks: mappedTracks,
           spotifyTracks: mappedSpotify,
         };
+        if (mappedSpotify.length > 0 || source !== 'spotify') {
+          return result;
+        }
+        if (!bestNonSpotify && mappedTracks.length > 0) {
+          bestNonSpotify = result;
+        }
+      } catch {
+        // Try next candidate (e.g., Cloudflare Worker relay if local PC ISP blocked Spotify)
       }
-    } catch {
-      // Ignore network timeout
     }
-    return empty;
+    return bestNonSpotify || empty;
   }
 
   async fetchSpotifySuggestions(

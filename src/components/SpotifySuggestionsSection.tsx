@@ -72,7 +72,7 @@ interface SuggestedPicksSectionProps {
 
 export function SuggestedPicksSection({
   tracks,
-  spotifyConfigured,
+  spotifyConfigured: _spotifyConfigured,
   spotifyMode,
   spotifyPlaylist,
   isLoading = false,
@@ -88,50 +88,17 @@ export function SuggestedPicksSection({
     tracks.some((t) => isSpotifyTrack(t));
 
   if (!isLoading && tracks.length === 0) {
-    if (!spotifyConfigured && spotifyMode === 'none') {
-      return (
-        <section className="mb-8">
-          <div className="rounded-2xl bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] px-4 py-3 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-sm font-semibold text-[var(--fm-text)]">
-                Spotify suggestions
-              </div>
-              <p className="text-xs text-[var(--fm-text-muted)] mt-0.5">
-                Spotify API not configured and public playlist feed unavailable — showing YouTube Music recommendations.
-              </p>
-            </div>
-            {onRefresh && (
-              <button
-                type="button"
-                onClick={onRefresh}
-                aria-label="Refresh suggestions"
-                title="Refresh suggestions"
-                className="w-8 h-8 rounded-full bg-[var(--fm-bg-elevated)] border border-[var(--fm-glass-border)] flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] transition-colors cursor-pointer shrink-0"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        </section>
-      );
-    }
     return null;
   }
 
   const heading =
-    title || (hasGenuineSpotify ? 'Spotify picks' : 'Curated picks');
+    title || (hasGenuineSpotify ? 'Spotify picks' : 'Recommended for you');
 
   const subtitle = hasGenuineSpotify
-    ? spotifyMode === 'api'
-      ? spotifyPlaylist
-        ? `Live Spotify recommendations · ${spotifyPlaylist}`
-        : 'Live Spotify API recommendations'
-      : spotifyPlaylist
-        ? `Public Spotify playlist · ${spotifyPlaylist}`
-        : 'From Spotify public playlist'
-    : !spotifyConfigured
-      ? 'YouTube Music fallback · Spotify API not configured'
-      : 'Optimized picks with artist variety';
+    ? spotifyPlaylist
+      ? `Trending on Spotify · ${spotifyPlaylist}`
+      : 'Trending on Spotify'
+    : 'Selected to match your listening';
 
   return (
     <section className="mb-8">

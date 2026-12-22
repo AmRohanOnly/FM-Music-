@@ -829,6 +829,36 @@ describe('libraryStore, lyricsService, and inAppPlayerManager', () => {
     }
   });
 
+  it('supports SponsorBlock skip target lookup, blocked tracks, followed artists, and taste Daily Mixes', async () => {
+    storage.clear();
+    const { findActiveSkipTarget } = await import('../src/services/sponsorBlock');
+    const segs = [
+      { startSec: 0, endSec: 11, category: 'intro' },
+      { startSec: 90, endSec: 105, category: 'music_offtopic' },
+    ];
+    assert.equal(findActiveSkipTarget(segs, 4, 210), 11);
+    assert.equal(findActiveSkipTarget(segs, 45, 210), null);
+    assert.equal(findActiveSkipTarget(segs, 95, 210), 105);
+
+    const lib = await import('../src/services/libraryStore');
+    const tracks = [
+      { id: 't1', youtubeId: 'yt1', title: 'Song One', artist: 'Arijit Singh', vibe: 'Chill' as const, duration: 200, durationFormatted: '3:20', thumbnail: '' },
+      { id: 't2', youtubeId: 'yt2', title: 'Song Two', artist: 'Arijit Singh', vibe: 'Chill' as const, duration: 210, durationFormatted: '3:30', thumbnail: '' },
+      { id: 't3', youtubeId: 'yt3', title: 'Song Three', artist: 'Shreya Ghoshal', vibe: 'Chill' as const, duration: 220, durationFormatted: '3:40', thumbnail: '' },
+      { id: 't4', youtubeId: 'yt4', title: 'Blocked Song', artist: 'Spam Artist', vibe: 'Chill' as const, duration: 190, durationFormatted: '3:10', thumbnail: '' },
+    ];
+    lib.blockTrackId('t4');
+    assert.equal(lib.isTrackBlocked(tracks[3]), true);
+    assert.equal(lib.isTrackBlocked(tracks[0]), false);
+
+    lib.toggleFollowArtist('Arijit Singh');
+    assert.equal(lib.isArtistFollowed('Arijit Singh'), true);
+
+    const mixes = lib.buildTasteDailyMixes(tracks, { t1: 5, t2: 4, t3: 2 }, [tracks[0]], lib.getFollowedArtists());
+    assert.ok(mixes.length >= 2);
+    assert.ok(!mixes.some((m) => m.tracks.some((t) => t.id === 't4')), 'blocked track must never appear in mixes');
+  });
+
   it('triggers next-track pre-fetch and dual-deck overlap crossfade cleanly', async () => {
     storage.clear();
     mockNavigator.onLine = true;

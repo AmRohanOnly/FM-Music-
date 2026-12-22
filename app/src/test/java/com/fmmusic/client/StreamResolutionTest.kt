@@ -3,6 +3,7 @@ package com.fmmusic.client
 import androidx.media3.common.PlaybackException
 import com.fmmusic.client.network.InnerTubeClientService
 import com.fmmusic.client.network.LyricsRepository
+import com.fmmusic.client.network.SponsorBlockRepository
 import com.fmmusic.client.network.StreamDiagnosticsLog
 import com.fmmusic.client.playback.ExoPlaybackManager
 import org.junit.Assert.assertEquals
@@ -270,5 +271,48 @@ class StreamResolutionTest {
         val untimed = LyricsRepository.timePlainLines(listOf("Line A", "Line B"), durationMs = 200_000L)
         assertEquals(2, untimed.size)
         assertTrue("Expected intro offset so untimed lyrics don't start at 0:00", untimed[0].timestampMs >= 8_000L)
+    }
+
+    @Test
+    fun testLyricsPlusSyllabusWordParsingAndSponsorBlockAndLoudness() {
+        val raw = """
+            {
+              "metadata": { "source": "Apple" },
+              "lyrics": [
+                {
+                  "time": 1000,
+                  "duration": 2000,
+                  "text": "Hello world",
+                  "syllabus": [
+                    { "time": 1000, "duration": 900, "text": "Hello " },
+                    { "time": 1900, "duration": 1100, "text": "world" }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = LyricsRepository.parseLyricsPlusJson(raw, durationMs = 180_000L)
+        assertNotNull(parsed)
+        assertEquals(2, parsed!!.syncedLines[0].words.size)
+        assertEquals(1000L, parsed.syncedLines[0].words[0].startMs)
+        assertEquals(1900L, parsed.syncedLines[0].words[0].endMs)
+
+        val sbJson = """
+            [
+              { "category": "intro", "segment": [0.0, 12.5] },
+              { "category": "music_offtopic", "segment": [95.0, 108.0] },
+              { "category": "intro", "segment": [20.0, 20.5] }
+            ]
+        """.trimIndent()
+        val segs = SponsorBlockRepository.parseSegmentsJson(sbJson)
+        assertEquals(2, segs.size)
+        assertEquals(12_500L, SponsorBlockRepository.findSkipTargetMs(segs, 5_000L, 200_000L))
+        assertNull(SponsorBlockRepository.findSkipTargetMs(segs, 40_000L, 200_000L))
+        assertEquals(108_000L, SponsorBlockRepository.findSkipTargetMs(segs, 98_000L, 200_000L))
+
+        assertEquals(1.0f, ExoPlaybackManager.computeLoudnessGain(null))
+        assertEquals(1.0f, ExoPlaybackManager.computeLoudnessGain(-18.0))
+        val attenuated = ExoPlaybackManager.computeLoudnessGain(-8.0)
+        assertTrue("Expected louder track to attenuate below 1.0, got $attenuated", attenuated in 0.45f..0.7f)
     }
 }

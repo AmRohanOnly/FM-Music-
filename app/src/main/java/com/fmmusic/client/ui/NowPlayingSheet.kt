@@ -1350,7 +1350,9 @@ private fun FullScreenSyncedLyricsOverlay(
                                             offsetMs = lyricsOffsetMs,
                                             fontFamily = lyricsTheme.fontFamily,
                                             fontSizeSp = activeSp,
-                                            textAlign = resolvedTextAlign
+                                            textAlign = resolvedTextAlign,
+                                            words = lyricLine.words,
+                                            accentColor = palette.accent
                                         )
                                     } else {
                                         Text(
@@ -1728,7 +1730,9 @@ private fun ActiveSyncedLyricText(
     offsetMs: Long,
     fontFamily: androidx.compose.ui.text.font.FontFamily,
     fontSizeSp: androidx.compose.ui.unit.TextUnit = 27.sp,
-    textAlign: TextAlign = TextAlign.Start
+    textAlign: TextAlign = TextAlign.Start,
+    words: List<com.fmmusic.client.model.LyricWord> = emptyList(),
+    accentColor: Color = Color.White
 ) {
     // Isolates 250ms progress collection solely to the active line so the rest of the LazyColumn never recomposes.
     val progressPair by MusicApplication.instance.playbackManager.progressState.collectAsState()
@@ -1736,17 +1740,32 @@ private fun ActiveSyncedLyricText(
     val span = (endMs - startMs).coerceAtLeast(1200L)
     val frac = ((adjustedPos - startMs).toFloat() / span.toFloat()).coerceIn(0.12f, 1.0f)
 
-    val splitIndex = remember(text, frac) {
-        if (text.isEmpty()) 0 else (text.length * frac).toInt().coerceIn(0, text.length)
-    }
-    val annotated = remember(text, splitIndex) {
+    val annotated = if (words.isNotEmpty()) {
         buildAnnotatedString {
-            withStyle(SpanStyle(color = Color.White)) {
-                append(text.substring(0, splitIndex))
+            for (word in words) {
+                val color = when {
+                    adjustedPos in word.startMs..(word.endMs + 150L) -> accentColor
+                    adjustedPos > word.endMs -> Color.White
+                    else -> Color.White.copy(alpha = 0.42f)
+                }
+                withStyle(SpanStyle(color = color)) {
+                    append(word.text)
+                }
             }
-            if (splitIndex < text.length) {
-                withStyle(SpanStyle(color = Color.White.copy(alpha = 0.45f))) {
-                    append(text.substring(splitIndex))
+        }
+    } else {
+        val splitIndex = remember(text, frac) {
+            if (text.isEmpty()) 0 else (text.length * frac).toInt().coerceIn(0, text.length)
+        }
+        remember(text, splitIndex) {
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = Color.White)) {
+                    append(text.substring(0, splitIndex))
+                }
+                if (splitIndex < text.length) {
+                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.45f))) {
+                        append(text.substring(splitIndex))
+                    }
                 }
             }
         }

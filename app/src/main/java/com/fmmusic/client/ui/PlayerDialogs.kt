@@ -742,6 +742,10 @@ fun ProfileSettingsSheet(
     val artworkStyle by app.artworkStyle.collectAsState()
     val crossfadeSeconds by app.crossfadeSeconds.collectAsState()
     val playbackSpeed by app.playbackSpeed.collectAsState()
+    val sponsorBlockEnabled by app.sponsorBlockEnabled.collectAsState()
+    val skipSilenceEnabled by app.skipSilenceEnabled.collectAsState()
+    val loudnessNormEnabled by app.loudnessNormalizationEnabled.collectAsState()
+    val autoSyncWifiOnly by app.autoSyncWifiOnly.collectAsState()
     val hapticEnabled by app.hapticFeedbackEnabled.collectAsState()
     val startupTab by app.startupTab.collectAsState()
     val showContinue by app.showContinueListening.collectAsState()
@@ -1412,9 +1416,9 @@ fun ProfileSettingsSheet(
                                             .background(palette.surfaceElevated)
                                             .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
                                             .clickable {
-                                                MusicEqualizerController.setLoudnessNormalization(
-                                                    !MusicEqualizerController.loudnessNormalizationEnabled
-                                                )
+                                                val next = !MusicEqualizerController.loudnessNormalizationEnabled
+                                                MusicEqualizerController.setLoudnessNormalization(next)
+                                                app.setLoudnessNormalizationEnabled(next)
                                             }
                                             .padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1422,11 +1426,80 @@ fun ProfileSettingsSheet(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text("Volume Normalization", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                                            Text("Consistent perceived loudness via LoudnessEnhancer", fontSize = 11.sp, color = palette.textSecondary)
+                                            Text("Consistent loudness via loudnessDb & LoudnessEnhancer", fontSize = 11.sp, color = palette.textSecondary)
                                         }
                                         Switch(
-                                            checked = MusicEqualizerController.loudnessNormalizationEnabled,
-                                            onCheckedChange = { MusicEqualizerController.setLoudnessNormalization(it) },
+                                            checked = loudnessNormEnabled || MusicEqualizerController.loudnessNormalizationEnabled,
+                                            onCheckedChange = {
+                                                MusicEqualizerController.setLoudnessNormalization(it)
+                                                app.setLoudnessNormalizationEnabled(it)
+                                            },
+                                            colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(palette.surfaceElevated)
+                                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                                            .clickable { app.setSkipSilenceEnabled(!skipSilenceEnabled) }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Skip Silence", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                            Text("Trim silent pauses inside tracks automatically", fontSize = 11.sp, color = palette.textSecondary)
+                                        }
+                                        Switch(
+                                            checked = skipSilenceEnabled,
+                                            onCheckedChange = { app.setSkipSilenceEnabled(it) },
+                                            colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(palette.surfaceElevated)
+                                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                                            .clickable { app.setSponsorBlockEnabled(!sponsorBlockEnabled) }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Skip Non-Music Segments", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                            Text("Auto-skip intros, outros & off-topic skits via SponsorBlock", fontSize = 11.sp, color = palette.textSecondary)
+                                        }
+                                        Switch(
+                                            checked = sponsorBlockEnabled,
+                                            onCheckedChange = { app.setSponsorBlockEnabled(it) },
+                                            colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(palette.surfaceElevated)
+                                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                                            .clickable { app.setAutoSyncWifiOnly(!autoSyncWifiOnly) }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Auto-Sync Offline (Wi-Fi Only)", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                            Text("Save mobile data by syncing playlists over Wi-Fi only", fontSize = 11.sp, color = palette.textSecondary)
+                                        }
+                                        Switch(
+                                            checked = autoSyncWifiOnly,
+                                            onCheckedChange = { app.setAutoSyncWifiOnly(it) },
                                             colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
                                         )
                                     }

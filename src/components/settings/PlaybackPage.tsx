@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   AudioWaveform,
   Check,
@@ -9,11 +10,15 @@ import {
   Volume2,
 } from 'lucide-react';
 import {
+  getAutoSyncWifiOnly,
+  getSponsorBlockEnabled,
   LyricsAlignMode,
   LyricsFontScale,
   LyricsProviderPreference,
   PlayerCustomization,
   RadioTunerMode,
+  setAutoSyncWifiOnly,
+  setSponsorBlockEnabled,
 } from '../../services/libraryStore';
 import { SettingsCard, SettingsSectionHeader, SettingsToggleRow } from './SettingsPrimitives';
 
@@ -60,6 +65,9 @@ export function PlaybackPage({
   onNotify,
   highlightedSectionId,
 }: PlaybackPageProps) {
+  const [sponsorBlockOn, setSponsorBlockOn] = useState<boolean>(() => getSponsorBlockEnabled());
+  const [autoSyncWifiOnly, setAutoSyncWifiOnlyState] = useState<boolean>(() => getAutoSyncWifiOnly());
+
   return (
     <div className="space-y-4">
       {/* Ad-Free Audio Only Protection */}
@@ -88,9 +96,37 @@ export function PlaybackPage({
         <SettingsToggleRow
           icon={Volume2}
           title="Loudness normalization"
-          description="Smooth out perceived volume differences between tracks using the WebAudio compressor and gain stage."
+          description="Smooth out perceived volume differences between tracks using loudnessDb gain leveling and the WebAudio compressor."
           checked={customization.loudnessNormalization}
           onChange={(enabled) => onUpdateCustomization({ loudnessNormalization: enabled })}
+        />
+      </SettingsCard>
+
+      {/* SponsorBlock Non-Music Skip */}
+      <SettingsCard id="settings-sec-playback-sponsorblock">
+        <SettingsToggleRow
+          icon={ShieldCheck}
+          title="Skip non-music segments"
+          description="Automatically skip spoken intros, outros, and off-topic segments on music videos using SponsorBlock."
+          checked={sponsorBlockOn}
+          onChange={(enabled) => {
+            setSponsorBlockEnabled(enabled);
+            setSponsorBlockOn(enabled);
+          }}
+        />
+      </SettingsCard>
+
+      {/* Offline Auto-Sync Policy */}
+      <SettingsCard id="settings-sec-playback-autosync">
+        <SettingsToggleRow
+          icon={Check}
+          title="Auto-sync offline on Wi-Fi only"
+          description="Only download synced playlists and liked songs when connected over Wi-Fi to save mobile data."
+          checked={autoSyncWifiOnly}
+          onChange={(enabled) => {
+            setAutoSyncWifiOnly(enabled);
+            setAutoSyncWifiOnlyState(enabled);
+          }}
         />
       </SettingsCard>
 

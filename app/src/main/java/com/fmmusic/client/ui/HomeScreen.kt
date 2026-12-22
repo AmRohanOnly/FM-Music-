@@ -58,14 +58,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val HomeMoodFilters = listOf(
-    "Podcasts",
-    "Feel good",
-    "Relax",
-    "Romance",
     "Energize",
+    "Chill",
+    "Workout",
+    "Focus",
+    "Party",
     "Commute",
-    "Gaming",
-    "Party"
+    "Feel good",
+    "Romance"
 )
 
 private data class MoodGenreTileSpec(

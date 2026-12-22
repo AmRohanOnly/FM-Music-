@@ -76,7 +76,8 @@ data class PlayerStreamInfo(
     val source: String = "InnerTube Player Endpoint",
     val isSigned: Boolean = true,
     val headers: Map<String, String> = emptyMap(),
-    val extractedAtMs: Long = System.currentTimeMillis()
+    val extractedAtMs: Long = System.currentTimeMillis(),
+    val loudnessDb: Double? = null
 ) {
     val formatDescription: String
         get() = "$source • ${bitrate / 1000}kbps ${mimeType.substringBefore(';')}"
@@ -1836,6 +1837,9 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             }
 
             if (!bestUrl.isNullOrBlank()) {
+                val audioCfg = (root["playerConfig"] as? JsonObject)?.get("audioConfig") as? JsonObject
+                val loudnessDb = audioCfg?.get("loudnessDb")?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
+                    ?: audioCfg?.get("perceptualLoudnessDb")?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
                 return PlayerParseOutcome(
                     stream = PlayerStreamInfo(
                         videoId = videoId,
@@ -1847,7 +1851,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                         expiresInSeconds = expiresIn,
                         source = sourceLabel,
                         isSigned = true,
-                        headers = streamHeaders
+                        headers = streamHeaders,
+                        loudnessDb = loudnessDb
                     )
                 )
             }

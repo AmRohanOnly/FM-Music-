@@ -30,6 +30,8 @@ import com.fmmusic.client.model.PlaybackUiState
 import com.fmmusic.client.model.RadioTunerMode
 import com.fmmusic.client.model.RepeatMode
 import com.fmmusic.client.network.PlayerStreamInfo
+import com.fmmusic.client.network.SponsorBlockRepository
+import com.fmmusic.client.network.SponsorSkipSegment
 import com.fmmusic.client.network.StreamDiagnosticsLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -119,6 +121,14 @@ class ExoPlaybackManager(context: Context) {
     private var lastActiveStreamInfo: PlayerStreamInfo? = null
     @Volatile
     private var lastActiveLocalUri: Uri? = null
+    @Volatile
+    private var activeSponsorSegments: List<SponsorSkipSegment> = emptyList()
+    @Volatile
+    private var activeSponsorVideoId: String = ""
+    @Volatile
+    private var lastSponsorSkipAtMs: Long = 0L
+    @Volatile
+    private var currentLoudnessGain: Float = 1.0f
     private var crossfadeAdvancedForTrackId: String? = null
     private var prefetchedTrackId: String? = null
     private val failedSourcesForTrack = mutableSetOf<String>()
@@ -684,6 +694,17 @@ class ExoPlaybackManager(context: Context) {
             acquireResolveWakeLock()
             try {
                 val videoId = track.youtubeId.ifBlank { track.id }
+                activeSponsorSegments = emptyList()
+                activeSponsorVideoId = videoId
+                currentLoudnessGain = 1.0f
+                if (MusicApplication.instance.sponsorBlockEnabled.value && videoId.length == 11) {
+                    scope.launch(Dispatchers.IO) {
+                        val segs = SponsorBlockRepository.fetchSkipSegments(videoId)
+                        if (activeSponsorVideoId == videoId) {
+                            activeSponsorSegments = segs
+                        }
+                    }
+                }
                 if (isRetry && retryCountForTrack >= 2) {
                     MusicApplication.instance.innerTubeService.refreshVisitorData()
                 }
@@ -740,6 +761,9 @@ class ExoPlaybackManager(context: Context) {
                 lastActiveMediaItem = mediaItem
                 lastActiveStreamInfo = streamInfo
                 lastActiveLocalUri = null
+                currentLoudnessGain = computeLoudnessGain(streamInfo.loudnessDb)
+                player.skipSilenceEnabled = MusicApplication.instance.skipSilenceEnabled.value
+                player.volume = currentBaseVolume()
                 if (effectiveInitialPositionMs > 0L) {
                     player.setMediaSource(mediaSource, effectiveInitialPositionMs)
                 } else {
@@ -1004,7 +1028,14 @@ class ExoPlaybackManager(context: Context) {
 
     private fun currentBaseVolume(): Float {
         val stateVal = mutableState.value
-        return if (stateVal.isMuted) 0f else stateVal.volume.coerceIn(0f, 1f)
+        val base = if (stateVal.isMuted) 0f else stateVal.volume.coerceIn(0f, 1f)
+        val norm = if (MusicApplication.instance.loudnessNormalizationEnabled.value) currentLoudnessGain else 1f
+        return (base * norm).coerceIn(0f, 1f)
+    }
+
+    fun applyAudioEnhancementPreferences() {
+        player.skipSilenceEnabled = MusicApplication.instance.skipSilenceEnabled.value
+        player.volume = currentBaseVolume()
     }
 
     private fun clearOutgoingCrossfadePlayer() {
@@ -1719,9 +1750,23 @@ class ExoPlaybackManager(context: Context) {
                     }
                     maybePrefetchNextTrack(pos, dur)
                     evaluateCrossfadeWindow(pos, dur)
+                    maybeSkipSponsorSegment(pos, dur)
                 }
                 delay(250L)
             }
+        }
+    }
+
+    private fun maybeSkipSponsorSegment(posMs: Long, durMs: Long) {
+        if (!MusicApplication.instance.sponsorBlockEnabled.value) return
+        val segs = activeSponsorSegments
+        if (segs.isEmpty() || isSeeking || awaitingNewMediaSource) return
+        val now = System.currentTimeMillis()
+        if (now - lastSponsorSkipAtMs < 1800L) return
+        val target = SponsorBlockRepository.findSkipTargetMs(segs, posMs, durMs)
+        if (target != null && target > posMs + 500L) {
+            lastSponsorSkipAtMs = now
+            seekTo(target)
         }
     }
 
@@ -1811,6 +1856,12 @@ class ExoPlaybackManager(context: Context) {
 
         internal fun shouldBlacklistStreamSource(errorCode: Int, retryCount: Int): Boolean {
             return !isTransientIoErrorCode(errorCode) || retryCount >= 1
+        }
+
+        internal fun computeLoudnessGain(loudnessDb: Double?): Float {
+            if (loudnessDb == null || !loudnessDb.isFinite()) return 1.0f
+            val linear = Math.pow(10.0, (-14.0 - loudnessDb) / 20.0).toFloat()
+            return linear.coerceIn(0.45f, 1.0f)
         }
     }
 }

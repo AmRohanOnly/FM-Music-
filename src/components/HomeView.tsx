@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
-import { ChartsRegionCode, ResumeProgressEntry } from '../services/libraryStore';
+import { ChartsRegionCode, DailyMixSpec, ResumeProgressEntry } from '../services/libraryStore';
 import { TrackArtwork } from './TrackArtwork';
 import {
   SpotifyBadge,
@@ -26,14 +26,14 @@ import {
 } from './SpotifySuggestionsSection';
 
 const HOME_MOOD_FILTERS = [
-  'Podcasts',
-  'Feel good',
-  'Relax',
-  'Romance',
   'Energize',
-  'Commute',
-  'Gaming',
+  'Chill',
+  'Workout',
+  'Focus',
   'Party',
+  'Commute',
+  'Feel good',
+  'Romance',
 ];
 
 const MOOD_GENRE_TILES = [
@@ -71,6 +71,8 @@ interface HomeViewProps {
   continueListening?: ResumeProgressEntry[];
   onRepeatTracks?: Track[];
   forgottenFavorites?: Track[];
+  dailyMixes?: DailyMixSpec[];
+  followedArtists?: string[];
   chartsRegion?: ChartsRegionCode;
   regionalCharts?: Track[];
   isLoadingCharts?: boolean;
@@ -120,6 +122,8 @@ export function HomeView({
   continueListening = [],
   onRepeatTracks = [],
   forgottenFavorites = [],
+  dailyMixes = [],
+  followedArtists = [],
   chartsRegion = 'ZZ',
   regionalCharts = [],
   isLoadingCharts = false,
@@ -530,6 +534,144 @@ export function HomeView({
                 Search music
               </button>
             )}
+          </section>
+        )}
+
+        {/* Quick Picks (4-row swipeable YouTube Music-style grid) */}
+        {combinedPool.length >= 4 && (
+          <section className="mb-8">
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <div>
+                <h2 className="text-lg font-semibold tracking-tight text-[var(--fm-text)]">
+                  Quick picks
+                </h2>
+                <p className="text-xs text-[var(--fm-text-muted)]">
+                  Tap to start instant radio
+                </p>
+              </div>
+              {followedArtists.length > 0 && (
+                <div className="hidden sm:flex items-center gap-1.5 overflow-hidden">
+                  {followedArtists.slice(0, 3).map((artist) => (
+                    <button
+                      key={`fa_${artist}`}
+                      type="button"
+                      onClick={() => onRunMoodSearch(artist)}
+                      className="px-2.5 py-1 rounded-full bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[11px] font-medium text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] hover:border-[var(--fm-accent-border)] transition-colors cursor-pointer truncate max-w-[120px]"
+                    >
+                      {artist}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar snap-x snap-mandatory">
+              {Array.from({ length: Math.ceil(Math.min(combinedPool.length, 16) / 4) }).map((_, colIdx) => {
+                const colTracks = combinedPool.slice(colIdx * 4, colIdx * 4 + 4);
+                return (
+                  <div
+                    key={`qp_col_${colIdx}`}
+                    className="w-[290px] sm:w-[320px] shrink-0 snap-start flex flex-col gap-1.5"
+                  >
+                    {colTracks.map((t) => {
+                      const isActive = currentTrack?.id === t.id;
+                      return (
+                        <div
+                          key={`qp_${t.id}`}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => onPlayTrack(t, combinedPool)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onPlayTrack(t, combinedPool);
+                            }
+                          }}
+                          className={`group flex items-center gap-3 p-1.5 rounded-xl cursor-pointer transition-colors ${
+                            isActive
+                              ? 'bg-[var(--fm-accent-subtle)]'
+                              : 'hover:bg-[var(--fm-surface-card)]'
+                          }`}
+                        >
+                          <TrackArtwork
+                            src={t.thumbnail}
+                            alt={t.title}
+                            className="w-11 h-11 rounded-lg shrink-0"
+                          />
+                          <div className="flex-1 min-w-0">
+                            <div
+                              className={`text-sm font-medium truncate ${
+                                isActive ? 'text-[var(--fm-accent)]' : 'text-[var(--fm-text)]'
+                              }`}
+                            >
+                              {t.title}
+                            </div>
+                            <div className="text-xs text-[var(--fm-text-muted)] truncate">
+                              {t.artist}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`Options for ${t.title}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenTrackOptions(t);
+                            }}
+                            className="fm-hover-reveal w-7 h-7 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer shrink-0"
+                          >
+                            <MoreVertical className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Daily Mixes */}
+        {showPersonalMixes && dailyMixes.length > 0 && (
+          <section className="mb-8">
+            <div className="mb-3">
+              <h2 className="text-lg font-semibold tracking-tight text-[var(--fm-text)]">
+                Made for you
+              </h2>
+              <p className="text-xs text-[var(--fm-text-muted)]">
+                Daily mixes shaped by your listening
+              </p>
+            </div>
+            <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
+              {dailyMixes.map((mix) => (
+                <div
+                  key={mix.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onPlayTrack(mix.tracks[0], mix.tracks)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onPlayTrack(mix.tracks[0], mix.tracks);
+                    }
+                  }}
+                  className="w-[164px] shrink-0 rounded-2xl bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)] p-2.5 cursor-pointer transition-colors"
+                >
+                  <div className="relative aspect-square rounded-xl overflow-hidden bg-[var(--fm-bg-elevated)] mb-2">
+                    <TrackArtwork
+                      src={mix.tracks[0]?.thumbnail || ''}
+                      alt={mix.title}
+                      className="w-full h-full"
+                    />
+                  </div>
+                  <div className="text-sm font-semibold text-[var(--fm-text)] truncate">
+                    {mix.title}
+                  </div>
+                  <div className="text-xs text-[var(--fm-text-muted)] truncate mt-0.5">
+                    {mix.subtitle}
+                  </div>
+                </div>
+              ))}
+            </div>
           </section>
         )}
 

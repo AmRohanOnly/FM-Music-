@@ -1824,6 +1824,7 @@ export async function startServer(
         contentLength: entry.contentLength,
         expiresInSeconds: Math.max(60, Math.round((entry.expiresAt - Date.now()) / 1000)),
         approxDurationMs: entry.approxDurationMs,
+        ...(typeof entry.loudnessDb === 'number' ? { loudnessDb: entry.loudnessDb } : {}),
         source: entry.source,
         isSigned: entry.isSigned,
         cipherDeobfuscated: entry.cipherDeobfuscated,

@@ -106,6 +106,7 @@ export interface ExtractedStreamEntry {
   itag?: number;
   contentLength?: string;
   approxDurationMs: number;
+  loudnessDb?: number;
   source: string;
   isSigned: boolean;
   cipherDeobfuscated: boolean;
@@ -2109,6 +2110,14 @@ function buildStreamEntryFromAdaptive(
       const parsedApprox = format.approxDurationMs ? parseInt(format.approxDurationMs, 10) : NaN;
       const approxDurationMs =
         Number.isFinite(parsedApprox) && parsedApprox > 0 ? parsedApprox : durationSec * 1000;
+      const rawLoudness =
+        data?.playerConfig?.audioConfig?.loudnessDb ??
+        data?.playerConfig?.audioConfig?.perceptualLoudnessDb ??
+        format?.loudnessDb;
+      const loudnessDb =
+        typeof rawLoudness === 'number' && Number.isFinite(rawLoudness)
+          ? rawLoudness
+          : undefined;
       return {
         videoId: cleanId,
         url: resolvedUrl,
@@ -2118,6 +2127,7 @@ function buildStreamEntryFromAdaptive(
         itag: format.itag,
         contentLength: format.contentLength ? String(format.contentLength) : undefined,
         approxDurationMs,
+        loudnessDb,
         source,
         isSigned: true,
         cipherDeobfuscated,
@@ -2999,7 +3009,11 @@ export async function fetchLyricsBundle(params: {
       const data: any = await r.json();
       const rawLines = Array.isArray(data?.lyrics) ? data.lyrics : [];
       if (rawLines.length === 0) return null;
-      const syncedLines: Array<{ time: number; text: string }> = [];
+      const syncedLines: Array<{
+        time: number;
+        text: string;
+        words?: Array<{ time: number; endTime: number; text: string }>;
+      }> = [];
       const plainLines: string[] = [];
       for (const entry of rawLines) {
         const text = String(entry?.text || '').trim();
@@ -3007,7 +3021,30 @@ export async function fetchLyricsBundle(params: {
         plainLines.push(text);
         const timeMs = Number(entry?.time);
         if (Number.isFinite(timeMs) && timeMs >= 0) {
-          syncedLines.push({ time: timeMs / 1000, text });
+          let words: Array<{ time: number; endTime: number; text: string }> | undefined;
+          if (Array.isArray(entry?.syllabus) && entry.syllabus.length > 0) {
+            const parsedWords = entry.syllabus
+              .map((w: any) => {
+                const wt = Number(w?.time);
+                const wd = Number(w?.duration);
+                const wtext = String(w?.text || '');
+                if (!wtext.trim() || !Number.isFinite(wt) || wt < 0) return null;
+                return {
+                  time: wt / 1000,
+                  endTime: (wt + (Number.isFinite(wd) && wd > 0 ? wd : 220)) / 1000,
+                  text: wtext,
+                };
+              })
+              .filter(Boolean) as Array<{ time: number; endTime: number; text: string }>;
+            if (parsedWords.length > 0) {
+              words = parsedWords;
+            }
+          }
+          syncedLines.push({
+            time: timeMs / 1000,
+            text,
+            ...(words ? { words } : {}),
+          });
         }
       }
       if (syncedLines.length === 0 && plainLines.length === 0) return null;

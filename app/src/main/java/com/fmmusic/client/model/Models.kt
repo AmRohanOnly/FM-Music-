@@ -6,9 +6,18 @@ private val THUMB_SIZE_REGEX = Regex("=w\\d+-h\\d+[^\"&\\s]*")
 private val YT_VIDEO_ID_REGEX = Regex("[a-zA-Z0-9_-]{11}")
 
 @Immutable
+@Immutable
+data class LyricWord(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String
+)
+
+@Immutable
 data class SyncedLyricLine(
     val timestampMs: Long,
-    val text: String
+    val text: String,
+    val words: List<LyricWord> = emptyList()
 )
 
 @Immutable

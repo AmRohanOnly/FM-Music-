@@ -3,9 +3,16 @@ import { LyricsLanguageMode, romanizeIndicToHinglish } from './lyricsTransform';
 
 export type { LyricsLanguageMode };
 
+export interface LyricWord {
+  time: number; // seconds
+  endTime: number; // seconds
+  text: string;
+}
+
 export interface SyncedLyricLine {
   time: number; // seconds
   text: string;
+  words?: LyricWord[];
 }
 
 export interface LyricsResult {

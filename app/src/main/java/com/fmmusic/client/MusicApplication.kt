@@ -156,6 +156,18 @@ class MusicApplication : Application() {
     private val mutableChartsRegion = MutableStateFlow("ZZ")
     val chartsRegion = mutableChartsRegion.asStateFlow()
 
+    private val mutableSponsorBlockEnabled = MutableStateFlow(true)
+    val sponsorBlockEnabled = mutableSponsorBlockEnabled.asStateFlow()
+
+    private val mutableSkipSilenceEnabled = MutableStateFlow(false)
+    val skipSilenceEnabled = mutableSkipSilenceEnabled.asStateFlow()
+
+    private val mutableLoudnessNormEnabled = MutableStateFlow(true)
+    val loudnessNormalizationEnabled = mutableLoudnessNormEnabled.asStateFlow()
+
+    private val mutableAutoSyncWifiOnly = MutableStateFlow(true)
+    val autoSyncWifiOnly = mutableAutoSyncWifiOnly.asStateFlow()
+
     private val mutableContinueListening = MutableStateFlow<List<ResumeProgressEntry>>(emptyList())
     val continueListening = mutableContinueListening.asStateFlow()
 
@@ -275,6 +287,10 @@ class MusicApplication : Application() {
         runCatching { mutableShowPersonalMixes.value = prefs.getBoolean(PREF_SHOW_PERSONAL_MIXES, true) }
         runCatching { mutableShowRegionalCharts.value = prefs.getBoolean(PREF_SHOW_REGIONAL_CHARTS, true) }
         runCatching { mutableShowMoodTiles.value = prefs.getBoolean(PREF_SHOW_MOOD_TILES, true) }
+        runCatching { mutableSponsorBlockEnabled.value = prefs.getBoolean(PREF_SPONSORBLOCK_ENABLED, true) }
+        runCatching { mutableSkipSilenceEnabled.value = prefs.getBoolean(PREF_SKIP_SILENCE_ENABLED, false) }
+        runCatching { mutableLoudnessNormEnabled.value = prefs.getBoolean(PREF_LOUDNESS_NORM_ENABLED, true) }
+        runCatching { mutableAutoSyncWifiOnly.value = prefs.getBoolean(PREF_AUTOSYNC_WIFI_ONLY, true) }
 
         // Isolate each JSON preference key so one corrupt JSON field never aborts loading favorites/playlists/downloads
         runCatching {
@@ -672,6 +688,28 @@ class MusicApplication : Application() {
             .putString(PREF_THEME_ID, themeId)
             .putBoolean(PREF_AMOLED_DEFAULT_V1, true)
             .apply()
+    }
+
+    fun setSponsorBlockEnabled(enabled: Boolean) {
+        mutableSponsorBlockEnabled.value = enabled
+        prefs.edit().putBoolean(PREF_SPONSORBLOCK_ENABLED, enabled).apply()
+    }
+
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        mutableSkipSilenceEnabled.value = enabled
+        prefs.edit().putBoolean(PREF_SKIP_SILENCE_ENABLED, enabled).apply()
+        playbackManager.applyAudioEnhancementPreferences()
+    }
+
+    fun setLoudnessNormalizationEnabled(enabled: Boolean) {
+        mutableLoudnessNormEnabled.value = enabled
+        prefs.edit().putBoolean(PREF_LOUDNESS_NORM_ENABLED, enabled).apply()
+        playbackManager.applyAudioEnhancementPreferences()
+    }
+
+    fun setAutoSyncWifiOnly(wifiOnly: Boolean) {
+        mutableAutoSyncWifiOnly.value = wifiOnly
+        prefs.edit().putBoolean(PREF_AUTOSYNC_WIFI_ONLY, wifiOnly).apply()
     }
 
     fun setAccent(accentHex: String) {
@@ -1915,6 +1953,10 @@ class MusicApplication : Application() {
         private const val PREF_PLAY_COUNTS = "pref_play_counts_v1"
         private const val PREF_CLEAN_SLATE_V47 = "pref_clean_slate_v47"
         private const val PREF_AMOLED_DEFAULT_V1 = "pref_amoled_default_v1"
+        private const val PREF_SPONSORBLOCK_ENABLED = "pref_sponsorblock_enabled_v1"
+        private const val PREF_SKIP_SILENCE_ENABLED = "pref_skip_silence_enabled_v1"
+        private const val PREF_LOUDNESS_NORM_ENABLED = "pref_loudness_norm_enabled_v1"
+        private const val PREF_AUTOSYNC_WIFI_ONLY = "pref_autosync_wifi_only_v1"
         private const val PREF_DOWNLOAD_URIS = "pref_download_uris_v1"
         private const val PREF_DOWNLOADED_TRACKS = "pref_downloaded_tracks_v1"
         private const val PREF_LOCAL_MEDIA_FOLDERS = "pref_local_media_folders_v1"

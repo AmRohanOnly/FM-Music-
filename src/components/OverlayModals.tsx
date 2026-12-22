@@ -1254,6 +1254,10 @@ export function TrackOptionsModal({
   onAddToPlaylist,
   onOpenArtist,
   onOpenAlbum,
+  isArtistFollowed,
+  onToggleFollowArtist,
+  onNotInterestedTrack,
+  onBlockArtist,
   onShare,
   onClose,
 }: {
@@ -1274,6 +1278,10 @@ export function TrackOptionsModal({
   onAddToPlaylist: () => void;
   onOpenArtist?: (artistName: string) => void;
   onOpenAlbum?: (albumTitle: string, artistName: string) => void;
+  isArtistFollowed?: boolean;
+  onToggleFollowArtist?: (artistName: string) => void;
+  onNotInterestedTrack?: () => void;
+  onBlockArtist?: (artistName: string) => void;
   onShare: () => void;
   onClose: () => void;
 }) {
@@ -1372,6 +1380,33 @@ export function TrackOptionsModal({
             label: `View Album (${track.album})`,
             icon: <Disc3 className="w-4 h-4 text-[var(--fm-text)]" />,
             action: () => onOpenAlbum(track.album || '', track.artist),
+          },
+        ]
+      : []),
+    ...(onToggleFollowArtist && track.artist
+      ? [
+          {
+            label: isArtistFollowed ? `Following ${track.artist}` : `Follow ${track.artist}`,
+            icon: <User className={`w-4 h-4 ${isArtistFollowed ? 'text-[var(--fm-accent)]' : 'text-[var(--fm-text)]'}`} />,
+            action: () => onToggleFollowArtist(track.artist),
+          },
+        ]
+      : []),
+    ...(onNotInterestedTrack
+      ? [
+          {
+            label: 'Not interested in this song',
+            icon: <X className="w-4 h-4 text-[var(--fm-text-muted)]" />,
+            action: onNotInterestedTrack,
+          },
+        ]
+      : []),
+    ...(onBlockArtist && track.artist
+      ? [
+          {
+            label: `Don't recommend ${track.artist}`,
+            icon: <X className="w-4 h-4 text-[var(--fm-text-muted)]" />,
+            action: () => onBlockArtist(track.artist),
           },
         ]
       : []),

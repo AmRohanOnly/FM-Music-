@@ -2023,3 +2023,229 @@ export function buildPersonalMixes(
 
   return { onRepeat, forgottenFavorites };
 }
+
+/* ==========================================================================
+   Taste Controls: Not Interested / Blocked, Followed Artists, Auto-Sync & SponsorBlock
+   ========================================================================== */
+
+const BLOCKED_TRACKS_KEY = 'fm_blocked_tracks_v1';
+const BLOCKED_ARTISTS_KEY = 'fm_blocked_artists_v1';
+const FOLLOWED_ARTISTS_KEY = 'fm_followed_artists_v1';
+const AUTOSYNC_PLAYLISTS_KEY = 'fm_autosync_playlists_v1';
+const AUTOSYNC_WIFI_ONLY_KEY = 'fm_autosync_wifi_only_v1';
+const SPONSORBLOCK_KEY = 'fm_sponsorblock_enabled_v1';
+
+function readStringArrayKey(key: string): string[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStringArrayKey(key: string, values: string[]): void {
+  try {
+    safeSetStorageItem(key, JSON.stringify(Array.from(new Set(values)).slice(0, 500)));
+  } catch {}
+}
+
+export function getBlockedTrackIds(): string[] {
+  return readStringArrayKey(BLOCKED_TRACKS_KEY);
+}
+
+export function blockTrackId(trackId: string): string[] {
+  const next = Array.from(new Set([...getBlockedTrackIds(), trackId.trim()].filter(Boolean)));
+  writeStringArrayKey(BLOCKED_TRACKS_KEY, next);
+  return next;
+}
+
+export function getBlockedArtists(): string[] {
+  return readStringArrayKey(BLOCKED_ARTISTS_KEY);
+}
+
+export function blockArtist(artist: string): string[] {
+  const norm = artist.trim().toLowerCase();
+  if (!norm) return getBlockedArtists();
+  const next = Array.from(new Set([...getBlockedArtists(), norm]));
+  writeStringArrayKey(BLOCKED_ARTISTS_KEY, next);
+  return next;
+}
+
+export function unblockArtist(artist: string): string[] {
+  const norm = artist.trim().toLowerCase();
+  const next = getBlockedArtists().filter((a) => a !== norm);
+  writeStringArrayKey(BLOCKED_ARTISTS_KEY, next);
+  return next;
+}
+
+export function isTrackBlocked(track: Pick<Track, 'id' | 'youtubeId' | 'artist'>): boolean {
+  const blockedIds = new Set(getBlockedTrackIds());
+  if (blockedIds.has(track.id) || (track.youtubeId && blockedIds.has(track.youtubeId))) {
+    return true;
+  }
+  const blockedArtists = getBlockedArtists();
+  if (blockedArtists.length === 0) return false;
+  const artistLower = String(track.artist || '').toLowerCase();
+  return blockedArtists.some((a) => a && artistLower.includes(a));
+}
+
+export function getFollowedArtists(): string[] {
+  return readStringArrayKey(FOLLOWED_ARTISTS_KEY);
+}
+
+export function isArtistFollowed(artist: string): boolean {
+  const target = artist.trim().toLowerCase();
+  if (!target) return false;
+  return getFollowedArtists().some((a) => a.toLowerCase() === target);
+}
+
+export function toggleFollowArtist(artist: string): string[] {
+  const clean = artist.trim();
+  if (!clean) return getFollowedArtists();
+  const existing = getFollowedArtists();
+  const exists = existing.some((a) => a.toLowerCase() === clean.toLowerCase());
+  const next = exists
+    ? existing.filter((a) => a.toLowerCase() !== clean.toLowerCase())
+    : [clean, ...existing];
+  writeStringArrayKey(FOLLOWED_ARTISTS_KEY, next);
+  return next;
+}
+
+export function getAutoSyncPlaylistIds(): string[] {
+  return readStringArrayKey(AUTOSYNC_PLAYLISTS_KEY);
+}
+
+export function isPlaylistAutoSync(playlistId: string): boolean {
+  return getAutoSyncPlaylistIds().includes(playlistId);
+}
+
+export function toggleAutoSyncPlaylist(playlistId: string): string[] {
+  const clean = playlistId.trim();
+  if (!clean) return getAutoSyncPlaylistIds();
+  const existing = getAutoSyncPlaylistIds();
+  const next = existing.includes(clean)
+    ? existing.filter((id) => id !== clean)
+    : [...existing, clean];
+  writeStringArrayKey(AUTOSYNC_PLAYLISTS_KEY, next);
+  return next;
+}
+
+export function getAutoSyncWifiOnly(): boolean {
+  try {
+    const raw = localStorage.getItem(AUTOSYNC_WIFI_ONLY_KEY);
+    return raw !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function setAutoSyncWifiOnly(wifiOnly: boolean): void {
+  try {
+    safeSetStorageItem(AUTOSYNC_WIFI_ONLY_KEY, wifiOnly ? '1' : '0');
+  } catch {}
+}
+
+export function getSponsorBlockEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem(SPONSORBLOCK_KEY);
+    return raw !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function setSponsorBlockEnabled(enabled: boolean): void {
+  try {
+    safeSetStorageItem(SPONSORBLOCK_KEY, enabled ? '1' : '0');
+  } catch {}
+}
+
+export interface DailyMixSpec {
+  id: string;
+  title: string;
+  subtitle: string;
+  tracks: Track[];
+}
+
+/**
+ * Generates up to 3 local taste-based Daily Mixes from listening history,
+ * play counts, likes, and followed artists — filtering out blocked songs/artists.
+ */
+export function buildTasteDailyMixes(
+  history: Track[],
+  playCounts: Record<string, number>,
+  likedTracks: Track[],
+  followedArtists: string[] = []
+): DailyMixSpec[] {
+  const poolMap = new Map<string, Track>();
+  for (const t of [...likedTracks, ...history]) {
+    if (!t?.id || isTrackBlocked(t)) continue;
+    if (!poolMap.has(t.id)) poolMap.set(t.id, t);
+  }
+  const pool = Array.from(poolMap.values());
+  if (pool.length < 3) return [];
+
+  const artistScores = new Map<string, number>();
+  for (const t of pool) {
+    const primary = String(t.artist || '').split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0].trim();
+    if (!primary) continue;
+    const score = (playCounts[t.id] || 1) + (likedTracks.some((l) => l.id === t.id) ? 3 : 0);
+    artistScores.set(primary, (artistScores.get(primary) || 0) + score);
+  }
+  for (const f of followedArtists) {
+    const key = f.trim();
+    if (key) artistScores.set(key, (artistScores.get(key) || 0) + 5);
+  }
+
+  const rankedArtists = Array.from(artistScores.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([name]) => name);
+
+  const mixes: DailyMixSpec[] = [];
+  if (rankedArtists.length > 0) {
+    const topGroup = rankedArtists.slice(0, 3);
+    const mix1Tracks = pool
+      .filter((t) => topGroup.some((a) => t.artist.toLowerCase().includes(a.toLowerCase())))
+      .slice(0, 18);
+    if (mix1Tracks.length >= 2) {
+      mixes.push({
+        id: 'daily-mix-1',
+        title: 'Daily Mix 1',
+        subtitle: topGroup.join(', '),
+        tracks: mix1Tracks,
+      });
+    }
+  }
+
+  const repeatTracks = [...pool]
+    .sort((a, b) => (playCounts[b.id] || 0) - (playCounts[a.id] || 0))
+    .slice(0, 18);
+  if (repeatTracks.length >= 3) {
+    mixes.push({
+      id: 'daily-mix-2',
+      title: 'Heavy Rotation',
+      subtitle: 'Your most-played tracks',
+      tracks: repeatTracks,
+    });
+  }
+
+  const secondaryGroup = rankedArtists.slice(3, 7);
+  if (secondaryGroup.length > 0) {
+    const mix3Tracks = pool
+      .filter((t) => secondaryGroup.some((a) => t.artist.toLowerCase().includes(a.toLowerCase())))
+      .slice(0, 18);
+    if (mix3Tracks.length >= 2) {
+      mixes.push({
+        id: 'daily-mix-3',
+        title: 'Fresh Rotation',
+        subtitle: secondaryGroup.slice(0, 3).join(', '),
+        tracks: mix3Tracks,
+      });
+    }
+  }
+
+  return mixes.slice(0, 3);
+}

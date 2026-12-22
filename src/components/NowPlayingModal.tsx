@@ -84,6 +84,7 @@ function loadLyricsLang(): LyricsLanguageMode {
 interface SyncedDisplayLine {
   timeSec: number;
   text: string;
+  words?: Array<{ time: number; endTime: number; text: string }>;
 }
 
 function formatTimeSec(totalSeconds: number): string {
@@ -494,7 +495,7 @@ export function NowPlayingModal({
     if (!track) return [];
     if (lyricsData?.found && lyricsData.syncedLines.length > 0) {
       return [...lyricsData.syncedLines]
-        .map((l) => ({ timeSec: l.time, text: l.text }))
+        .map((l) => ({ timeSec: l.time, text: l.text, words: l.words }))
         .sort((a, b) => a.timeSec - b.timeSec);
     }
     if (lyricsData?.found && lyricsData.plainLines.length > 0) {
@@ -909,7 +910,36 @@ export function NowPlayingModal({
                     : `${inactiveTextSize} font-medium text-white`
                 }`}
               >
-                {line.text}
+                {isCurrent && line.words && line.words.length > 0 ? (
+                  <span className="inline">
+                    {line.words.map((w, wi) => {
+                      const wordActive = adjustedPos >= w.time;
+                      const wordSinging = adjustedPos >= w.time && adjustedPos <= w.endTime + 0.15;
+                      return (
+                        <span
+                          key={`${wi}_${w.time}`}
+                          className={`transition-colors duration-100 ${
+                            wordSinging
+                              ? lyricsTheme === 'karaoke'
+                                ? 'text-[var(--fm-accent-fg)] underline decoration-2 underline-offset-4'
+                                : 'text-[var(--fm-np-accent)]'
+                              : wordActive
+                                ? lyricsTheme === 'karaoke'
+                                  ? 'text-[var(--fm-accent-fg)]'
+                                  : 'text-white'
+                                : lyricsTheme === 'karaoke'
+                                  ? 'text-[var(--fm-accent-fg)]/45'
+                                  : 'text-white/45'
+                          }`}
+                        >
+                          {w.text}
+                        </span>
+                      );
+                    })}
+                  </span>
+                ) : (
+                  line.text
+                )}
               </span>
               {lyricsAlign !== 'center' && (
                 <span

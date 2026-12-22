@@ -422,6 +422,7 @@ export interface StreamFormatInfo {
   contentLength?: string;
   expiresInSeconds?: number;
   approxDurationMs?: number;
+  loudnessDb?: number;
   source:
     | 'innertube_player'
     | 'innertube_visionos_01'

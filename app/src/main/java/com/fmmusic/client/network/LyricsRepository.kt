@@ -1,5 +1,6 @@
 package com.fmmusic.client.network
 
+import com.fmmusic.client.model.LyricWord
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.SyncedLyricLine
 import io.ktor.client.HttpClient
@@ -377,7 +378,23 @@ object LyricsRepository {
             val timeMs = item["time"]?.jsonPrimitive?.longOrNull
                 ?: item["time"]?.jsonPrimitive?.doubleOrNull?.toLong()
             if (timeMs != null && timeMs >= 0L) {
-                synced.add(SyncedLyricLine(timestampMs = timeMs, text = text))
+                val words = (item["syllabus"] as? JsonArray)?.mapNotNull { wEl ->
+                    val wObj = wEl as? JsonObject ?: return@mapNotNull null
+                    val wText = wObj["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (wText.isBlank()) return@mapNotNull null
+                    val wStart = wObj["time"]?.jsonPrimitive?.longOrNull
+                        ?: wObj["time"]?.jsonPrimitive?.doubleOrNull?.toLong()
+                        ?: return@mapNotNull null
+                    val wDur = wObj["duration"]?.jsonPrimitive?.longOrNull
+                        ?: wObj["duration"]?.jsonPrimitive?.doubleOrNull?.toLong()
+                        ?: 220L
+                    LyricWord(
+                        startMs = wStart.coerceAtLeast(0L),
+                        endMs = (wStart + wDur.coerceAtLeast(80L)).coerceAtLeast(0L),
+                        text = wText
+                    )
+                }.orEmpty()
+                synced.add(SyncedLyricLine(timestampMs = timeMs, text = text, words = words))
             }
         }
         if (synced.isEmpty() && plain.isEmpty()) return null

@@ -3,6 +3,8 @@ import { Track } from '../data/musicCatalog';
 import { musicNetworkClient, StreamFormatInfo } from './musicNetworkClient';
 import { getOfflineAudioPlaybackUrl } from './offlineAudioStore';
 import {
+  getSponsorBlockEnabled,
+  isTrackBlocked,
   loadPlayerCustomization,
   loadLikedTracks,
   loadResumePositions,
@@ -11,6 +13,11 @@ import {
   recordTrackPlayInStore,
   saveResumePosition,
 } from './libraryStore';
+import {
+  fetchSponsorSkipSegments,
+  findActiveSkipTarget,
+  SponsorSkipSegment,
+} from './sponsorBlock';
 import { webAudioEqualizer, EqualizerConfig } from './webAudioEqualizer';
 
 declare global {
@@ -232,6 +239,13 @@ class InAppPlayerManager {
   private networkResumeTimer: any = null;
   private autoRetryTimer: any = null;
   private autoRetryAttempt = 0;
+  private preloadNextAudio: HTMLAudioElement | null = null;
+  private preloadedNextUrl = '';
+  private currentLoudnessGain = 1;
+  private loudnessNormEnabled = true;
+  private sponsorSegments: SponsorSkipSegment[] = [];
+  private sponsorSegmentsVideoId = '';
+  private lastSponsorSkipAt = 0;
   private pendingSeekAttempts = 0;
   private audioLoadSeq = 0;
   private awaitingSrcAssignment = false;
@@ -815,6 +829,7 @@ class InAppPlayerManager {
           this.state.duration = mediaDuration;
         }
         this.evaluateCrossfadeWindow();
+        this.maybeSkipSponsorSegment(audio);
         this.maybePrefetchNextTrack();
         this.publishProgress();
       }
@@ -1045,22 +1060,53 @@ class InAppPlayerManager {
     }
   }
 
+  private maybeSkipSponsorSegment(audio: HTMLAudioElement) {
+    if (!getSponsorBlockEnabled() || this.sponsorSegments.length === 0) return;
+    if (this.currentMode !== 'audio' || audio.paused || this.isSeeking) return;
+    const now = Date.now();
+    if (now - this.lastSponsorSkipAt < 1800) return;
+    const targetSec = findActiveSkipTarget(
+      this.sponsorSegments,
+      audio.currentTime,
+      this.state.duration || audio.duration || 0
+    );
+    if (targetSec !== null && targetSec > audio.currentTime + 0.5) {
+      this.lastSponsorSkipAt = now;
+      try {
+        audio.currentTime = targetSec;
+        this.state.currentTime = targetSec;
+      } catch {}
+    }
+  }
+
   private applyEffectiveVolume(volPercent: number) {
     const clamped = Math.max(0, Math.min(100, volPercent));
+    const normFactor = this.loudnessNormEnabled ? this.currentLoudnessGain : 1;
+    const effective = Math.max(0, Math.min(100, clamped * normFactor));
     if (this.ytPlayer && this.ytReady) {
       try {
-        if (clamped === 0) {
+        if (effective === 0) {
           this.ytPlayer.setVolume?.(0);
         } else {
           this.ytPlayer.unMute?.();
-          this.ytPlayer.setVolume?.(clamped);
+          this.ytPlayer.setVolume?.(effective);
         }
       } catch {}
     }
     if (this.audioFallback) {
-      this.audioFallback.muted = clamped === 0;
-      this.audioFallback.volume = clamped / 100;
+      this.audioFallback.muted = effective === 0;
+      this.audioFallback.volume = effective / 100;
     }
+  }
+
+  private updateLoudnessGain(loudnessDb?: number) {
+    if (typeof loudnessDb === 'number' && Number.isFinite(loudnessDb)) {
+      const linear = Math.pow(10, (-14 - loudnessDb) / 20);
+      this.currentLoudnessGain = Math.max(0.45, Math.min(1, linear));
+    } else {
+      this.currentLoudnessGain = 1;
+    }
+    this.applyEffectiveVolume(this.state.isMuted ? 0 : this.state.volume);
   }
 
   private clearActiveFade() {
@@ -1173,7 +1219,7 @@ class InAppPlayerManager {
       chosen = q[this.state.queueIndex + 1];
     }
     if (!chosen && this.state.autoplayEnabled && this.state.suggestedTracks.length > 0 && this.state.repeatMode !== 'all') {
-      chosen = this.state.suggestedTracks[0];
+      chosen = this.state.suggestedTracks.find((t) => !isTrackBlocked(t)) || this.state.suggestedTracks[0];
     }
     if (!chosen && this.state.repeatMode === 'all' && q.length > 0) {
       chosen = q[(this.state.queueIndex + 1) % q.length] || null;
@@ -1206,6 +1252,20 @@ class InAppPlayerManager {
     void getOfflineAudioPlaybackUrl(upcoming.id)
       .then((offlineEntry) => {
         if (offlineEntry?.url) return;
+        const warmUrl = (info?: StreamFormatInfo | null) => {
+          if (!info || typeof Audio === 'undefined') return;
+          const { primaryUrl } = this.resolveDirectAudioChoice(info);
+          if (!primaryUrl || primaryUrl === this.preloadedNextUrl) return;
+          this.preloadedNextUrl = primaryUrl;
+          try {
+            if (!this.preloadNextAudio) {
+              this.preloadNextAudio = new Audio();
+            }
+            this.preloadNextAudio.preload = 'auto';
+            this.preloadNextAudio.src = primaryUrl;
+            this.preloadNextAudio.load();
+          } catch {}
+        };
         if (upcoming.youtubeId) {
           return musicNetworkClient
             .extractPlayerStreamUrl(upcoming.youtubeId, {
@@ -1213,6 +1273,7 @@ class InAppPlayerManager {
               artist: upcoming.artist,
               duration: upcoming.duration,
             })
+            .then(warmUrl)
             .catch(() => {});
         }
         return musicNetworkClient
@@ -1225,6 +1286,7 @@ class InAppPlayerManager {
                   artist: upcoming.artist,
                   duration: upcoming.duration,
                 })
+                .then(warmUrl)
                 .catch(() => {});
             }
           })
@@ -1712,7 +1774,9 @@ class InAppPlayerManager {
   }
 
   public setLoudnessNormalization(enabled: boolean) {
+    this.loudnessNormEnabled = enabled;
     webAudioEqualizer.setLoudnessNormalization(enabled);
+    this.applyEffectiveVolume(this.state.isMuted ? 0 : this.state.volume);
   }
 
   public playTrack(
@@ -1806,6 +1870,18 @@ class InAppPlayerManager {
     this.state.duration = isRecovery ? Math.max(this.state.duration || 0, track.duration || 0) : track.duration;
     this.state.isBuffering = true;
     this.state.errorMessage = null;
+    this.sponsorSegments = [];
+    this.sponsorSegmentsVideoId = '';
+    if (track.youtubeId && getSponsorBlockEnabled()) {
+      const targetVid = track.youtubeId;
+      this.sponsorSegmentsVideoId = targetVid;
+      void fetchSponsorSkipSegments(targetVid).then((segs) => {
+        if (this.sponsorSegmentsVideoId === targetVid && this.state.currentTrack?.id === track.id) {
+          this.sponsorSegments = segs;
+        }
+      });
+    }
+    this.currentLoudnessGain = 1;
     if (!isRecovery) {
       this.state.streamBitrate = undefined;
       this.state.streamMimeType = undefined;
@@ -1990,6 +2066,7 @@ class InAppPlayerManager {
 
             const { primaryUrl, backupProxyUrl } = this.resolveDirectAudioChoice(streamInfo);
             if (primaryUrl) {
+              this.updateLoudnessGain(streamInfo.loudnessDb);
               playDirectAudioUrl(
                 primaryUrl,
                 streamInfo.source,
@@ -2070,6 +2147,7 @@ class InAppPlayerManager {
           if (streamInfo) {
             const { primaryUrl, backupProxyUrl } = this.resolveDirectAudioChoice(streamInfo);
             if (primaryUrl) {
+              this.updateLoudnessGain(streamInfo.loudnessDb);
               playDirectAudioUrl(
                 primaryUrl,
                 streamInfo.source,
@@ -2924,6 +3002,14 @@ class InAppPlayerManager {
     if (this.seekDebounceTimeout) clearTimeout(this.seekDebounceTimeout);
     if (this.networkResumeTimer) clearTimeout(this.networkResumeTimer);
     this.clearAutoRetryTimer(true);
+    if (this.preloadNextAudio) {
+      try {
+        this.preloadNextAudio.removeAttribute('src');
+        this.preloadNextAudio.load();
+      } catch {}
+      this.preloadNextAudio = null;
+      this.preloadedNextUrl = '';
+    }
     this.clearActiveFade();
     this.clearOutgoingCrossfadeDeck();
     if (this.audioFallback) {

@@ -33,12 +33,18 @@ import {
   UserPlaylist,
   applyGlassCustomizationToDocument,
   applyThemeToDocument,
+  blockArtist,
+  blockTrackId,
   buildPersonalMixes,
+  buildTasteDailyMixes,
   clearListeningHistory,
   clearResumePosition,
   computeSoundCapsule,
   formatStorageBytes,
+  getFollowedArtists,
   getStoredAccent,
+  isArtistFollowed,
+  toggleFollowArtist,
   listContinueListening,
   loadDownloadedTracks,
   loadLikedTracks,
@@ -619,11 +625,29 @@ export function App() {
           Boolean(target.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')));
       if (isTyping) return;
 
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        setCurrentTab('search');
-        setSearchFocusTick((n) => n + 1);
-        return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const keyLower = e.key.toLowerCase();
+        if (keyLower === 'f' || keyLower === 'k') {
+          e.preventDefault();
+          setCurrentTab('search');
+          setSearchFocusTick((n) => n + 1);
+          return;
+        }
+        if (e.code === 'ArrowRight') {
+          e.preventDefault();
+          inAppPlayer.next();
+          return;
+        }
+        if (e.code === 'ArrowLeft') {
+          e.preventDefault();
+          inAppPlayer.prev();
+          return;
+        }
+        if (keyLower === 'm') {
+          e.preventDefault();
+          inAppPlayer.toggleMute();
+          return;
+        }
       }
 
       if (e.ctrlKey || e.metaKey || e.altKey) {
@@ -1498,9 +1522,15 @@ export function App() {
     showToast(`Deleted "${pl.name}"`);
   }, [showToast]);
 
+  const [followedArtists, setFollowedArtists] = useState<string[]>(() => getFollowedArtists());
+  const [tasteRevision, setTasteRevision] = useState(0);
   const personalMixes = useMemo(
     () => buildPersonalMixes(listeningHistory, playCounts, likedTracks),
     [likedTracks, listeningHistory, playCounts]
+  );
+  const dailyMixes = useMemo(
+    () => buildTasteDailyMixes(listeningHistory, playCounts, likedTracks, followedArtists),
+    [likedTracks, listeningHistory, playCounts, followedArtists, tasteRevision]
   );
   const soundCapsule = useMemo(
     () => computeSoundCapsule(listeningHistory, playCounts, likedTracks),
@@ -1716,6 +1746,8 @@ export function App() {
             continueListening={continueListening}
             onRepeatTracks={personalMixes.onRepeat}
             forgottenFavorites={personalMixes.forgottenFavorites}
+            dailyMixes={dailyMixes}
+            followedArtists={followedArtists}
             chartsRegion={customization.chartsRegion}
             regionalCharts={regionalCharts}
             isLoadingCharts={isLoadingCharts}
@@ -2288,6 +2320,23 @@ export function App() {
             onOpenAlbum={(albumTitle, artistName) =>
               setBrowseTarget({ type: 'album', title: albumTitle, artist: artistName })
             }
+            isArtistFollowed={isArtistFollowed(optionsTrack.artist)}
+            onToggleFollowArtist={(artistName) => {
+              const next = toggleFollowArtist(artistName);
+              setFollowedArtists(next);
+              const nowFollowing = next.some((a) => a.toLowerCase() === artistName.trim().toLowerCase());
+              showToast(nowFollowing ? `Following ${artistName}` : `Unfollowed ${artistName}`);
+            }}
+            onNotInterestedTrack={() => {
+              blockTrackId(optionsTrack.id);
+              setTasteRevision((n) => n + 1);
+              showToast(`Hidden "${optionsTrack.title}" from suggestions`);
+            }}
+            onBlockArtist={(artistName) => {
+              blockArtist(artistName);
+              setTasteRevision((n) => n + 1);
+              showToast(`Won't recommend ${artistName}`);
+            }}
             onShare={() => handleShareTrack(optionsTrack)}
             onClose={() => setOptionsTrack(null)}
           />

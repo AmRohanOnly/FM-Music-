@@ -1,16 +1,23 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AudioWaveform,
+  Ban,
   Check,
   FileText,
   Gauge,
   Radio,
   ShieldCheck,
   Shuffle,
+  UserCheck,
   Volume2,
+  X,
 } from 'lucide-react';
 import {
+  clearAllBlockedTaste,
   getAutoSyncWifiOnly,
+  getBlockedArtists,
+  getBlockedTrackIds,
+  getFollowedArtists,
   getSponsorBlockEnabled,
   LyricsAlignMode,
   LyricsFontScale,
@@ -19,6 +26,9 @@ import {
   RadioTunerMode,
   setAutoSyncWifiOnly,
   setSponsorBlockEnabled,
+  toggleFollowArtist,
+  unblockArtist,
+  unblockTrackId,
 } from '../../services/libraryStore';
 import { SettingsCard, SettingsSectionHeader, SettingsToggleRow } from './SettingsPrimitives';
 
@@ -67,6 +77,19 @@ export function PlaybackPage({
 }: PlaybackPageProps) {
   const [sponsorBlockOn, setSponsorBlockOn] = useState<boolean>(() => getSponsorBlockEnabled());
   const [autoSyncWifiOnly, setAutoSyncWifiOnlyState] = useState<boolean>(() => getAutoSyncWifiOnly());
+  const [followedArtists, setFollowedArtists] = useState<string[]>(() => getFollowedArtists());
+  const [blockedArtists, setBlockedArtists] = useState<string[]>(() => getBlockedArtists());
+  const [blockedTrackIds, setBlockedTrackIds] = useState<string[]>(() => getBlockedTrackIds());
+
+  useEffect(() => {
+    const syncTaste = () => {
+      setFollowedArtists(getFollowedArtists());
+      setBlockedArtists(getBlockedArtists());
+      setBlockedTrackIds(getBlockedTrackIds());
+    };
+    window.addEventListener('fm:taste-changed', syncTaste);
+    return () => window.removeEventListener('fm:taste-changed', syncTaste);
+  }, []);
 
   return (
     <div className="space-y-4">
@@ -128,6 +151,108 @@ export function PlaybackPage({
             setAutoSyncWifiOnlyState(enabled);
           }}
         />
+      </SettingsCard>
+
+      {/* Taste, Followed & Blocked */}
+      <SettingsCard id="settings-sec-playback-taste" className="space-y-3.5">
+        <SettingsSectionHeader
+          icon={Ban}
+          title="Taste, followed & blocked"
+          description="Manage artists you follow, artists you asked not to recommend, and hidden tracks."
+          rightSlot={
+            blockedArtists.length > 0 || blockedTrackIds.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  clearAllBlockedTaste();
+                  onNotify('Cleared all blocked artists and hidden tracks');
+                }}
+                className="text-xs font-semibold text-[var(--fm-accent)] hover:underline cursor-pointer shrink-0"
+              >
+                Clear blocks
+              </button>
+            ) : undefined
+          }
+        />
+
+        {followedArtists.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fm-text-muted)]">
+              <UserCheck className="w-3.5 h-3.5 text-[var(--fm-accent)]" />
+              <span>Followed artists ({followedArtists.length})</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {followedArtists.map((artist) => (
+                <button
+                  key={`follow-${artist}`}
+                  type="button"
+                  onClick={() => {
+                    toggleFollowArtist(artist);
+                    onNotify(`Unfollowed ${artist}`);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--fm-bg-elevated)] border border-[var(--fm-glass-border)] text-[var(--fm-text)] hover:border-[var(--fm-accent)]/50 cursor-pointer"
+                >
+                  <span className="truncate max-w-[160px]">{artist}</span>
+                  <X className="w-3 h-3 text-[var(--fm-text-muted)]" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {blockedArtists.length > 0 && (
+          <div className="space-y-2 pt-2 border-t border-[var(--fm-glass-border)]">
+            <div className="text-xs font-medium text-[var(--fm-text-muted)]">
+              Blocked artists ({blockedArtists.length})
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {blockedArtists.map((artist) => (
+                <button
+                  key={`block-art-${artist}`}
+                  type="button"
+                  onClick={() => {
+                    unblockArtist(artist);
+                    onNotify(`Unblocked ${artist}`);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-red-500/10 border border-red-500/30 text-[var(--fm-text)] hover:bg-red-500/20 cursor-pointer"
+                >
+                  <span className="capitalize truncate max-w-[160px]">{artist}</span>
+                  <span className="text-[11px] font-semibold text-red-400">Unblock</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {blockedTrackIds.length > 0 && (
+          <div className="space-y-2 pt-2 border-t border-[var(--fm-glass-border)]">
+            <div className="text-xs font-medium text-[var(--fm-text-muted)]">
+              Hidden tracks ({blockedTrackIds.length})
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {blockedTrackIds.map((trackId) => (
+                <button
+                  key={`block-trk-${trackId}`}
+                  type="button"
+                  onClick={() => {
+                    unblockTrackId(trackId);
+                    onNotify('Restored track to recommendations');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--fm-bg-elevated)] border border-[var(--fm-glass-border)] text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] cursor-pointer"
+                >
+                  <span className="font-mono text-[11px] truncate max-w-[140px]">{trackId}</span>
+                  <span className="text-[11px] font-semibold text-[var(--fm-accent)]">Restore</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {followedArtists.length === 0 && blockedArtists.length === 0 && blockedTrackIds.length === 0 && (
+          <p className="text-xs text-[var(--fm-text-muted)] leading-relaxed">
+            No followed artists, blocked artists, or hidden tracks yet. Use any track menu to follow an artist or tune recommendations.
+          </p>
+        )}
       </SettingsCard>
 
       {/* Crossfade */}

@@ -1524,6 +1524,14 @@ export function App() {
 
   const [followedArtists, setFollowedArtists] = useState<string[]>(() => getFollowedArtists());
   const [tasteRevision, setTasteRevision] = useState(0);
+  useEffect(() => {
+    const syncTaste = () => {
+      setFollowedArtists(getFollowedArtists());
+      setTasteRevision((n) => n + 1);
+    };
+    window.addEventListener('fm:taste-changed', syncTaste);
+    return () => window.removeEventListener('fm:taste-changed', syncTaste);
+  }, []);
   const personalMixes = useMemo(
     () => buildPersonalMixes(listeningHistory, playCounts, likedTracks),
     [likedTracks, listeningHistory, playCounts]

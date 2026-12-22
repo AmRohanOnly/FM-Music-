@@ -2052,6 +2052,14 @@ function writeStringArrayKey(key: string, values: string[]): void {
   } catch {}
 }
 
+function emitTasteChanged(): void {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    try {
+      window.dispatchEvent(new Event('fm:taste-changed'));
+    } catch {}
+  }
+}
+
 export function getBlockedTrackIds(): string[] {
   return readStringArrayKey(BLOCKED_TRACKS_KEY);
 }
@@ -2059,6 +2067,15 @@ export function getBlockedTrackIds(): string[] {
 export function blockTrackId(trackId: string): string[] {
   const next = Array.from(new Set([...getBlockedTrackIds(), trackId.trim()].filter(Boolean)));
   writeStringArrayKey(BLOCKED_TRACKS_KEY, next);
+  emitTasteChanged();
+  return next;
+}
+
+export function unblockTrackId(trackId: string): string[] {
+  const clean = trackId.trim();
+  const next = getBlockedTrackIds().filter((id) => id !== clean);
+  writeStringArrayKey(BLOCKED_TRACKS_KEY, next);
+  emitTasteChanged();
   return next;
 }
 
@@ -2071,6 +2088,7 @@ export function blockArtist(artist: string): string[] {
   if (!norm) return getBlockedArtists();
   const next = Array.from(new Set([...getBlockedArtists(), norm]));
   writeStringArrayKey(BLOCKED_ARTISTS_KEY, next);
+  emitTasteChanged();
   return next;
 }
 
@@ -2078,7 +2096,14 @@ export function unblockArtist(artist: string): string[] {
   const norm = artist.trim().toLowerCase();
   const next = getBlockedArtists().filter((a) => a !== norm);
   writeStringArrayKey(BLOCKED_ARTISTS_KEY, next);
+  emitTasteChanged();
   return next;
+}
+
+export function clearAllBlockedTaste(): void {
+  writeStringArrayKey(BLOCKED_TRACKS_KEY, []);
+  writeStringArrayKey(BLOCKED_ARTISTS_KEY, []);
+  emitTasteChanged();
 }
 
 export function isTrackBlocked(track: Pick<Track, 'id' | 'youtubeId' | 'artist'>): boolean {
@@ -2111,6 +2136,7 @@ export function toggleFollowArtist(artist: string): string[] {
     ? existing.filter((a) => a.toLowerCase() !== clean.toLowerCase())
     : [clean, ...existing];
   writeStringArrayKey(FOLLOWED_ARTISTS_KEY, next);
+  emitTasteChanged();
   return next;
 }
 

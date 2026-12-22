@@ -230,6 +230,58 @@ class PlaybackService : MediaLibraryService() {
                     }
                 }
         }
+
+        // Notify connected Android Auto / MediaBrowser clients whenever library folders change
+        serviceScope.launch {
+            var lastLiked = -1
+            var lastRecent = -1
+            var lastPlaylists = -1
+            var lastDownloads = -1
+            combine(
+                app.favoriteTracks,
+                app.listeningHistory,
+                app.playlists,
+                app.downloadedTracksMap
+            ) { favs, hist, pls, dls ->
+                listOf(favs.size, hist.size, pls.size, dls.size)
+            }
+                .distinctUntilChanged()
+                .collect { (likedCount, recentCount, plCount, dlCount) ->
+                    val s = mediaSession ?: return@collect
+                    var rootDirty = false
+                    if (lastLiked != likedCount) {
+                        if (lastLiked >= 0) {
+                            runCatching { s.notifyChildrenChanged(AUTO_LIKED_ID, likedCount, null) }
+                            rootDirty = true
+                        }
+                        lastLiked = likedCount
+                    }
+                    if (lastRecent != recentCount) {
+                        if (lastRecent >= 0) {
+                            runCatching { s.notifyChildrenChanged(AUTO_RECENT_ID, recentCount, null) }
+                            rootDirty = true
+                        }
+                        lastRecent = recentCount
+                    }
+                    if (lastPlaylists != plCount) {
+                        if (lastPlaylists >= 0) {
+                            runCatching { s.notifyChildrenChanged(AUTO_PLAYLISTS_ID, plCount, null) }
+                            rootDirty = true
+                        }
+                        lastPlaylists = plCount
+                    }
+                    if (lastDownloads != dlCount) {
+                        if (lastDownloads >= 0) {
+                            runCatching { s.notifyChildrenChanged(AUTO_DOWNLOADS_ID, dlCount, null) }
+                            rootDirty = true
+                        }
+                        lastDownloads = dlCount
+                    }
+                    if (rootDirty) {
+                        runCatching { s.notifyChildrenChanged(AUTO_ROOT_ID, 4, null) }
+                    }
+                }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -736,7 +788,18 @@ class PlaybackService : MediaLibraryService() {
                 subtitle = "Your library",
                 mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED
             )
-            return Futures.immediateFuture(LibraryResult.ofItem(root, params))
+            val extras = Bundle().apply {
+                params?.extras?.let { putAll(it) }
+                putBoolean(AUTO_CONTENT_STYLE_SUPPORTED, true)
+                putInt(AUTO_CONTENT_STYLE_BROWSABLE_HINT, AUTO_CONTENT_STYLE_LIST_ITEM)
+                putInt(AUTO_CONTENT_STYLE_PLAYABLE_HINT, AUTO_CONTENT_STYLE_LIST_ITEM)
+            }
+            val rootParams = LibraryParams.Builder()
+                .setExtras(extras)
+                .setRecent(params?.isRecent == true)
+                .setOffline(params?.isOffline == true)
+                .build()
+            return Futures.immediateFuture(LibraryResult.ofItem(root, rootParams))
         }
 
         override fun onGetChildren(
@@ -896,6 +959,57 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
             return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+        }
+
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>
+        ): ListenableFuture<List<MediaItem>> {
+            val resolved: List<MediaItem> = mediaItems.map { item ->
+                val q = item.requestMetadata.searchQuery
+                val matchTrack = when {
+                    !q.isNullOrBlank() -> searchLibraryTracks(q).firstOrNull()
+                    item.mediaId.startsWith(AUTO_TRACK_PREFIX) -> {
+                        val rest = item.mediaId.removePrefix(AUTO_TRACK_PREFIX)
+                        val parentId = rest.substringBefore("::")
+                        val trackId = rest.substringAfter("::", "")
+                        tracksForParent(parentId).firstOrNull { it.id == trackId }
+                            ?: allLocalLibraryTracks().firstOrNull { it.id == trackId }
+                    }
+                    else -> allLocalLibraryTracks().firstOrNull { it.id == item.mediaId }
+                }
+                if (matchTrack != null) buildPlayableMediaItem(matchTrack, AUTO_RECENT_ID) else item
+            }
+            return Futures.immediateFuture(resolved)
+        }
+
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            isForPlayback: Boolean
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val resumeEntry = app.continueListening.value.firstOrNull()
+            val candidateTrack = playbackManager.state.value.currentTrack
+                ?: resumeEntry?.track
+                ?: app.listeningHistory.value.firstOrNull()
+                ?: app.favoriteTracks.value.values.firstOrNull()
+            if (candidateTrack == null) {
+                return super.onPlaybackResumption(mediaSession, controller, isForPlayback)
+            }
+            val startPosMs = when {
+                !isForPlayback -> C.TIME_UNSET
+                resumeEntry != null && resumeEntry.track.id == candidateTrack.id -> resumeEntry.positionMs
+                else -> 0L
+            }
+            if (isForPlayback) {
+                val queue = app.listeningHistory.value.ifEmpty { listOf(candidateTrack) }
+                playbackManager.playTrack(candidateTrack, queue, initialPositionMs = startPosMs.coerceAtLeast(0L))
+            }
+            val item = buildPlayableMediaItem(candidateTrack, AUTO_RECENT_ID)
+            return Futures.immediateFuture(
+                MediaSession.MediaItemsWithStartPosition(listOf(item), 0, startPosMs)
+            )
         }
 
         override fun onConnect(
@@ -1369,6 +1483,10 @@ class PlaybackService : MediaLibraryService() {
         private const val AUTO_DOWNLOADS_ID = "fm_downloads"
         private const val AUTO_PLAYLIST_PREFIX = "fm_pl:"
         private const val AUTO_TRACK_PREFIX = "fm_track:"
+        private const val AUTO_CONTENT_STYLE_SUPPORTED = "android.media.browse.CONTENT_STYLE_SUPPORTED"
+        private const val AUTO_CONTENT_STYLE_BROWSABLE_HINT = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"
+        private const val AUTO_CONTENT_STYLE_PLAYABLE_HINT = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT"
+        private const val AUTO_CONTENT_STYLE_LIST_ITEM = 1
 
         fun ensureNotificationChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

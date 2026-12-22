@@ -819,6 +819,13 @@ class MusicApplication : Application() {
         persistStringSetPref(PREF_BLOCKED_ARTISTS, updated)
     }
 
+    fun clearAllBlockedTaste() {
+        mutableBlockedTrackIds.value = emptySet()
+        mutableBlockedArtists.value = emptySet()
+        persistStringSetPref(PREF_BLOCKED_TRACK_IDS, emptySet())
+        persistStringSetPref(PREF_BLOCKED_ARTISTS, emptySet())
+    }
+
     fun isTrackBlocked(track: MusicTrack): Boolean {
         return com.fmmusic.client.model.isTrackBlocked(
             track = track,

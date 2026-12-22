@@ -857,6 +857,15 @@ describe('libraryStore, lyricsService, and inAppPlayerManager', () => {
     const mixes = lib.buildTasteDailyMixes(tracks, { t1: 5, t2: 4, t3: 2 }, [tracks[0]], lib.getFollowedArtists());
     assert.ok(mixes.length >= 2);
     assert.ok(!mixes.some((m) => m.tracks.some((t) => t.id === 't4')), 'blocked track must never appear in mixes');
+
+    lib.unblockTrackId('t4');
+    assert.equal(lib.isTrackBlocked(tracks[3]), false);
+    lib.blockArtist(tracks[3].artist);
+    assert.equal(lib.isTrackBlocked(tracks[3]), true);
+    lib.clearAllBlockedTaste();
+    assert.equal(lib.isTrackBlocked(tracks[3]), false);
+    assert.deepEqual(lib.getBlockedArtists(), []);
+    assert.deepEqual(lib.getBlockedTrackIds(), []);
   });
 
   it('triggers next-track pre-fetch and dual-deck overlap crossfade cleanly', async () => {

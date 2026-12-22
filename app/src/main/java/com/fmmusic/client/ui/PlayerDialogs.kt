@@ -756,6 +756,11 @@ fun ProfileSettingsSheet(
     val lyricsAlign by app.lyricsAlign.collectAsState()
     val lyricsOffsetMs by app.lyricsOffsetMs.collectAsState()
     val playlists by app.playlists.collectAsState()
+    val favoriteTracksMap by app.favoriteTracks.collectAsState()
+    val listeningHistoryList by app.listeningHistory.collectAsState()
+    val followedArtists by app.followedArtists.collectAsState()
+    val blockedTrackIds by app.blockedTrackIds.collectAsState()
+    val blockedArtists by app.blockedArtists.collectAsState()
     val continueListening by app.continueListening.collectAsState()
     val failedDownloads by app.failedDownloads.collectAsState()
     val lastDownloadError by app.lastDownloadError.collectAsState()
@@ -1870,6 +1875,129 @@ fun ProfileSettingsSheet(
                                                 Text("Cancel", fontSize = 12.sp, color = palette.textSecondary)
                                             }
                                         }
+                                    }
+                                }
+                            }
+
+                            item {
+                                val knownTrackById = remember(favoriteTracksMap, listeningHistoryList, playlists) {
+                                    buildMap {
+                                        favoriteTracksMap.forEach { (id, t) -> put(id, t) }
+                                        listeningHistoryList.forEach { t -> putIfAbsent(t.id, t) }
+                                        playlists.forEach { pl -> pl.tracks.forEach { t -> putIfAbsent(t.id, t) } }
+                                    }
+                                }
+                                SettingsSectionCard(title = "Taste, Followed & Blocked") {
+                                    Text(
+                                        text = "Manage artists you follow, blocked artists, and hidden tracks.",
+                                        fontSize = 12.sp,
+                                        color = palette.textSecondary
+                                    )
+                                    if (followedArtists.isNotEmpty()) {
+                                        Text(
+                                            text = "Followed Artists (${followedArtists.size})",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary
+                                        )
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(followedArtists.toList(), key = { "set_follow_$it" }) { artistName ->
+                                                Row(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(50))
+                                                        .background(palette.accentContainer)
+                                                        .border(1.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(50))
+                                                        .clickable { app.toggleFollowArtist(artistName) }
+                                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(artistName, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    CloseIcon(modifier = Modifier.size(11.dp), tint = palette.accent)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (blockedArtists.isNotEmpty()) {
+                                        Text(
+                                            text = "Blocked Artists (${blockedArtists.size})",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary
+                                        )
+                                        blockedArtists.toList().forEach { artistKey ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(palette.surfaceElevated)
+                                                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(12.dp))
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = artistKey.replaceFirstChar { it.uppercase() },
+                                                    fontSize = 13.sp,
+                                                    color = palette.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                TextButton(onClick = { app.unblockArtist(artistKey) }) {
+                                                    Text("Unblock", fontSize = 12.sp, color = palette.accent)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (blockedTrackIds.isNotEmpty()) {
+                                        Text(
+                                            text = "Hidden Tracks (${blockedTrackIds.size})",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary
+                                        )
+                                        blockedTrackIds.toList().forEach { trackId ->
+                                            val resolved = knownTrackById[trackId]
+                                            val label = if (resolved != null) "${resolved.title} • ${resolved.artist}" else trackId
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(palette.surfaceElevated)
+                                                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(12.dp))
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 12.sp,
+                                                    color = palette.textSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                TextButton(onClick = { app.unblockTrack(trackId) }) {
+                                                    Text("Restore", fontSize = 12.sp, color = palette.accent)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (blockedArtists.isNotEmpty() || blockedTrackIds.isNotEmpty()) {
+                                        OutlinedButton(
+                                            onClick = { app.clearAllBlockedTaste() },
+                                            border = BorderStroke(1.dp, palette.borderSubtle),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Clear All Blocks", fontSize = 12.sp, color = palette.textPrimary)
+                                        }
+                                    } else if (followedArtists.isEmpty()) {
+                                        Text(
+                                            text = "No followed artists, blocked artists, or hidden tracks yet.",
+                                            fontSize = 12.sp,
+                                            color = palette.textMuted
+                                        )
                                     }
                                 }
                             }

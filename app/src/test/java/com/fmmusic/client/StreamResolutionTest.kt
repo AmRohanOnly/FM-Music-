@@ -224,6 +224,21 @@ class StreamResolutionTest {
         )
         val nypdScore = InnerTubeClientService.scoreSaavnCandidate(nypdCollab, "nypd", "NYPD", "baggh e smg", 210L)
         assertTrue("Expected NYPD collab to still match, got $nypdScore", nypdScore >= 90)
+
+        // Raw multi-artist inputs must keep delimiters so splitSaavnArtistSegments matches collaborations
+        val geruaCand = InnerTubeClientService.Companion.SaavnCandidate(
+            title = "Gerua",
+            artists = "Arijit Singh, Antara Mitra, Pritam",
+            album = "Dilwale",
+            durationSec = 345L,
+            urls = listOf("https://aac.saavncdn.com/gerua_320.mp4" to 320_000)
+        )
+        val geruaScore = InnerTubeClientService.scoreSaavnCandidate(geruaCand, "gerua", "Gerua", "Arijit Singh & Pritam", 345L)
+        assertTrue("Expected raw multi-artist input to match collab, got $geruaScore", geruaScore >= 100)
+
+        val karanSoloCand = wrongArtist.copy(artists = "Karan Aujla", durationSec = 145L)
+        val karanMultiInputScore = InnerTubeClientService.scoreSaavnCandidate(karanSoloCand, coreTitle, "Boyfriend", "Karan Aujla, Ikky", 145L)
+        assertTrue("Expected raw comma-separated artist input to match solo credit, got $karanMultiInputScore", karanMultiInputScore >= 100)
     }
 
     @Test

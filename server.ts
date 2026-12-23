@@ -32,7 +32,7 @@ import {
   searchYouTubeMusic,
   USER_AGENT,
 } from './src/services/musicBackendCore.ts';
-import { evaluateSaavnArtistMatch } from './src/services/saavnStreamResolver.ts';
+import { evaluateSaavnArtistMatch, isGenericChannelOrLabel } from './src/services/saavnStreamResolver.ts';
 
 // Dual-stack ISPs frequently stall on IPv6 before falling back to IPv4 on Windows PCs.
 // Preferring IPv4 first while keeping autoSelectFamily(true) prevents 3-6s fetch/stream stalls.
@@ -1407,7 +1407,11 @@ export async function startServer(
       ).catch(() => []);
       for (const alt of altSearch) {
         if (!alt.youtubeId || videoIdCandidates.includes(alt.youtubeId)) continue;
-        if (trackMetaOpts.artist && !evaluateSaavnArtistMatch(trackMetaOpts.artist, alt.artist || '').matched) {
+        if (
+          trackMetaOpts.artist &&
+          !isGenericChannelOrLabel(trackMetaOpts.artist) &&
+          !evaluateSaavnArtistMatch(trackMetaOpts.artist, alt.artist || '').matched
+        ) {
           continue;
         }
         videoIdCandidates.push(alt.youtubeId);

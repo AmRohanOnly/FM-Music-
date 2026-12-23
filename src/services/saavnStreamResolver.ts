@@ -390,7 +390,7 @@ export function evaluateSaavnArtistMatch(
   };
 }
 
-function isGenericChannelOrLabel(rawArtist: string): boolean {
+export function isGenericChannelOrLabel(rawArtist: string): boolean {
   const cleaned = normalizeMatchText(rawArtist).replace(/\b(?:vevo|official|india|music|records|entertainment|films)\b/g, ' ').replace(/\s+/g, ' ').trim();
   if (!cleaned) return true;
   if (/vevo/i.test(rawArtist)) return true;

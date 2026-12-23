@@ -1090,7 +1090,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
 
         // Last-resort alternate official YouTube Music video ID lookup when primary videoId fails all sources
         if (allowAltLookup && title.isNotBlank()) {
-            val cleanExpectedArtist = if (isGenericLabelArtist(artist)) "" else normalizeSaavnMatchText(artist)
+            val expectedArtistForMatch = if (isGenericLabelArtist(artist)) "" else artist.trim()
             val expectedCoreTitle = extractCoreSaavnTitle(title, artist)
             val altCandidates = runCatching {
                 searchTracks("${title.trim()} ${artist.trim()}".trim())
@@ -1109,7 +1109,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                         cand = asSaavn,
                         coreTitle = expectedCoreTitle,
                         rawTitle = title,
-                        cleanArtist = cleanExpectedArtist,
+                        cleanArtist = expectedArtistForMatch,
                         expectedDurationSec = durationSec
                     ) >= 56
                 }
@@ -1678,7 +1678,9 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         val coreTitle = extractCoreSaavnTitle(title, artist)
         if (coreTitle.isBlank()) return null
 
-        val cleanArtist = if (isGenericLabelArtist(artist)) "" else normalizeSaavnMatchText(artist)
+        val artistIsGeneric = isGenericLabelArtist(artist)
+        val cleanArtist = if (artistIsGeneric) "" else normalizeSaavnMatchText(artist)
+        val expectedArtistForMatch = if (artistIsGeneric) "" else artist.trim()
         val artistHint = cleanArtist.split(" ").filter { it.isNotBlank() }.take(2).joinToString(" ")
         val queries = buildList {
             if (artistHint.isNotBlank() && !coreTitle.contains(artistHint)) {
@@ -1691,7 +1693,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             cand = c,
             coreTitle = coreTitle,
             rawTitle = title,
-            cleanArtist = cleanArtist,
+            cleanArtist = expectedArtistForMatch,
             expectedDurationSec = expectedDurationSec
         )
 

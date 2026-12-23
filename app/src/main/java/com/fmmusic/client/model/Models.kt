@@ -264,6 +264,69 @@ fun buildTasteDailyMixes(
     return mixes.take(4)
 }
 
+private val GenericTopArtistLabels = setOf(
+    "unknown",
+    "unknown artist",
+    "various artists",
+    "fm music",
+    "youtube music",
+    "topic",
+    "t-series",
+    "sony music india",
+    "zee music company",
+    "saregama music",
+    "yrf",
+    "tips official"
+)
+
+/**
+ * Returns the user's most-listened primary artists ranked by play count + likes,
+ * excluding blocked artists and generic labels. Never falls back to hardcoded singers.
+ */
+fun computeTopListenedArtists(
+    history: List<MusicTrack>,
+    playCounts: Map<String, Int>,
+    likedTracks: List<MusicTrack>,
+    blockedArtists: Set<String> = emptySet(),
+    limit: Int = 5
+): List<String> {
+    val safeLimit = limit.coerceIn(1, 10)
+    val blockedNorm = blockedArtists.map(::normalizeArtistKey).filter { it.isNotBlank() }.toSet()
+    val likedIds = likedTracks.mapTo(mutableSetOf()) { it.id }
+    val seenTrackIds = mutableSetOf<String>()
+    val scores = linkedMapOf<String, Pair<String, Int>>()
+
+    (history + likedTracks).forEach { track ->
+        if (track.id.isBlank() || !seenTrackIds.add(track.id)) return@forEach
+        val rawArtist = track.artist.trim()
+        if (rawArtist.isBlank()) return@forEach
+        val primary = rawArtist
+            .substringBefore(",")
+            .substringBefore(" & ")
+            .substringBefore(" feat.")
+            .substringBefore(" feat ")
+            .substringBefore(" ft.")
+            .substringBefore(" ft ")
+            .substringBefore(" | ")
+            .replace(Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val key = normalizeArtistKey(primary)
+        if (key.length < 2 || key in GenericTopArtistLabels) return@forEach
+        val rawLower = rawArtist.lowercase()
+        if (blockedNorm.any { b -> key == b || rawLower.contains(b) }) return@forEach
+
+        val plays = (playCounts[track.id] ?: 1).coerceAtLeast(1)
+        val bonus = if (track.id in likedIds) 2 else 0
+        val prev = scores[key]
+        scores[key] = (prev?.first ?: primary) to ((prev?.second ?: 0) + plays + bonus)
+    }
+
+    return scores.values
+        .sortedByDescending { it.second }
+        .take(safeLimit)
+        .map { it.first }
+}
+
 fun computeSoundCapsuleSummary(
     history: List<MusicTrack>,
     playCounts: Map<String, Int>,

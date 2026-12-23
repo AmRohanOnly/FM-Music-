@@ -3,6 +3,7 @@ package com.fmmusic.client
 import androidx.media3.common.PlaybackException
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.buildTasteDailyMixes
+import com.fmmusic.client.model.computeTopListenedArtists
 import com.fmmusic.client.model.isTrackBlocked
 import com.fmmusic.client.model.normalizeArtistKey
 import com.fmmusic.client.network.InnerTubeClientService
@@ -425,5 +426,28 @@ class StreamResolutionTest {
         assertFalse("Blocked artist track must not appear in Daily Mixes", "t5" in allMixTrackIds)
         assertEquals("mix_followed", mixes.first().id)
         assertEquals(2, mixes.first().tracks.size)
+
+        // Top listened artists: empty by default, ranked by plays+likes, excludes blocked/labels, capped at 10
+        assertTrue(computeTopListenedArtists(emptyList(), emptyMap(), emptyList()).isEmpty())
+        val many = (1..12).map { i ->
+            MusicTrack(
+                id = "top_$i",
+                youtubeId = "yt_$i",
+                title = "Song $i",
+                artist = if (i == 12) "T-Series" else "Singer $i"
+            )
+        }
+        val top5 = computeTopListenedArtists(
+            history = many,
+            playCounts = mapOf("top_5" to 20, "top_2" to 12),
+            likedTracks = listOf(many[1]),
+            blockedArtists = setOf("Singer 2"),
+            limit = 5
+        )
+        assertEquals(5, top5.size)
+        assertEquals("Singer 5", top5.first())
+        assertFalse("Blocked artist must be excluded", "Singer 2" in top5)
+        assertFalse("Generic label must be excluded", "T-Series" in top5)
+        assertEquals(10, computeTopListenedArtists(many, emptyMap(), emptyList(), emptySet(), limit = 25).size)
     }
 }

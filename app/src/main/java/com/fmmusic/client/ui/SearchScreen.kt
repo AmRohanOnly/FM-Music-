@@ -59,17 +59,6 @@ import androidx.compose.ui.unit.sp
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.SearchMode
 
-private val TrendingSearchChips = listOf(
-    "Arijit Singh",
-    "Karan Aujla",
-    "Shubh",
-    "Diljit Dosanjh",
-    "Lo-Fi Hindi",
-    "AP Dhillon",
-    "Workout Beats",
-    "Acoustic Indie"
-)
-
 @Composable
 fun SearchScreen(
     query: String,
@@ -80,6 +69,8 @@ fun SearchScreen(
     favorites: Set<String>,
     activeTrackId: String?,
     suggestions: List<String> = emptyList(),
+    topArtistChips: List<String> = emptyList(),
+    showTopArtistChips: Boolean = true,
     spotifySuggestions: List<MusicTrack> = emptyList(),
     isGenuineSpotifySuggestions: Boolean = false,
     spotifyPlaylistLabel: String? = null,
@@ -310,36 +301,38 @@ fun SearchScreen(
             }
         }
 
-        // Quick Discovery Chips
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(bottom = 14.dp)
-        ) {
-            items(TrendingSearchChips, key = { "srch_chip_$it" }) { chip ->
-                val active = query.equals(chip, ignoreCase = true)
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (active) palette.accent else palette.surfaceCard)
-                        .border(
-                            1.dp,
-                            if (active) palette.accent else palette.borderSubtle,
-                            RoundedCornerShape(50)
+        // Dynamic Most-Listened Artists Chips (hidden when disabled or no listening history yet)
+        if (showTopArtistChips && topArtistChips.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(bottom = 14.dp)
+            ) {
+                items(topArtistChips, key = { "srch_chip_$it" }) { chip ->
+                    val active = query.equals(chip, ignoreCase = true)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (active) palette.accent else palette.surfaceCard)
+                            .border(
+                                1.dp,
+                                if (active) palette.accent else palette.borderSubtle,
+                                RoundedCornerShape(50)
+                            )
+                            .clickable {
+                                keyboardController?.hide()
+                                onQueryChange(chip)
+                                onSubmitSearch(chip)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = chip,
+                            fontSize = 12.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (active) palette.onAccent else palette.textPrimary
                         )
-                        .clickable {
-                            keyboardController?.hide()
-                            onQueryChange(chip)
-                            onSubmitSearch(chip)
-                        }
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = chip,
-                        fontSize = 12.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (active) palette.onAccent else palette.textPrimary
-                    )
+                    }
                 }
             }
         }

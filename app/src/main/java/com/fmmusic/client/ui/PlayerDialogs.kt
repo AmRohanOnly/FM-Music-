@@ -754,6 +754,8 @@ fun ProfileSettingsSheet(
     val showMixes by app.showPersonalMixes.collectAsState()
     val showCharts by app.showRegionalCharts.collectAsState()
     val showMoods by app.showMoodTiles.collectAsState()
+    val showSearchTopArtists by app.showSearchTopArtists.collectAsState()
+    val searchTopArtistsCount by app.searchTopArtistsCount.collectAsState()
     val lyricsFontScale by app.lyricsFontScale.collectAsState()
     val lyricsAlign by app.lyricsAlign.collectAsState()
     val lyricsOffsetMs by app.lyricsOffsetMs.collectAsState()
@@ -1332,6 +1334,60 @@ fun ProfileSettingsSheet(
                                                     }
                                                 }
                                             }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(palette.surfaceElevated)
+                                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                                            .clickable { app.setSearchTopArtistsEnabled(!showSearchTopArtists) }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Top Artists in Search", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                            Text("Show your most-listened singers instead of default chips", fontSize = 11.sp, color = palette.textSecondary)
+                                        }
+                                        Switch(
+                                            checked = showSearchTopArtists,
+                                            onCheckedChange = { app.setSearchTopArtistsEnabled(it) },
+                                            colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
+                                        )
+                                    }
+                                    if (showSearchTopArtists) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(palette.surfaceElevated)
+                                                .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text("Artists shown in Search", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
+                                                Text("$searchTopArtistsCount / 10", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.accent)
+                                            }
+                                            Slider(
+                                                value = searchTopArtistsCount.toFloat(),
+                                                onValueChange = { app.setSearchTopArtistsCount(it.toInt().coerceIn(1, 10)) },
+                                                valueRange = 1f..10f,
+                                                steps = 8,
+                                                colors = SliderDefaults.colors(
+                                                    thumbColor = palette.accent,
+                                                    activeTrackColor = palette.accent,
+                                                    inactiveTrackColor = palette.surfaceCard
+                                                )
+                                            )
                                         }
                                     }
                                 }

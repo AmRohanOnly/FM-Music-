@@ -42,6 +42,7 @@ import {
   computeSoundCapsule,
   formatStorageBytes,
   getFollowedArtists,
+  getTopListenedArtists,
   getStoredAccent,
   isArtistFollowed,
   toggleFollowArtist,
@@ -1540,6 +1541,16 @@ export function App() {
     () => buildTasteDailyMixes(listeningHistory, playCounts, likedTracks, followedArtists),
     [likedTracks, listeningHistory, playCounts, followedArtists, tasteRevision]
   );
+  const topSearchArtists = useMemo(
+    () =>
+      getTopListenedArtists(
+        listeningHistory,
+        playCounts,
+        likedTracks,
+        customization.searchTopArtistsCount
+      ),
+    [listeningHistory, playCounts, likedTracks, customization.searchTopArtistsCount, tasteRevision]
+  );
   const soundCapsule = useMemo(
     () => computeSoundCapsule(listeningHistory, playCounts, likedTracks),
     [likedTracks, listeningHistory, playCounts]
@@ -1814,6 +1825,8 @@ export function App() {
             favoriteIds={favoriteIds}
             activeTrackId={playerState.currentTrack?.id}
             focusSignal={searchFocusTick}
+            topArtists={topSearchArtists}
+            showTopArtists={customization.showSearchTopArtists}
             spotifyTracks={spotifyBundle.tracks}
             spotifyConfigured={spotifyBundle.spotifyConfigured}
             spotifyMode={spotifyBundle.spotifyMode}

@@ -459,6 +459,8 @@ private fun ModernMusicAppRoot(
     val showPersonalMixes by app.showPersonalMixes.collectAsState()
     val showRegionalCharts by app.showRegionalCharts.collectAsState()
     val showMoodTiles by app.showMoodTiles.collectAsState()
+    val showSearchTopArtists by app.showSearchTopArtists.collectAsState()
+    val searchTopArtistsCount by app.searchTopArtistsCount.collectAsState()
     val followedArtists by app.followedArtists.collectAsState()
     val blockedTrackIds by app.blockedTrackIds.collectAsState()
     val blockedArtists by app.blockedArtists.collectAsState()
@@ -1033,6 +1035,21 @@ private fun ModernMusicAppRoot(
                         val visibleSearchResults = remember(searchResults, blockedTrackIds, blockedArtists) {
                             searchResults.filterNot { isTrackBlocked(it, blockedTrackIds, blockedArtists) }
                         }
+                        val topSearchArtists = remember(
+                            listeningHistory,
+                            playCounts,
+                            favoriteTracksList,
+                            blockedArtists,
+                            searchTopArtistsCount
+                        ) {
+                            com.fmmusic.client.model.computeTopListenedArtists(
+                                history = listeningHistory,
+                                playCounts = playCounts,
+                                likedTracks = favoriteTracksList,
+                                blockedArtists = blockedArtists,
+                                limit = searchTopArtistsCount
+                            )
+                        }
                         SearchScreen(
                             query = searchQuery,
                             searchMode = searchMode,
@@ -1042,6 +1059,8 @@ private fun ModernMusicAppRoot(
                             favorites = favorites,
                             activeTrackId = if (currentTab == NavigationTab.SEARCH) activeTrackId else null,
                             suggestions = if (searchQuery.trim() == suppressSuggestionsForQuery) emptyList() else searchSuggestions,
+                            topArtistChips = topSearchArtists,
+                            showTopArtistChips = showSearchTopArtists,
                             spotifySuggestions = spotifySuggestions,
                             isGenuineSpotifySuggestions = isGenuineSpotifySuggestions,
                             spotifyPlaylistLabel = spotifyPlaylistLabel,

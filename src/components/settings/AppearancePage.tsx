@@ -480,6 +480,37 @@ export function AppearancePage({
             })}
           </div>
         </div>
+
+        <div className="space-y-3 pt-2 border-t border-[var(--fm-glass-border)]">
+          <SettingsToggleRow
+            title="Top artists in Search"
+            description="Show quick chips for the singers you listen to most instead of default suggestions."
+            checked={customization.showSearchTopArtists}
+            onChange={(enabled) => onUpdateCustomization({ showSearchTopArtists: enabled })}
+          />
+          {customization.showSearchTopArtists && (
+            <div className="space-y-2 p-3 rounded-xl bg-[var(--fm-bg-elevated)] border border-[var(--fm-glass-border)]">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-[var(--fm-text-muted)]">Number of artists shown</span>
+                <span className="font-mono font-semibold tabular-nums text-[var(--fm-accent)]">
+                  {customization.searchTopArtistsCount} / 10
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Number of top artists in Search"
+                min={1}
+                max={10}
+                step={1}
+                value={customization.searchTopArtistsCount}
+                onChange={(e) =>
+                  onUpdateCustomization({ searchTopArtistsCount: Number(e.target.value) })
+                }
+                className="w-full fm-range"
+              />
+            </div>
+          )}
+        </div>
       </SettingsCard>
     </div>
   );

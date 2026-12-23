@@ -1011,6 +1011,28 @@ describe('libraryStore, lyricsService, and inAppPlayerManager', () => {
     assert.equal(lib.isTrackBlocked(tracks[3]), false);
     assert.deepEqual(lib.getBlockedArtists(), []);
     assert.deepEqual(lib.getBlockedTrackIds(), []);
+
+    // Top listened artists exclude blocked/generic labels, respect limit (1..10), and never invent defaults
+    assert.deepEqual(lib.getTopListenedArtists([], {}, [], 5, []), []);
+    const manyTracks = Array.from({ length: 12 }, (_, idx) => ({
+      id: `top_${idx}`,
+      youtubeId: `yt_top_${idx}`,
+      title: `Track ${idx}`,
+      artist: idx === 11 ? 'T-Series' : `Singer ${idx + 1}`,
+      album: 'Album',
+      duration: '3:00',
+      durationSeconds: 180,
+      vibe: 'Pop',
+      thumbnailUrl: '',
+    }));
+    const counts: Record<string, number> = { top_4: 20, top_1: 12, top_0: 5 };
+    const topDefault = lib.getTopListenedArtists(manyTracks, counts, [manyTracks[1]], 5, ['Singer 2']);
+    assert.equal(topDefault.length, 5);
+    assert.equal(topDefault[0], 'Singer 5');
+    assert.ok(!topDefault.includes('Singer 2'), 'blocked artist must be excluded');
+    assert.ok(!topDefault.includes('T-Series'), 'generic label must be excluded');
+    assert.equal(lib.getTopListenedArtists(manyTracks, counts, [], 10, []).length, 10);
+    assert.equal(lib.getTopListenedArtists(manyTracks, counts, [], 25, []).length, 10);
   });
 
   it('triggers next-track pre-fetch and dual-deck overlap crossfade cleanly', async () => {

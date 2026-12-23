@@ -210,6 +210,12 @@ class MusicApplication : Application() {
     private val mutableShowMoodTiles = MutableStateFlow(true)
     val showMoodTiles = mutableShowMoodTiles.asStateFlow()
 
+    private val mutableShowSearchTopArtists = MutableStateFlow(true)
+    val showSearchTopArtists = mutableShowSearchTopArtists.asStateFlow()
+
+    private val mutableSearchTopArtistsCount = MutableStateFlow(5)
+    val searchTopArtistsCount = mutableSearchTopArtistsCount.asStateFlow()
+
     @Volatile
     private var lastLocalScanMs: Long = 0L
     @Volatile
@@ -296,6 +302,8 @@ class MusicApplication : Application() {
         runCatching { mutableShowPersonalMixes.value = prefs.getBoolean(PREF_SHOW_PERSONAL_MIXES, true) }
         runCatching { mutableShowRegionalCharts.value = prefs.getBoolean(PREF_SHOW_REGIONAL_CHARTS, true) }
         runCatching { mutableShowMoodTiles.value = prefs.getBoolean(PREF_SHOW_MOOD_TILES, true) }
+        runCatching { mutableShowSearchTopArtists.value = prefs.getBoolean(PREF_SHOW_SEARCH_TOP_ARTISTS, true) }
+        runCatching { mutableSearchTopArtistsCount.value = prefs.getInt(PREF_SEARCH_TOP_ARTISTS_COUNT, 5).coerceIn(1, 10) }
         runCatching { mutableSponsorBlockEnabled.value = prefs.getBoolean(PREF_SPONSORBLOCK_ENABLED, true) }
         runCatching { mutableSkipSilenceEnabled.value = prefs.getBoolean(PREF_SKIP_SILENCE_ENABLED, false) }
         runCatching { mutableLoudnessNormEnabled.value = prefs.getBoolean(PREF_LOUDNESS_NORM_ENABLED, true) }
@@ -948,6 +956,17 @@ class MusicApplication : Application() {
             editor.putBoolean(PREF_SHOW_MOOD_TILES, it)
         }
         editor.apply()
+    }
+
+    fun setSearchTopArtistsEnabled(enabled: Boolean) {
+        mutableShowSearchTopArtists.value = enabled
+        prefs.edit().putBoolean(PREF_SHOW_SEARCH_TOP_ARTISTS, enabled).apply()
+    }
+
+    fun setSearchTopArtistsCount(count: Int) {
+        val safe = count.coerceIn(1, 10)
+        mutableSearchTopArtistsCount.value = safe
+        prefs.edit().putInt(PREF_SEARCH_TOP_ARTISTS_COUNT, safe).apply()
     }
 
     fun getResumePositionMs(trackId: String): Long {
@@ -2076,6 +2095,8 @@ class MusicApplication : Application() {
         private const val PREF_SHOW_PERSONAL_MIXES = "pref_show_personal_mixes_v1"
         private const val PREF_SHOW_REGIONAL_CHARTS = "pref_show_regional_charts_v1"
         private const val PREF_SHOW_MOOD_TILES = "pref_show_mood_tiles_v1"
+        private const val PREF_SHOW_SEARCH_TOP_ARTISTS = "pref_show_search_top_artists_v1"
+        private const val PREF_SEARCH_TOP_ARTISTS_COUNT = "pref_search_top_artists_count_v1"
         private const val PREF_NOTIF_PROMPT_COUNT = "pref_notif_prompt_count_v1"
         private const val PREF_HISTORY = "pref_history_v1"
         private const val PREF_PLAY_COUNTS = "pref_play_counts_v1"

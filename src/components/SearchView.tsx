@@ -16,17 +16,6 @@ import {
   TrackWithSource,
 } from './SpotifySuggestionsSection';
 
-const TRENDING_SEARCH_CHIPS = [
-  'Arijit Singh',
-  'Karan Aujla',
-  'Shubh',
-  'Diljit Dosanjh',
-  'Lo-Fi Hindi',
-  'AP Dhillon',
-  'Workout Beats',
-  'Acoustic Indie',
-];
-
 interface SearchViewProps {
   query: string;
   searchMode: SearchMode;
@@ -36,6 +25,8 @@ interface SearchViewProps {
   favoriteIds: Set<string>;
   activeTrackId?: string;
   focusSignal?: number;
+  topArtists?: string[];
+  showTopArtists?: boolean;
   spotifyTracks?: TrackWithSource[];
   spotifyConfigured?: boolean;
   spotifyMode?: SpotifyMode;
@@ -61,6 +52,8 @@ export function SearchView({
   favoriteIds,
   activeTrackId,
   focusSignal,
+  topArtists = [],
+  showTopArtists = true,
   spotifyTracks = [],
   spotifyConfigured = false,
   spotifyMode = 'none',
@@ -84,7 +77,7 @@ export function SearchView({
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (focusSignal && focusSignal > 0) {
+    if (focusSignal && focusSignal > 0 && typeof window !== 'undefined' && window.innerWidth < 768) {
       inputRef.current?.focus();
       inputRef.current?.select();
     }
@@ -166,6 +159,7 @@ export function SearchView({
 
         <div
           ref={searchBoxRef}
+          className="md:hidden"
           onBlur={(e) => {
             if (!searchBoxRef.current?.contains(e.relatedTarget as Node | null)) {
               setShowSuggestions(false);
@@ -334,31 +328,33 @@ export function SearchView({
           </div>
         )}
 
-        {/* Quick Discovery Chips */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-5 no-scrollbar">
-          {TRENDING_SEARCH_CHIPS.map((chip) => {
-            const active = query.trim().toLowerCase() === chip.toLowerCase();
-            return (
-              <button
-                key={chip}
-                type="button"
-                onClick={() => {
-                  setShowSuggestions(false);
-                  recordSearch(chip);
-                  onQueryChange(chip);
-                  onSubmitSearch(chip);
-                }}
-                className={`shrink-0 h-8 px-3.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] border-[var(--fm-accent)]'
-                    : 'bg-[var(--fm-surface-card)] text-[var(--fm-text)] border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)]'
-                }`}
-              >
-                {chip}
-              </button>
-            );
-          })}
-        </div>
+        {/* Dynamic Most-Listened Artists Chips (hidden when disabled or no listening history yet) */}
+        {showTopArtists && topArtists.length > 0 && (
+          <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-5 no-scrollbar">
+            {topArtists.map((chip) => {
+              const active = query.trim().toLowerCase() === chip.toLowerCase();
+              return (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => {
+                    setShowSuggestions(false);
+                    recordSearch(chip);
+                    onQueryChange(chip);
+                    onSubmitSearch(chip);
+                  }}
+                  className={`shrink-0 h-8 px-3.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] border-[var(--fm-accent)]'
+                      : 'bg-[var(--fm-surface-card)] text-[var(--fm-text)] border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)]'
+                  }`}
+                >
+                  {chip}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {searchError && (
           <div className="rounded-xl bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] px-4 py-3 text-xs text-[var(--fm-text-muted)] mb-4">

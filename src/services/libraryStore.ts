@@ -1004,6 +1004,8 @@ export interface PlayerCustomization {
   showPersonalMixes: boolean;
   showRegionalCharts: boolean;
   showMoodTiles: boolean;
+  showSearchTopArtists: boolean;
+  searchTopArtistsCount: number;
   lyricsFontScale: LyricsFontScale;
   lyricsAlign: LyricsAlignMode;
   lyricsOffsetMs: number;
@@ -1030,6 +1032,8 @@ export const DEFAULT_PLAYER_CUSTOMIZATION: PlayerCustomization = {
   showPersonalMixes: true,
   showRegionalCharts: true,
   showMoodTiles: true,
+  showSearchTopArtists: true,
+  searchTopArtistsCount: 5,
   lyricsFontScale: 'large',
   lyricsAlign: 'left',
   lyricsOffsetMs: 0,
@@ -1150,6 +1154,14 @@ export function normalizeCustomization(raw: any): PlayerCustomization {
       typeof raw?.showMoodTiles === 'boolean'
         ? raw.showMoodTiles
         : DEFAULT_PLAYER_CUSTOMIZATION.showMoodTiles,
+    showSearchTopArtists:
+      typeof raw?.showSearchTopArtists === 'boolean'
+        ? raw.showSearchTopArtists
+        : DEFAULT_PLAYER_CUSTOMIZATION.showSearchTopArtists,
+    searchTopArtistsCount:
+      Number.isFinite(Number(raw?.searchTopArtistsCount))
+        ? Math.max(1, Math.min(10, Math.round(Number(raw.searchTopArtistsCount))))
+        : DEFAULT_PLAYER_CUSTOMIZATION.searchTopArtistsCount,
     lyricsFontScale:
       (['compact', 'large', 'xlarge'] as LyricsFontScale[]).includes(raw?.lyricsFontScale)
         ? raw.lyricsFontScale
@@ -2274,4 +2286,64 @@ export function buildTasteDailyMixes(
   }
 
   return mixes.slice(0, 3);
+}
+
+const GENERIC_TOP_ARTIST_LABELS = new Set([
+  'unknown',
+  'unknown artist',
+  'various artists',
+  'fm music',
+  'youtube music',
+  'topic',
+  't-series',
+  'sony music india',
+  'zee music company',
+  'saregama music',
+  'yrf',
+  'tips official',
+]);
+
+/**
+ * Returns the user's most-listened primary artists ranked by play count + likes,
+ * excluding blocked artists and generic labels. Never falls back to hardcoded singers.
+ */
+export function getTopListenedArtists(
+  history: Track[],
+  playCounts: Record<string, number>,
+  likedTracks: Track[],
+  limit = 5,
+  blockedArtists: string[] = getBlockedArtists()
+): string[] {
+  const safeLimit = Math.max(1, Math.min(10, Math.round(Number(limit) || 5)));
+  const blockedNorm = blockedArtists.map((a) => a.trim().toLowerCase()).filter(Boolean);
+  const likedIds = new Set(likedTracks.map((t) => t.id));
+  const scores = new Map<string, { label: string; score: number }>();
+  const seenTrackIds = new Set<string>();
+
+  for (const track of [...history, ...likedTracks]) {
+    if (!track?.id || seenTrackIds.has(track.id)) continue;
+    seenTrackIds.add(track.id);
+    const rawArtist = String(track.artist || '').trim();
+    if (!rawArtist) continue;
+    const primary = rawArtist
+      .split(/\s*(?:,|&|\||\/|\bfeat\.?\b|\bft\.?\b|\bx\b)\s*/i)[0]
+      .replace(/\s*-\s*topic$/i, '')
+      .trim();
+    const key = primary.toLowerCase();
+    if (!key || key.length < 2 || GENERIC_TOP_ARTIST_LABELS.has(key)) continue;
+    if (blockedNorm.some((b) => key === b || rawArtist.toLowerCase().includes(b))) continue;
+
+    const plays = Math.max(1, Number(playCounts[track.id]) || 1);
+    const bonus = likedIds.has(track.id) ? 2 : 0;
+    const prev = scores.get(key);
+    scores.set(key, {
+      label: prev?.label || primary,
+      score: (prev?.score || 0) + plays + bonus,
+    });
+  }
+
+  return Array.from(scores.values())
+    .sort((a, b) => b.score - a.score)
+    .slice(0, safeLimit)
+    .map((entry) => entry.label);
 }

@@ -51,16 +51,16 @@ export function DesktopTopHeader({
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (focusSignal && focusSignal > 0 && !isSearchTabActive) {
+    if (focusSignal && focusSignal > 0) {
       inputRef.current?.focus();
       inputRef.current?.select();
     }
-  }, [focusSignal, isSearchTabActive]);
+  }, [focusSignal]);
 
   useEffect(() => {
     setActiveIdx(-1);
     const trimmed = query.trim();
-    if (!isFocused || isSearchTabActive || !trimmed || /^https?:\/\//i.test(trimmed)) {
+    if (!isFocused || !trimmed || /^https?:\/\//i.test(trimmed)) {
       setSuggestions([]);
       return;
     }
@@ -79,7 +79,7 @@ export function DesktopTopHeader({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, isFocused, isSearchTabActive]);
+  }, [query, isFocused]);
 
   const recordSearch = (term: string) => {
     const trimmed = term.trim();
@@ -91,7 +91,7 @@ export function DesktopTopHeader({
   // Search mode switcher is ONLY shown when user opens/focuses the search UI
   const showModeToggle = isFocused || isSearchTabActive;
   const showDropdown =
-    isFocused && !isSearchTabActive && query.trim().length > 0 && suggestions.length > 0;
+    isFocused && query.trim().length > 0 && suggestions.length > 0;
 
   const isMac =
     typeof navigator !== 'undefined' &&

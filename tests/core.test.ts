@@ -10,6 +10,7 @@ import {
 } from '../src/services/playlistImportParser';
 import {
   decryptSaavnMediaUrl,
+  evaluateSaavnArtistMatch,
   resolveAdFreeSaavnStream,
 } from '../src/services/saavnStreamResolver';
 import {
@@ -423,6 +424,150 @@ describe('saavnStreamResolver', () => {
       assert.equal(resolved.url, 'https://aac.saavncdn.com/228/e63b61e4ddccd1a55b5b4fcc4280a05c_320.mp4');
       assert.equal(resolved.bitrate, 320000);
       assert.equal(resolved.contentLength, '6859257');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('rejects same-title songs by wrong artists (Boyfriend / Karan Aujla vs Diler Kharkiya) and accepts valid collaborations', async () => {
+    assert.equal(evaluateSaavnArtistMatch('Karan Aujla', 'Diler Kharkiya').matched, false);
+    assert.equal(evaluateSaavnArtistMatch('Karan Aujla', 'Karan Randhawa').matched, false);
+    assert.equal(evaluateSaavnArtistMatch('Arijit Singh', 'Yo Yo Honey Singh').matched, false);
+    assert.equal(evaluateSaavnArtistMatch('Drake', 'Drake Bell').matched, false);
+    assert.equal(evaluateSaavnArtistMatch('Karan Aujla', '').matched, false);
+
+    assert.equal(evaluateSaavnArtistMatch('Karan Aujla', 'Karan Aujla').matched, true);
+    assert.equal(evaluateSaavnArtistMatch('Karan Aujla', 'Karan Aujla, Ikky').matched, true);
+    assert.equal(evaluateSaavnArtistMatch('Baggh-e SMG', 'Baggh-e SMG, Farmaan SMG').matched, true);
+    assert.equal(evaluateSaavnArtistMatch('Arijit Singh & Pritam', 'Arijit Singh, Antara Mitra, Pritam').matched, true);
+    assert.equal(evaluateSaavnArtistMatch('Karan Aujla - Topic', 'Karan Aujla').matched, true);
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('saavn.sumit.co') || url.includes('vercel.app') || url.includes('jiosaavn.com/api.php')) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              results: [
+                {
+                  name: 'Boyfriend',
+                  duration: 148,
+                  primaryArtists: 'Diler Kharkiya',
+                  album: { name: 'Boyfriend' },
+                  downloadUrl: [{ quality: '320kbps', link: 'https://aac.saavncdn.com/wrong/diler_boyfriend_320.mp4' }],
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.startsWith('https://aac.saavncdn.com/')) {
+        return new Response(new Uint8Array([0, 1]), {
+          status: 206,
+          headers: { 'content-range': 'bytes 0-1/5000000', 'content-type': 'audio/mp4' },
+        });
+      }
+      return new Response('', { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const resolved = await resolveAdFreeSaavnStream({
+        videoId: 'karan-boyfriend-1',
+        title: 'Boyfriend',
+        artist: 'Karan Aujla',
+        durationSec: 145,
+        browserOnly: false,
+        minScore: 42,
+      });
+      assert.equal(resolved, null, 'must never select Diler Kharkiya Boyfriend for Karan Aujla Boyfriend');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('recovers Karan Aujla Boyfriend from official JioSaavn even when fast mirror returns Diler Kharkiya first, and prefers original over slowed/reverb', async () => {
+    const originalFetch = globalThis.fetch;
+    const encryptedKaranOrig = encryptDesEcbBase64('http://aac.saavncdn.com/777/karan_boyfriend_orig_96.mp4');
+    const encryptedKaranSlowed = encryptDesEcbBase64('http://aac.saavncdn.com/777/karan_boyfriend_slowed_96.mp4');
+
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('saavn.sumit.co') || url.includes('vercel.app')) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              results: [
+                {
+                  name: 'Boyfriend',
+                  duration: 146,
+                  primaryArtists: 'Diler Kharkiya',
+                  album: { name: 'Boyfriend' },
+                  downloadUrl: [{ quality: '320kbps', link: 'https://aac.saavncdn.com/wrong/diler_320.mp4' }],
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.includes('www.jiosaavn.com/api.php')) {
+        await new Promise((r) => setTimeout(r, 25));
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                title: 'Boyfriend (Slowed + Reverb)',
+                subtitle: 'Karan Aujla - Boyfriend',
+                more_info: {
+                  '320kbps': 'true',
+                  encrypted_media_url: encryptedKaranSlowed,
+                  album: 'Boyfriend',
+                  duration: '146',
+                  artistMap: {
+                    primary_artists: [{ name: 'Karan Aujla' }],
+                  },
+                },
+              },
+              {
+                title: 'Boyfriend',
+                subtitle: 'Karan Aujla, Ikky - Boyfriend',
+                more_info: {
+                  '320kbps': 'true',
+                  encrypted_media_url: encryptedKaranOrig,
+                  album: 'Boyfriend',
+                  duration: '145',
+                  artistMap: {
+                    primary_artists: [{ name: 'Karan Aujla' }],
+                    featured_artists: [{ name: 'Ikky' }],
+                  },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.startsWith('https://aac.saavncdn.com/777/')) {
+        return new Response(new Uint8Array([0, 1]), {
+          status: 206,
+          headers: { 'content-range': 'bytes 0-1/5800000', 'content-type': 'audio/mp4' },
+        });
+      }
+      return new Response('', { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const resolved = await resolveAdFreeSaavnStream({
+        videoId: 'karan-boyfriend-2',
+        title: 'Boyfriend',
+        artist: 'Karan Aujla',
+        durationSec: 145,
+        browserOnly: false,
+      });
+      assert.ok(resolved, 'expected Karan Aujla Boyfriend from official JioSaavn');
+      assert.equal(resolved.url, 'https://aac.saavncdn.com/777/karan_boyfriend_orig_320.mp4');
     } finally {
       globalThis.fetch = originalFetch;
     }

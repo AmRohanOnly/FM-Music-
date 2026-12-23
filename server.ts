@@ -32,6 +32,7 @@ import {
   searchYouTubeMusic,
   USER_AGENT,
 } from './src/services/musicBackendCore.ts';
+import { evaluateSaavnArtistMatch, isGenericChannelOrLabel } from './src/services/saavnStreamResolver.ts';
 
 // Dual-stack ISPs frequently stall on IPv6 before falling back to IPv4 on Windows PCs.
 // Preferring IPv4 first while keeping autoSelectFamily(true) prevents 3-6s fetch/stream stalls.
@@ -395,10 +396,16 @@ export async function startServer(
         if (!item.youtubeId || excludeSet.has(item.youtubeId)) continue;
         try {
           const oe = await fetch(
-            `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${item.youtubeId}&format=json`,
+            `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${encodeURIComponent(item.youtubeId)}&format=json`,
             { signal: AbortSignal.timeout(2500) }
           );
-          if (oe.ok) {
+          const ok = oe.ok;
+          try {
+            await oe.body?.cancel();
+          } catch {
+            // ignore
+          }
+          if (ok) {
             candidates.push(item);
             if (candidates.length >= 4) break;
           }
@@ -1399,10 +1406,16 @@ export async function startServer(
         4
       ).catch(() => []);
       for (const alt of altSearch) {
-        if (alt.youtubeId && !videoIdCandidates.includes(alt.youtubeId)) {
-          videoIdCandidates.push(alt.youtubeId);
-          break;
+        if (!alt.youtubeId || videoIdCandidates.includes(alt.youtubeId)) continue;
+        if (
+          trackMetaOpts.artist &&
+          !isGenericChannelOrLabel(trackMetaOpts.artist) &&
+          !evaluateSaavnArtistMatch(trackMetaOpts.artist, alt.artist || '').matched
+        ) {
+          continue;
         }
+        videoIdCandidates.push(alt.youtubeId);
+        break;
       }
     }
 
@@ -1799,10 +1812,11 @@ export async function startServer(
     const excludeSources = rawExclude
       ? rawExclude.split(',').map((s) => s.trim()).filter(Boolean)
       : [];
+    const parsedDuration = Number(req.query.duration || 0);
     const streamOpts = {
-      title: typeof req.query.title === 'string' ? req.query.title : undefined,
-      artist: typeof req.query.artist === 'string' ? req.query.artist : undefined,
-      durationSec: Number(req.query.duration || 0) || undefined,
+      title: typeof req.query.title === 'string' ? req.query.title.trim() || undefined : undefined,
+      artist: typeof req.query.artist === 'string' ? req.query.artist.trim() || undefined : undefined,
+      durationSec: Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : undefined,
       excludeSources,
     };
     const entry = await extractBestAudioStream(cleanId, forceRefresh, streamOpts);
@@ -1860,10 +1874,11 @@ export async function startServer(
     const excludeSources = rawExclude
       ? rawExclude.split(',').map((s) => s.trim()).filter(Boolean)
       : [];
+    const parsedDuration = Number(req.query.duration || 0);
     const streamOpts = {
-      title: typeof req.query.title === 'string' ? req.query.title : undefined,
-      artist: typeof req.query.artist === 'string' ? req.query.artist : undefined,
-      durationSec: Number(req.query.duration || 0) || undefined,
+      title: typeof req.query.title === 'string' ? req.query.title.trim() || undefined : undefined,
+      artist: typeof req.query.artist === 'string' ? req.query.artist.trim() || undefined : undefined,
+      durationSec: Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : undefined,
     };
 
     const rawReqRange = typeof req.headers.range === 'string' ? req.headers.range : undefined;
@@ -1931,6 +1946,11 @@ export async function startServer(
           return;
         }
         lastStatus = upstream.status;
+        try {
+          await upstream.body?.cancel();
+        } catch {
+          // ignore
+        }
       } catch {
         lastStatus = 502;
       }
@@ -1982,10 +2002,20 @@ export async function startServer(
         signal: AbortSignal.timeout(4500),
       });
       if (!upstream.ok) {
+        try {
+          await upstream.body?.cancel();
+        } catch {
+          // ignore
+        }
         return res.status(upstream.status).end();
       }
       const contentType = upstream.headers.get('content-type') || 'image/jpeg';
       if (!contentType.startsWith('image/')) {
+        try {
+          await upstream.body?.cancel();
+        } catch {
+          // ignore
+        }
         return res.status(415).json({ error: 'Unsupported media type' });
       }
       const buffer = Buffer.from(await upstream.arrayBuffer());

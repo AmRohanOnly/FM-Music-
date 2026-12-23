@@ -105,6 +105,7 @@ import com.fmmusic.client.ui.ImportPlaylistDialog
 import com.fmmusic.client.ui.MusicNoteLogo
 import com.fmmusic.client.model.buildPersonalMixes
 import com.fmmusic.client.model.computeSoundCapsuleSummary
+import com.fmmusic.client.model.isTrackBlocked
 import com.fmmusic.client.ui.ArtistAlbumBrowseSheet
 import com.fmmusic.client.ui.BrowseSheetTarget
 import com.fmmusic.client.ui.CloseIcon
@@ -228,13 +229,13 @@ class MainActivity : ComponentActivity() {
                 val colorScheme = remember(themeSpec, staticAccent) {
                     darkColorScheme(
                         background = themeSpec.background,
-                        surface = Color(0xFF141416),
-                        surfaceContainer = Color(0xFF131316),
-                        surfaceContainerLow = Color(0xFF101012),
-                        surfaceContainerHigh = Color(0xFF18181C),
-                        surfaceContainerHighest = Color(0xFF202025),
-                        surfaceContainerLowest = Color(0xFF0A0A0C),
-                        surfaceVariant = Color(0xFF141416),
+                        surface = themeSpec.surfaceCard,
+                        surfaceContainer = themeSpec.surfaceCard,
+                        surfaceContainerLow = themeSpec.surfaceLow,
+                        surfaceContainerHigh = themeSpec.surfaceElevated,
+                        surfaceContainerHighest = themeSpec.surfaceElevated,
+                        surfaceContainerLowest = themeSpec.background,
+                        surfaceVariant = themeSpec.surfaceCard,
                         surfaceTint = Color.Transparent,
                         primary = staticAccent,
                         onPrimary = if (staticAccent.luminance() > 0.34f) Color(0xFF0A0A0C) else Color.White,
@@ -681,7 +682,15 @@ private fun ModernMusicAppRoot(
     }
 
     // Search query live discovery via InnerTube (re-runs immediately when searchMode toggles)
-    LaunchedEffect(searchQuery, searchMode, homeDiscoveryTracks) {
+    LaunchedEffect(homeDiscoveryTracks) {
+        if (searchQuery.trim().isEmpty()) {
+            searchResults = homeDiscoveryTracks
+            isSearching = false
+            searchError = null
+        }
+    }
+
+    LaunchedEffect(searchQuery, searchMode) {
         val trimmed = searchQuery.trim()
         if (trimmed.isEmpty()) {
             searchResults = homeDiscoveryTracks
@@ -855,9 +864,11 @@ private fun ModernMusicAppRoot(
                 putExtra(Intent.EXTRA_SUBJECT, "${pl.name} - FM Music Playlist")
                 putExtra(Intent.EXTRA_TEXT, exportLines)
             }
-            rootContext.startActivity(
-                Intent.createChooser(shareIntent, "Export Playlist (${pl.name})")
-            )
+            runCatching {
+                rootContext.startActivity(
+                    Intent.createChooser(shareIntent, "Export Playlist (${pl.name})")
+                )
+            }
         }
     }
     val onRenamePlaylistCb = remember { { pl: UserPlaylist -> playlistToRename = pl } }
@@ -1018,12 +1029,15 @@ private fun ModernMusicAppRoot(
 
                 if (NavigationTab.SEARCH in visitedTabs) {
                     KeepAliveTab(visible = currentTab == NavigationTab.SEARCH) {
+                        val visibleSearchResults = remember(searchResults, blockedTrackIds, blockedArtists) {
+                            searchResults.filterNot { isTrackBlocked(it, blockedTrackIds, blockedArtists) }
+                        }
                         SearchScreen(
                             query = searchQuery,
                             searchMode = searchMode,
                             isSearching = isSearching,
                             searchError = searchError,
-                            results = searchResults,
+                            results = visibleSearchResults,
                             favorites = favorites,
                             activeTrackId = if (currentTab == NavigationTab.SEARCH) activeTrackId else null,
                             suggestions = if (searchQuery.trim() == suppressSuggestionsForQuery) emptyList() else searchSuggestions,
@@ -1031,6 +1045,7 @@ private fun ModernMusicAppRoot(
                             isGenuineSpotifySuggestions = isGenuineSpotifySuggestions,
                             spotifyPlaylistLabel = spotifyPlaylistLabel,
                             isTabVisible = currentTab == NavigationTab.SEARCH,
+                            listState = searchListState,
                             bottomContentPadding = floatingBottomPad,
                             onQueryChange = {
                                 suppressSuggestionsForQuery = null
@@ -1118,7 +1133,7 @@ private fun ModernMusicAppRoot(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 88.dp)
+                .padding(start = 24.dp, end = 24.dp, bottom = if (hasMedia) 158.dp else 88.dp)
         ) {
             Surface(
                 shape = RoundedCornerShape(24.dp),
@@ -1162,7 +1177,7 @@ private fun ModernMusicAppRoot(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 88.dp)
+                .padding(start = 18.dp, end = 18.dp, bottom = if (hasMedia) 158.dp else 88.dp)
         ) {
             lastDownloadError?.let { dlErr ->
                 Surface(
@@ -1289,8 +1304,13 @@ private fun ModernMusicAppRoot(
         val currentTrack by remember(playbackManager) {
             playbackManager.state.map { it.currentTrack }.distinctUntilChanged()
         }.collectAsState(initial = playbackManager.state.value.currentTrack)
+        val communityTracks = remember(suggestedTracks, homeDiscoveryTracks, listeningHistory, blockedTrackIds, blockedArtists) {
+            (suggestedTracks + homeDiscoveryTracks + listeningHistory)
+                .distinctBy { it.id }
+                .filterNot { isTrackBlocked(it, blockedTrackIds, blockedArtists) }
+        }
         CommunitySocialSheet(
-            curatedCommunityTracks = (suggestedTracks + homeDiscoveryTracks + listeningHistory).distinctBy { it.id },
+            curatedCommunityTracks = communityTracks,
             currentTrack = currentTrack,
             sessionState = sessionState,
             onPlayTrack = { t, q -> playbackManager.playTrack(t, q) },
@@ -1453,11 +1473,13 @@ private fun ModernMusicAppRoot(
 
     if (showHandoffSheet) {
         val playbackState by playbackManager.state.collectAsState()
+        val liveProgressPair by playbackManager.progressState.collectAsState()
+        val livePosMs = maxOf(liveProgressPair.first, playbackState.currentPositionMs).coerceAtLeast(0L)
         WifiHandoffSheet(
             savedPeerUrl = savedHandoffPeerUrl,
             currentTrack = playbackState.currentTrack,
             queue = playbackState.queue,
-            positionSec = (playbackState.currentPositionMs / 1000L).toInt(),
+            positionSec = (livePosMs / 1000L).toInt(),
             playlists = playlists,
             onDiscoverPeers = { app.innerTubeService.discoverLanPeers() },
             onSavePeerUrl = { app.setHandoffPeerUrl(it) },

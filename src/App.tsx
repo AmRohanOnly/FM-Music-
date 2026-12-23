@@ -239,7 +239,7 @@ function MiniPlayerProgressBar() {
       : 0;
 
   return (
-    <div className="h-[2.5px] w-full bg-[var(--fm-glass-border)]">
+    <div className="h-[2px] w-full bg-[var(--fm-text)]/12">
       <div
         className="h-full bg-[var(--fm-accent)] transition-[width] duration-200"
         style={{ width: `${pct}%` }}
@@ -1618,7 +1618,7 @@ export function App() {
   }
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden flex flex-col bg-[var(--fm-bg)] text-[var(--fm-text)] select-none">
+    <div className="relative fm-app-shell w-screen overflow-hidden flex flex-col bg-[var(--fm-bg)] text-[var(--fm-text)] select-none">
       {/* Calm Artwork Top Tint (Liquid Glass) or Legacy Theme Orbs */}
       {themeId === 'apple-liquid-glass' ? (
         playerState.currentTrack && dynamicAccentHex ? (
@@ -1656,7 +1656,7 @@ export function App() {
         <div
           className={`relative z-40 h-9 shrink-0 ${
             (window as any)?.fmDesktop?.platform === 'darwin' ? 'pl-20 pr-4' : 'px-4'
-          } flex items-center gap-2 border-b border-[var(--fm-glass-border)] bg-black/80 backdrop-blur-md`}
+          } flex items-center gap-2 border-b border-[var(--fm-glass-border)] bg-[var(--fm-header-bg)] backdrop-blur-md`}
           style={{ WebkitAppRegion: 'drag' } as any}
         >
           <img src={publicAssetUrl('app-icon.svg')} alt="" className="w-4 h-4 rounded" />
@@ -1677,7 +1677,13 @@ export function App() {
           updateAvailable={Boolean(updateResult?.updateAvailable)}
           topOffsetPx={isElectron && !hasNativeTitleBar ? 36 : 0}
           onOpenChange={setIsSidebarOpen}
-          onTogglePin={() => setIsSidebarPinned((p) => !p)}
+          onTogglePin={() => {
+            setIsSidebarPinned((prev) => {
+              const next = !prev;
+              if (!next) setIsSidebarOpen(true);
+              return next;
+            });
+          }}
           onSelectTab={setCurrentTab}
           onFocusSearch={() => setSearchFocusTick((n) => n + 1)}
           onOpenQueue={() => setShowQueue(true)}
@@ -1873,12 +1879,26 @@ export function App() {
       </main>
       </div>
 
+      {/* Subtle bottom fade behind floating Liquid Glass mini-player */}
+      {themeId === 'apple-liquid-glass' && playerState.currentTrack && !(showNowPlaying && playerState.currentTrack) && (
+        <div
+          aria-hidden="true"
+          className={`fm-bottom-fade pointer-events-none fixed right-0 bottom-0 h-28 z-[15] left-0 transition-[left] duration-200 ${
+            isSidebarPinned ? 'md:left-[232px]' : ''
+          }`}
+        />
+      )}
+
       {/* Bottom Dock: Floating Liquid Glass Mini-Player + Stadium Pill Navigation */}
       <div
         className={
           themeId === 'apple-liquid-glass'
-            ? 'pointer-events-none fixed inset-x-0 bottom-0 z-20 px-3 md:px-6 pb-3 fm-safe-bottom flex flex-col items-center gap-2'
-            : 'relative z-10 shrink-0 bg-[var(--fm-bg)] fm-safe-bottom'
+            ? `pointer-events-none fixed inset-x-0 bottom-0 z-20 px-3 md:px-6 pb-3 fm-safe-bottom flex flex-col items-center gap-2 transition-[padding] duration-200 ${
+                isSidebarPinned && !(showNowPlaying && playerState.currentTrack) ? 'md:pl-[256px]' : ''
+              }`
+            : `relative z-20 shrink-0 bg-[var(--fm-bg)] fm-safe-bottom transition-[padding] duration-200 ${
+                isSidebarPinned && !(showNowPlaying && playerState.currentTrack) ? 'md:pl-[232px]' : ''
+              }`
         }
       >
         {playerState.currentTrack && (
@@ -2002,7 +2022,7 @@ export function App() {
                       value={playerState.isMuted ? 0 : playerState.volume}
                       aria-label="Mini player volume"
                       onChange={(e) => inAppPlayer.setVolume(Number(e.target.value))}
-                      className="w-16 h-1 rounded-full appearance-none cursor-pointer bg-[var(--fm-glass-border)] accent-[var(--fm-accent)]"
+                      className="w-16 h-1 rounded-full appearance-none cursor-pointer bg-[var(--fm-text)]/18 accent-[var(--fm-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fm-accent)]/50"
                     />
                   </div>
 

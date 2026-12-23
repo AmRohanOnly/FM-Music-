@@ -150,7 +150,7 @@ export function SearchView({
     showSuggestions && query.trim().length > 0 && visibleSuggestions.length > 0;
 
   return (
-    <div className="h-full overflow-y-auto px-4 sm:px-6 md:px-8 pt-4 pb-[calc(13.5rem+env(safe-area-inset-bottom,0px))]">
+    <div className="h-full overflow-y-auto px-4 sm:px-6 md:px-8 pt-4 pb-[calc(13.5rem+env(safe-area-inset-bottom,0px))] md:pb-[calc(9.5rem+env(safe-area-inset-bottom,0px))]">
       <div className="max-w-[1440px] mx-auto">
         <div className="flex items-center justify-between gap-3 mb-4">
           <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight text-[var(--fm-text)]">
@@ -442,7 +442,7 @@ export function SearchView({
                     onPlayTrack(track, [track]);
                   }
                 }}
-                className={`flex items-center gap-3 p-2 rounded-xl cursor-pointer transition-colors ${
+                className={`flex items-center gap-3 p-2 rounded-xl cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--fm-accent)]/50 ${
                   isActive
                     ? 'bg-[var(--fm-surface-hover)]'
                     : 'hover:bg-[var(--fm-surface-card)]'

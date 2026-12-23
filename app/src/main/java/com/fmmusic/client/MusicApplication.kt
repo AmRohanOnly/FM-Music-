@@ -1402,9 +1402,9 @@ class MusicApplication : Application() {
                 }
             }
             if (cust.has("loudnessNormalization")) {
-                com.fmmusic.client.ui.MusicEqualizerController.setLoudnessNormalization(
-                    cust.optBoolean("loudnessNormalization", true)
-                )
+                val enabled = cust.optBoolean("loudnessNormalization", true)
+                com.fmmusic.client.ui.MusicEqualizerController.setLoudnessNormalization(enabled)
+                setLoudnessNormalizationEnabled(enabled)
             }
             if (cust.has("hapticFeedbackEnabled")) {
                 setHapticFeedbackEnabled(cust.optBoolean("hapticFeedbackEnabled", true))
@@ -1959,8 +1959,8 @@ class MusicApplication : Application() {
                         val wrote = runCatching {
                             contentResolver.openOutputStream(itemUri)?.use { out ->
                                 stagingFile.inputStream().use { input -> input.copyTo(out) }
-                            }
-                            true
+                                true
+                            } ?: false
                         }.getOrDefault(false)
                         if (wrote) {
                             val doneValues = ContentValues().apply {
@@ -1977,10 +1977,16 @@ class MusicApplication : Application() {
                 if (savedLocation == null) {
                     val destDir = getPublicMusicDownloadFolder()
                     val destFile = File(destDir, fileName)
-                    stagingFile.inputStream().use { input ->
-                        FileOutputStream(destFile).use { output -> input.copyTo(output) }
+                    val copiedOk = runCatching {
+                        stagingFile.inputStream().use { input ->
+                            FileOutputStream(destFile).use { output -> input.copyTo(output) }
+                        }
+                        true
+                    }.getOrDefault(false)
+                    if (!copiedOk) {
+                        runCatching { if (destFile.exists()) destFile.delete() }
                     }
-                    if (destFile.exists() && destFile.length() > 0L) {
+                    if (copiedOk && destFile.exists() && destFile.length() > 0L) {
                         MediaScannerConnection.scanFile(
                             this@MusicApplication,
                             arrayOf(destFile.absolutePath),

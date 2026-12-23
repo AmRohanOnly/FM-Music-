@@ -514,7 +514,12 @@ object ArtworkPaletteCache {
                 if (bytes.isEmpty()) return@withPermit null
                 cachedDisk?.let { file ->
                     runCatching {
-                        file.writeBytes(bytes)
+                        val tmpFile = File(file.parentFile, "${file.name}.${Thread.currentThread().id}.tmp")
+                        tmpFile.writeBytes(bytes)
+                        if (!tmpFile.renameTo(file)) {
+                            file.writeBytes(bytes)
+                            tmpFile.delete()
+                        }
                         scheduleDiskCacheTrim(file.parentFile)
                     }
                 }
@@ -990,6 +995,7 @@ object MusicEqualizerController {
     fun saveCustomPreset(rawName: String): Boolean {
         val clean = rawName.trim()
         if (clean.isBlank()) return false
+        if (EqualizerPresets.any { it.name.equals(clean, ignoreCase = true) }) return false
         val spec = EqPresetSpec(clean, bandGainsDb.toList())
         customPresets.removeAll { it.name.equals(clean, ignoreCase = true) }
         customPresets.add(spec)

@@ -37,7 +37,7 @@ const SHORTCUT_GROUPS: Array<{
       { keys: ['L'], action: 'Like / Unlike current song' },
       { keys: ['Y'], action: 'Open Now Playing Lyrics' },
       { keys: ['Q'], action: 'Toggle Up Next Queue' },
-      { keys: ['Ctrl+F'], action: 'Jump to Search (Cmd+F on Mac)' },
+      { keys: ['Ctrl+K', 'Ctrl+F'], action: 'Jump to Search (⌘K / ⌘F on Mac)' },
       { keys: ['Esc'], action: 'Close dialog or go Back on mobile' },
     ],
   },

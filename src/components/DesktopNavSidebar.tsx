@@ -22,7 +22,7 @@ interface DesktopNavSidebarProps {
   currentTab: DesktopNavTab;
   isPinned: boolean;
   isOpen: boolean;
-  hasCurrentTrack: boolean;
+  hasCurrentTrack?: boolean;
   queueCount: number;
   updateAvailable: boolean;
   topOffsetPx: number;
@@ -44,7 +44,7 @@ export function DesktopNavSidebar({
   currentTab,
   isPinned,
   isOpen,
-  hasCurrentTrack,
+  hasCurrentTrack: _hasCurrentTrack,
   queueCount,
   updateAvailable,
   topOffsetPx,
@@ -84,7 +84,6 @@ export function DesktopNavSidebar({
   }, []);
 
   const visible = isPinned || isOpen;
-  const bottomOffsetPx = hasCurrentTrack ? 86 : 0;
 
   const primaryItems: Array<{
     id: DesktopNavTab;
@@ -128,8 +127,8 @@ export function DesktopNavSidebar({
             cancelClose();
             onOpenChange(true);
           }}
-          style={{ top: topOffsetPx, bottom: bottomOffsetPx }}
-          className="fixed left-0 z-30 w-4 flex items-center justify-start group cursor-pointer"
+          style={{ top: topOffsetPx, bottom: 0 }}
+          className="fixed left-0 z-[35] w-4 flex items-center justify-start group cursor-pointer"
         >
           <button
             type="button"
@@ -145,9 +144,22 @@ export function DesktopNavSidebar({
             }}
             className="w-4 h-28 flex items-center justify-center focus:outline-none cursor-pointer"
           >
-            <span className="fm-sidebar-edge-handle w-1 h-12 rounded-full bg-[var(--fm-text-muted)]/35 group-hover:bg-[var(--fm-accent)] group-hover:h-16 group-focus-within:bg-[var(--fm-accent)]" />
+            <span className="fm-sidebar-edge-handle w-1 h-12 rounded-full bg-[var(--fm-text-muted)]/35 group-hover:bg-[var(--fm-accent)] group-hover:h-16 group-focus-within:bg-[var(--fm-accent)] group-focus-within:h-16" />
           </button>
         </div>
+      )}
+
+      {/* Subtle click-to-dismiss backdrop scrim while auto-hide overlay drawer is open */}
+      {!isPinned && visible && (
+        <div
+          aria-hidden="true"
+          onClick={() => {
+            cancelClose();
+            onOpenChange(false);
+          }}
+          style={{ top: topOffsetPx, bottom: 0 }}
+          className="fm-sidebar-scrim fixed inset-x-0 z-[32] bg-black/45 backdrop-blur-[1.5px]"
+        />
       )}
 
       {/* Auto-hiding left navigation drawer / pinned rail */}
@@ -179,15 +191,15 @@ export function DesktopNavSidebar({
             onOpenChange(false);
           }
         }}
-        style={{ top: topOffsetPx, bottom: bottomOffsetPx }}
-        className={`fm-desktop-sidebar fixed left-0 z-30 w-[232px] flex flex-col border-r border-[var(--fm-glass-border)] bg-[var(--fm-header-bg)] backdrop-blur-2xl ${
+        style={{ top: topOffsetPx, bottom: 0 }}
+        className={`fm-desktop-sidebar fixed left-0 z-[35] w-[232px] flex flex-col border-r border-[var(--fm-sidebar-border,var(--fm-glass-border))] bg-[var(--fm-sidebar-bg,var(--fm-bg-elevated))] backdrop-blur-2xl ${
           visible
-            ? `translate-x-0 ${isPinned ? 'shadow-none' : 'shadow-2xl shadow-black/45'}`
+            ? `translate-x-0 ${isPinned ? 'shadow-none' : 'shadow-2xl shadow-black/60'}`
             : '-translate-x-full pointer-events-none'
         }`}
       >
         {/* Sidebar Header */}
-        <div className="h-14 px-3.5 flex items-center justify-between gap-2 border-b border-[var(--fm-glass-border)] shrink-0">
+        <div className="h-14 px-3.5 flex items-center justify-between gap-2 border-b border-[var(--fm-sidebar-border,var(--fm-glass-border))] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src={publicAssetUrl('app-icon.svg')}
@@ -242,7 +254,7 @@ export function DesktopNavSidebar({
             })}
           </div>
 
-          <div className="border-t border-[var(--fm-glass-border)] pt-3 space-y-0.5">
+          <div className="border-t border-[var(--fm-sidebar-border,var(--fm-glass-border))] pt-3 space-y-0.5">
             <div className="px-3 pb-1.5 text-[11px] font-medium text-[var(--fm-text-muted)]">
               Shortcuts
             </div>
@@ -255,7 +267,7 @@ export function DesktopNavSidebar({
                   onClick();
                   if (!isPinned) onOpenChange(false);
                 }}
-                className="w-full h-9 px-3 rounded-xl flex items-center gap-3 text-[13px] font-medium text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] hover:bg-[var(--fm-surface-hover)] transition-colors cursor-pointer"
+                className="w-full h-9 px-3 rounded-xl flex items-center gap-3 text-[13px] font-medium text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] hover:bg-[var(--fm-surface-hover)] transition-[color,background-color,box-shadow] cursor-pointer"
               >
                 <Icon className="w-4 h-4 shrink-0" />
                 <span className="flex-1 text-left truncate">{label}</span>
@@ -270,7 +282,7 @@ export function DesktopNavSidebar({
         </div>
 
         {/* Bottom Actions */}
-        <div className="p-2.5 border-t border-[var(--fm-glass-border)] space-y-1 shrink-0">
+        <div className="p-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] border-t border-[var(--fm-sidebar-border,var(--fm-glass-border))] space-y-1 shrink-0">
           {onInstallApp && (
             <button
               type="button"
@@ -292,7 +304,7 @@ export function DesktopNavSidebar({
               onOpenProfile();
               if (!isPinned) onOpenChange(false);
             }}
-            className="w-full h-9 px-3 rounded-xl flex items-center gap-3 text-[13px] font-medium text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] hover:bg-[var(--fm-surface-hover)] transition-colors cursor-pointer"
+            className="w-full h-9 px-3 rounded-xl flex items-center gap-3 text-[13px] font-medium text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] hover:bg-[var(--fm-surface-hover)] transition-[color,background-color,box-shadow] cursor-pointer"
           >
             <Settings className="w-4 h-4 shrink-0" />
             <span className="flex-1 text-left truncate">Settings</span>

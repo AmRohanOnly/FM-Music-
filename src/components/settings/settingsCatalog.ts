@@ -188,7 +188,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     sectionId: 'timers-shortcuts',
     title: 'Keyboard shortcuts',
     subtitle: 'Full desktop hotkeys for playback, volume, lyrics, queue, and search',
-    keywords: ['keyboard', 'shortcut', 'hotkey', 'kbd', 'space', 'ctrl+f', 'seek'],
+    keywords: ['keyboard', 'shortcut', 'hotkey', 'kbd', 'space', 'ctrl+k', 'ctrl+f', 'seek'],
   },
   {
     id: 'search-offline-storage',

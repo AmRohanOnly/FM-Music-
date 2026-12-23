@@ -172,7 +172,7 @@ class PlaybackService : MediaLibraryService() {
                         st.isPlaying == lastIslandPlaying &&
                         isLiked == lastIslandLiked &&
                         st.isShuffled == lastIslandShuffled
-                    if (sameMeta && st.isPlaying && posSec == lastIslandPosSec) {
+                    if (sameMeta && posSec == lastIslandPosSec) {
                         return@collect
                     }
                     lastIslandTrackId = track?.id
@@ -485,7 +485,7 @@ class PlaybackService : MediaLibraryService() {
         if (loadingArtworkUrl == thumbUrl) return
         loadingArtworkUrl = thumbUrl
         serviceScope.launch {
-            val entry = ArtworkPaletteCache.loadOrFetch(thumbUrl)
+            val entry = ArtworkPaletteCache.loadOrFetch(thumbUrl, maxDimPx = 512)
             if (loadingArtworkUrl == thumbUrl) {
                 loadingArtworkUrl = null
             }
@@ -989,11 +989,11 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             isForPlayback: Boolean
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-            val resumeEntry = app.continueListening.value.firstOrNull()
+            val resumeEntry = app.continueListening.value.firstOrNull { !app.isTrackBlocked(it.track) }
             val candidateTrack = playbackManager.state.value.currentTrack
                 ?: resumeEntry?.track
-                ?: app.listeningHistory.value.firstOrNull()
-                ?: app.favoriteTracks.value.values.firstOrNull()
+                ?: app.listeningHistory.value.firstOrNull { !app.isTrackBlocked(it) }
+                ?: app.favoriteTracks.value.values.firstOrNull { !app.isTrackBlocked(it) }
             if (candidateTrack == null) {
                 return super.onPlaybackResumption(mediaSession, controller, isForPlayback)
             }
@@ -1366,7 +1366,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun play() {
-            if (super.getMediaItemCount() > 0) {
+            if (playbackManager.state.value.errorMessage.isNullOrBlank() && super.getMediaItemCount() > 0) {
                 super.play()
             } else {
                 playbackManager.retryCurrentTrack()

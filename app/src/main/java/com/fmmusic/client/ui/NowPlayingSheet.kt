@@ -58,6 +58,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -149,8 +151,12 @@ fun NowPlayingExpandedSheet(
     var mediaMode by remember { mutableStateOf(NowPlayingMediaMode.AUDIO) }
     var showSyncedLyrics by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = showSyncedLyrics) {
-        showSyncedLyrics = false
+    BackHandler(enabled = true) {
+        if (showSyncedLyrics) {
+            showSyncedLyrics = false
+        } else {
+            onDismiss()
+        }
     }
 
     val baseDurationMs = remember(state.durationMs, track.durationSeconds) {
@@ -281,10 +287,8 @@ fun NowPlayingExpandedSheet(
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x1EFFFFFF))
-                            .border(1.dp, Color(0x1AFFFFFF), CircleShape)
-                            .clickable { onOpenOverflowMenu(track) },
+                            .liquidGlassSurface(CircleShape, palette)
+                            .springClickable(pressedScale = 0.90f) { onOpenOverflowMenu(track) },
                         contentAlignment = Alignment.Center
                     ) {
                         MoreVertIcon(modifier = Modifier.size(18.dp), tint = Color.White)
@@ -745,7 +749,10 @@ fun NowPlayingExpandedSheet(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         QueueMusicIcon(modifier = Modifier.size(15.dp), tint = palette.accent)
                         Spacer(modifier = Modifier.width(6.dp))
-                        val nextCount = state.queue.size + state.suggestedTracks.size
+                        val queueIds = remember(state.queue) {
+                            state.queue.mapTo(mutableSetOf()) { it.id }
+                        }
+                        val nextCount = state.queue.size + state.suggestedTracks.count { it.id !in queueIds }
                         Text(
                             text = "Queue ($nextCount)",
                             fontSize = 12.sp,
@@ -1736,7 +1743,7 @@ private fun ActiveSyncedLyricText(
 ) {
     // Isolates 250ms progress collection solely to the active line so the rest of the LazyColumn never recomposes.
     val progressPair by MusicApplication.instance.playbackManager.progressState.collectAsState()
-    val adjustedPos = progressPair.first + offsetMs
+    val adjustedPos = progressPair.first + offsetMs + 180L
     val span = (endMs - startMs).coerceAtLeast(1200L)
     val frac = ((adjustedPos - startMs).toFloat() / span.toFloat()).coerceIn(0.12f, 1.0f)
 
@@ -1814,6 +1821,7 @@ private fun LyricsOptionsModalSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -1899,7 +1907,7 @@ private fun LyricsOptionsModalSheet(
                     )
                     Text("Translation", fontSize = 12.sp, color = Color.White.copy(alpha = 0.7f))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(LyricsLanguageMode.values().toList(), key = { it.id }) { mode ->
+                        items(LyricsLanguageMode.entries, key = { it.id }) { mode ->
                             val selected = mode.id == lyricsLangId
                             Box(
                                 modifier = Modifier
@@ -2045,73 +2053,101 @@ private fun LyricsOptionsModalSheet(
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color(0x1EFFFFFF))
                             .clickable { onAdjustOffset(-250L) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Text("-0.25s", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    }
+                    if (lyricsOffsetMs != 0L) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.accentContainer)
+                                .clickable { onAdjustOffset(-lyricsOffsetMs) }
+                                .padding(horizontal = 9.dp, vertical = 6.dp)
+                        ) {
+                            Text("Reset", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.accent)
+                        }
                     }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color(0x1EFFFFFF))
                             .clickable { onAdjustOffset(250L) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Text("+0.25s", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                     }
                 }
             }
 
-            // Bottom Copy Preview Row (Screenshot 5)
-            Row(
+            // Lyrics Text Size & Alignment controls (two clean non-cramped rows)
+            val appRef = MusicApplication.instance
+            val fontScaleVal by appRef.lyricsFontScale.collectAsState()
+            val alignVal by appRef.lyricsAlign.collectAsState()
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val appRef = MusicApplication.instance
-                val fontScaleVal by appRef.lyricsFontScale.collectAsState()
-                val alignVal by appRef.lyricsAlign.collectAsState()
-                listOf("COMPACT" to "Small", "LARGE" to "Large", "XLARGE" to "XL").forEach { (id, lbl) ->
-                    val active = fontScaleVal == id
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (active) palette.accent else Color(0x1EFFFFFF))
-                            .clickable { appRef.setLyricsFontScale(id) }
-                            .padding(vertical = 7.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = lbl,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (active) palette.onAccent else Color.White
-                        )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Size", fontSize = 12.sp, color = Color.White.copy(alpha = 0.65f), modifier = Modifier.width(38.dp))
+                    listOf("COMPACT" to "Small", "LARGE" to "Large", "XLARGE" to "XL").forEach { (id, lbl) ->
+                        val active = fontScaleVal == id
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) palette.accent else Color(0x1EFFFFFF))
+                                .border(1.dp, if (active) palette.accent else Color(0x18FFFFFF), RoundedCornerShape(10.dp))
+                                .clickable { appRef.setLyricsFontScale(id) }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = lbl,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                color = if (active) palette.onAccent else Color.White
+                            )
+                        }
                     }
                 }
-                listOf("LEFT" to "Left", "CENTER" to "Center").forEach { (id, lbl) ->
-                    val active = alignVal == id
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (active) palette.accent else Color(0x1EFFFFFF))
-                            .clickable { appRef.setLyricsAlign(id) }
-                            .padding(vertical = 7.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = lbl,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (active) palette.onAccent else Color.White
-                        )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Align", fontSize = 12.sp, color = Color.White.copy(alpha = 0.65f), modifier = Modifier.width(38.dp))
+                    listOf("LEFT" to "Left", "CENTER" to "Center").forEach { (id, lbl) ->
+                        val active = alignVal == id
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) palette.accent else Color(0x1EFFFFFF))
+                                .border(1.dp, if (active) palette.accent else Color(0x18FFFFFF), RoundedCornerShape(10.dp))
+                                .clickable { appRef.setLyricsAlign(id) }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = lbl,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                color = if (active) palette.onAccent else Color.White
+                            )
+                        }
                     }
                 }
             }
@@ -2202,5 +2238,5 @@ fun formatDurationMs(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
     val mins = totalSec / 60L
     val secs = totalSec % 60L
-    return "%d:%02d".format(mins, secs)
+    return "%d:%02d".format(java.util.Locale.US, mins, secs)
 }

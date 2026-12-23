@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -231,6 +232,11 @@ fun LibraryScreen(
         }
     }
 
+    val filteredUserPlaylists = remember(userPlaylists, inlineQuery) {
+        val q = inlineQuery.trim().lowercase()
+        if (q.isEmpty()) userPlaylists else userPlaylists.filter { it.name.lowercase().contains(q) }
+    }
+
     val activePlaylist = userPlaylists.firstOrNull { it.id == activeUserPlaylistId }
 
     Box(
@@ -267,7 +273,7 @@ fun LibraryScreen(
                 val detailSubtitle = when (kind) {
                     SmartCollectionKind.CACHED -> {
                         val mb = cachedSizeBytes / (1024f * 1024f)
-                        "${tracksForKind.size} songs • ${"%.1f".format(mb)} MB cached"
+                        "${tracksForKind.size} songs • ${"%.1f".format(java.util.Locale.US, mb)} MB cached"
                     }
                     SmartCollectionKind.DOWNLOADED ->
                         "${tracksForKind.size} songs • Saved in ${com.fmmusic.client.MusicApplication.PUBLIC_DOWNLOAD_FOLDER_DISPLAY}"
@@ -366,9 +372,7 @@ fun LibraryScreen(
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.surfaceCard)
-                                    .border(1.dp, palette.borderSubtle, CircleShape)
+                                    .liquidGlassSurface(CircleShape, palette)
                                     .clickable { onOpenSettingsClick() },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -561,7 +565,7 @@ fun LibraryScreen(
 
                                     SmartAutoPlaylistBentoCard(
                                         kind = SmartCollectionKind.CACHED,
-                                        metaText = "${SmartCollectionKind.CACHED.subtitlePrefix} • ${"%.1f".format(cachedMb)} MB",
+                                        metaText = "${SmartCollectionKind.CACHED.subtitlePrefix} • ${"%.1f".format(java.util.Locale.US, cachedMb)} MB",
                                         modifier = Modifier.weight(1f),
                                         onClick = { activeSmartKind = SmartCollectionKind.CACHED }
                                     ) {
@@ -596,7 +600,7 @@ fun LibraryScreen(
                         }
 
                         // Custom User Playlists
-                        if (userPlaylists.isNotEmpty()) {
+                        if (filteredUserPlaylists.isNotEmpty()) {
                             item {
                                 Text(
                                     text = "Your playlists",
@@ -606,7 +610,7 @@ fun LibraryScreen(
                                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                                 )
                             }
-                            items(userPlaylists, key = { "upl_${it.id}" }) { playlist ->
+                            items(filteredUserPlaylists, key = { "upl_${it.id}" }) { playlist ->
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -653,7 +657,7 @@ fun LibraryScreen(
                                                 .background(palette.surfaceElevated)
                                                 .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
                                                 .clickable { onExportPlaylistClick(playlist) }
-                                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                                                .padding(horizontal = 10.dp, vertical = 6.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
@@ -665,17 +669,18 @@ fun LibraryScreen(
                                                 .clip(RoundedCornerShape(50))
                                                 .background(palette.accentContainer)
                                                 .clickable { onRenamePlaylistClick(playlist) }
-                                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                                                .padding(horizontal = 10.dp, vertical = 6.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Remove",
-                                            fontSize = 11.sp,
-                                            color = palette.textMuted,
+                                        Box(
                                             modifier = Modifier
-                                                .clickable { onDeletePlaylistClick(playlist) }
-                                                .padding(horizontal = 4.dp, vertical = 5.dp)
-                                        )
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .clickable { onDeletePlaylistClick(playlist) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CloseIcon(modifier = Modifier.size(13.dp), tint = palette.textMuted)
+                                        }
                                     }
                                 }
                             }
@@ -719,7 +724,7 @@ fun LibraryScreen(
                                     )
                                 }
                             } else {
-                                items(podTracks, key = { "pod_${it.id}" }) { track ->
+                                itemsIndexed(podTracks, key = { idx, t -> "pod_${idx}_${t.id}" }) { _, track ->
                                     LibraryTrackListRow(
                                         track = track,
                                         isActive = track.id == activeTrackId,
@@ -789,7 +794,7 @@ fun LibraryScreen(
                                     }
                                 }
                             } else {
-                                items(sortedKnownTracks, key = { "lib_t_${it.id}" }) { track ->
+                                itemsIndexed(sortedKnownTracks, key = { idx, t -> "lib_t_${idx}_${t.id}" }) { _, track ->
                                     LibraryTrackListRow(
                                         track = track,
                                         isActive = track.id == activeTrackId,
@@ -1108,7 +1113,10 @@ private fun LibraryDetailView(
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(accentGradient.first().copy(alpha = 0.45f), palette.background)
+                            colors = listOf(
+                                accentGradient.first().copy(alpha = 0.45f),
+                                if (palette.isLiquidGlass) Color.Transparent else palette.background
+                            )
                         )
                     )
                     .padding(horizontal = 20.dp, vertical = 16.dp)
@@ -1122,9 +1130,7 @@ private fun LibraryDetailView(
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
-                                .clip(CircleShape)
-                                .background(palette.surfaceCard.copy(alpha = 0.85f))
-                                .border(1.dp, palette.borderSubtle, CircleShape)
+                                .liquidGlassSurface(CircleShape, palette)
                                 .clickable(onClick = onBack),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1266,7 +1272,7 @@ private fun LibraryDetailView(
                 )
             }
         } else {
-            items(tracks, key = { "det_${title}_${it.id}" }) { track ->
+            itemsIndexed(tracks, key = { idx, t -> "det_${title}_${idx}_${t.id}" }) { _, track ->
                 LibraryTrackListRow(
                     track = track,
                     isActive = track.id == activeTrackId,
@@ -1360,7 +1366,7 @@ private fun LocalSongsFolderPanel(
                         .clip(RoundedCornerShape(50))
                         .background(palette.surfaceCard)
                         .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
-                        .clickable(onClick = onRescanClick)
+                        .clickable(enabled = !isScanning, onClick = onRescanClick)
                         .padding(horizontal = 11.dp, vertical = 6.dp)
                 ) {
                     Text(

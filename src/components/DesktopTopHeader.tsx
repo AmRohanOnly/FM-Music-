@@ -93,8 +93,14 @@ export function DesktopTopHeader({
   const showDropdown =
     isFocused && !isSearchTabActive && query.trim().length > 0 && suggestions.length > 0;
 
+  const isMac =
+    typeof navigator !== 'undefined' &&
+    /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || '');
+  const shortcutLabel = isMac ? '⌘K' : 'Ctrl K';
+  const shortcutTitle = isMac ? 'Search (⌘K or ⌘F)' : 'Search (Ctrl+K or Ctrl+F)';
+
   return (
-    <header className="hidden md:flex relative z-20 h-14 shrink-0 px-4 lg:px-6 items-center justify-between gap-4 border-b border-[var(--fm-glass-border)] bg-[var(--fm-header-bg)]/95 backdrop-blur-xl">
+    <header className="hidden md:flex relative z-20 h-14 shrink-0 px-4 lg:px-6 items-center justify-between gap-2.5 lg:gap-4 border-b border-[var(--fm-glass-border)] bg-[var(--fm-header-bg)] backdrop-blur-xl">
       {/* Left: Menu trigger + Brand */}
       <div className="flex items-center gap-2.5 shrink-0 min-w-0">
         <button
@@ -221,8 +227,11 @@ export function DesktopTopHeader({
             </button>
           ) : (
             !isFocused && (
-              <kbd className="hidden lg:inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[10px] font-medium text-[var(--fm-text-muted)] shrink-0">
-                Ctrl F
+              <kbd
+                title={shortcutTitle}
+                className="hidden lg:inline-flex items-center px-1.5 py-0.5 rounded-md bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] text-[10px] font-medium text-[var(--fm-text-muted)] shrink-0 tracking-tight"
+              >
+                {shortcutLabel}
               </kbd>
             )
           )}

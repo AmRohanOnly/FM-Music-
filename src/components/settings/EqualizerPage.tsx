@@ -62,8 +62,8 @@ export function EqualizerPage({
       >
         <SettingsSectionHeader
           icon={AudioLines}
-          title="Acoustic & soundstage guide"
-          description="How the 3-band WebAudio filter chain shapes direct playback"
+          title="Sound guide"
+          description="How the 3-band equalizer shapes your audio"
           rightSlot={
             <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[var(--fm-text-muted)]">
               <Sliders className="w-3 h-3 text-[var(--fm-accent)]" />

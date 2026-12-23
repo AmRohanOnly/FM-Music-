@@ -128,7 +128,7 @@ export function LibraryBackupPage({
     typeof window !== 'undefined' &&
     (isNativeAppShell() || ['127.0.0.1', 'localhost'].includes(window.location.hostname.toLowerCase()));
   const resolvedDirectory =
-    downloadsDirectory || (isLocalHost ? 'Music\\FM Music' : 'Browser IndexedDB Storage');
+    downloadsDirectory || (isLocalHost ? 'Music\\FM Music' : 'Browser Storage');
   const displayBytes = offlineStorageBytes ?? estimatedUsageBytes;
 
   const getPayload = () =>

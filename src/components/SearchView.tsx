@@ -229,7 +229,7 @@ export function SearchView({
               }}
               placeholder={
                 searchMode === 'youtube'
-                  ? 'Search YouTube videos, live, covers, remixes'
+                  ? 'Search videos, live, covers, remixes'
                   : 'Songs, artists, podcasts, or links'
               }
               className="flex-1 min-w-0 bg-transparent text-sm text-[var(--fm-text)] placeholder:text-[var(--fm-text-muted)] focus:outline-none"
@@ -367,7 +367,7 @@ export function SearchView({
           <h2 className="text-base font-semibold text-[var(--fm-text)] tabular-nums">
             {query.trim()
               ? searchMode === 'youtube'
-                ? `YouTube results (${results.length})`
+                ? `Videos (${results.length})`
                 : `Songs (${results.length})`
               : results.length > 0
                 ? 'Trending now'
@@ -411,7 +411,7 @@ export function SearchView({
             <p className="text-xs text-[var(--fm-text-muted)] mt-1">
               {query.trim()
                 ? 'Try a different spelling or choose one of the suggestions above'
-                : 'Type a track title, artist, or paste a YouTube Music link'}
+                : 'Type a track title, artist, or paste a music link'}
             </p>
           </div>
         )}

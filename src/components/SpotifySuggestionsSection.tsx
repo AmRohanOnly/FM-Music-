@@ -73,7 +73,7 @@ interface SuggestedPicksSectionProps {
 export function SuggestedPicksSection({
   tracks,
   spotifyConfigured: _spotifyConfigured,
-  spotifyMode,
+  spotifyMode: _spotifyMode,
   spotifyPlaylist,
   isLoading = false,
   activeTrackId,
@@ -83,22 +83,13 @@ export function SuggestedPicksSection({
   onOpenTrackOptions,
   onRefresh,
 }: SuggestedPicksSectionProps) {
-  const hasGenuineSpotify =
-    (spotifyMode === 'api' || spotifyMode === 'public_embed') &&
-    tracks.some((t) => isSpotifyTrack(t));
-
   if (!isLoading && tracks.length === 0) {
     return null;
   }
 
-  const heading =
-    title || (hasGenuineSpotify ? 'Spotify picks' : 'Recommended for you');
+  const heading = title || 'Trending picks';
 
-  const subtitle = hasGenuineSpotify
-    ? spotifyPlaylist
-      ? `Trending on Spotify · ${spotifyPlaylist}`
-      : 'Trending on Spotify'
-    : 'Selected to match your listening';
+  const subtitle = spotifyPlaylist?.trim() || 'Popular right now';
 
   return (
     <section className="mb-8">
@@ -108,11 +99,6 @@ export function SuggestedPicksSection({
             <h2 className="text-lg font-semibold tracking-tight text-[var(--fm-text)] truncate">
               {heading}
             </h2>
-            {hasGenuineSpotify && (
-              <SpotifyBadge
-                label={spotifyMode === 'api' ? 'Spotify' : 'Spotify Playlist'}
-              />
-            )}
           </div>
           <p className="text-xs text-[var(--fm-text-muted)] truncate mt-0.5">
             {isLoading ? 'Loading suggestions...' : subtitle}
@@ -146,7 +132,6 @@ export function SuggestedPicksSection({
         <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
           {tracks.map((track) => {
             const isActive = activeTrackId === track.id;
-            const showSpotify = isSpotifyTrack(track);
             return (
               <div
                 key={`sp_rec_${track.id}`}
@@ -173,20 +158,6 @@ export function SuggestedPicksSection({
                     alt={track.title}
                     className="w-full h-full"
                   />
-                  {showSpotify && (
-                    <div className="absolute top-2 left-2 pointer-events-none">
-                      <span
-                        title={
-                          track.spotifyPlaylist
-                            ? `Spotify · ${track.spotifyPlaylist}`
-                            : 'Spotify recommendation'
-                        }
-                        className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-black/72 text-[#1DB954] backdrop-blur-xs"
-                      >
-                        <SpotifyGlyph className="w-3.5 h-3.5" />
-                      </span>
-                    </div>
-                  )}
                   {onOpenTrackOptions && (
                     <button
                       type="button"

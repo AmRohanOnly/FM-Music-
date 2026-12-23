@@ -1504,7 +1504,7 @@ fun ProfileSettingsSheet(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text("Volume Normalization", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                                            Text("Consistent loudness via loudnessDb & LoudnessEnhancer", fontSize = 11.sp, color = palette.textSecondary)
+                                            Text("Keep volume balanced across songs", fontSize = 11.sp, color = palette.textSecondary)
                                         }
                                         Switch(
                                             checked = loudnessNormEnabled && MusicEqualizerController.loudnessNormalizationEnabled,
@@ -1551,7 +1551,7 @@ fun ProfileSettingsSheet(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text("Skip Non-Music Segments", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                                            Text("Auto-skip intros, outros & off-topic skits via SponsorBlock", fontSize = 11.sp, color = palette.textSecondary)
+                                            Text("Automatically skip spoken intros, outros & off-topic parts", fontSize = 11.sp, color = palette.textSecondary)
                                         }
                                         Switch(
                                             checked = sponsorBlockEnabled,

@@ -46,11 +46,11 @@ interface PlaybackPageProps {
 const LYRICS_PROVIDERS: Array<{ id: LyricsProviderPreference; label: string; desc: string }> = [
   {
     id: 'auto',
-    label: 'Auto (LRCLIB + Lyrics.ovh)',
-    desc: 'Time-synced LRC timestamps first, plain lyrics fallback',
+    label: 'Auto (Synced first)',
+    desc: 'Time-synced lyrics when available, plain text fallback',
   },
-  { id: 'lrclib', label: 'LRCLIB Synced', desc: 'Time-synced and plain lyrics' },
-  { id: 'lyricsovh', label: 'Lyrics.ovh', desc: 'Standard plain-text lookup' },
+  { id: 'lrclib', label: 'Synced lyrics', desc: 'Time-synced and plain lyrics' },
+  { id: 'lyricsovh', label: 'Plain lyrics', desc: 'Simple text-only lyrics lookup' },
 ];
 
 const RADIO_TUNER_MODES: Array<{ id: RadioTunerMode; label: string; desc: string }> = [
@@ -101,8 +101,8 @@ export function PlaybackPage({
         <SettingsToggleRow
           icon={ShieldCheck}
           title="Direct audio streams only"
-          statusLabel={customization.adFreeOnly ? 'Protected' : 'Allow embeds'}
-          description="Route playback exclusively through ad-free audio streams and block video embed fallbacks."
+          statusLabel={customization.adFreeOnly ? 'On' : 'Off'}
+          description="Play direct audio and skip video embed fallbacks."
           checked={customization.adFreeOnly}
           onChange={(enabled) => {
             onUpdateCustomization({ adFreeOnly: enabled });
@@ -119,7 +119,7 @@ export function PlaybackPage({
         <SettingsToggleRow
           icon={Volume2}
           title="Loudness normalization"
-          description="Smooth out perceived volume differences between tracks using loudnessDb gain leveling and the WebAudio compressor."
+          description="Keep volume balanced across songs so loud and quiet tracks sound consistent."
           checked={customization.loudnessNormalization}
           onChange={(enabled) => onUpdateCustomization({ loudnessNormalization: enabled })}
         />
@@ -130,7 +130,7 @@ export function PlaybackPage({
         <SettingsToggleRow
           icon={ShieldCheck}
           title="Skip non-music segments"
-          description="Automatically skip spoken intros, outros, and off-topic segments on music videos using SponsorBlock."
+          description="Automatically skip spoken intros, outros, and off-topic parts in music videos."
           checked={sponsorBlockOn}
           onChange={(enabled) => {
             setSponsorBlockEnabled(enabled);

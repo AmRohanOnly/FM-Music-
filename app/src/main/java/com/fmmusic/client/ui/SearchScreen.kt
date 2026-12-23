@@ -375,7 +375,7 @@ fun SearchScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = spotifyPlaylistLabel?.takeIf { it.isNotBlank() } ?: "From Spotify",
+                                text = spotifyPlaylistLabel?.takeIf { it.isNotBlank() } ?: "Trending Picks",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = palette.textPrimary,
@@ -383,20 +383,6 @@ fun SearchScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color(0xFF1DB954).copy(alpha = 0.16f))
-                                    .border(1.dp, Color(0xFF1DB954).copy(alpha = 0.5f), RoundedCornerShape(50))
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = "Spotify",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF1DB954)
-                                )
-                            }
                         }
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 20.dp),
@@ -449,7 +435,7 @@ fun SearchScreen(
                 ) {
                         Text(
                             text = when {
-                                query.isNotBlank() && searchMode == SearchMode.YOUTUBE -> "YouTube (${results.size})"
+                                query.isNotBlank() && searchMode == SearchMode.YOUTUBE -> "Videos (${results.size})"
                                 query.isNotBlank() -> "Songs (${results.size})"
                                 results.isNotEmpty() -> "Trending now"
                                 else -> "Discover"
@@ -498,7 +484,7 @@ fun SearchScreen(
                             )
                             Text(
                                 text = if (query.isBlank()) {
-                                    "Type a track title, artist name, mood, or paste a YouTube Music link."
+                                    "Type a track title, artist name, mood, or paste a music link."
                                 } else {
                                     "Try another spelling or pick a trending artist above."
                                 },

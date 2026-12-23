@@ -12,15 +12,15 @@ interface SearchModeToggleProps {
 const OPTIONS: Array<{ value: SearchMode; label: string; Icon: typeof Music2; title: string }> = [
   {
     value: 'songs',
-    label: 'Songs Only',
+    label: 'Songs',
     Icon: Music2,
-    title: 'Filter results to music tracks only',
+    title: 'Music tracks only',
   },
   {
     value: 'youtube',
-    label: 'YouTube',
+    label: 'Videos',
     Icon: PlaySquare,
-    title: 'Search broadly across all YouTube videos (live, covers, remixes)',
+    title: 'Live performances, covers, remixes & videos',
   },
 ];
 

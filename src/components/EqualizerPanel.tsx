@@ -143,7 +143,6 @@ export function EqualizerPanel({ config, onChange, onNotify }: EqualizerPanelPro
     ? 'Flat · 0 dB'
     : `Peak ${formatDb(peakBand)}`;
 
-  const eqStatus = webAudioEqualizer.getStatus();
 
   return (
     <div className="space-y-4">
@@ -377,7 +376,7 @@ export function EqualizerPanel({ config, onChange, onNotify }: EqualizerPanelPro
         </form>
 
         <p className="text-xs text-[var(--fm-text-muted)] leading-relaxed">
-          Web Audio: {eqStatus.supported ? `${eqStatus.contextState} · 3 filters + limiter` : 'Not supported'}. Applies to direct audio streams; embedded YouTube frames are isolated by the browser.
+          Changes apply immediately during playback.
         </p>
       </div>
     </div>

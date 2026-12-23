@@ -173,12 +173,12 @@ export function DesktopTopHeader({
             ref={inputRef}
             type="text"
             value={query}
-            aria-label="Search songs, artists, or YouTube links"
+            aria-label="Search songs, artists, or links"
             aria-expanded={showDropdown}
             aria-autocomplete="list"
             placeholder={
               searchMode === 'youtube'
-                ? 'Search YouTube videos, live, covers...'
+                ? 'Search videos, live, covers...'
                 : 'Search songs, artists, or links'
             }
             onFocus={() => setIsFocused(true)}

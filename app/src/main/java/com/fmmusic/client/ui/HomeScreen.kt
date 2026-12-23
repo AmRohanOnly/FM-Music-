@@ -566,7 +566,7 @@ fun HomeScreen(
                             )
                             Text(
                                 text = if (isLoadingHome) {
-                                    "Fetching tracks from YouTube Music..."
+                                    "Loading music..."
                                 } else {
                                     "Search for any track or artist, choose a mood below, or import a playlist."
                                 },
@@ -676,7 +676,7 @@ fun HomeScreen(
                 }
             }
 
-            // 4a. Spotify Picks (only shown when genuinely sourced from Spotify)
+            // 4a. Trending Picks shelf
             if (isGenuineSpotifySuggestions && visibleSpotifySuggestions.isNotEmpty()) {
                 item(key = "home_spotify_picks") {
                     Row(
@@ -687,33 +687,14 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Spotify Picks",
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = palette.textPrimary
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(Color(0xFF1DB954).copy(alpha = 0.16f))
-                                        .border(1.dp, Color(0xFF1DB954).copy(alpha = 0.5f), RoundedCornerShape(50))
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "Spotify",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF1DB954)
-                                    )
-                                }
-                            }
                             Text(
-                                text = spotifyPlaylistLabel?.takeIf { it.isNotBlank() } ?: "Suggested tracks from Spotify",
+                                text = "Trending Picks",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = spotifyPlaylistLabel?.takeIf { it.isNotBlank() } ?: "Popular right now",
                                 fontSize = 12.sp,
                                 color = palette.textSecondary,
                                 maxLines = 1,

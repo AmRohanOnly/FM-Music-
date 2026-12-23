@@ -18,11 +18,9 @@ import { Track } from '../data/musicCatalog';
 import { ChartsRegionCode, DailyMixSpec, ResumeProgressEntry } from '../services/libraryStore';
 import { TrackArtwork } from './TrackArtwork';
 import {
-  SpotifyBadge,
   SpotifyMode,
   SuggestedPicksSection,
   TrackWithSource,
-  isSpotifyTrack,
 } from './SpotifySuggestionsSection';
 
 const HOME_MOOD_FILTERS = [
@@ -758,7 +756,6 @@ export function HomeView({
                     </div>
                     <div className="text-xs text-[var(--fm-text-muted)] truncate mt-0.5 flex items-center gap-1.5">
                       <span className="truncate">{track.artist || 'Unknown artist'}</span>
-                      {isSpotifyTrack(track as TrackWithSource) && <SpotifyBadge compact />}
                     </div>
                   </div>
                 );

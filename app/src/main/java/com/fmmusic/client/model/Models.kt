@@ -82,7 +82,7 @@ enum class RadioTunerMode(val id: String, val label: String) {
 
 enum class SearchMode(val id: String, val label: String) {
     SONGS("songs", "Songs"),
-    YOUTUBE("youtube", "YouTube")
+    YOUTUBE("youtube", "Videos")
 }
 
 @Immutable

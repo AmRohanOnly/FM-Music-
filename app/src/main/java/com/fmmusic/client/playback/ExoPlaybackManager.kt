@@ -594,13 +594,15 @@ class ExoPlaybackManager(context: Context) {
             listOf(track)
         }
 
-        if (queueList != null) {
-            originalQueue = queueList
-        } else if (originalQueue.none { it.id == track.id }) {
-            originalQueue = listOf(track)
+        if (!isRetry) {
+            if (queueList != null) {
+                originalQueue = queueList
+            } else if (originalQueue.none { it.id == track.id }) {
+                originalQueue = listOf(track)
+            }
         }
 
-        val effectiveQueue = if (mutableState.value.isShuffled && queueList != null && queueList.size > 1) {
+        val effectiveQueue = if (!isRetry && mutableState.value.isShuffled && queueList != null && queueList.size > 1) {
             val rest = queueList.filter { it.id != track.id }.shuffled()
             listOf(track) + rest
         } else {
@@ -887,10 +889,14 @@ class ExoPlaybackManager(context: Context) {
                     }
                 }
                 mutableState.update {
-                    it.copy(
-                        suggestedTracks = freshSuggestions,
-                        isLoadingSuggestions = false
-                    )
+                    if (it.currentTrack?.id == seedTrack.id) {
+                        it.copy(
+                            suggestedTracks = freshSuggestions,
+                            isLoadingSuggestions = false
+                        )
+                    } else {
+                        it.copy(isLoadingSuggestions = false)
+                    }
                 }
             } catch (_: Exception) {
                 mutableState.update { it.copy(isLoadingSuggestions = false) }
@@ -1181,29 +1187,30 @@ class ExoPlaybackManager(context: Context) {
     fun setVolume(volume: Float) {
         fadeInJob?.cancel()
         val clamped = volume.coerceIn(0f, 1f)
-        player.volume = clamped
-        if (clamped <= 0.001f) {
+        val muted = clamped <= 0.001f
+        if (muted) {
             clearOutgoingCrossfadePlayer()
         }
         volumePrefs.edit()
             .putFloat("pref_player_volume_v1", clamped)
-            .putBoolean("pref_player_muted_v1", clamped <= 0.001f)
+            .putBoolean("pref_player_muted_v1", muted)
             .apply()
         mutableState.update {
-            it.copy(volume = clamped, isMuted = clamped <= 0.001f)
+            it.copy(volume = clamped, isMuted = muted)
         }
+        player.volume = currentBaseVolume()
     }
 
     fun toggleMute() {
         val currentlyMuted = mutableState.value.isMuted
         if (currentlyMuted) {
             val restored = mutableState.value.volume.takeIf { it > 0.02f } ?: 0.8f
-            player.volume = restored
             volumePrefs.edit()
                 .putFloat("pref_player_volume_v1", restored)
                 .putBoolean("pref_player_muted_v1", false)
                 .apply()
             mutableState.update { it.copy(volume = restored, isMuted = false) }
+            player.volume = currentBaseVolume()
         } else {
             clearOutgoingCrossfadePlayer()
             player.volume = 0f
@@ -1237,8 +1244,16 @@ class ExoPlaybackManager(context: Context) {
                 seedTrack = seedTrack,
                 tunerMode = mutableState.value.radioTuner,
                 excludedIds = recentPlayedIds
-            )
-            val anchor = mutableState.value.currentTrack ?: seedTrack
+            ).filterNot { MusicApplication.instance.isTrackBlocked(it) }
+            val currentAfterFetch = mutableState.value.currentTrack
+            val stillOnSeed = currentAfterFetch == null ||
+                currentAfterFetch.id == seedTrack.id ||
+                (seedTrack.youtubeId.isNotBlank() && currentAfterFetch.youtubeId == seedTrack.youtubeId)
+            if (!stillOnSeed) {
+                mutableState.update { it.copy(isLoadingSuggestions = false) }
+                return@launch
+            }
+            val anchor = currentAfterFetch ?: seedTrack
             val updatedQueue = listOf(anchor) + radioTracks.filterNot { it.id == anchor.id }
             originalQueue = updatedQueue
             mutableState.update {
@@ -1424,7 +1439,7 @@ class ExoPlaybackManager(context: Context) {
         val stateVal = mutableState.value
         val q = stateVal.queue
         if (q.isEmpty()) {
-            val firstSug = stateVal.suggestedTracks.firstOrNull()
+            val firstSug = stateVal.suggestedTracks.firstOrNull { !MusicApplication.instance.isTrackBlocked(it) }
             if (firstSug != null) {
                 playSuggestedTrack(firstSug, isAutoAdvance = fromAutoAdvance, keepOutgoingCrossfade = keepOutgoingCrossfade)
             } else if (stateVal.autoplayEnabled) {
@@ -1437,7 +1452,7 @@ class ExoPlaybackManager(context: Context) {
             return
         }
         if (stateVal.autoplayEnabled && stateVal.repeatMode != RepeatMode.ALL) {
-            val firstSug = stateVal.suggestedTracks.firstOrNull()
+            val firstSug = stateVal.suggestedTracks.firstOrNull { !MusicApplication.instance.isTrackBlocked(it) }
             if (firstSug != null) {
                 playSuggestedTrack(firstSug, isAutoAdvance = fromAutoAdvance, keepOutgoingCrossfade = keepOutgoingCrossfade)
             } else {
@@ -1607,8 +1622,8 @@ class ExoPlaybackManager(context: Context) {
                     } else {
                         emptyList()
                     }
-                    fetched.firstOrNull { it.id != cur?.id }
-                        ?: MusicApplication.instance.listeningHistory.value.firstOrNull { it.id != cur?.id }
+                    fetched.firstOrNull { it.id != cur?.id && !MusicApplication.instance.isTrackBlocked(it) }
+                        ?: MusicApplication.instance.listeningHistory.value.firstOrNull { it.id != cur?.id && !MusicApplication.instance.isTrackBlocked(it) }
                 }
                 if (picked != null) {
                     playSuggestedTrack(picked, isAutoAdvance = isAutoAdvance)

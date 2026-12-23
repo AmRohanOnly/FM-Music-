@@ -187,6 +187,10 @@ fun HomeScreen(
         forgottenFavorites.filterNot { isTrackBlocked(it, blockedTrackIds, blockedArtists) }
     }
 
+    val visibleContinueListening = remember(continueListening, blockedTrackIds, blockedArtists) {
+        continueListening.filterNot { isTrackBlocked(it.track, blockedTrackIds, blockedArtists) }
+    }
+
     // Build 3x3 Speed Dial pages; slot #9 on page 0 is always the Randomize dice tile
     val speedDialPages = remember(combinedPool) {
         val pageOneTracks = combinedPool.take(8)
@@ -738,13 +742,13 @@ fun HomeScreen(
             }
 
             // 4b. Continue Listening (Long-Mix / Podcast Resume Memory)
-            if (showContinueListening && continueListening.isNotEmpty()) {
+            if (showContinueListening && visibleContinueListening.isNotEmpty()) {
                 item(key = "home_continue_listening") {
                     HomeSectionHeader(
                         title = "Continue listening",
                         subtitle = "Pick up right where you paused",
                         onAction = {
-                            continueListening.firstOrNull()?.let { onResumeTrack(it) }
+                            visibleContinueListening.firstOrNull()?.let { onResumeTrack(it) }
                         }
                     )
                     Spacer(modifier = Modifier.height(12.dp))
@@ -753,7 +757,7 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(continueListening, key = { "cont_${it.track.id}" }) { entry ->
+                        items(visibleContinueListening, key = { "cont_${it.track.id}" }) { entry ->
                             val frac = if (entry.durationMs > 0L) {
                                 (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0.04f, 0.98f)
                             } else 0.15f
@@ -1111,6 +1115,30 @@ fun HomeScreen(
                                         onMoreClick = { onOpenTrackOptions(track) }
                                     )
                                 }
+                            }
+                        }
+                    }
+
+                    if (popularEpisodesAndTrending.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            repeat(popularEpisodesAndTrending.size) { idx ->
+                                val selected = idx == trendingPagerState.currentPage
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = 3.dp)
+                                        .width(if (selected) 18.dp else 6.dp)
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            if (selected) palette.accent else palette.textMuted.copy(alpha = 0.45f)
+                                        )
+                                )
                             }
                         }
                     }

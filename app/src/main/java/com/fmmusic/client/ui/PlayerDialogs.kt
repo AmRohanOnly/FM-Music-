@@ -66,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -556,6 +557,7 @@ fun WifiHandoffSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -958,12 +960,12 @@ fun ProfileSettingsSheet(
                                         Spacer(modifier = Modifier.height(10.dp))
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            StatPillColumn("Plays", totalPlays.toString())
-                                            StatPillColumn("History", historyCount.toString())
-                                            StatPillColumn("Liked", favoriteCount.toString())
-                                            StatPillColumn("Offline", downloadCount.toString())
+                                            StatPillColumn("Plays", totalPlays.toString(), Modifier.weight(1f))
+                                            StatPillColumn("History", historyCount.toString(), Modifier.weight(1f))
+                                            StatPillColumn("Liked", favoriteCount.toString(), Modifier.weight(1f))
+                                            StatPillColumn("Offline", downloadCount.toString(), Modifier.weight(1f))
                                         }
                                     }
                                 }
@@ -1008,7 +1010,7 @@ fun ProfileSettingsSheet(
                                     "${failedDownloads.size} download error(s) — tap to retry • $downloadCount offline"
                                 } else {
                                     val mb = displayCacheBytes / (1024f * 1024f)
-                                    "$downloadCount offline • ${"%.1f".format(mb)} MB cache • Local folders"
+                                    "$downloadCount offline • ${"%.1f".format(java.util.Locale.US, mb)} MB cache • Local folders"
                                 }
                                 SettingsDirectoryRow(
                                     title = "Library & Downloads",
@@ -1096,8 +1098,12 @@ fun ProfileSettingsSheet(
                                                     .clip(CircleShape)
                                                     .background(preset.color)
                                                     .border(
-                                                        width = if (selected) 3.dp else 1.dp,
-                                                        color = if (selected) Color.White else palette.borderSubtle,
+                                                        width = if (selected) 2.5.dp else 1.dp,
+                                                        color = if (selected) {
+                                                            if (preset.color.luminance() > 0.34f) Color(0xFF0A0A0C) else Color.White
+                                                        } else {
+                                                            Color.White.copy(alpha = 0.22f)
+                                                        },
                                                         shape = CircleShape
                                                     )
                                                     .clickable {
@@ -1105,8 +1111,16 @@ fun ProfileSettingsSheet(
                                                         hexValidationError = null
                                                         app.setAccent(preset.hex)
                                                         app.setDynamicColorEnabled(false)
-                                                    }
-                                            )
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (selected) {
+                                                    CheckIcon(
+                                                        modifier = Modifier.size(16.dp),
+                                                        tint = if (preset.color.luminance() > 0.34f) Color(0xFF0A0A0C) else Color.White
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
 
@@ -1180,7 +1194,7 @@ fun ProfileSettingsSheet(
                                                     .size(20.dp)
                                                     .clip(CircleShape)
                                                     .background(themeSpec.background)
-                                                    .border(1.dp, palette.borderSubtle, CircleShape)
+                                                    .border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape)
                                             )
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(themeSpec.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
@@ -1263,6 +1277,7 @@ fun ProfileSettingsSheet(
                                                     .weight(1f)
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(if (selected) palette.accent else palette.surfaceElevated)
+                                                    .border(1.dp, if (selected) palette.accent else palette.borderSubtle, RoundedCornerShape(12.dp))
                                                     .clickable { app.setStartupTab(id) }
                                                     .padding(vertical = 8.dp),
                                                 contentAlignment = Alignment.Center
@@ -1279,12 +1294,12 @@ fun ProfileSettingsSheet(
 
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         val row1 = listOf(
-                                            Triple("Continue Listening", showContinue) { v: Boolean -> app.setHomeSectionVisibility(continueListening = v) },
-                                            Triple("Personal Mixes", showMixes) { v: Boolean -> app.setHomeSectionVisibility(personalMixes = v) }
+                                            Triple("Continue", showContinue) { v: Boolean -> app.setHomeSectionVisibility(continueListening = v) },
+                                            Triple("Mixes", showMixes) { v: Boolean -> app.setHomeSectionVisibility(personalMixes = v) }
                                         )
                                         val row2 = listOf(
-                                            Triple("Live Charts", showCharts) { v: Boolean -> app.setHomeSectionVisibility(regionalCharts = v) },
-                                            Triple("Mood Tiles", showMoods) { v: Boolean -> app.setHomeSectionVisibility(moodTiles = v) }
+                                            Triple("Charts", showCharts) { v: Boolean -> app.setHomeSectionVisibility(regionalCharts = v) },
+                                            Triple("Moods", showMoods) { v: Boolean -> app.setHomeSectionVisibility(moodTiles = v) }
                                         )
                                         listOf(row1, row2).forEach { pair ->
                                             Row(
@@ -1363,6 +1378,7 @@ fun ProfileSettingsSheet(
                                                     .weight(1f)
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(if (selected) palette.accent else palette.surfaceElevated)
+                                                    .border(1.dp, if (selected) palette.accent else palette.borderSubtle, RoundedCornerShape(12.dp))
                                                     .clickable { app.setCrossfadeSeconds(sec) }
                                                     .padding(vertical = 8.dp),
                                                 contentAlignment = Alignment.Center
@@ -1396,6 +1412,7 @@ fun ProfileSettingsSheet(
                                                     .weight(1f)
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(if (selected) palette.accent else palette.surfaceElevated)
+                                                    .border(1.dp, if (selected) palette.accent else palette.borderSubtle, RoundedCornerShape(12.dp))
                                                     .clickable { app.setPlaybackSpeed(rate) }
                                                     .padding(vertical = 8.dp),
                                                 contentAlignment = Alignment.Center
@@ -1578,6 +1595,7 @@ fun ProfileSettingsSheet(
                                                     .weight(1f)
                                                     .clip(RoundedCornerShape(10.dp))
                                                     .background(if (selected) palette.accent else palette.surfaceElevated)
+                                                    .border(1.dp, if (selected) palette.accent else palette.borderSubtle, RoundedCornerShape(10.dp))
                                                     .clickable { app.setLyricsFontScale(id) }
                                                     .padding(vertical = 8.dp),
                                                 contentAlignment = Alignment.Center
@@ -1604,6 +1622,7 @@ fun ProfileSettingsSheet(
                                                     .weight(1f)
                                                     .clip(RoundedCornerShape(10.dp))
                                                     .background(if (selected) palette.accent else palette.surfaceElevated)
+                                                    .border(1.dp, if (selected) palette.accent else palette.borderSubtle, RoundedCornerShape(10.dp))
                                                     .clickable { app.setLyricsAlign(id) }
                                                     .padding(vertical = 8.dp),
                                                 contentAlignment = Alignment.Center
@@ -1780,7 +1799,7 @@ fun ProfileSettingsSheet(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text("Stream Cache", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                                            Text("${"%.1f".format(cacheMb)} MB used (max 256 MB)", fontSize = 11.sp, color = palette.textSecondary)
+                                            Text("${"%.1f".format(java.util.Locale.US, cacheMb)} MB used (max 256 MB)", fontSize = 11.sp, color = palette.textSecondary)
                                         }
                                         OutlinedButton(
                                             onClick = {
@@ -1836,7 +1855,11 @@ fun ProfileSettingsSheet(
                                                 border = BorderStroke(1.dp, palette.borderSubtle),
                                                 modifier = Modifier.weight(1f)
                                             ) {
-                                                Text("Clear History", fontSize = 12.sp, color = palette.textPrimary)
+                                                Text(
+                                                    "Clear History",
+                                                    fontSize = 12.sp,
+                                                    color = if (historyCount > 0) palette.textPrimary else palette.textMuted
+                                                )
                                             }
                                             OutlinedButton(
                                                 enabled = continueListening.isNotEmpty(),
@@ -1844,7 +1867,11 @@ fun ProfileSettingsSheet(
                                                 border = BorderStroke(1.dp, palette.borderSubtle),
                                                 modifier = Modifier.weight(1f)
                                             ) {
-                                                Text("Clear Resume", fontSize = 12.sp, color = palette.textPrimary)
+                                                Text(
+                                                    "Clear Resume",
+                                                    fontSize = 12.sp,
+                                                    color = if (continueListening.isNotEmpty()) palette.textPrimary else palette.textMuted
+                                                )
                                             }
                                         }
                                     } else {
@@ -2010,12 +2037,12 @@ fun ProfileSettingsSheet(
                                 SettingsSectionCard(title = "Portable JSON Backup") {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        StatPillColumn("Liked", favoriteCount.toString())
-                                        StatPillColumn("Playlists", playlists.size.toString())
-                                        StatPillColumn("Offline", downloadCount.toString())
-                                        StatPillColumn("Resume", continueListening.size.toString())
+                                        StatPillColumn("Liked", favoriteCount.toString(), Modifier.weight(1f))
+                                        StatPillColumn("Playlists", playlists.size.toString(), Modifier.weight(1f))
+                                        StatPillColumn("Offline", downloadCount.toString(), Modifier.weight(1f))
+                                        StatPillColumn("Resume", continueListening.size.toString(), Modifier.weight(1f))
                                     }
 
                                     Text(
@@ -2049,7 +2076,7 @@ fun ProfileSettingsSheet(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        listOf(false to "Merge (Keep Existing)", true to "Replace Existing").forEach { (isReplace, label) ->
+                                        listOf(false to "Merge (Keep)", true to "Replace All").forEach { (isReplace, label) ->
                                             val selected = replaceOnRestore == isReplace
                                             Box(
                                                 modifier = Modifier
@@ -2226,7 +2253,7 @@ fun ProfileSettingsSheet(
                                         "Equalizer HW",
                                         if (MusicEqualizerController.isAttachedToHardware) "Attached" else "Standby"
                                     )
-                                    DiagnosticLine("Media Cache", "${"%.1f".format(cacheMb)} MB")
+                                    DiagnosticLine("Media Cache", "${"%.1f".format(java.util.Locale.US, cacheMb)} MB")
                                     DiagnosticLine("Playback Error", playbackState.errorMessage ?: "None")
                                     DiagnosticLine(
                                         "Download Error",
@@ -2299,7 +2326,7 @@ fun ProfileSettingsSheet(
                                                 appendLine("Feed: ${if (sessionState.isPublicBrowsingActive) "Active" else "Standby"}")
                                                 appendLine("Stream: ${playbackState.streamSource ?: "Idle"} | ${playbackState.streamMimeType ?: "-"}")
                                                 appendLine("EQ HW: ${MusicEqualizerController.isAttachedToHardware} | Preset: ${MusicEqualizerController.selectedPresetName}")
-                                                appendLine("Cache: ${"%.1f".format(cacheMb)} MB | Downloads: $downloadCount | Failed: ${failedDownloads.size}")
+                                                appendLine("Cache: ${"%.1f".format(java.util.Locale.US, cacheMb)} MB | Downloads: $downloadCount | Failed: ${failedDownloads.size}")
                                                 appendLine("Playback Error: ${playbackState.errorMessage ?: "None"}")
                                                 appendLine("Download Error: ${lastDownloadError?.message ?: "None"}")
                                                 appendLine()
@@ -2455,17 +2482,18 @@ private fun DiagnosticLine(label: String, value: String) {
 }
 
 @Composable
-private fun StatPillColumn(label: String, value: String) {
+private fun StatPillColumn(label: String, value: String, modifier: Modifier = Modifier) {
     val palette = LocalAppPalette.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .background(palette.surfaceElevated)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+            .padding(horizontal = 8.dp, vertical = 10.dp)
     ) {
-        Text(text = value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.accent)
-        Text(text = label, fontSize = 11.sp, color = palette.textSecondary)
+        Text(text = value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.accent, maxLines = 1)
+        Text(text = label, fontSize = 11.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -2893,7 +2921,7 @@ private fun EqualizerControlsContent(
         val builtInNames = remember { EqualizerPresets.map { it.name }.toSet() }
         val allPresets = EqualizerPresets + MusicEqualizerController.customPresets
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(allPresets, key = { it.name }) { preset ->
+            itemsIndexed(allPresets, key = { idx, preset -> "eq_${idx}_${preset.name}" }) { _, preset ->
                 val selected = MusicEqualizerController.selectedPresetName == preset.name
                 val isCustom = !builtInNames.contains(preset.name)
                 Row(
@@ -2906,7 +2934,12 @@ private fun EqualizerControlsContent(
                             RoundedCornerShape(50)
                         )
                         .clickable { MusicEqualizerController.selectPreset(preset) }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(
+                            start = 14.dp,
+                            end = if (isCustom) 8.dp else 14.dp,
+                            top = if (isCustom) 6.dp else 8.dp,
+                            bottom = if (isCustom) 6.dp else 8.dp
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -2917,15 +2950,22 @@ private fun EqualizerControlsContent(
                         color = if (selected) palette.onAccent else palette.textPrimary
                     )
                     if (isCustom) {
-                        Text(
-                            text = "×",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected) palette.onAccent else palette.textMuted,
-                            modifier = Modifier.clickable {
-                                MusicEqualizerController.deleteCustomPreset(preset.name)
-                            }
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    MusicEqualizerController.deleteCustomPreset(preset.name)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "×",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) palette.onAccent else palette.textMuted
+                            )
+                        }
                     }
                 }
             }
@@ -2990,6 +3030,7 @@ fun EqualizerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 10.dp)
         ) {
@@ -3063,7 +3104,9 @@ fun TrackOptionsSheet(
                     Text(
                         text = "${track.artist} • ${track.durationFormatted}",
                         fontSize = 12.sp,
-                        color = palette.textSecondary
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -3230,7 +3273,8 @@ fun ArtistAlbumBrowseSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = if (palette.isLiquidGlass) Color(0xEB111622) else palette.surfaceElevated
+        containerColor = if (palette.isLiquidGlass) Color(0xEB0C0C0F) else palette.surfaceElevated,
+        contentColor = palette.textPrimary
     ) {
         LazyColumn(
             modifier = Modifier
@@ -3488,7 +3532,7 @@ fun ArtistAlbumBrowseSheet(
                     }
                     item {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(releaseCards, key = { "rel_${it.browseId}" }) { card ->
+                            itemsIndexed(releaseCards, key = { idx, card -> "rel_${idx}_${card.browseId}" }) { _, card ->
                                 Column(
                                     modifier = Modifier
                                         .width(132.dp)
@@ -3578,10 +3622,11 @@ fun ThemeCustomizationDialog(
     val app = MusicApplication.instance
     val artworkStyle by app.artworkStyle.collectAsState()
     var customHexInput by remember(currentAccentHex) { mutableStateOf(currentAccentHex) }
+    var hexValidationError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (palette.isLiquidGlass) Color(0xEB111622) else palette.surfaceCard,
+        containerColor = if (palette.isLiquidGlass) Color(0xEB0C0C0F) else palette.surfaceCard,
         title = { Text("Theme & Color Engine", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(
@@ -3663,15 +3708,28 @@ fun ThemeCustomizationDialog(
                                 .clip(CircleShape)
                                 .background(preset.color)
                                 .border(
-                                    width = if (selected) 3.dp else 1.dp,
-                                    color = if (selected) Color.White else palette.borderSubtle,
+                                    width = if (selected) 2.5.dp else 1.dp,
+                                    color = if (selected) {
+                                        if (preset.color.luminance() > 0.34f) Color(0xFF0A0A0C) else Color.White
+                                    } else {
+                                        Color.White.copy(alpha = 0.22f)
+                                    },
                                     shape = CircleShape
                                 )
                                 .clickable {
                                     customHexInput = preset.hex
+                                    hexValidationError = null
                                     onSelectAccent(preset.hex)
-                                }
-                        )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                CheckIcon(
+                                    modifier = Modifier.size(16.dp),
+                                    tint = if (preset.color.luminance() > 0.34f) Color(0xFF0A0A0C) else Color.White
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -3682,7 +3740,10 @@ fun ThemeCustomizationDialog(
                 ) {
                     OutlinedTextField(
                         value = customHexInput,
-                        onValueChange = { customHexInput = it },
+                        onValueChange = {
+                            customHexInput = it
+                            hexValidationError = null
+                        },
                         placeholder = { Text("#FF6B8B", color = palette.textMuted, fontSize = 12.sp) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
@@ -3697,13 +3758,19 @@ fun ThemeCustomizationDialog(
                         onClick = {
                             val clean = customHexInput.trim().let { if (it.startsWith("#")) it else "#$it" }
                             if (clean.matches(Regex("^#[0-9A-Fa-f]{6}$"))) {
+                                hexValidationError = null
                                 onSelectAccent(clean.uppercase())
+                            } else {
+                                hexValidationError = "Enter a 6-digit hex code like #007AFF."
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
                     ) {
                         Text("Apply")
                     }
+                }
+                hexValidationError?.let { err ->
+                    Text(err, fontSize = 11.sp, color = Color(0xFFFF8A9B))
                 }
             }
         },
@@ -3803,7 +3870,10 @@ fun ImportPlaylistDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "Paste a public Spotify, YouTube Music, or Apple Music playlist link, Exportify CSV, M3U, or 'Song - Artist' lines.",
                     fontSize = 12.sp,
@@ -3995,8 +4065,11 @@ fun AddToPlaylistDialog(
         containerColor = palette.surfaceCard,
         title = { Text("Add to playlist", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(track.title, fontSize = 12.sp, color = palette.textSecondary, maxLines = 1)
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(track.title, fontSize = 12.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 playlists.forEach { pl ->
                     Row(
                         modifier = Modifier

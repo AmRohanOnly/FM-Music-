@@ -869,6 +869,7 @@ private fun ModernMusicAppRoot(
                     Intent.createChooser(shareIntent, "Export Playlist (${pl.name})")
                 )
             }
+            Unit
         }
     }
     val onRenamePlaylistCb = remember { { pl: UserPlaylist -> playlistToRename = pl } }

@@ -237,6 +237,8 @@ const GENERIC_CHANNEL_PATTERNS = [
   'saregama',
   'tips official',
   'tips music',
+  'tips punjabi',
+  'tips films',
   'speed records',
   'eros now',
   'red chillies',
@@ -244,6 +246,16 @@ const GENERIC_CHANNEL_PATTERNS = [
   'shemaroo',
   'times music',
   'white hill',
+  'rehaan records',
+  'geet mp3',
+  'desi melodies',
+  'humble music',
+  'jass records',
+  'saga music',
+  'brown town music',
+  'sonotek',
+  'nav haryanvi',
+  'panj aab records',
   'youtube music',
   'youtube media',
   'youtube creator',
@@ -251,6 +263,132 @@ const GENERIC_CHANNEL_PATTERNS = [
   'unknown artist',
   'various artists',
 ];
+
+const ARTIST_FILLER_TOKENS = new Set([
+  'the',
+  'and',
+  'feat',
+  'ft',
+  'with',
+  'official',
+  'music',
+  'records',
+  'india',
+  'entertainment',
+  'films',
+  'studio',
+  'studios',
+  'dj',
+  'mc',
+  'singh',
+  'kaur',
+  'kumar',
+  'sharma',
+  'khan',
+  'verma',
+  'kapoor',
+  'patel',
+  'yadav',
+  'gill',
+  'sandhu',
+  'sidhu',
+  'mann',
+  'maan',
+  'dhillon',
+  'bains',
+  'grewal',
+  'brar',
+]);
+
+function splitArtistSegments(rawArtists: string): string[] {
+  const decoded = decodeHtmlEntities(rawArtists);
+  if (!decoded.trim()) return [];
+  return decoded
+    .split(/\s*(?:,|;|\||\/|&|\bx\b|\bfeat\.?\b|\bft\.?\b|\bwith\b|\band\b)\s*/i)
+    .map((seg) =>
+      normalizeMatchText(seg)
+        .replace(/\b(?:vevo|official|topic)\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    )
+    .filter((seg) => seg.length >= 2);
+}
+
+function getDistinctiveArtistTokens(segment: string): Set<string> {
+  const all = segment
+    .split(' ')
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+  const filtered = all.filter((t) => !ARTIST_FILLER_TOKENS.has(t));
+  return new Set(filtered.length > 0 ? filtered : all);
+}
+
+/**
+ * Strictly evaluates whether candidate artist credits match the expected artist(s).
+ * Supports collaborations/feat. credits (e.g. "Baggh-e SMG" vs "Baggh-e SMG, Farmaan SMG")
+ * while rejecting same-title tracks by unrelated artists or artists sharing only a surname.
+ */
+export function evaluateSaavnArtistMatch(
+  expectedArtist: string,
+  candidateArtists: string
+): { matched: boolean; bonus: number } {
+  const expectedSegments = splitArtistSegments(expectedArtist);
+  const candSegments = splitArtistSegments(candidateArtists);
+  if (expectedSegments.length === 0 || candSegments.length === 0) {
+    return { matched: false, bonus: 0 };
+  }
+
+  let matchedSegments = 0;
+  let exactSegmentMatch = false;
+
+  for (const expSeg of expectedSegments) {
+    const expCompact = expSeg.replace(/\s+/g, '');
+    const expDistinct = getDistinctiveArtistTokens(expSeg);
+    let segMatched = false;
+
+    for (const candSeg of candSegments) {
+      const candCompact = candSeg.replace(/\s+/g, '');
+      if (expSeg === candSeg || (expCompact.length >= 4 && expCompact === candCompact)) {
+        segMatched = true;
+        exactSegmentMatch = true;
+        break;
+      }
+
+      // Allow multi-token expected artist name to match a longer form of the same artist
+      // (e.g. "rahat fateh" -> "rahat fateh ali khan"), while preventing single-word names
+      // like "drake" from matching a different artist like "drake bell", and preventing
+      // "karan aujla" from matching "karan randhawa" or "arijit singh" from matching "honey singh".
+      if (expDistinct.size >= 2) {
+        const candTokens = new Set(
+          candSeg
+            .split(' ')
+            .map((t) => t.trim())
+            .filter((t) => t.length >= 2)
+        );
+        let hits = 0;
+        for (const tok of expDistinct) {
+          if (candTokens.has(tok)) hits += 1;
+        }
+        if (hits === expDistinct.size) {
+          segMatched = true;
+          break;
+        }
+      }
+    }
+
+    if (segMatched) {
+      matchedSegments += 1;
+    }
+  }
+
+  if (matchedSegments === 0) {
+    return { matched: false, bonus: 0 };
+  }
+  return {
+    matched: true,
+    bonus: exactSegmentMatch ? 26 : 22,
+  };
+}
 
 function isGenericChannelOrLabel(rawArtist: string): boolean {
   const cleaned = normalizeMatchText(rawArtist).replace(/\b(?:vevo|official|india|music|records|entertainment|films)\b/g, ' ').replace(/\s+/g, ' ').trim();
@@ -333,7 +471,10 @@ function scoreCandidate(
   if (expectedDurationSec > 40 && candDur > 750 && expectedDurationSec < 480) {
     return -1;
   }
-  const maxDurationDelta = expectedDurationSec > 40 ? Math.max(125, Math.round(expectedDurationSec * 0.5)) : 0;
+  const maxDurationDelta =
+    expectedDurationSec > 40
+      ? Math.min(120, Math.max(55, Math.round(expectedDurationSec * 0.35)))
+      : 0;
   if (expectedDurationSec > 40 && candDur > 0 && Math.abs(candDur - expectedDurationSec) > maxDurationDelta) {
     return -1;
   }
@@ -377,15 +518,41 @@ function scoreCandidate(
 
   let score = titleScore;
 
-  // Preserve explicit remix/mix/acoustic preference when present in expected title
-  const mixHints = ['remix', 'electro', 'lofi', 'slowed', 'reverb', 'acoustic', 'unplugged', 'reprise'];
+  // Preserve explicit remix/mix/acoustic preference when present in expected title,
+  // and penalize unrequested alternate versions (e.g. Slowed & Reverb / Cover / Karaoke).
+  const mixHints = [
+    'remix',
+    'electro',
+    'lofi',
+    'lo-fi',
+    'slowed',
+    'reverb',
+    'acoustic',
+    'unplugged',
+    'reprise',
+    'instrumental',
+    'karaoke',
+    'cover',
+    'mashup',
+    'sped up',
+    'nightcore',
+  ];
   const rawExpLower = decodeHtmlEntities(expectedTitle).toLowerCase();
   const rawCandLower = decodeHtmlEntities(cand.title).toLowerCase();
+  let expHasMix = false;
+  let candHasMix = false;
   for (const hint of mixHints) {
-    if (rawExpLower.includes(hint) && rawCandLower.includes(hint)) {
+    const e = rawExpLower.includes(hint);
+    const c = rawCandLower.includes(hint);
+    if (e) expHasMix = true;
+    if (c) candHasMix = true;
+    if (e && c) {
       score += 6;
       break;
     }
+  }
+  if (!expHasMix && candHasMix) {
+    score -= 28;
   }
 
   const normCandArtists = normalizeMatchText(cand.artists);
@@ -394,27 +561,18 @@ function scoreCandidate(
   const normExpectedArtist = normalizeMatchText(expectedArtist);
   const expectedArtistGeneric = isGenericChannelOrLabel(expectedArtist);
 
-  let artistMatched = false;
-  if (!expectedArtistGeneric && normExpectedArtist && normCandArtists) {
-    const artistTokens = tokenizeWords(normExpectedArtist);
-    let artistHits = 0;
-    for (const tok of artistTokens) {
-      if (candMetaWords.has(tok) || normCandArtists.includes(tok)) {
-        artistHits += 1;
-      }
+  if (!expectedArtistGeneric && normExpectedArtist) {
+    // When the track has a real artist name, strictly require matching candidate artist credits
+    // so a same-title song by a completely different artist (e.g. Diler Kharkiya vs Karan Aujla)
+    // is never selected.
+    const artistMatch = evaluateSaavnArtistMatch(expectedArtist, cand.artists);
+    if (!artistMatch.matched) {
+      return -1;
     }
-    if (artistHits > 0) {
-      score += 22;
-      artistMatched = true;
-    } else if (normExpectedArtist.includes(normCandArtists) || normCandArtists.includes(normExpectedArtist)) {
-      score += 18;
-      artistMatched = true;
-    }
-  }
-
-  // When YouTube credits a channel/label (e.g. SonyMusicIndiaVEVO) or puts movie/composer in title ("Dilwale | Pritam"),
-  // credit matching artist/album tokens found in the raw title.
-  if (!artistMatched && candMetaWords.size > 0) {
+    score += artistMatch.bonus;
+  } else if (candMetaWords.size > 0) {
+    // Only when YouTube credits a generic channel/label (e.g. SonyMusicIndiaVEVO) or omits artist,
+    // credit matching artist/album tokens found in the raw title (e.g. "Dilwale").
     const titleWords = tokenizeWords(expectedVariants.fullNormalized);
     let metaHits = 0;
     for (const tok of candMetaWords) {
@@ -432,7 +590,7 @@ function scoreCandidate(
     if (diff <= 10) score += 20;
     else if (diff <= 25) score += 14;
     else if (diff <= 50) score += 6;
-    else if (diff > 85) score -= 8;
+    else if (diff > 60) score -= 8;
   }
 
   return score >= minScore ? score : -1;
@@ -455,9 +613,12 @@ async function resolveVideoMetadataOembed(videoId: string): Promise<{ title: str
     // Often YouTube titles look like "Artist - Song Title (Official Video)"
     const dashParts = rawTitle.split(/\s+[-–—]\s+/);
     if (dashParts.length >= 2) {
+      const authorIsGeneric = !rawAuthor || isGenericChannelOrLabel(rawAuthor);
+      const leftArtist = dashParts[0].trim();
+      const rightTitle = dashParts.slice(1).join(' - ').trim();
       return {
-        title: dashParts.slice(1).join(' - ').trim(),
-        artist: rawAuthor || dashParts[0].trim(),
+        title: rightTitle,
+        artist: authorIsGeneric && !isGenericChannelOrLabel(leftArtist) ? leftArtist : rawAuthor || leftArtist,
       };
     }
     return { title: rawTitle, artist: rawAuthor };
@@ -531,10 +692,13 @@ function parseMirrorJsonResults(json: any): NormalizedCandidate[] {
         };
       });
     if (urls.length === 0) continue;
-    const primaryArtistsFromObj = Array.isArray(item?.artists?.primary)
-      ? item.artists.primary.map((a: any) => a?.name || '').filter(Boolean).join(', ')
-      : '';
-    const artists = String(item?.primaryArtists || primaryArtistsFromObj || '');
+    const primaryArr = Array.isArray(item?.artists?.primary) ? item.artists.primary : [];
+    const featuredArr = Array.isArray(item?.artists?.featured) ? item.artists.featured : [];
+    const artistsFromObj = [...primaryArr, ...featuredArr]
+      .map((a: any) => a?.name || '')
+      .filter(Boolean)
+      .join(', ');
+    const artists = String(item?.primaryArtists || artistsFromObj || '');
     const album = String(item?.album?.name || '');
     candidates.push({
       title: String(item?.name || ''),
@@ -580,9 +744,18 @@ async function fetchOfficialSaavnCandidates(searchQuery: string): Promise<Normal
     }
     if (urls.length === 0) continue;
 
-    const artistList = Array.isArray(item?.more_info?.artistMap?.primary_artists)
-      ? item.more_info.artistMap.primary_artists.map((a: any) => a?.name || '').filter(Boolean).join(', ')
-      : String(item?.subtitle || '');
+    const primaryOfficial = Array.isArray(item?.more_info?.artistMap?.primary_artists)
+      ? item.more_info.artistMap.primary_artists
+      : [];
+    const featuredOfficial = Array.isArray(item?.more_info?.artistMap?.featured_artists)
+      ? item.more_info.artistMap.featured_artists
+      : [];
+    const mappedArtists = [...primaryOfficial, ...featuredOfficial]
+      .map((a: any) => a?.name || '')
+      .filter(Boolean)
+      .join(', ');
+    const subtitleArtist = String(item?.subtitle || '').split(/\s+[-–—]\s+/)[0]?.trim() || '';
+    const artistList = mappedArtists || subtitleArtist;
 
     candidates.push({
       title: String(item?.title || item?.song || ''),
@@ -710,9 +883,9 @@ export async function resolveAdFreeSaavnStream(params: {
       .map((c) => ({ cand: c, score: scoreCandidate(title, artist, expectedDur, c, minScore) }))
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score);
-    if (ranked.length > 0) break;
+    if (ranked.length > 0 && ranked[0].score >= 90) break;
 
-    // If fastest responder returned only non-matching decoys, query all providers in parallel so official JioSaavn isn't starved
+    // If fastest responder returned only non-matching decoys or a borderline match, query all providers in parallel so official JioSaavn isn't starved
     const fullPool = await Promise.allSettled(
       browserOnly
         ? [fetchMirrorSaavnCandidates(query), fetchSumitSaavnCandidates(query)]
@@ -723,10 +896,14 @@ export async function resolveAdFreeSaavnStream(params: {
           ]
     );
     const mergedCandidates = fullPool.flatMap((res) => (res.status === 'fulfilled' ? res.value : []));
-    ranked = mergedCandidates
+    const fullRanked = mergedCandidates
       .map((c) => ({ cand: c, score: scoreCandidate(title, artist, expectedDur, c, minScore) }))
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score);
+    if (fullRanked.length > 0) {
+      ranked = fullRanked;
+      break;
+    }
     if (ranked.length > 0) break;
   }
 

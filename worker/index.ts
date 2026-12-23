@@ -60,6 +60,14 @@ function getParam(url: URL, key: string, fallback = ''): string {
   return (url.searchParams.get(key) ?? fallback).trim();
 }
 
+function safeDecodePathSegment(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw).trim();
+  } catch {
+    return null;
+  }
+}
+
 async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Response> {
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -112,10 +120,16 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         if (!item.youtubeId || excludeSet.has(item.youtubeId)) continue;
         try {
           const oe = await fetch(
-            `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${item.youtubeId}&format=json`,
+            `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${encodeURIComponent(item.youtubeId)}&format=json`,
             { signal: AbortSignal.timeout(2500) }
           );
-          if (oe.ok) {
+          const ok = oe.ok;
+          try {
+            await oe.body?.cancel();
+          } catch {
+            // ignore
+          }
+          if (ok) {
             candidates.push(item);
             if (candidates.length >= 4) break;
           }
@@ -220,7 +234,7 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
   }
 
   if (path.startsWith('/api/suggestions/')) {
-    const cleanId = decodeURIComponent(path.slice('/api/suggestions/'.length)).trim();
+    const cleanId = safeDecodePathSegment(path.slice('/api/suggestions/'.length));
     const source = getParam(url, 'source', 'auto');
     const limit = Number(getParam(url, 'limit', '0')) || undefined;
     if (!cleanId) {
@@ -298,7 +312,7 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
   }
 
   if (path.startsWith('/api/stream/')) {
-    const cleanId = decodeURIComponent(path.slice('/api/stream/'.length)).trim();
+    const cleanId = safeDecodePathSegment(path.slice('/api/stream/'.length));
     if (!cleanId) {
       return jsonResponse({ error: 'videoId is required' }, 400);
     }
@@ -307,10 +321,11 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
     const excludeSources = rawExclude
       ? rawExclude.split(',').map((s) => s.trim()).filter(Boolean)
       : [];
+    const parsedDuration = Number(getParam(url, 'duration', '0'));
     const streamOpts = {
       title: getParam(url, 'title') || undefined,
       artist: getParam(url, 'artist') || undefined,
-      durationSec: Number(getParam(url, 'duration', '0')) || undefined,
+      durationSec: Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : undefined,
       excludeSources,
     };
     const entry = await extractBestAudioStream(cleanId, forceRefresh, streamOpts);
@@ -358,7 +373,7 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
   }
 
   if (path.startsWith('/api/audio-proxy/')) {
-    const cleanId = decodeURIComponent(path.slice('/api/audio-proxy/'.length)).trim();
+    const cleanId = safeDecodePathSegment(path.slice('/api/audio-proxy/'.length));
     if (!cleanId) {
       return new Response(null, { status: 400, headers: CORS_HEADERS });
     }
@@ -366,10 +381,11 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
     const excludeSources = rawExclude
       ? rawExclude.split(',').map((s) => s.trim()).filter(Boolean)
       : [];
+    const parsedDuration = Number(getParam(url, 'duration', '0'));
     const streamOpts = {
       title: getParam(url, 'title') || undefined,
       artist: getParam(url, 'artist') || undefined,
-      durationSec: Number(getParam(url, 'duration', '0')) || undefined,
+      durationSec: Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : undefined,
     };
 
     const rawReqRange = request.headers.get('range') || undefined;
@@ -418,6 +434,11 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
           });
         }
         lastStatus = upstream.status;
+        try {
+          await upstream.body?.cancel();
+        } catch {
+          // ignore
+        }
       } catch {
         lastStatus = 502;
       }
@@ -467,10 +488,20 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         signal: AbortSignal.timeout(4500),
       });
       if (!upstream.ok) {
+        try {
+          await upstream.body?.cancel();
+        } catch {
+          // ignore
+        }
         return new Response(null, { status: upstream.status, headers: CORS_HEADERS });
       }
       const contentType = upstream.headers.get('content-type') || 'image/jpeg';
       if (!contentType.startsWith('image/')) {
+        try {
+          await upstream.body?.cancel();
+        } catch {
+          // ignore
+        }
         return jsonResponse({ error: 'Unsupported media type' }, 415);
       }
       const headers = new Headers(CORS_HEADERS);

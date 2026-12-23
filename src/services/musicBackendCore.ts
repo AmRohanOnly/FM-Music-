@@ -1201,11 +1201,11 @@ export async function ensureVisitorToken(forceRefresh = false): Promise<string |
   if (!forceRefresh && cachedVisitorToken && Date.now() - visitorTokenFetchedAt < 30 * 60_000) {
     return cachedVisitorToken;
   }
-  if (visitorTokenInFlight) {
+  if (!forceRefresh && visitorTokenInFlight) {
     return visitorTokenInFlight;
   }
 
-  visitorTokenInFlight = (async () => {
+  const task = (async () => {
     try {
       const res = await fetch('https://music.youtube.com/youtubei/v1/visitor_id?prettyPrint=false', {
         method: 'POST',
@@ -1243,10 +1243,13 @@ export async function ensureVisitorToken(forceRefresh = false): Promise<string |
     return cachedVisitorToken;
   })();
 
+  visitorTokenInFlight = task;
   try {
-    return await visitorTokenInFlight;
+    return await task;
   } finally {
-    visitorTokenInFlight = null;
+    if (visitorTokenInFlight === task) {
+      visitorTokenInFlight = null;
+    }
   }
 }
 
@@ -2050,7 +2053,12 @@ export async function fetchSuggestionsBundle(params: {
   };
 }
 
-const serverStreamCache = new BoundedLruCache<string, ExtractedStreamEntry>(200, 0);
+interface CachedStreamRecord {
+  entry: ExtractedStreamEntry;
+  metaKey: string;
+}
+
+const serverStreamCache = new BoundedLruCache<string, CachedStreamRecord>(200, 0);
 const streamExtractionInFlight = new Map<string, Promise<ExtractedStreamEntry | null>>();
 
 function buildStreamEntryFromAdaptive(
@@ -2147,29 +2155,42 @@ export async function extractBestAudioStream(
   const excluded = new Set(
     (options.excludeSources || []).map((s) => String(s || '').trim()).filter(Boolean)
   );
+  const normTitle = (options.title || '').trim().toLowerCase();
+  const normArtist = (options.artist || '').trim().toLowerCase();
+  const requestedMetaKey = normTitle || normArtist ? `${normTitle}::${normArtist}` : '';
   if (!forceRefresh) {
-    const cached = serverStreamCache.get(cleanId);
+    const cachedRecord = serverStreamCache.get(cleanId);
+    const cached = cachedRecord?.entry;
+    const saavnMetaMismatch =
+      cached?.source === 'saavn_adfree_320' &&
+      requestedMetaKey !== '' &&
+      cachedRecord?.metaKey !== requestedMetaKey;
     if (
       cached &&
       cached.url &&
       !excluded.has(cached.source) &&
+      !saavnMetaMismatch &&
       Date.now() < cached.expiresAt - 60_000
     ) {
       return cached;
     }
   } else {
-    const cached = serverStreamCache.get(cleanId);
-    if (!cached || excluded.size === 0 || excluded.has(cached.source)) {
+    const cachedRecord = serverStreamCache.get(cleanId);
+    if (!cachedRecord || excluded.size === 0 || excluded.has(cachedRecord.entry.source)) {
       serverStreamCache.delete(cleanId);
     }
   }
 
   const excludedKey = [...excluded].sort().join(',');
-  const inFlightKey = `${cleanId}::${(options.title || '').trim().toLowerCase()}::${(options.artist || '').trim().toLowerCase()}::${excludedKey}`;
+  const inFlightKey = `${cleanId}::${requestedMetaKey}::${Math.round(options.durationSec || 0)}::${excludedKey}`;
   if (!forceRefresh) {
     const existing = streamExtractionInFlight.get(inFlightKey);
     if (existing) return existing;
   }
+
+  const cacheStream = (entry: ExtractedStreamEntry) => {
+    serverStreamCache.set(cleanId, { entry, metaKey: requestedMetaKey });
+  };
 
   const buildSaavnEntry = (saavnMatch: NonNullable<Awaited<ReturnType<typeof resolveAdFreeSaavnStream>>>): ExtractedStreamEntry => ({
     videoId: cleanId,
@@ -2212,13 +2233,13 @@ export async function extractBestAudioStream(
           title: options.title,
           artist: options.artist,
           durationSec: options.durationSec,
-          minScore: 56,
+          minScore: 64,
         }).catch(() => null),
         7500
       );
       if (strongSaavn) {
         const entry = buildSaavnEntry(strongSaavn);
-        serverStreamCache.set(cleanId, entry);
+        cacheStream(entry);
         return entry;
       }
     }
@@ -2311,7 +2332,7 @@ export async function extractBestAudioStream(
           })
         );
         if (fastEntry) {
-          serverStreamCache.set(cleanId, fastEntry);
+          cacheStream(fastEntry);
           return fastEntry;
         }
       } catch {
@@ -2333,7 +2354,7 @@ export async function extractBestAudioStream(
       );
       if (saavnMatch) {
         const entry = buildSaavnEntry(saavnMatch);
-        serverStreamCache.set(cleanId, entry);
+        cacheStream(entry);
         return entry;
       }
     }
@@ -2374,7 +2395,7 @@ export async function extractBestAudioStream(
           const data = (await response.json()) as any;
           const entry = buildStreamEntryFromAdaptive(cleanId, data, 'innertube_ios', iosUa, true);
           if (entry) {
-            serverStreamCache.set(cleanId, entry);
+            cacheStream(entry);
             return entry;
           }
         }
@@ -2410,7 +2431,7 @@ export async function extractBestAudioStream(
           const data = (await response.json()) as any;
           const entry = buildStreamEntryFromAdaptive(cleanId, data, 'innertube_player', USER_AGENT, false);
           if (entry) {
-            serverStreamCache.set(cleanId, entry);
+            cacheStream(entry);
             return entry;
           }
         }
@@ -2454,7 +2475,7 @@ export async function extractBestAudioStream(
           })
         );
         if (pipedEntry) {
-          serverStreamCache.set(cleanId, pipedEntry);
+          cacheStream(pipedEntry);
           return pipedEntry;
         }
       } catch {

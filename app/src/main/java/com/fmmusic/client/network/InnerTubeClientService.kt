@@ -1090,11 +1090,30 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
 
         // Last-resort alternate official YouTube Music video ID lookup when primary videoId fails all sources
         if (allowAltLookup && title.isNotBlank()) {
+            val cleanExpectedArtist = if (isGenericLabelArtist(artist)) "" else normalizeSaavnMatchText(artist)
+            val expectedCoreTitle = extractCoreSaavnTitle(title, artist)
             val altCandidates = runCatching {
                 searchTracks("${title.trim()} ${artist.trim()}".trim())
             }.getOrDefault(emptyList())
+                .filter { cand ->
+                    val candId = cand.youtubeId.ifBlank { cand.id }.trim()
+                    if (candId.isBlank() || candId == cleanId) return@filter false
+                    val asSaavn = SaavnCandidate(
+                        title = cand.title,
+                        artists = cand.artist,
+                        album = cand.album,
+                        durationSec = cand.durationSeconds,
+                        urls = emptyList()
+                    )
+                    scoreSaavnCandidate(
+                        cand = asSaavn,
+                        coreTitle = expectedCoreTitle,
+                        rawTitle = title,
+                        cleanArtist = cleanExpectedArtist,
+                        expectedDurationSec = durationSec
+                    ) >= 56
+                }
                 .map { it.youtubeId.ifBlank { it.id }.trim() }
-                .filter { it.isNotBlank() && it != cleanId }
                 .distinct()
                 .take(2)
             for (altId in altCandidates) {
@@ -1509,7 +1528,10 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         // Stage 7: Cloudflare Worker API / Audio Relay fallback when cellular IPs are bot-challenged
         if ("FM Cloud Stream Relay" !in excludedSources) {
             val tRelay = System.currentTimeMillis()
-            resolveViaWorkerRelay(cleanId, title, artist, durationSec)?.let { relayed ->
+            val relayExcluded = buildSet {
+                if (saavnLabel in excludedSources) add("saavn_adfree_320")
+            }
+            resolveViaWorkerRelay(cleanId, title, artist, durationSec, relayExcluded)?.let { relayed ->
                 val viaProxy = relayed.streamUrl.contains("/api/audio-proxy/")
                 StreamDiagnosticsLog.record(
                     cleanId,
@@ -1581,8 +1603,39 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         if (lower.contains("vevo") || lower.contains("- topic")) return true
         val norm = normalizeSaavnMatchText(rawArtist)
         if (norm.isBlank()) return true
-        val labels = listOf("sony music", "sonymusic", "t series", "tseries", "zee music", "yrf", "yash raj", "saregama", "tips", "speed records", "eros", "red chillies", "youtube music", "fm music", "unknown artist", "various artists")
-        return labels.any { norm.contains(it) }
+        val labels = listOf(
+            "sony music",
+            "sonymusic",
+            "t series",
+            "tseries",
+            "zee music",
+            "yrf",
+            "yash raj",
+            "saregama",
+            "tips official",
+            "tips music",
+            "tips punjabi",
+            "tips films",
+            "speed records",
+            "eros now",
+            "red chillies",
+            "white hill",
+            "rehaan records",
+            "geet mp3",
+            "desi melodies",
+            "humble music",
+            "jass records",
+            "saga music",
+            "brown town music",
+            "sonotek",
+            "nav haryanvi",
+            "panj aab records",
+            "youtube music",
+            "fm music",
+            "unknown artist",
+            "various artists"
+        )
+        return norm == "tips" || labels.any { norm.contains(it) }
     }
 
     private suspend fun resolveAdFreeSaavnStream(
@@ -1602,8 +1655,22 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                     val oeTitle = oeJson.optString("title", "").trim()
                     val oeAuthor = oeJson.optString("author_name", "").replace(Regex("\\s*-\\s*Topic$", RegexOption.IGNORE_CASE), "").trim()
                     if (oeTitle.isNotBlank()) {
-                        title = oeTitle
-                        if (artist.isBlank()) artist = oeAuthor
+                        val dashParts = oeTitle.split(Regex("\\s+[-–—]\\s+"))
+                        if (dashParts.size >= 2) {
+                            val leftArtist = dashParts[0].trim()
+                            val rightTitle = dashParts.drop(1).joinToString(" - ").trim()
+                            title = rightTitle.ifBlank { oeTitle }
+                            if (artist.isBlank()) {
+                                artist = if ((oeAuthor.isBlank() || isGenericLabelArtist(oeAuthor)) && !isGenericLabelArtist(leftArtist)) {
+                                    leftArtist
+                                } else {
+                                    oeAuthor.ifBlank { leftArtist }
+                                }
+                            }
+                        } else {
+                            title = oeTitle
+                            if (artist.isBlank()) artist = oeAuthor
+                        }
                     }
                 }
             }
@@ -1696,7 +1763,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         videoId: String,
         title: String,
         artist: String,
-        durationSec: Long
+        durationSec: Long,
+        excludeSources: Set<String> = emptySet()
     ): PlayerStreamInfo? {
         return runCatching {
             val encodedId = URLEncoder.encode(videoId, "UTF-8")
@@ -1704,6 +1772,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 if (title.isNotBlank()) add("title=${URLEncoder.encode(title.trim(), "UTF-8")}")
                 if (artist.isNotBlank()) add("artist=${URLEncoder.encode(artist.trim(), "UTF-8")}")
                 if (durationSec > 0L) add("duration=$durationSec")
+                if (excludeSources.isNotEmpty()) add("exclude=${URLEncoder.encode(excludeSources.joinToString(","), "UTF-8")}")
             }.joinToString("&")
             val apiUrl = if (qs.isNotBlank()) {
                 "$WORKER_API_BASE/api/stream/$encodedId?$qs"
@@ -2500,10 +2569,13 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 readTimeout = 4500
                 setRequestProperty("Content-Type", "application/json")
             }
-            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            conn.disconnect()
-            code in 200..299
+            try {
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                code in 200..299
+            } finally {
+                conn.disconnect()
+            }
         }.getOrDefault(false)
     }
 
@@ -2536,10 +2608,13 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 readTimeout = 5000
                 setRequestProperty("Content-Type", "application/json")
             }
-            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            conn.disconnect()
-            code in 200..299
+            try {
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                code in 200..299
+            } finally {
+                conn.disconnect()
+            }
         }.getOrDefault(false)
     }
 
@@ -2551,8 +2626,11 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 connectTimeout = 4500
                 readTimeout = 4500
             }
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
-            conn.disconnect()
+            val text = try {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                conn.disconnect()
+            }
             val root = JSONObject(text)
             val mainTrack = root.optJSONObject("track")?.let { parseHandoffTrackJson(it) }
             val qArr = root.optJSONArray("queue") ?: JSONArray()
@@ -3078,6 +3156,71 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             return normalizeSaavnText(beforePipe).ifBlank { normalizeSaavnText(rawTitle) }
         }
 
+        private val SAAVN_ARTIST_SPLIT_REGEX = Regex(
+            "\\s*(?:,|;|\\||/|&|\\bx\\b|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bwith\\b|\\band\\b)\\s*",
+            RegexOption.IGNORE_CASE
+        )
+        private val SAAVN_ARTIST_FILLER_TOKENS = setOf(
+            "the", "and", "feat", "ft", "with", "official", "music", "records", "india",
+            "entertainment", "films", "studio", "studios", "dj", "mc", "singh", "kaur",
+            "kumar", "sharma", "khan", "verma", "kapoor", "patel", "yadav", "gill",
+            "sandhu", "sidhu", "mann", "maan", "dhillon", "bains", "grewal", "brar"
+        )
+        private val SAAVN_MIX_HINTS = listOf(
+            "remix", "electro", "lofi", "lo-fi", "slowed", "reverb", "acoustic", "unplugged",
+            "reprise", "instrumental", "karaoke", "cover", "mashup", "sped up", "nightcore"
+        )
+
+        private fun splitSaavnArtistSegments(rawArtists: String): List<String> {
+            if (rawArtists.isBlank()) return emptyList()
+            return rawArtists
+                .replace("&amp;", "&")
+                .split(SAAVN_ARTIST_SPLIT_REGEX)
+                .map { seg ->
+                    normalizeSaavnText(seg)
+                        .replace(Regex("\\b(?:vevo|official|topic)\\b", RegexOption.IGNORE_CASE), " ")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
+                }
+                .filter { it.length >= 2 }
+        }
+
+        private fun distinctiveArtistTokens(segment: String): Set<String> {
+            val all = segment.split(" ").map { it.trim() }.filter { it.length >= 2 }
+            val filtered = all.filter { it !in SAAVN_ARTIST_FILLER_TOKENS }
+            return (if (filtered.isNotEmpty()) filtered else all).toSet()
+        }
+
+        internal fun evaluateSaavnArtistMatch(expectedArtist: String, candidateArtists: String): Pair<Boolean, Int> {
+            val expectedSegments = splitSaavnArtistSegments(expectedArtist)
+            val candSegments = splitSaavnArtistSegments(candidateArtists)
+            if (expectedSegments.isEmpty() || candSegments.isEmpty()) return false to 0
+
+            var matched = false
+            var exact = false
+            for (expSeg in expectedSegments) {
+                val expCompact = expSeg.replace(" ", "")
+                val expDistinct = distinctiveArtistTokens(expSeg)
+                for (candSeg in candSegments) {
+                    val candCompact = candSeg.replace(" ", "")
+                    if (expSeg == candSeg || (expCompact.length >= 4 && expCompact == candCompact)) {
+                        matched = true
+                        exact = true
+                        break
+                    }
+                    if (expDistinct.size >= 2) {
+                        val candTokens = candSeg.split(" ").map { it.trim() }.filter { it.length >= 2 }.toSet()
+                        if (expDistinct.all { it in candTokens }) {
+                            matched = true
+                            break
+                        }
+                    }
+                }
+                if (exact) break
+            }
+            return if (!matched) false to 0 else true to (if (exact) 26 else 22)
+        }
+
         internal fun scoreSaavnCandidate(
             cand: SaavnCandidate,
             coreTitle: String,
@@ -3088,7 +3231,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             if (cand.durationSec in 1L..34L) return -1
             if (expectedDurationSec > 40L && cand.durationSec > 750L && expectedDurationSec < 480L) return -1
             if (expectedDurationSec > 40L && cand.durationSec > 0L) {
-                val maxDelta = maxOf(125L, (expectedDurationSec * 0.5).toLong())
+                val maxDelta = minOf(120L, maxOf(55L, (expectedDurationSec * 0.35).toLong()))
                 if (kotlin.math.abs(cand.durationSec - expectedDurationSec) > maxDelta) return -1
             }
             val expCore = coreTitle
@@ -3111,11 +3254,33 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             }
             if (titleScore < 0) return -1
             var total = titleScore
-            val candMeta = normalizeSaavnText("${cand.artists} ${cand.album}")
-            if (cleanArtist.isNotBlank() && candMeta.isNotBlank()) {
-                val aWords = cleanArtist.split(" ").filter { it.length >= 3 }
-                if (aWords.any { candMeta.contains(it) }) total += 22
+
+            val rawExpLower = rawTitle.lowercase()
+            val rawCandLower = cand.title.lowercase()
+            var expHasMix = false
+            var candHasMix = false
+            for (hint in SAAVN_MIX_HINTS) {
+                val e = rawExpLower.contains(hint)
+                val c = rawCandLower.contains(hint)
+                if (e) expHasMix = true
+                if (c) candHasMix = true
+                if (e && c) {
+                    total += 6
+                    break
+                }
+            }
+            if (!expHasMix && candHasMix) {
+                total -= 28
+            }
+
+            if (cleanArtist.isNotBlank()) {
+                // Strictly require candidate artist credits to match expected artist so same-title
+                // tracks by a completely different artist (e.g. Diler Kharkiya vs Karan Aujla) never match.
+                val (artistMatched, artistBonus) = evaluateSaavnArtistMatch(cleanArtist, cand.artists)
+                if (!artistMatched) return -1
+                total += artistBonus
             } else {
+                val candMeta = normalizeSaavnText("${cand.artists} ${cand.album}")
                 val titleWords = normalizeSaavnText(rawTitle).split(" ").filter { it.length >= 3 }
                 if (titleWords.any { candMeta.contains(it) }) total += 16
             }
@@ -3125,7 +3290,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                     diff <= 10L -> 20
                     diff <= 25L -> 14
                     diff <= 50L -> 6
-                    diff > 85L -> -8
+                    diff > 60L -> -8
                     else -> 0
                 }
             }
@@ -3157,10 +3322,17 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                     }
                     if (urls.isEmpty()) continue
                     val primaryArr = (item["artists"] as? JsonObject)?.get("primary") as? JsonArray
-                    val artistsStr = if (primaryArr != null) {
-                        primaryArr.mapNotNull {
-                            (it as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull?.takeIf { n -> n.isNotBlank() }
-                        }.joinToString(", ")
+                    val featuredArr = (item["artists"] as? JsonObject)?.get("featured") as? JsonArray
+                    val combinedArtists = buildList {
+                        primaryArr?.forEach { el ->
+                            (el as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull?.takeIf { n -> n.isNotBlank() }?.let { add(it) }
+                        }
+                        featuredArr?.forEach { el ->
+                            (el as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull?.takeIf { n -> n.isNotBlank() }?.let { add(it) }
+                        }
+                    }
+                    val artistsStr = if (combinedArtists.isNotEmpty()) {
+                        combinedArtists.joinToString(", ")
                     } else {
                         item["primaryArtists"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     }
@@ -3195,12 +3367,20 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                     }
                     if (urls.isEmpty()) continue
                     val pArtists = (more["artistMap"] as? JsonObject)?.get("primary_artists") as? JsonArray
-                    val artistList = if (pArtists != null) {
-                        pArtists.mapNotNull {
-                            (it as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull?.takeIf { n -> n.isNotBlank() }
-                        }.joinToString(", ")
+                    val fArtists = (more["artistMap"] as? JsonObject)?.get("featured_artists") as? JsonArray
+                    val mappedArtists = buildList {
+                        pArtists?.forEach { el ->
+                            (el as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull?.takeIf { n -> n.isNotBlank() }?.let { add(it) }
+                        }
+                        fArtists?.forEach { el ->
+                            (el as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull?.takeIf { n -> n.isNotBlank() }?.let { add(it) }
+                        }
+                    }
+                    val artistList = if (mappedArtists.isNotEmpty()) {
+                        mappedArtists.joinToString(", ")
                     } else {
-                        item["subtitle"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        item["subtitle"]?.jsonPrimitive?.contentOrNull
+                            ?.split(Regex("\\s+[-–—]\\s+"))?.firstOrNull()?.trim().orEmpty()
                     }
                     val title = item["title"]?.jsonPrimitive?.contentOrNull
                         ?: item["song"]?.jsonPrimitive?.contentOrNull

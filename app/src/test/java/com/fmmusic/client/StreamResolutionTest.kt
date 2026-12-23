@@ -167,6 +167,66 @@ class StreamResolutionTest {
     }
 
     @Test
+    fun testScoreSaavnCandidateRejectsSameTitleWrongArtistBoyfriendRegression() {
+        val coreTitle = InnerTubeClientService.extractCoreSaavnTitleHelper("Boyfriend", "Karan Aujla")
+        assertEquals("boyfriend", coreTitle)
+
+        // Exact title + nearly identical duration, but completely wrong artist (Diler Kharkiya vs Karan Aujla)
+        val wrongArtist = InnerTubeClientService.Companion.SaavnCandidate(
+            title = "Boyfriend",
+            artists = "Diler Kharkiya",
+            album = "Boyfriend",
+            durationSec = 148L,
+            urls = listOf("https://aac.saavncdn.com/wrong/diler_320.mp4" to 320_000)
+        )
+        assertEquals(
+            "Must reject same-title song by Diler Kharkiya when expecting Karan Aujla",
+            -1,
+            InnerTubeClientService.scoreSaavnCandidate(wrongArtist, coreTitle, "Boyfriend", "karan aujla", 145L)
+        )
+
+        // First-name-only / surname-only false matches must also be rejected
+        val firstNameOnly = wrongArtist.copy(artists = "Karan Randhawa")
+        assertEquals(
+            -1,
+            InnerTubeClientService.scoreSaavnCandidate(firstNameOnly, coreTitle, "Boyfriend", "karan aujla", 145L)
+        )
+        assertFalse(InnerTubeClientService.evaluateSaavnArtistMatch("Arijit Singh", "Yo Yo Honey Singh").first)
+        assertFalse(InnerTubeClientService.evaluateSaavnArtistMatch("Drake", "Drake Bell").first)
+
+        // Empty artist credits must not pass when expected artist is known
+        val emptyArtist = wrongArtist.copy(artists = "")
+        assertEquals(
+            -1,
+            InnerTubeClientService.scoreSaavnCandidate(emptyArtist, coreTitle, "Boyfriend", "karan aujla", 145L)
+        )
+
+        // Valid artist & collaboration matches must still succeed cleanly
+        val rightOriginal = wrongArtist.copy(
+            artists = "Karan Aujla, Ikky",
+            durationSec = 145L
+        )
+        val origScore = InnerTubeClientService.scoreSaavnCandidate(rightOriginal, coreTitle, "Boyfriend", "karan aujla", 145L)
+        assertTrue("Expected high score for Karan Aujla collab, got $origScore", origScore >= 100)
+
+        // Original version must score higher than unrequested Slowed + Reverb version
+        val rightSlowed = rightOriginal.copy(title = "Boyfriend (Slowed + Reverb)")
+        val slowedScore = InnerTubeClientService.scoreSaavnCandidate(rightSlowed, coreTitle, "Boyfriend", "karan aujla", 145L)
+        assertTrue("Expected original ($origScore) to beat slowed/reverb ($slowedScore)", origScore > slowedScore)
+
+        // Valid featured/collab credits (NYPD / Baggh-e SMG) still match even with 41s MV vs audio duration delta
+        val nypdCollab = InnerTubeClientService.Companion.SaavnCandidate(
+            title = "NYPD",
+            artists = "Baggh-e SMG, Farmaan SMG",
+            album = "F.A.T.H.E.R",
+            durationSec = 169L,
+            urls = listOf("https://aac.saavncdn.com/nypd_320.mp4" to 320_000)
+        )
+        val nypdScore = InnerTubeClientService.scoreSaavnCandidate(nypdCollab, "nypd", "NYPD", "baggh e smg", 210L)
+        assertTrue("Expected NYPD collab to still match, got $nypdScore", nypdScore >= 90)
+    }
+
+    @Test
     fun testParseWorkerRelayOutcomeDirectVsProxyFallback() {
         val nonIpBoundJson = """
             {

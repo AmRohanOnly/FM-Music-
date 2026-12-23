@@ -381,7 +381,7 @@ export function LibraryView({
     );
 
     return (
-      <div className="h-full overflow-y-auto pb-[calc(11.5rem+env(safe-area-inset-bottom,0px))]">
+      <div className="h-full overflow-y-auto pb-[calc(11.5rem+env(safe-area-inset-bottom,0px))] md:pb-[calc(8.5rem+env(safe-area-inset-bottom,0px))]">
         <div className="bg-[var(--fm-bg-elevated)] border-b border-[var(--fm-glass-border)]">
           <div className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-8 pt-4 pb-6">
             <div className="flex items-center justify-between gap-3 mb-4">
@@ -849,7 +849,7 @@ export function LibraryView({
   }
 
   return (
-    <div className="relative h-full overflow-y-auto px-4 sm:px-6 md:px-8 pt-4 pb-[calc(13.5rem+env(safe-area-inset-bottom,0px))]">
+    <div className="relative h-full overflow-y-auto px-4 sm:px-6 md:px-8 pt-4 pb-[calc(13.5rem+env(safe-area-inset-bottom,0px))] md:pb-[calc(9.5rem+env(safe-area-inset-bottom,0px))]">
       <div className="max-w-[1440px] mx-auto">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 mb-4">
@@ -1375,12 +1375,11 @@ export function LibraryView({
 
       {/* Floating Import & New playlist Pills */}
       <div
-        style={{
-          bottom: activeTrackId
-            ? 'calc(162px + env(safe-area-inset-bottom, 0px))'
-            : 'calc(90px + env(safe-area-inset-bottom, 0px))',
-        }}
-        className="fixed right-4 sm:right-6 md:right-8 z-30 flex items-center gap-2 transition-[bottom]"
+        className={`fixed right-4 sm:right-6 md:right-8 z-30 flex items-center gap-2 transition-[bottom] ${
+          activeTrackId
+            ? 'bottom-[calc(162px+env(safe-area-inset-bottom,0px))] md:bottom-[calc(100px+env(safe-area-inset-bottom,0px))]'
+            : 'bottom-[calc(90px+env(safe-area-inset-bottom,0px))] md:bottom-[calc(28px+env(safe-area-inset-bottom,0px))]'
+        }`}
       >
         <button
           type="button"

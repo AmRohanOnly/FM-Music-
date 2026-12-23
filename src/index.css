@@ -10,6 +10,8 @@
     --fm-surface-card: rgba(255, 255, 255, 0.055);
     --fm-surface-hover: rgba(255, 255, 255, 0.11);
     --fm-header-bg: rgba(10, 10, 12, 0.56);
+    --fm-sidebar-bg: rgba(14, 14, 18, 0.94);
+    --fm-sidebar-border: rgba(255, 255, 255, 0.11);
     --fm-player-bg: rgba(18, 18, 22, 0.62);
     --fm-text: #FFFFFF;
     --fm-text-muted: #A1A1AA;
@@ -44,6 +46,8 @@
     --fm-surface-card: #111113;
     --fm-surface-hover: #222226;
     --fm-header-bg: rgba(0, 0, 0, 0.92);
+    --fm-sidebar-bg: rgba(9, 9, 11, 0.97);
+    --fm-sidebar-border: rgba(255, 255, 255, 0.10);
     --fm-player-bg: #141416;
     --fm-text: #F5F5F7;
     --fm-text-muted: #A1A1AA;
@@ -77,6 +81,8 @@
     --fm-surface-card: #181818;
     --fm-surface-hover: #282828;
     --fm-header-bg: rgba(3, 3, 3, 0.95);
+    --fm-sidebar-bg: rgba(14, 14, 14, 0.97);
+    --fm-sidebar-border: rgba(255, 255, 255, 0.10);
     --fm-player-bg: #212121;
     --fm-text: #FFFFFF;
     --fm-text-muted: #AAAAAA;
@@ -108,6 +114,8 @@
     --fm-surface-card: rgba(255, 255, 255, 0.055);
     --fm-surface-hover: rgba(255, 255, 255, 0.11);
     --fm-header-bg: rgba(10, 11, 16, 0.65);
+    --fm-sidebar-bg: rgba(14, 15, 22, 0.94);
+    --fm-sidebar-border: rgba(255, 255, 255, 0.12);
     --fm-player-bg: rgba(22, 23, 32, 0.82);
     --fm-text: #FFFFFF;
     --fm-text-muted: #94A3B8;
@@ -140,6 +148,8 @@
     --fm-surface-card: rgba(255, 255, 255, 0.65);
     --fm-surface-hover: rgba(255, 255, 255, 0.90);
     --fm-header-bg: rgba(235, 240, 247, 0.70);
+    --fm-sidebar-bg: rgba(244, 247, 252, 0.95);
+    --fm-sidebar-border: rgba(15, 23, 42, 0.10);
     --fm-player-bg: rgba(255, 255, 255, 0.85);
     --fm-text: #0F172A;
     --fm-text-muted: #475569;
@@ -171,6 +181,8 @@
     --fm-surface-card: #FFFFFF;
     --fm-surface-hover: #F1F5F9;
     --fm-header-bg: rgba(255, 255, 255, 0.95);
+    --fm-sidebar-bg: rgba(250, 251, 253, 0.97);
+    --fm-sidebar-border: rgba(15, 23, 42, 0.09);
     --fm-player-bg: #F8FAFC;
     --fm-text: #0F172A;
     --fm-text-muted: #64748B;
@@ -202,6 +214,8 @@
     --fm-surface-card: rgba(255, 255, 255, 0.06);
     --fm-surface-hover: rgba(255, 255, 255, 0.10);
     --fm-header-bg: rgba(9, 9, 14, 0.75);
+    --fm-sidebar-bg: rgba(13, 14, 20, 0.95);
+    --fm-sidebar-border: rgba(255, 255, 255, 0.11);
     --fm-player-bg: rgba(20, 21, 30, 0.85);
     --fm-text: #FFFFFF;
     --fm-text-muted: #B4B6C7;
@@ -232,6 +246,8 @@
     --fm-surface-card: rgba(186, 230, 253, 0.06);
     --fm-surface-hover: rgba(186, 230, 253, 0.12);
     --fm-header-bg: rgba(7, 16, 31, 0.75);
+    --fm-sidebar-bg: rgba(9, 20, 38, 0.95);
+    --fm-sidebar-border: rgba(186, 230, 253, 0.12);
     --fm-player-bg: rgba(10, 22, 42, 0.85);
     --fm-text: #F8FAFC;
     --fm-text-muted: #A6BDD8;
@@ -262,6 +278,8 @@
     --fm-surface-card: rgba(255, 228, 235, 0.06);
     --fm-surface-hover: rgba(255, 228, 235, 0.12);
     --fm-header-bg: rgba(17, 10, 17, 0.75);
+    --fm-sidebar-bg: rgba(22, 13, 21, 0.95);
+    --fm-sidebar-border: rgba(255, 220, 230, 0.12);
     --fm-player-bg: rgba(28, 15, 26, 0.85);
     --fm-text: #FFF8FA;
     --fm-text-muted: #CEB6C2;
@@ -292,6 +310,8 @@
     --fm-surface-card: rgba(255, 243, 214, 0.06);
     --fm-surface-hover: rgba(255, 243, 214, 0.12);
     --fm-header-bg: rgba(17, 14, 10, 0.75);
+    --fm-sidebar-bg: rgba(22, 18, 13, 0.95);
+    --fm-sidebar-border: rgba(255, 236, 194, 0.12);
     --fm-player-bg: rgba(26, 21, 15, 0.85);
     --fm-text: #FFFBF2;
     --fm-text-muted: #CFC2AE;
@@ -347,8 +367,8 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible {
-    outline: 2px solid rgba(var(--fm-accent-rgb), 0.72);
-    outline-offset: 2px;
+    outline: 1.5px solid rgba(var(--fm-accent-rgb), 0.50);
+    outline-offset: 1px;
   }
 }
 
@@ -449,6 +469,12 @@
   box-shadow:
     inset 0 1px 0 0 rgba(255, 255, 255, 0.58),
     0 4px 14px -2px rgba(0, 0, 0, 0.38);
+}
+
+.light .fm-liquid-pill-active {
+  background: rgba(15, 23, 42, 0.08);
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  box-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.12);
 }
 
 /* Liquid Glass Surfaces (backward-compatible aliases) */
@@ -727,10 +753,36 @@ button,
   --fm-np-accent: color-mix(in srgb, var(--fm-accent) 42%, #ffffff);
 }
 
+/* Full-height viewport shell with safe mobile dvh fallback */
+.fm-app-shell {
+  height: 100vh;
+  height: 100dvh;
+}
+
+/* Soft bottom vignette behind floating glass mini-player so scrolled rows stay legible */
+.fm-bottom-fade {
+  background: linear-gradient(
+    to top,
+    var(--fm-bg) 0%,
+    color-mix(in srgb, var(--fm-bg) 72%, transparent) 48%,
+    transparent 100%
+  );
+}
+
 /* Smooth auto-hide desktop sidebar & search mode toggle transitions */
 .fm-desktop-sidebar {
   transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms ease;
   will-change: transform;
+}
+
+.fm-desktop-sidebar button:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px rgba(var(--fm-accent-rgb), 0.48);
+  background-color: var(--fm-surface-hover);
+}
+
+.fm-sidebar-scrim {
+  animation: fm-fade-in 180ms ease-out;
 }
 
 .fm-sidebar-edge-handle {
@@ -757,6 +809,7 @@ button,
   .fm-sidebar-edge-handle {
     transition: none;
   }
+  .fm-sidebar-scrim,
   .fm-search-mode-enter {
     animation: none;
   }

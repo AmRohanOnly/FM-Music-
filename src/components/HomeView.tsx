@@ -210,7 +210,7 @@ export function HomeView({
   const safeTrendingPage = Math.min(trendingPage, Math.max(0, trendingPages.length - 1));
 
   return (
-    <div className="relative h-full overflow-y-auto px-4 sm:px-6 md:px-8 pt-4 pb-[calc(13.5rem+env(safe-area-inset-bottom,0px))]">
+    <div className="relative h-full overflow-y-auto px-4 sm:px-6 md:px-8 pt-4 pb-[calc(13.5rem+env(safe-area-inset-bottom,0px))] md:pb-[calc(9.5rem+env(safe-area-inset-bottom,0px))]">
       <div className="max-w-[1440px] mx-auto">
         {/* Top Header Bar */}
         <div className="flex items-center justify-between gap-3 mb-4">
@@ -1270,12 +1270,11 @@ export function HomeView({
         onClick={() => onShuffleMix(combinedPool)}
         aria-label="Shuffle mix"
         title="Shuffle mix"
-        style={{
-          bottom: currentTrack
-            ? 'calc(162px + env(safe-area-inset-bottom, 0px))'
-            : 'calc(90px + env(safe-area-inset-bottom, 0px))',
-        }}
-        className="fixed right-4 sm:right-6 md:right-8 z-30 w-12 h-12 rounded-full fm-liquid-capsule text-[var(--fm-text)] flex items-center justify-center hover:brightness-105 active:scale-95 transition-[bottom,transform,filter] cursor-pointer"
+        className={`fixed right-4 sm:right-6 md:right-8 z-30 w-12 h-12 rounded-full fm-liquid-capsule text-[var(--fm-text)] flex items-center justify-center hover:brightness-105 active:scale-95 transition-[bottom,transform,filter] cursor-pointer ${
+          currentTrack
+            ? 'bottom-[calc(162px+env(safe-area-inset-bottom,0px))] md:bottom-[calc(100px+env(safe-area-inset-bottom,0px))]'
+            : 'bottom-[calc(90px+env(safe-area-inset-bottom,0px))] md:bottom-[calc(28px+env(safe-area-inset-bottom,0px))]'
+        }`}
       >
         <Shuffle className="w-5 h-5" />
       </button>

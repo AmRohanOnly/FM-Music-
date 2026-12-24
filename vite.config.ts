@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 const isGitHubPages = process.env.GITHUB_PAGES === '1';
-const basePath = isGitHubPages ? '/FMMusic/' : '/';
+const basePath = isGitHubPages ? '/FM-Music-/' : '/';
 
 function multiHostSpaPlugin(base: string): Plugin {
   const normalizedBase = base.endsWith('/') ? base : `${base}/`;

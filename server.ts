@@ -2165,7 +2165,7 @@ export async function startServer(
   // 6c. Automated Update Config Endpoint
   app.get('/api/app-update/config', (_req, res) => {
     const defaultRepo = String(
-      options.githubRepo || process.env.GITHUB_REPO || process.env.VITE_GITHUB_REPO || 'AmRohanOnly/FMMusic'
+      options.githubRepo || process.env.GITHUB_REPO || process.env.VITE_GITHUB_REPO || 'AmRohanOnly/FM-Music-'
     ).trim();
     return res.json({
       defaultRepo,
@@ -2176,7 +2176,7 @@ export async function startServer(
   // 7. Direct Latest-Release Update Check Endpoint (Rate-limit-free manifest primary, API fallback)
   app.get('/api/app-update', async (req, res) => {
     const defaultRepo = String(
-      options.githubRepo || process.env.GITHUB_REPO || process.env.VITE_GITHUB_REPO || 'AmRohanOnly/FMMusic'
+      options.githubRepo || process.env.GITHUB_REPO || process.env.VITE_GITHUB_REPO || 'AmRohanOnly/FM-Music-'
     ).trim();
     const out = await checkGitHubAppUpdate({
       rawRepo: String(req.query.repo || defaultRepo),
@@ -2189,7 +2189,7 @@ export async function startServer(
 
   app.get('/api/releases/catalog', async (_req, res) => {
     const defaultRepo = String(
-      options.githubRepo || process.env.GITHUB_REPO || process.env.VITE_GITHUB_REPO || 'AmRohanOnly/FMMusic'
+      options.githubRepo || process.env.GITHUB_REPO || process.env.VITE_GITHUB_REPO || 'AmRohanOnly/FM-Music-'
     ).trim();
     const catalog = await fetchReleaseCatalog(defaultRepo, resolvedDefaultAppVersion);
     return res.json(catalog);
@@ -2259,7 +2259,7 @@ export async function startServer(
       const h = u.hostname.toLowerCase();
       return (
         h === 'github.com' &&
-        /^\/amrohanonly\/(fmmusic|fm-music-)\/releases\/(download|latest\/download)\//i.test(u.pathname) &&
+        /^\/amrohanonly\/(fm-music-|fmmusic)\/releases\/(download|latest\/download)\//i.test(u.pathname) &&
         !u.pathname.includes('..')
       );
     };
@@ -2275,7 +2275,7 @@ export async function startServer(
     };
 
     if (!isPinnedGithubReleaseUrl(parsed)) {
-      return res.status(403).json({ error: 'Installer URL is not from the pinned AmRohanOnly/FMMusic releases path.' });
+      return res.status(403).json({ error: 'Installer URL is not from the pinned AmRohanOnly/FM-Music- releases path.' });
     }
 
     if (process.platform !== 'win32') {

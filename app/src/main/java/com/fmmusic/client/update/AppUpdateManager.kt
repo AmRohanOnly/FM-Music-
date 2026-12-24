@@ -604,7 +604,7 @@ class AppUpdateManager(
     companion object {
         @JvmField
         val CURRENT_APP_VERSION: String = BuildConfig.VERSION_NAME
-        const val OFFICIAL_GITHUB_REPO = "AmRohanOnly/FMMusic"
+        const val OFFICIAL_GITHUB_REPO = "AmRohanOnly/FM-Music-"
 
         private const val PREFS_NAME = "fm_music_prefs"
         private const val KEY_SKIPPED_TAG = "skipped_update_tag"

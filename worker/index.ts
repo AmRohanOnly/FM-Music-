@@ -614,7 +614,7 @@ function renderPortalFallbackHtml(pagesBase: string, origin: string): string {
         <span class="tag" id="verTag">Latest Release</span>
       </div>
       <div class="actions">
-        <a class="btn btn-secondary" href="https://github.com/AmRohanOnly/FMMusic/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>
+        <a class="btn btn-secondary" href="https://github.com/AmRohanOnly/FM-Music-/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>
         <a class="btn btn-primary apple-only-player" href="${pagesBase}/player">Open Web Player</a>
       </div>
     </div>
@@ -641,7 +641,7 @@ function renderPortalFallbackHtml(pagesBase: string, origin: string): string {
           </ol>
         </div>
         <div class="actions">
-          <a id="androidBtn" class="btn btn-primary" href="https://github.com/AmRohanOnly/FMMusic/releases/latest/download/FM-Music-latest.apk" target="_blank" rel="noopener noreferrer">Download Android APK</a>
+          <a id="androidBtn" class="btn btn-primary" href="https://github.com/AmRohanOnly/FM-Music-/releases/latest/download/FM-Music-latest.apk" target="_blank" rel="noopener noreferrer">Download Android APK</a>
         </div>
       </article>
       <article class="card">
@@ -655,7 +655,7 @@ function renderPortalFallbackHtml(pagesBase: string, origin: string): string {
           </ol>
         </div>
         <div class="actions">
-          <a id="winBtn" class="btn btn-primary" href="https://github.com/AmRohanOnly/FMMusic/releases/latest/download/FM-Music-Setup-latest.exe" target="_blank" rel="noopener noreferrer">Download Windows Setup</a>
+          <a id="winBtn" class="btn btn-primary" href="https://github.com/AmRohanOnly/FM-Music-/releases/latest/download/FM-Music-Setup-latest.exe" target="_blank" rel="noopener noreferrer">Download Windows Setup</a>
         </div>
       </article>
       <article class="card">
@@ -669,8 +669,8 @@ function renderPortalFallbackHtml(pagesBase: string, origin: string): string {
           </ol>
         </div>
         <div class="actions">
-          <a id="macArmBtn" class="btn btn-primary" href="https://github.com/AmRohanOnly/FMMusic/releases/latest" target="_blank" rel="noopener noreferrer">Silicon DMG</a>
-          <a id="macX64Btn" class="btn btn-secondary" href="https://github.com/AmRohanOnly/FMMusic/releases/latest" target="_blank" rel="noopener noreferrer">Intel DMG</a>
+          <a id="macArmBtn" class="btn btn-primary" href="https://github.com/AmRohanOnly/FM-Music-/releases/latest" target="_blank" rel="noopener noreferrer">Silicon DMG</a>
+          <a id="macX64Btn" class="btn btn-secondary" href="https://github.com/AmRohanOnly/FM-Music-/releases/latest" target="_blank" rel="noopener noreferrer">Intel DMG</a>
         </div>
       </article>
       <article class="card">
@@ -685,13 +685,13 @@ function renderPortalFallbackHtml(pagesBase: string, origin: string): string {
         </div>
         <div class="actions">
           <a class="btn btn-primary" href="${pagesBase}/player">Open Safari Web Player</a>
-          <a id="iosBtn" class="btn btn-secondary" href="https://github.com/AmRohanOnly/FMMusic/releases/latest/download/FM-Music-iOS-latest.ipa" target="_blank" rel="noopener noreferrer">Download Unsigned IPA</a>
+          <a id="iosBtn" class="btn btn-secondary" href="https://github.com/AmRohanOnly/FM-Music-/releases/latest/download/FM-Music-iOS-latest.ipa" target="_blank" rel="noopener noreferrer">Download Unsigned IPA</a>
         </div>
       </article>
     </section>
     <footer>
       <span>FM Music Edge Portal · API powered by ${origin}</span>
-      <a href="https://github.com/AmRohanOnly/FMMusic" target="_blank" rel="noopener noreferrer">github.com/AmRohanOnly/FMMusic</a>
+      <a href="https://github.com/AmRohanOnly/FM-Music-" target="_blank" rel="noopener noreferrer">github.com/AmRohanOnly/FM-Music-</a>
     </footer>
   </main>
   <script>

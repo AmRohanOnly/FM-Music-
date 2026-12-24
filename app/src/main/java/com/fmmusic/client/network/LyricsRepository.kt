@@ -1275,7 +1275,7 @@ object LyricsRepository {
         '\u0A47' to "e", '\u0A48' to "ai", '\u0A4B' to "o", '\u0A4C' to "au"
     )
 
-    private const val USER_AGENT = "FM-Music/1.0 (+https://github.com/AmRohanOnly/FMMusic)"
+    private const val USER_AGENT = "FM-Music/1.0 (+https://github.com/AmRohanOnly/FM-Music-)"
     private const val WEB_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 }

@@ -565,7 +565,7 @@ bool LaunchLocalBackend(const std::wstring& exeDir, std::wstring& outUrl) {
     SetEnvironmentVariableW(L"FM_FORCE_STATIC", L"1");
     SetEnvironmentVariableW(L"HOST", L"127.0.0.1");
     SetEnvironmentVariableW(L"FM_STATIC_DIST_DIR", distDir.c_str());
-    SetEnvironmentVariableW(L"FM_GITHUB_REPO", L"AmRohanOnly/FM-Music-");
+    SetEnvironmentVariableW(L"FM_GITHUB_REPO", L"AmRohanOnly/FMMusic");
     SetEnvironmentVariableW(L"FM_APP_VERSION", Utf8ToWide(FM_APP_VERSION).c_str());
 
     // Try fixed high ports first so WebView2 keeps the same http://127.0.0.1:<port>

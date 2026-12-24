@@ -1113,7 +1113,7 @@ describe('HTTP server API contract', () => {
       const cfgRes = await fetch(`${baseUrl}/api/app-update/config`);
       assert.equal(cfgRes.status, 200);
       const cfgJson = (await cfgRes.json()) as any;
-      assert.equal(cfgJson.defaultRepo, 'AmRohanOnly/FM-Music-');
+      assert.equal(cfgJson.defaultRepo, 'AmRohanOnly/FMMusic');
       assert.ok(typeof cfgJson.currentVersion === 'string' && cfgJson.currentVersion.length > 0);
 
       const emptySearchRes = await fetch(`${baseUrl}/api/search`);

@@ -3,7 +3,7 @@ import Foundation
 @MainActor
 final class AppUpdateManager: ObservableObject {
     static let shared = AppUpdateManager()
-    static let officialGithubRepo = "AmRohanOnly/FM-Music-"
+    static let officialGithubRepo = "AmRohanOnly/FMMusic"
 
     @Published var isChecking = false
     @Published var latestRelease: ReleaseUpdateInfo?

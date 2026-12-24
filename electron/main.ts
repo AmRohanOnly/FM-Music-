@@ -111,7 +111,7 @@ async function startDesktopServer(appVersion: string) {
     host: '127.0.0.1',
     staticDistDir: resolveDistPath(),
     forceProdStatic: true,
-    githubRepo: process.env.FM_GITHUB_REPO || 'AmRohanOnly/FM-Music-',
+    githubRepo: process.env.FM_GITHUB_REPO || 'AmRohanOnly/FMMusic',
     appVersion,
   };
 

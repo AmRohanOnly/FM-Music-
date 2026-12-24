@@ -12,7 +12,7 @@ const rawEnvRepo =
     ? String((import.meta as any).env.VITE_GITHUB_REPO)
     : '';
 
-export const OFFICIAL_GITHUB_REPO = 'AmRohanOnly/FM-Music-';
+export const OFFICIAL_GITHUB_REPO = 'AmRohanOnly/FMMusic';
 export const DEFAULT_GITHUB_REPO = sanitizeGithubRepoEarly(rawEnvRepo) || OFFICIAL_GITHUB_REPO;
 
 function sanitizeGithubRepoEarly(raw: string): string {

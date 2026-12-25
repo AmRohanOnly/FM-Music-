@@ -421,7 +421,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             }
         }
         val distinct = combined
-            .filter { it.youtubeId.isNotBlank() && it.title.isNotBlank() }
+            .filter { it.youtubeId.isNotBlank() && it.title.isNotBlank() && !isLikelyJunkTrack(it) }
             .distinctBy { it.youtubeId }
             .toList()
         if (distinct.isNotEmpty()) {
@@ -816,9 +816,14 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 ?.takeIf { it.isNotBlank() && !it.matches(Regex("^\\d{4}$")) }
                 ?: "Up Next Radio"
 
-            val durationText = renderer["lengthText"]?.jsonObject
-                ?.get("runs")?.jsonArray?.getOrNull(0)
-                ?.jsonObject?.get("text")?.jsonPrimitive?.content
+            val lengthTextObj = renderer["lengthText"]?.jsonObject
+            val durationText = lengthTextObj
+                ?.get("runs")?.jsonArray
+                ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
+                ?.joinToString("")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: lengthTextObj?.get("simpleText")?.jsonPrimitive?.contentOrNull?.trim()
             val durationSeconds = parseDurationToSeconds(durationText)
 
             val thumbnails = renderer["thumbnail"]?.jsonObject
@@ -2695,17 +2700,17 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         private const val WORKER_API_BASE = "https://fm-music.amrohanonly.workers.dev"
         // Decoded JSON body equivalent of YouTube Music Songs filter params (EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D)
         internal const val SONGS_SEARCH_PARAMS = "EgWKAQIIAWoKEAMQBBAJEAoQBQ=="
-        internal const val MIN_SUGGESTION_DURATION_SEC = 45L
+        internal const val MIN_SUGGESTION_DURATION_SEC = 90L
         internal const val MAX_SUGGESTION_DURATION_SEC = 12L * 60L
         internal const val MAX_SONG_SEARCH_DURATION_SEC = 15L * 60L
 
         private val pureJson = Json { ignoreUnknownKeys = true; isLenient = true }
         private val JUNK_SUGGESTION_REGEX = Regex(
-            "(?:#shorts?\\b|\\byt\\s*shorts?\\b|\\bwhatsapp\\s+status\\b|\\bstatus\\s+video\\b|\\bringtone\\b|\\bteaser\\b|\\btrailer\\b|\\bfull\\s+movie\\b|\\bnon[-\\s]?stop\\s+jukebox\\b|\\bjukebox\\b)",
+            "(?:#shorts?\\b|\\byt\\s*shorts?\\b|\\bwhatsapp\\s+status\\b|\\bstatus\\s+(?:video|version)\\b|\\bdialogue\\s+status\\b|\\bringtone\\b|\\bteaser\\b|\\btrailer\\b|\\bfull\\s+movie\\b|\\bnon[-\\s]?stop\\s+jukebox\\b|\\bjukebox\\b|\\btrending\\s+(?:version|edit|reel|clip|audio)\\b|\\breels?\\s+(?:version|edit|audio|song|clip)\\b|\\b(?:insta(?:gram)?|tiktok|shorts?)\\s+(?:version|edit|reel|clip)\\b|\\bshort\\s+(?:clip|version|edit)\\b|\\b(?:15|30|45|60)\\s*s(?:ec(?:onds?)?)?\\b|\\bsnippet\\b|\\b(?:song|audio|official)\\s+promo\\b|\\bpromo\\s+(?:version|cut|teaser|video)\\b)",
             RegexOption.IGNORE_CASE
         )
         private val NON_SONG_SEARCH_REGEX = Regex(
-            "(?:#shorts?\\b|\\byt\\s*shorts?\\b|\\bwhatsapp\\s+status\\b|\\bstatus\\s+video\\b|\\bfull\\s+movie\\b|\\btrailer\\b|\\bteaser\\b|\\bfull\\s+podcast\\b|\\bpodcast\\s+episode\\b|\\bfull\\s+interview\\b|\\breaction\\s+video\\b|\\bunboxing\\b|\\bgameplay\\b|\\bdaily\\s+vlog\\b)",
+            "(?:#shorts?\\b|\\byt\\s*shorts?\\b|\\bwhatsapp\\s+status\\b|\\bstatus\\s+(?:video|version)\\b|\\bdialogue\\s+status\\b|\\bfull\\s+movie\\b|\\btrailer\\b|\\bteaser\\b|\\bfull\\s+podcast\\b|\\bpodcast\\s+episode\\b|\\bfull\\s+interview\\b|\\breaction\\s+video\\b|\\bunboxing\\b|\\bgameplay\\b|\\bdaily\\s+vlog\\b|\\btrending\\s+(?:version|edit|reel|clip|audio)\\b|\\breels?\\s+(?:version|edit|audio|song|clip)\\b|\\b(?:insta(?:gram)?|tiktok|shorts?)\\s+(?:version|edit|reel|clip)\\b|\\bshort\\s+(?:clip|version|edit)\\b|\\b(?:15|30|45|60)\\s*s(?:ec(?:onds?)?)?\\b|\\bsnippet\\b|\\b(?:song|audio|official)\\s+promo\\b|\\bpromo\\s+(?:version|cut|teaser|video)\\b)",
             RegexOption.IGNORE_CASE
         )
         private val SUGGESTION_PAREN_NOISE_REGEX = Regex(
@@ -3170,7 +3175,9 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         )
         private val SAAVN_MIX_HINTS = listOf(
             "remix", "electro", "lofi", "lo-fi", "slowed", "reverb", "acoustic", "unplugged",
-            "reprise", "instrumental", "karaoke", "cover", "mashup", "sped up", "nightcore"
+            "reprise", "instrumental", "karaoke", "cover", "mashup", "sped up", "nightcore",
+            "trending version", "reel version", "reels version", "short version", "shorts version",
+            "status version", "snippet", "teaser", "promo"
         )
 
         private fun splitSaavnArtistSegments(rawArtists: String): List<String> {
@@ -3231,6 +3238,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             expectedDurationSec: Long
         ): Int {
             if (cand.durationSec in 1L..34L) return -1
+            if (expectedDurationSec >= 90L && cand.durationSec in 1L until 90L) return -1
             if (expectedDurationSec > 40L && cand.durationSec > 750L && expectedDurationSec < 480L) return -1
             if (expectedDurationSec > 40L && cand.durationSec > 0L) {
                 val maxDelta = minOf(120L, maxOf(55L, (expectedDurationSec * 0.35).toLong()))

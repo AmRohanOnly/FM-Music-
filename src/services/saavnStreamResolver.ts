@@ -468,6 +468,7 @@ function scoreCandidate(
 ): number {
   const candDur = cand.durationSec;
   if (candDur > 0 && candDur < 35) return -1;
+  if (expectedDurationSec >= 90 && candDur > 0 && candDur < 90) return -1;
   if (expectedDurationSec > 40 && candDur > 750 && expectedDurationSec < 480) {
     return -1;
   }
@@ -536,6 +537,15 @@ function scoreCandidate(
     'mashup',
     'sped up',
     'nightcore',
+    'trending version',
+    'reel version',
+    'reels version',
+    'short version',
+    'shorts version',
+    'status version',
+    'snippet',
+    'teaser',
+    'promo',
   ];
   const rawExpLower = decodeHtmlEntities(expectedTitle).toLowerCase();
   const rawCandLower = decodeHtmlEntities(cand.title).toLowerCase();

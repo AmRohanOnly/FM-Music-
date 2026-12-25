@@ -147,9 +147,17 @@ describe('search mode & suggestion optimization helpers', () => {
     assert.equal(normalizeSuggestionSource('youtube_music'), 'ytm');
   });
 
-  it('filters non-music junk, shorts (<45s), and long clips (>12m) in songs mode', () => {
+  it('filters non-music junk, shorts/reels/trending clips (<90s), and long clips (>12m) in songs mode', () => {
     assert.equal(isLikelyMusicSongTrack(makeTrack('1', 'Kesariya', 'Arijit Singh', 268)), true);
+    assert.equal(isLikelyMusicSongTrack(makeTrack('1b', 'Short Full Song', 'Artist', 90)), true);
     assert.equal(isLikelyMusicSongTrack(makeTrack('2', 'Kesariya Hook', 'Arijit Singh', 28)), false);
+    assert.equal(isLikelyMusicSongTrack(makeTrack('2b', 'Wakhra Swag (Trending Version)', 'Navv Inder', 60)), false);
+    assert.equal(isLikelyMusicSongTrack(makeTrack('2c', 'Wakhra Swag (Trending Version)', 'Navv Inder', 180)), false);
+    assert.equal(isLikelyMusicSongTrack(makeTrack('2d', 'Song Clip', 'Artist', 75)), false);
+    assert.equal(isLikelyMusicSongTrack(makeTrack('2e', 'Hit Song (Reels Version)', 'Artist', 120)), false);
+    assert.equal(isLikelyMusicSongTrack(makeTrack('2f', 'Hit Song (Short Version)', 'Artist', 150)), false);
+    assert.equal(isLikelyMusicSongTrack(makeTrack('2g', 'Hit Song 60 Sec', 'Artist', 120)), false);
+    assert.equal(isLikelyMusicSongTrack(makeTrack('2h', 'Hit Song Snippet', 'Artist', 110)), false);
     assert.equal(isLikelyMusicSongTrack(makeTrack('3', 'Full Jukebox Non Stop', 'Various', 2400)), false);
     assert.equal(isLikelyMusicSongTrack(makeTrack('4', 'Arijit Singh Full Podcast Episode', 'Host', 300)), false);
     assert.equal(isLikelyMusicSongTrack(makeTrack('5', 'Song Reaction Video', 'Reactor', 240)), false);

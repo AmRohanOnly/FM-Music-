@@ -700,7 +700,7 @@ export async function fetchRegionalCharts(
         collectInnerTubeNodes(data, 'musicResponsiveListItemRenderer', nodes);
         for (const node of nodes) {
           const parsed = parseInnerTubeTrackItem(node, 'Charts', `${info.label} Charts`);
-          if (parsed && !seen.has(parsed.youtubeId)) {
+          if (parsed && !seen.has(parsed.youtubeId) && isLikelyMusicSongTrack(parsed)) {
             seen.add(parsed.youtubeId);
             tracks.push(parsed);
             if (tracks.length >= 24) break;
@@ -720,8 +720,7 @@ export async function fetchRegionalCharts(
             const thumbs =
               card?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
             const rawThumb = String(thumbs[thumbs.length - 1]?.url || '');
-            seen.add(vid);
-            tracks.push({
+            const candidate: ParsedMusicTrack = {
               id: `ytm_${vid}`,
               youtubeId: vid,
               title,
@@ -731,7 +730,10 @@ export async function fetchRegionalCharts(
               durationSeconds: 210,
               thumbnailUrl: upgradeThumbnailUrl(rawThumb, vid),
               source: 'youtube_music',
-            });
+            };
+            if (!isLikelyMusicSongTrack(candidate)) continue;
+            seen.add(vid);
+            tracks.push(candidate);
             if (tracks.length >= 24) break;
           }
         }
@@ -783,11 +785,14 @@ export function normalizeSuggestionSource(raw?: string): SuggestionSource {
   return 'auto';
 }
 
+export const MIN_FULL_SONG_DURATION_SEC = 90;
+export const MAX_FULL_SONG_DURATION_SEC = 720; // 12 minutes
+
 const NON_MUSIC_TITLE_RE =
-  /(?:\b(?:podcast|full\s+podcast|vlog|reaction|interview|trailer|teaser|making\s+of|behind\s+the\s+scenes|full\s+episode|full\s+movie|whatsapp\s+status|status\s+video|tutorial|explained|unboxing|gameplay|walkthrough|news\s+update|press\s+conference|stand[\s-]?up\s+comedy|movie\s+review|book\s+summary)\b|#shorts\b|\byt\s*shorts\b)/i;
+  /(?:\b(?:podcast|full\s+podcast|vlog|reaction|interview|trailer|teaser|making\s+of|behind\s+the\s+scenes|full\s+episode|full\s+movie|whatsapp\s+status|status\s+video|status\s+version|tutorial|explained|unboxing|gameplay|walkthrough|news\s+update|press\s+conference|stand[\s-]?up\s+comedy|movie\s+review|book\s+summary)\b|#shorts\b|\byt\s*shorts\b)/i;
 
 const SHORT_CLIP_TITLE_RE =
-  /(?:\b(?:short\s+clip|30\s*sec|15\s*sec|ringtone|dialogue\s+status)\b|#shorts\b)/i;
+  /(?:\b(?:short\s+(?:clip|version|edit)|trending\s+(?:version|edit|reel|clip|audio)|reels?\s+(?:version|edit|audio|song|clip)|(?:insta(?:gram)?|tiktok|shorts?)\s+(?:version|edit|reel|clip)|(?:15|30|45|60)\s*s(?:ec(?:onds?)?)?|ringtone|dialogue\s+status|snippet|(?:song|audio|official)\s+promo|promo\s+(?:version|cut|teaser|video))\b|#shorts\b)/i;
 
 export function isLikelyMusicSongTrack(
   track: Pick<ParsedMusicTrack, 'title' | 'artist' | 'durationSeconds'>,
@@ -795,8 +800,8 @@ export function isLikelyMusicSongTrack(
 ): boolean {
   const title = String(track.title || '').trim();
   if (!title) return false;
-  const minDurationSec = options.minDurationSec ?? 45;
-  const maxDurationSec = options.maxDurationSec ?? 720; // 12 minutes
+  const minDurationSec = options.minDurationSec ?? MIN_FULL_SONG_DURATION_SEC;
+  const maxDurationSec = options.maxDurationSec ?? MAX_FULL_SONG_DURATION_SEC;
   const dur = Number(track.durationSeconds);
   if (Number.isFinite(dur) && dur > 0) {
     if (dur < minDurationSec || dur > maxDurationSec) return false;
@@ -931,8 +936,8 @@ export function optimizeSuggestionTracks(
     if ((vid && seenIds.has(vid)) || (idKey && seenIds.has(idKey))) continue;
     if (
       !isLikelyMusicSongTrack(candidate, {
-        minDurationSec: options.minDurationSec ?? 45,
-        maxDurationSec: options.maxDurationSec ?? 720,
+        minDurationSec: options.minDurationSec ?? MIN_FULL_SONG_DURATION_SEC,
+        maxDurationSec: options.maxDurationSec ?? MAX_FULL_SONG_DURATION_SEC,
       })
     ) {
       continue;
@@ -1275,7 +1280,11 @@ function collectPanelVideoRenderers(
       const artist = String(bylineRuns[0]?.text || 'YouTube Music').trim();
       const rawAlbum = String(bylineRuns[2]?.text || '').trim();
       const album = rawAlbum && !/^\d{4}$/.test(rawAlbum) ? rawAlbum : 'Up Next';
-      const durationText = String(r.lengthText?.runs?.[0]?.text || '3:30').trim();
+      const rawDurRuns = Array.isArray(r.lengthText?.runs)
+        ? r.lengthText.runs.map((part: { text?: string }) => part?.text || '').join('').trim()
+        : '';
+      const rawDurSimple = String(r.lengthText?.simpleText || '').trim();
+      const durationText = rawDurRuns || rawDurSimple || '3:30';
       const durationSeconds = parseDurationToSeconds(durationText);
       const thumbs = Array.isArray(r.thumbnail?.thumbnails) ? r.thumbnail.thumbnails : [];
       const rawThumb = String(thumbs[thumbs.length - 1]?.url || '');

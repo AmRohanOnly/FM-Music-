@@ -17,7 +17,7 @@ class SearchAndSuggestionsTest {
         assertEquals("songs", SearchMode.SONGS.id)
         assertEquals("youtube", SearchMode.YOUTUBE.id)
         assertEquals("EgWKAQIIAWoKEAMQBBAJEAoQBQ==", InnerTubeClientService.SONGS_SEARCH_PARAMS)
-        assertEquals(45L, InnerTubeClientService.MIN_SUGGESTION_DURATION_SEC)
+        assertEquals(90L, InnerTubeClientService.MIN_SUGGESTION_DURATION_SEC)
     }
 
     @Test
@@ -92,6 +92,21 @@ class SearchAndSuggestionsTest {
 
         val shorts = valid.copy(id = "sh1", youtubeId = "sh1", title = "Song #shorts viral")
         assertTrue(InnerTubeClientService.isLikelyJunkTrack(shorts))
+
+        val trendingShort = valid.copy(id = "tr1", youtubeId = "tr1", title = "Wakhra Swag (Trending Version)", durationSeconds = 60)
+        assertTrue(InnerTubeClientService.isLikelyJunkTrack(trendingShort))
+
+        val trendingTitle = valid.copy(id = "tr2", youtubeId = "tr2", title = "Wakhra Swag (Trending Version)", durationSeconds = 180)
+        assertTrue(InnerTubeClientService.isLikelyJunkTrack(trendingTitle))
+
+        val reelsVersion = valid.copy(id = "rl1", youtubeId = "rl1", title = "Hit Song (Reels Version)", durationSeconds = 120)
+        assertTrue(InnerTubeClientService.isLikelyJunkTrack(reelsVersion))
+
+        val seventyFiveSec = valid.copy(id = "s75", youtubeId = "s75", title = "Short Edit Track", durationSeconds = 75)
+        assertTrue(InnerTubeClientService.isLikelyJunkTrack(seventyFiveSec))
+
+        val ninetySec = valid.copy(id = "ok90", youtubeId = "ok90", title = "Compact Full Song", durationSeconds = 90)
+        assertFalse(InnerTubeClientService.isLikelyJunkTrack(ninetySec))
     }
 
     @Test

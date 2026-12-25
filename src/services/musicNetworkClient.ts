@@ -1252,7 +1252,7 @@ export class MusicNetworkClient {
       }
       const q = `${seedTrack.artist || ''} ${seedTrack.title || ''} mix`.trim();
       if (q) {
-        return this.searchOnlineTracks(q);
+        return this.searchOnlineTracks(q, { mode: 'songs' });
       }
       return [];
     })();

@@ -192,6 +192,18 @@ export interface InAppPlayerState {
 
 type PlayerStateListener = (state: InAppPlayerState) => void;
 
+const MIN_RECOMMENDED_FULL_SONG_SEC = 90;
+const SHORT_CLIP_RECOMMENDATION_TITLE_RE =
+  /(?:\b(?:short\s+(?:clip|version|edit)|trending\s+(?:version|edit|reel|clip|audio)|reels?\s+(?:version|edit|audio|song|clip)|(?:insta(?:gram)?|tiktok|shorts?)\s+(?:version|edit|reel|clip)|status\s+(?:video|version)|whatsapp\s+status|dialogue\s+status|(?:15|30|45|60)\s*s(?:ec(?:onds?)?)?|ringtone|snippet|teaser|trailer|(?:song|audio|official)\s+promo|promo\s+(?:version|cut|teaser|video))\b|#shorts\b|\byt\s*shorts\b)/i;
+
+function isFullSongRecommendation(track: Track | null | undefined): boolean {
+  if (!track || !track.title) return false;
+  if (SHORT_CLIP_RECOMMENDATION_TITLE_RE.test(track.title)) return false;
+  const dur = Number(track.duration);
+  if (Number.isFinite(dur) && dur > 0 && dur < MIN_RECOMMENDED_FULL_SONG_SEC) return false;
+  return true;
+}
+
 class InAppPlayerManager {
   private ytPlayer: any = null;
   private ytReady = false;
@@ -2215,7 +2227,12 @@ class InAppPlayerManager {
         const currentVid = seedTrack.youtubeId || seedTrack.id;
         this.state.suggestedTracks = tracks.filter((t) => {
           const candVid = t.youtubeId || t.id;
-          return t.id !== seedTrack.id && candVid !== currentVid && !queuedIds.has(candVid);
+          return (
+            t.id !== seedTrack.id &&
+            candVid !== currentVid &&
+            !queuedIds.has(candVid) &&
+            isFullSongRecommendation(t)
+          );
         });
         this.state.isLoadingSuggestions = false;
         this.publish();
@@ -2341,7 +2358,11 @@ class InAppPlayerManager {
         return 0;
       }
       const cleanRelated = (related || []).filter(
-        (item: Track) => item && item.id !== seed.id && item.youtubeId !== seed.youtubeId
+        (item: Track) =>
+          item &&
+          item.id !== seed.id &&
+          item.youtubeId !== seed.youtubeId &&
+          isFullSongRecommendation(item)
       );
 
       if (cleanRelated.length > 0) {
@@ -2949,7 +2970,14 @@ class InAppPlayerManager {
       musicNetworkClient
         .fetchUpNextSuggestions(
           endedTrack.youtubeId || endedTrack.id,
-          `${endedTrack.title} ${endedTrack.artist}`
+          `${endedTrack.title} ${endedTrack.artist}`,
+          {
+            artist: endedTrack.artist,
+            title: endedTrack.title,
+            vibe: endedTrack.vibe,
+            tuner: this.state.radioTuner,
+            excludeIds: this.state.queue.map((t) => t.youtubeId || t.id).filter(Boolean),
+          }
         )
         .then((fetched) => {
           if (
@@ -2960,7 +2988,9 @@ class InAppPlayerManager {
             return;
           }
           const queuedIds = new Set(this.state.queue.map((t) => t.id));
-          const fresh = fetched.filter((t) => t && !queuedIds.has(t.id));
+          const fresh = fetched.filter(
+            (t) => t && !queuedIds.has(t.id) && isFullSongRecommendation(t)
+          );
           if (fresh.length > 0) {
             this.state.suggestedTracks = fresh.slice(1);
             this.playSuggestedTrack(fresh[0]);

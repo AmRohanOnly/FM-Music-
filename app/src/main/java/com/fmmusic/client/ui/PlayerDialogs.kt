@@ -88,8 +88,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.fmmusic.client.MusicApplication
+import com.fmmusic.client.model.AppFontOption
+import com.fmmusic.client.model.DensityScalePref
+import com.fmmusic.client.model.LyricsAnimPref
+import com.fmmusic.client.model.MiniPlayerTypePref
 import com.fmmusic.client.model.MusicTrack
+import com.fmmusic.client.model.PaletteStylePref
 import com.fmmusic.client.model.PlaybackUiState
+import com.fmmusic.client.model.PlayerBackgroundPref
+import com.fmmusic.client.model.PlayerTypePref
+import com.fmmusic.client.model.ThemeModePref
+import com.fmmusic.client.model.ThumbnailStylePref
 import com.fmmusic.client.model.UserPlaylist
 import com.fmmusic.client.network.ImportedPlaylistResult
 import com.fmmusic.client.network.PlaylistImportRepository
@@ -718,6 +727,45 @@ private enum class SettingsPage(
     UPDATES_DIAGNOSTICS("Updates & Diagnostics", "App updates, permissions & audio engine status")
 }
 
+private data class SettingsSearchItem(
+    val title: String,
+    val subtitle: String,
+    val keywords: String,
+    val targetPage: SettingsPage,
+    val directAction: String? = null
+)
+
+private val SettingsSearchIndex = listOf(
+    SettingsSearchItem("Statistics & Wrapped", "Listening heatmap, top artists & shareable cards", "stats wrapped summary analytics history", SettingsPage.DIRECTORY, "WRAPPED"),
+    SettingsSearchItem("Sound Capsule", "Listening highlights & top vibes", "sound capsule stats top songs", SettingsPage.DIRECTORY, "CAPSULE"),
+    SettingsSearchItem("Theme & Colors", "Expressive, Glass, Cream & accent palette", "theme dark light glass cream color accent hex dynamic", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Theme Mode", "Auto, Light, Dark & Pure Black", "theme mode auto light dark pure black amoled oled", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Palette Style", "Tonal Spot, Dynamic, Vibrant, Neutral, Monochrome, Content", "palette style tonal vibrant monochrome neutral content dynamic", SettingsPage.APPEARANCE),
+    SettingsSearchItem("App Font & Density", "Google Sans Flex, System font & display scale", "font typography google sans system density compact large scale", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Navigation & Chrome", "Floating bottom bar, slim nav & floating top bar", "floating bottom nav slim top bar chrome header", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Haptic Feedback", "Tactile feedback on controls, sliders & gestures", "haptics vibration tactile feedback", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Player Style", "Modern, Classic & Vintage Now Playing layouts", "player style modern classic vintage layout", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Player Background", "Liquid, blurred artwork, animated gradient & solid", "player background liquid blur gradient solid artwork", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Thumbnail Style", "Fullscreen bleed or compact rounded artwork", "thumbnail artwork fullscreen compact card", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Mini Player Type", "Expressive, Modern & Vintage mini player", "mini player expressive modern vintage bar", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Seekbar Slider Style", "Squiggly, wavy, metro, slim, linear & buffered", "slider seekbar progress squiggly wavy metro slim linear thickness", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Player Actions Placement", "Move utility actions to bottom thumb reach", "player actions bottom thumb reach controls", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Home Shelves & Startup", "Startup tab, Continue, Mixes, Charts & Moods", "home shelves startup tab continue mixes charts moods search artists", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Dynamic Island Capsule", "Floating playback capsule across apps", "dynamic island overlay capsule floating", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Crossfade & Speed", "Smooth song transitions & playback rate", "crossfade speed tempo transition playback rate", SettingsPage.PLAYBACK),
+    SettingsSearchItem("Volume Normalization", "Keep loudness balanced across tracks", "volume normalization loudness balance audio", SettingsPage.PLAYBACK),
+    SettingsSearchItem("Skip Silence & Segments", "Trim pauses & skip non-music intros", "skip silence sponsorblock intro outro segments", SettingsPage.PLAYBACK),
+    SettingsSearchItem("Swipe Song Gesture", "Swipe rows to play next or add to queue", "swipe song gesture queue play next row", SettingsPage.PLAYBACK),
+    SettingsSearchItem("Lyrics Animation Style", "Off, Simple, Apple, Braccato & Expressive", "lyrics animation style apple braccato expressive simple off", SettingsPage.PLAYBACK),
+    SettingsSearchItem("Lyrics Size, Align & Offset", "Text scale, left/center align & timing sync", "lyrics size alignment offset timing sync", SettingsPage.PLAYBACK),
+    SettingsSearchItem("Sleep Timer", "Pause playback automatically after a timer", "sleep timer stop pause", SettingsPage.PLAYBACK, "TIMER"),
+    SettingsSearchItem("Wi-Fi Handoff", "Beam playback & playlists on local Wi-Fi", "wifi handoff desktop pc mac beam", SettingsPage.PLAYBACK, "HANDOFF"),
+    SettingsSearchItem("Equalizer", "5-band EQ filter & audio presets", "equalizer eq bass treble preset bands", SettingsPage.EQUALIZER),
+    SettingsSearchItem("Downloads & Cache", "Offline files, failed retries & local folders", "downloads offline cache local folders retry history", SettingsPage.LIBRARY_DOWNLOADS),
+    SettingsSearchItem("Backups & Restore", "Export JSON backup, merge or replace restore", "backup restore export import json library", SettingsPage.BACKUPS),
+    SettingsSearchItem("Updates & Diagnostics", "App updates, permissions & stream log", "updates diagnostics log permissions version", SettingsPage.UPDATES_DIAGNOSTICS)
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileSettingsSheet(
@@ -743,7 +791,8 @@ fun ProfileSettingsSheet(
     onOpenHandoff: () -> Unit = {},
     onOpenUpdatesDialog: () -> Unit,
     onDismiss: () -> Unit,
-    cachedSizeBytes: Long = 0L
+    cachedSizeBytes: Long = 0L,
+    onOpenWrapped: () -> Unit = {}
 ) {
     val palette = LocalAppPalette.current
     val context = LocalContext.current
@@ -761,6 +810,24 @@ fun ProfileSettingsSheet(
     val loudnessNormEnabled by app.loudnessNormalizationEnabled.collectAsState()
     val autoSyncWifiOnly by app.autoSyncWifiOnly.collectAsState()
     val hapticEnabled by app.hapticFeedbackEnabled.collectAsState()
+    val hapticsEnabled by app.hapticsEnabled.collectAsState()
+    val themeMode by app.themeMode.collectAsState()
+    val paletteStyle by app.paletteStyle.collectAsState()
+    val densityScale by app.densityScale.collectAsState()
+    val appFont by app.appFont.collectAsState()
+    val floatingBottomNav by app.floatingBottomNav.collectAsState()
+    val slimBottomNav by app.slimBottomNav.collectAsState()
+    val floatingTopBar by app.floatingTopBar.collectAsState()
+    val playerType by app.playerType.collectAsState()
+    val playerBgStyle by app.playerBgStyle.collectAsState()
+    val thumbnailStyle by app.thumbnailStyle.collectAsState()
+    val miniPlayerType by app.miniPlayerType.collectAsState()
+    val sliderStyle by app.sliderStyle.collectAsState()
+    val sliderThickness by app.sliderThickness.collectAsState()
+    val lyricsAnimStyle by app.lyricsAnimStyle.collectAsState()
+    val playerActionsAtBottom by app.playerActionsAtBottom.collectAsState()
+    val swipeSongGesture by app.swipeSongGesture.collectAsState()
+    val appHaptics = LocalAppHaptics.current
     val startupTab by app.startupTab.collectAsState()
     val showContinue by app.showContinueListening.collectAsState()
     val showMixes by app.showPersonalMixes.collectAsState()
@@ -784,6 +851,7 @@ fun ProfileSettingsSheet(
     val streamDiagnostics by StreamDiagnosticsLog.events.collectAsState()
 
     var currentPage by remember { mutableStateOf(SettingsPage.DIRECTORY) }
+    var searchQuery by remember { mutableStateOf("") }
     var replaceOnRestore by remember { mutableStateOf(false) }
     var backupStatusText by remember { mutableStateOf<String?>(null) }
     var backupIsError by remember { mutableStateOf(false) }
@@ -935,6 +1003,161 @@ fun ProfileSettingsSheet(
                     when (page) {
                         SettingsPage.DIRECTORY -> {
                             item {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    placeholder = {
+                                        Text(
+                                            text = "Search settings...",
+                                            color = palette.textMuted,
+                                            fontSize = 13.sp
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        SearchIcon(
+                                            modifier = Modifier.size(16.dp),
+                                            tint = if (searchQuery.isNotBlank()) palette.accent else palette.textMuted
+                                        )
+                                    },
+                                    trailingIcon = if (searchQuery.isNotBlank()) {
+                                        {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        appHaptics.perform(HapticEvent.PRESS)
+                                                        searchQuery = ""
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                CloseIcon(
+                                                    modifier = Modifier.size(13.dp),
+                                                    tint = palette.textSecondary
+                                                )
+                                            }
+                                        }
+                                    } else null,
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = palette.textPrimary,
+                                        unfocusedTextColor = palette.textPrimary,
+                                        focusedContainerColor = palette.surfaceCard,
+                                        unfocusedContainerColor = palette.surfaceCard,
+                                        focusedBorderColor = palette.accent,
+                                        unfocusedBorderColor = palette.borderSubtle
+                                    )
+                                )
+                            }
+
+                            val trimmedQuery = searchQuery.trim()
+                            if (trimmedQuery.isNotEmpty()) {
+                                val matches = SettingsSearchIndex.filter { item ->
+                                    item.title.contains(trimmedQuery, ignoreCase = true) ||
+                                        item.subtitle.contains(trimmedQuery, ignoreCase = true) ||
+                                        item.keywords.contains(trimmedQuery, ignoreCase = true) ||
+                                        item.targetPage.title.contains(trimmedQuery, ignoreCase = true)
+                                }
+                                if (matches.isEmpty()) {
+                                    item {
+                                        GroupedSectionCard(containerColor = palette.surfaceCard) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(18.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "No matching settings",
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = palette.textPrimary
+                                                )
+                                                Text(
+                                                    text = "Try \"theme\", \"slider\", \"lyrics\", \"haptics\" or \"wrapped\"",
+                                                    fontSize = 12.sp,
+                                                    color = palette.textSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    itemsIndexed(
+                                        items = matches,
+                                        key = { idx, item -> "ssearch_${idx}_${item.title}" }
+                                    ) { idx, item ->
+                                        GroupedSectionCard(
+                                            index = idx,
+                                            count = matches.size,
+                                            containerColor = palette.surfaceCard
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        appHaptics.perform(HapticEvent.PRESS)
+                                                        searchQuery = ""
+                                                        when (item.directAction) {
+                                                            "WRAPPED" -> {
+                                                                onDismiss()
+                                                                onOpenWrapped()
+                                                            }
+                                                            "CAPSULE" -> {
+                                                                onDismiss()
+                                                                onOpenSoundCapsule()
+                                                            }
+                                                            "TIMER" -> {
+                                                                onDismiss()
+                                                                onOpenSleepTimer()
+                                                            }
+                                                            "HANDOFF" -> {
+                                                                onDismiss()
+                                                                onOpenHandoff()
+                                                            }
+                                                            else -> currentPage = item.targetPage
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = item.title,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = palette.textPrimary
+                                                    )
+                                                    Text(
+                                                        text = item.subtitle,
+                                                        fontSize = 11.sp,
+                                                        color = palette.textSecondary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                if (item.directAction == null) {
+                                                    Text(
+                                                        text = item.targetPage.title.substringBefore(" &"),
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = palette.accent
+                                                    )
+                                                }
+                                                ChevronRightIcon(
+                                                    modifier = Modifier.size(15.dp),
+                                                    tint = palette.textMuted
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                item { Spacer(modifier = Modifier.height(16.dp)) }
+                            } else {
+                            item {
                                 Surface(
                                     shape = RoundedCornerShape(20.dp),
                                     color = palette.surfaceCard,
@@ -981,6 +1204,55 @@ fun ProfileSettingsSheet(
                                             StatPillColumn("Liked", favoriteCount.toString(), Modifier.weight(1f))
                                             StatPillColumn("Offline", downloadCount.toString(), Modifier.weight(1f))
                                         }
+                                    }
+                                }
+                            }
+
+                            item {
+                                GroupedSectionCard(containerColor = palette.accentContainer) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .springClickable(pressedScale = 0.98f, haptic = false) {
+                                                appHaptics.perform(HapticEvent.PRESS)
+                                                onDismiss()
+                                                onOpenWrapped()
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(palette.accent),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            ChartIcon(
+                                                modifier = Modifier.size(20.dp),
+                                                tint = palette.onAccent
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Statistics & Wrapped",
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = palette.textPrimary
+                                            )
+                                            Text(
+                                                text = "Activity heatmap, top artists & shareable story cards",
+                                                fontSize = 12.sp,
+                                                color = palette.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        ChevronRightIcon(
+                                            modifier = Modifier.size(16.dp),
+                                            tint = palette.accent
+                                        )
                                     }
                                 }
                             }
@@ -1064,6 +1336,7 @@ fun ProfileSettingsSheet(
                             }
 
                             item { Spacer(modifier = Modifier.height(16.dp)) }
+                            }
                         }
 
                         SettingsPage.APPEARANCE -> {
@@ -1267,6 +1540,227 @@ fun ProfileSettingsSheet(
                                                 )
                                             }
                                         }
+                                    }
+                                }
+                            }
+
+                            item {
+                                GroupedSectionCard(containerColor = palette.surfaceCard) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            text = "Theme Mode & Palette Style",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary
+                                        )
+                                        SettingsChipRow(
+                                            label = "Theme Mode",
+                                            options = ThemeModePref.entries.map { mode ->
+                                                mode.name to when (mode) {
+                                                    ThemeModePref.AUTO -> "Auto"
+                                                    ThemeModePref.LIGHT -> "Light"
+                                                    ThemeModePref.DARK -> "Dark"
+                                                    ThemeModePref.PURE_BLACK -> "Pure Black"
+                                                }
+                                            },
+                                            selectedId = themeMode,
+                                            onSelect = {
+                                                appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                                app.setThemeMode(it)
+                                            }
+                                        )
+                                        SettingsChipRow(
+                                            label = "Palette Style",
+                                            options = PaletteStylePref.entries.map { ps ->
+                                                ps.name to when (ps) {
+                                                    PaletteStylePref.TONAL_SPOT -> "Tonal Spot"
+                                                    PaletteStylePref.DYNAMIC -> "Dynamic"
+                                                    PaletteStylePref.VIBRANT -> "Vibrant"
+                                                    PaletteStylePref.NEUTRAL -> "Neutral"
+                                                    PaletteStylePref.MONOCHROME -> "Monochrome"
+                                                    PaletteStylePref.CONTENT -> "Content"
+                                                }
+                                            },
+                                            selectedId = paletteStyle,
+                                            onSelect = {
+                                                appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                                app.setPaletteStyle(it)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            item {
+                                GroupedSectionCard(containerColor = palette.surfaceCard) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(11.dp)
+                                    ) {
+                                        Text(
+                                            text = "Typography, Density & Chrome",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary
+                                        )
+                                        SettingsChipRow(
+                                            label = "App Font",
+                                            options = AppFontOption.entries.map { it.name to it.label },
+                                            selectedId = appFont,
+                                            onSelect = {
+                                                appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                                app.setAppFont(it)
+                                            }
+                                        )
+                                        SettingsChipRow(
+                                            label = "Density Scale",
+                                            options = DensityScalePref.entries.map { it.name to it.label },
+                                            selectedId = densityScale,
+                                            onSelect = {
+                                                appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                                app.setDensityScale(it)
+                                            }
+                                        )
+                                        SettingsToggleRow(
+                                            title = "Floating Bottom Navigation",
+                                            subtitle = "Detached pill navigation bar above the system gesture area",
+                                            checked = floatingBottomNav,
+                                            onCheckedChange = {
+                                                appHaptics.perform(if (it) HapticEvent.TOGGLE_ON else HapticEvent.TOGGLE_OFF)
+                                                app.setFloatingBottomNav(it)
+                                            }
+                                        )
+                                        SettingsToggleRow(
+                                            title = "Slim Bottom Navigation",
+                                            subtitle = "Compact icon-first navigation capsule",
+                                            checked = slimBottomNav,
+                                            onCheckedChange = {
+                                                appHaptics.perform(if (it) HapticEvent.TOGGLE_ON else HapticEvent.TOGGLE_OFF)
+                                                app.setSlimBottomNav(it)
+                                            }
+                                        )
+                                        SettingsToggleRow(
+                                            title = "Floating Top Bar",
+                                            subtitle = "Elevated pill header across Home, Search & Library",
+                                            checked = floatingTopBar,
+                                            onCheckedChange = {
+                                                appHaptics.perform(if (it) HapticEvent.TOGGLE_ON else HapticEvent.TOGGLE_OFF)
+                                                app.setFloatingTopBar(it)
+                                            }
+                                        )
+                                        SettingsToggleRow(
+                                            title = "Tactile Haptics",
+                                            subtitle = "Subtle vibration detents on controls, sliders & swipes",
+                                            checked = hapticsEnabled,
+                                            onCheckedChange = {
+                                                appHaptics.perform(if (it) HapticEvent.TOGGLE_ON else HapticEvent.TOGGLE_OFF)
+                                                app.setHapticsEnabled(it)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            item {
+                                GroupedSectionCard(containerColor = palette.surfaceCard) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            text = "Player Style",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary
+                                        )
+                                        SettingsChipRow(
+                                            label = "Player Layout",
+                                            options = PlayerTypePref.entries.map { it.name to it.label },
+                                            selectedId = playerType,
+                                            onSelect = {
+                                                appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                                app.setPlayerType(it)
+                                            }
+                                        )
+                                        SettingsChipRow(
+                                            label = "Player Background",
+                                            options = PlayerBackgroundPref.entries.map { it.name to it.label },
+                                            selectedId = playerBgStyle,
+                                            onSelect = {
+                                                appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                                app.setPlayerBgStyle(it)
+                                            }
+                                        )
+                                        SettingsChipRow(
+                                            label = "Artwork Thumbnail",
+                                            options = ThumbnailStylePref.entries.map { it.name to it.label },
+                                            selectedId = thumbnailStyle,
+                                            onSelect = {
+                                                appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                                app.setThumbnailStyle(it)
+                                            }
+                                        )
+                                        SettingsChipRow(
+                                            label = "Mini Player Type",
+                                            options = MiniPlayerTypePref.entries.map { it.name to it.label },
+                                            selectedId = miniPlayerType,
+                                            onSelect = {
+                                                appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                                app.setMiniPlayerType(it)
+                                            }
+                                        )
+                                        SettingsChipRow(
+                                            label = "Seekbar Slider Style",
+                                            options = ExpressiveSliderStyle.entries.map { it.name to it.displayName },
+                                            selectedId = sliderStyle,
+                                            onSelect = {
+                                                appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                                app.setSliderStyle(it)
+                                            }
+                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Slider Thickness",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = palette.textSecondary
+                                                )
+                                                Text(
+                                                    text = "${sliderThickness.toInt()} dp",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = palette.accent
+                                                )
+                                            }
+                                            Slider(
+                                                value = sliderThickness.coerceIn(2f, 10f),
+                                                onValueChange = { app.setSliderThickness(it) },
+                                                valueRange = 2f..10f,
+                                                steps = 7,
+                                                colors = SliderDefaults.colors(
+                                                    thumbColor = palette.accent,
+                                                    activeTrackColor = palette.accent,
+                                                    inactiveTrackColor = palette.surfaceElevated
+                                                )
+                                            )
+                                        }
+                                        SettingsToggleRow(
+                                            title = "Player Actions at Bottom",
+                                            subtitle = "Place lyrics, timer, equalizer & queue within thumb reach",
+                                            checked = playerActionsAtBottom,
+                                            onCheckedChange = {
+                                                appHaptics.perform(if (it) HapticEvent.TOGGLE_ON else HapticEvent.TOGGLE_OFF)
+                                                app.setPlayerActionsAtBottom(it)
+                                            }
+                                        )
                                     }
                                 }
                             }
@@ -1725,7 +2219,11 @@ fun ProfileSettingsSheet(
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(palette.surfaceElevated)
                                             .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
-                                            .clickable { app.setHapticFeedbackEnabled(!hapticEnabled) }
+                                            .clickable {
+                                                val next = !hapticEnabled
+                                                appHaptics.perform(if (next) HapticEvent.TOGGLE_ON else HapticEvent.TOGGLE_OFF)
+                                                app.setHapticsEnabled(next)
+                                            }
                                             .padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
@@ -1736,10 +2234,23 @@ fun ProfileSettingsSheet(
                                         }
                                         Switch(
                                             checked = hapticEnabled,
-                                            onCheckedChange = { app.setHapticFeedbackEnabled(it) },
+                                            onCheckedChange = {
+                                                appHaptics.perform(if (it) HapticEvent.TOGGLE_ON else HapticEvent.TOGGLE_OFF)
+                                                app.setHapticsEnabled(it)
+                                            },
                                             colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
                                         )
                                     }
+
+                                    SettingsToggleRow(
+                                        title = "Swipe Song Gesture",
+                                        subtitle = "Swipe track rows right to play next or left to queue",
+                                        checked = swipeSongGesture,
+                                        onCheckedChange = {
+                                            appHaptics.perform(if (it) HapticEvent.TOGGLE_ON else HapticEvent.TOGGLE_OFF)
+                                            app.setSwipeSongGesture(it)
+                                        }
+                                    )
 
                                     ProfileActionRow(
                                         title = "Audio Equalizer",
@@ -1776,6 +2287,16 @@ fun ProfileSettingsSheet(
 
                             item {
                                 SettingsSectionCard(title = "Synced Lyrics Presentation") {
+                                    SettingsChipRow(
+                                        label = "Lyrics Animation Style",
+                                        options = LyricsAnimPref.entries.map { it.name to it.label },
+                                        selectedId = lyricsAnimStyle,
+                                        onSelect = {
+                                            appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                            app.setLyricsAnimStyle(it)
+                                        }
+                                    )
+
                                     Text("Lyrics Text Size", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -2732,6 +3253,93 @@ private fun SettingsDirectoryRow(
             }
             ChevronRightIcon(modifier = Modifier.size(16.dp), tint = palette.textMuted)
         }
+    }
+}
+
+@Composable
+private fun SettingsChipRow(
+    label: String,
+    options: List<Pair<String, String>>,
+    selectedId: String,
+    onSelect: (String) -> Unit
+) {
+    val palette = LocalAppPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.textSecondary
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(options, key = { "${label}_${it.first}" }) { (id, text) ->
+                val selected = selectedId.equals(id, ignoreCase = true)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (selected) palette.accent else palette.surfaceElevated)
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) palette.accent else palette.borderSubtle,
+                            shape = RoundedCornerShape(50)
+                        )
+                        .springClickable(pressedScale = 0.96f, haptic = false) { onSelect(id) }
+                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = text,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) palette.onAccent else palette.textPrimary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val palette = LocalAppPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.surfaceElevated)
+            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.textPrimary
+            )
+            Text(
+                text = subtitle,
+                fontSize = 11.sp,
+                color = palette.textSecondary
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = palette.onAccent,
+                checkedTrackColor = palette.accent
+            )
+        )
     }
 }
 

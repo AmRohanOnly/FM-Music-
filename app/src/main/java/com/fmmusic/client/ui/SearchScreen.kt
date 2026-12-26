@@ -5,6 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -86,9 +87,11 @@ fun SearchScreen(
     onClearQuery: () -> Unit,
     onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
     onToggleFavorite: (MusicTrack) -> Unit,
-    onOpenTrackOptions: (MusicTrack) -> Unit
+    onOpenTrackOptions: (MusicTrack) -> Unit,
+    floatingTopBar: Boolean = true
 ) {
     val palette = LocalAppPalette.current
+    val haptics = LocalAppHaptics.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
@@ -112,84 +115,152 @@ fun SearchScreen(
             .fillMaxSize()
             .background(if (palette.isLiquidGlass) Color.Transparent else palette.background)
     ) {
-        // Title + Pill Search Field
+        // Title + Floating Pill Search Field
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            Text(
-                text = "Search",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.3).sp,
-                color = palette.textPrimary
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(50))
-                    .background(palette.surfaceCard)
-                    .border(
-                        width = 1.dp,
-                        color = if (query.isNotBlank()) palette.accent.copy(alpha = 0.45f) else palette.borderSubtle,
-                        shape = RoundedCornerShape(50)
-                    )
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SearchIcon(modifier = Modifier.size(20.dp), tint = palette.accent)
-                Spacer(modifier = Modifier.width(12.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = "Songs, artists, podcasts or moods",
-                            color = palette.textMuted,
-                            fontSize = 14.sp
-                        )
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = onQueryChange,
-                        singleLine = true,
-                        textStyle = TextStyle(color = palette.textPrimary, fontSize = 14.sp),
-                        cursorBrush = SolidColor(palette.accent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = {
-                                keyboardController?.hide()
-                                onSubmitSearch(query)
-                            }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
-                            .onFocusChanged { focusState ->
-                                isSearchFocused = focusState.isFocused
-                            }
-                    )
-                }
-                if (isSearching) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        color = palette.accent,
-                        strokeWidth = 2.dp
-                    )
-                } else if (query.isNotEmpty()) {
-                    Spacer(modifier = Modifier.width(8.dp))
+            if (floatingTopBar) {
+                if (palette.isLiquidGlass) {
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(palette.surfaceElevated)
-                            .clickable(onClick = onClearQuery),
-                        contentAlignment = Alignment.Center
+                            .liquidGlassSurface(RoundedCornerShape(50), palette, elevated = true)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
-                        Text("×", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Search",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.2).sp,
+                            color = palette.textPrimary
+                        )
                     }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (palette.isLight) palette.surfaceCard.copy(alpha = 0.94f) else palette.surfaceElevated.copy(alpha = 0.90f),
+                        border = BorderStroke(1.dp, palette.borderSubtle),
+                        shadowElevation = if (palette.isLight) 4.dp else 6.dp
+                    ) {
+                        Text(
+                            text = "Search",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.2).sp,
+                            color = palette.textPrimary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = "Search",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp,
+                    color = palette.textPrimary
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val searchPillBorder = if (query.isNotBlank() || isSearchFocused) {
+                palette.accent.copy(alpha = 0.55f)
+            } else {
+                palette.borderSubtle
+            }
+            val searchPillContent: @Composable () -> Unit = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SearchIcon(modifier = Modifier.size(20.dp), tint = palette.accent)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "Songs, artists, podcasts or moods",
+                                color = palette.textMuted,
+                                fontSize = 14.sp
+                            )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = onQueryChange,
+                            singleLine = true,
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 14.sp),
+                            cursorBrush = SolidColor(palette.accent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    keyboardController?.hide()
+                                    onSubmitSearch(query)
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                                .onFocusChanged { focusState ->
+                                    isSearchFocused = focusState.isFocused
+                                }
+                        )
+                    }
+                    if (isSearching) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = palette.accent,
+                            strokeWidth = 2.dp
+                        )
+                    } else if (query.isNotEmpty()) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(palette.surfaceElevated)
+                                .clickable {
+                                    haptics.perform(HapticEvent.PRESS)
+                                    onClearQuery()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("×", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            if (floatingTopBar && palette.isLiquidGlass) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlassSurface(RoundedCornerShape(50), palette, elevated = true)
+                        .then(
+                            if (query.isNotBlank() || isSearchFocused) {
+                                Modifier.border(1.dp, searchPillBorder, RoundedCornerShape(50))
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
+                    searchPillContent()
+                }
+            } else {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(50),
+                    color = if (floatingTopBar && !palette.isLight) palette.surfaceElevated.copy(alpha = 0.92f) else palette.surfaceCard,
+                    border = BorderStroke(1.dp, searchPillBorder),
+                    shadowElevation = if (floatingTopBar) {
+                        if (palette.isLight) 4.dp else 6.dp
+                    } else {
+                        0.dp
+                    }
+                ) {
+                    searchPillContent()
                 }
             }
 
@@ -222,6 +293,7 @@ fun SearchScreen(
                                     .clip(RoundedCornerShape(50))
                                     .background(if (selected) palette.accent else Color.Transparent)
                                     .clickable {
+                                        haptics.perform(HapticEvent.SEGMENT_TICK)
                                         onSearchModeChange(mode)
                                         if (query.isBlank()) {
                                             runCatching { focusRequester.requestFocus() }
@@ -271,6 +343,7 @@ fun SearchScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
+                                    haptics.perform(HapticEvent.PRESS)
                                     keyboardController?.hide()
                                     onQueryChange(suggestion)
                                     onSelectSuggestion(suggestion)
@@ -322,6 +395,7 @@ fun SearchScreen(
                                 RoundedCornerShape(50)
                             )
                             .clickable {
+                                haptics.perform(HapticEvent.PRESS)
                                 keyboardController?.hide()
                                 onQueryChange(chip)
                                 onSubmitSearch(chip)
@@ -372,40 +446,74 @@ fun SearchScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                     )
                 }
-                items(recentSearches.take(5), key = { "rec_q_$it" }) { recent ->
-                    Row(
+                item(key = "srch_recent_group") {
+                    val visibleRecents = recentSearches.take(5)
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                keyboardController?.hide()
-                                onQueryChange(recent)
-                                onSubmitSearch(recent)
-                            }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 16.dp)
+                            .then(
+                                if (palette.isLiquidGlass) {
+                                    Modifier.liquidGlassSurface(RoundedCornerShape(20.dp), palette)
+                                } else {
+                                    Modifier
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(palette.surfaceCard)
+                                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(20.dp))
+                                }
+                            )
                     ) {
-                        HistoryIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = recent,
-                            fontSize = 14.sp,
-                            color = palette.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .clickable { onRemoveRecentSearch(recent) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CloseIcon(modifier = Modifier.size(12.dp), tint = palette.textMuted)
+                        Column {
+                            visibleRecents.forEachIndexed { idx, recent ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            haptics.perform(HapticEvent.PRESS)
+                                            keyboardController?.hide()
+                                            onQueryChange(recent)
+                                            onSubmitSearch(recent)
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    HistoryIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = recent,
+                                        fontSize = 14.sp,
+                                        color = palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                haptics.perform(HapticEvent.PRESS)
+                                                onRemoveRecentSearch(recent)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CloseIcon(modifier = Modifier.size(12.dp), tint = palette.textMuted)
+                                    }
+                                }
+                                if (idx < visibleRecents.lastIndex) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp)
+                                            .height(0.5.dp)
+                                            .background(palette.borderSubtle)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-                item(key = "srch_recent_sp") { Spacer(modifier = Modifier.height(10.dp)) }
+                item(key = "srch_recent_sp") { Spacer(modifier = Modifier.height(14.dp)) }
             }
 
             if (query.isBlank()) {
@@ -446,7 +554,8 @@ fun SearchScreen(
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(palette.surfaceCard)
                                             .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
-                                            .springClickable(pressedScale = 0.96f) {
+                                            .springClickable(pressedScale = 0.96f, haptic = false) {
+                                                haptics.perform(HapticEvent.PRESS)
                                                 keyboardController?.hide()
                                                 onQueryChange(genre)
                                                 onSubmitSearch(genre)
@@ -509,7 +618,10 @@ fun SearchScreen(
                                     modifier = Modifier
                                         .width(124.dp)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .clickable { onPlayTrack(track, spotifySuggestions) }
+                                        .clickable {
+                                            haptics.perform(HapticEvent.PRESS)
+                                            onPlayTrack(track, spotifySuggestions)
+                                        }
                                 ) {
                                     TrackArtworkImage(
                                         url = track.resolvedThumbnailUrl,
@@ -564,7 +676,8 @@ fun SearchScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(palette.accentContainer)
-                                .springClickable(pressedScale = 0.94f) {
+                                .springClickable(pressedScale = 0.94f, haptic = false) {
+                                    haptics.perform(HapticEvent.PRESS)
                                     keyboardController?.hide()
                                     onPlayTrack(results.first(), results)
                                 }
@@ -617,7 +730,10 @@ fun SearchScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onPlayTrack(track, listOf(track)) }
+                        .clickable {
+                            haptics.perform(HapticEvent.PRESS)
+                            onPlayTrack(track, listOf(track))
+                        }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -651,7 +767,10 @@ fun SearchScreen(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .clickable { onToggleFavorite(track) },
+                            .clickable {
+                                haptics.perform(HapticEvent.PRESS)
+                                onToggleFavorite(track)
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         HeartIcon(
@@ -664,7 +783,10 @@ fun SearchScreen(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .clickable { onOpenTrackOptions(track) },
+                            .clickable {
+                                haptics.perform(HapticEvent.PRESS)
+                                onOpenTrackOptions(track)
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         MoreVertIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)

@@ -1,5 +1,15 @@
 package com.fmmusic.client.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,8 +54,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -154,11 +168,15 @@ fun HomeScreen(
     onOpenImportPlaylist: () -> Unit = {},
     onOpenLocalLibrary: () -> Unit = {},
     onFocusSearch: () -> Unit = {},
-    onRunMoodSearch: (String) -> Unit
+    onRunMoodSearch: (String) -> Unit,
+    floatingTopBar: Boolean = true,
+    onOpenWrapped: (() -> Unit)? = null
 ) {
     val palette = LocalAppPalette.current
+    val haptics = LocalAppHaptics.current
     val scope = rememberCoroutineScope()
     var homeScopeMode by remember { mutableStateOf("FOR_YOU") }
+    var rollGeneration by remember { mutableIntStateOf(0) }
 
     val latestHistory by rememberUpdatedState(listeningHistory)
     var pinnedHistory by remember { mutableStateOf(listeningHistory) }
@@ -258,22 +276,40 @@ fun HomeScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = bottomContentPadding + 88.dp)
+            contentPadding = PaddingValues(
+                top = if (floatingTopBar) 66.dp else 0.dp,
+                bottom = bottomContentPadding + 88.dp
+            )
         ) {
-            // 1. Branded Top Bar + "Listen" Hero + "For you | On device" Toggle (Mockup 8)
+            // 1. Branded Top Bar + "Listen" Hero + "For you | On device" Toggle
             item(key = "home_header", contentType = "header") {
-                HomeTopHeaderBar(
-                    updateAvailable = updateAvailable,
-                    onFocusSearch = onFocusSearch,
-                    onOpenHistory = onOpenHistory,
-                    onOpenCommunity = onOpenCommunity,
-                    onOpenProfile = onOpenProfile
-                )
+                if (!floatingTopBar) {
+                    HomeTopHeaderBar(
+                        updateAvailable = updateAvailable,
+                        floating = false,
+                        onFocusSearch = {
+                            haptics.perform(HapticEvent.PRESS)
+                            onFocusSearch()
+                        },
+                        onOpenWrapped = onOpenWrapped?.let { open ->
+                            {
+                                haptics.perform(HapticEvent.PRESS)
+                                open()
+                            }
+                        },
+                        onOpenHistory = onOpenHistory,
+                        onOpenCommunity = onOpenCommunity,
+                        onOpenProfile = {
+                            haptics.perform(HapticEvent.PRESS)
+                            onOpenProfile()
+                        }
+                    )
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .padding(bottom = 16.dp),
+                        .padding(top = if (floatingTopBar) 6.dp else 0.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
@@ -293,7 +329,10 @@ fun HomeScreen(
                                     .then(
                                         if (!selected) Modifier.border(1.dp, palette.borderSubtle, PillShape) else Modifier
                                     )
-                                    .springClickable(pressedScale = 0.96f) { homeScopeMode = id }
+                                    .springClickable(pressedScale = 0.96f, haptic = false) {
+                                        haptics.perform(HapticEvent.SEGMENT_TICK)
+                                        homeScopeMode = id
+                                    }
                                     .padding(horizontal = 14.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -339,7 +378,10 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .clip(PillShape)
                                         .background(palette.accent)
-                                        .springClickable(pressedScale = 0.96f, onClick = onOpenLocalLibrary)
+                                        .springClickable(pressedScale = 0.96f, haptic = false) {
+                                            haptics.perform(HapticEvent.PRESS)
+                                            onOpenLocalLibrary()
+                                        }
                                         .padding(horizontal = 16.dp, vertical = 9.dp)
                                 ) {
                                     Text(
@@ -392,7 +434,8 @@ fun HomeScreen(
                                             if (isActive) palette.accent else palette.borderSubtle,
                                             RoundedCornerShape(18.dp)
                                         )
-                                        .springClickable(pressedScale = 0.97f) {
+                                        .springClickable(pressedScale = 0.97f, haptic = false) {
+                                            haptics.perform(HapticEvent.PRESS)
                                             onPlayTrack(track, combinedPool)
                                         }
                                 ) {
@@ -581,7 +624,8 @@ fun HomeScreen(
                                 .background(
                                     if (isSelected) palette.accent else palette.surfaceCard
                                 )
-                                .springClickable(pressedScale = 0.96f) {
+                                .springClickable(pressedScale = 0.96f, haptic = false) {
+                                    haptics.perform(HapticEvent.SEGMENT_TICK)
                                     onSelectMood(if (isSelected) null else mood)
                                 }
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -638,62 +682,85 @@ fun HomeScreen(
             // Optional mood discovery status banner when a mood pill is active
             if (selectedMood != null) {
                 item(key = "home_mood_status", contentType = "banner") {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        color = palette.surfaceCard,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle)
-                    ) {
-                        Row(
+                        Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = palette.surfaceCard,
+                            border = BorderStroke(1.dp, palette.borderSubtle)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "$selectedMood Mix",
-                                    color = palette.textPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 15.sp
-                                )
-                                Text(
-                                    text = if (isLoadingMood) {
-                                        "Loading tracks..."
-                                    } else {
-                                        "${quickPicks.size} tracks ready"
-                                    },
-                                    color = palette.textSecondary,
-                                    fontSize = 12.sp
-                                )
-                            }
-                            if (isLoadingMood) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = palette.accent,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(palette.accentContainer)
-                                        .clickable { onShuffleMix(quickPicks) }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(
-                                        text = "Play Mix",
-                                        color = palette.accent,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "$selectedMood Mix",
+                                            color = palette.textPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 15.sp
+                                        )
+                                        Text(
+                                            text = if (isLoadingMood) {
+                                                "Loading tracks..."
+                                            } else {
+                                                "${quickPicks.size} tracks ready"
+                                            },
+                                            color = palette.textSecondary,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    if (isLoadingMood) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            color = palette.accent,
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(palette.accentContainer)
+                                                .clickable {
+                                                    haptics.perform(HapticEvent.PRESS)
+                                                    onShuffleMix(quickPicks)
+                                                }
+                                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                                        ) {
+                                            Text(
+                                                text = "Play Mix",
+                                                color = palette.accent,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                                if (isLoadingMood) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        repeat(3) {
+                                            LoadingShimmerBox(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(44.dp),
+                                                shape = RoundedCornerShape(10.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
                     Spacer(modifier = Modifier.height(14.dp))
                 }
             }
@@ -737,20 +804,33 @@ fun HomeScreen(
                                                     SpeedDialArtworkTile(
                                                         track = slot.track,
                                                         isCurrentTrack = activeTrackId == slot.track.id,
+                                                        tileIndex = idx,
+                                                        rollGeneration = rollGeneration,
                                                         modifier = Modifier
                                                             .weight(1f)
                                                             .aspectRatio(1f),
-                                                        onClick = { onPlayTrack(slot.track, listOf(slot.track)) },
-                                                        onMoreClick = { onOpenTrackOptions(slot.track) }
+                                                        onClick = {
+                                                            haptics.perform(HapticEvent.PRESS)
+                                                            onPlayTrack(slot.track, listOf(slot.track))
+                                                        },
+                                                        onMoreClick = {
+                                                            haptics.perform(HapticEvent.PRESS)
+                                                            onOpenTrackOptions(slot.track)
+                                                        }
                                                     )
                                                 }
                                             }
                                             SpeedDialSlot.RandomizeTile -> {
                                                 SpeedDialRandomizeTile(
+                                                    rollGeneration = rollGeneration,
                                                     modifier = Modifier
                                                         .weight(1f)
                                                         .aspectRatio(1f),
-                                                    onClick = { onShuffleMix(combinedPool) }
+                                                    onClick = {
+                                                        haptics.perform(HapticEvent.DICE_ROLL)
+                                                        rollGeneration++
+                                                        onShuffleMix(combinedPool)
+                                                    }
                                                 )
                                             }
                                             null -> {
@@ -793,6 +873,53 @@ fun HomeScreen(
                     }
                     Spacer(modifier = Modifier.height(24.dp))
                 }
+            } else if (isLoadingHome) {
+                item(key = "home_loading_shimmer", contentType = "shimmer") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            repeat(2) {
+                                LoadingShimmerBox(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(178.dp),
+                                    shape = RoundedCornerShape(18.dp)
+                                )
+                            }
+                        }
+                        LoadingShimmerBox(
+                            modifier = Modifier
+                                .width(140.dp)
+                                .height(18.dp),
+                            shape = RoundedCornerShape(50)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            repeat(3) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    repeat(3) {
+                                        LoadingShimmerBox(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .aspectRatio(1f),
+                                            shape = SpeedDialTileShape
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
             } else {
                 item(key = "home_discovery_empty", contentType = "banner") {
                     Box(
@@ -804,17 +931,13 @@ fun HomeScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                text = if (isLoadingHome) "Loading live music" else "Start exploring",
+                                text = "Start exploring",
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = palette.textPrimary
                             )
                             Text(
-                                text = if (isLoadingHome) {
-                                    "Loading music..."
-                                } else {
-                                    "Search for any track or artist, choose a mood below, or import a playlist."
-                                },
+                                text = "Search for any track or artist, choose a mood below, or import a playlist.",
                                 fontSize = 13.sp,
                                 color = palette.textSecondary
                             )
@@ -824,7 +947,10 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
                                         .background(palette.accent)
-                                        .clickable(onClick = onFocusSearch)
+                                        .clickable {
+                                            haptics.perform(HapticEvent.PRESS)
+                                            onFocusSearch()
+                                        }
                                         .padding(horizontal = 16.dp, vertical = 10.dp)
                                 ) {
                                     Text(
@@ -837,7 +963,10 @@ fun HomeScreen(
                                 Box(
                                     modifier = Modifier
                                         .liquidGlassSurface(RoundedCornerShape(50), palette)
-                                        .clickable(onClick = onOpenImportPlaylist)
+                                        .clickable {
+                                            haptics.perform(HapticEvent.PRESS)
+                                            onOpenImportPlaylist()
+                                        }
                                         .padding(horizontal = 16.dp, vertical = 10.dp)
                                 ) {
                                     Text(
@@ -890,7 +1019,10 @@ fun HomeScreen(
                                     color = if (autoplayEnabled) palette.accent.copy(alpha = 0.5f) else palette.borderSubtle,
                                     shape = RoundedCornerShape(50)
                                 )
-                                .clickable { onToggleAutoplay() }
+                                .clickable {
+                                    haptics.perform(if (!autoplayEnabled) HapticEvent.TOGGLE_ON else HapticEvent.TOGGLE_OFF)
+                                    onToggleAutoplay()
+                                }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text(
@@ -1300,7 +1432,10 @@ fun HomeScreen(
                                         if (selected) palette.accent else palette.borderSubtle,
                                         PillShape
                                     )
-                                    .clickable { onSelectChartsRegion(code) }
+                                    .clickable {
+                                        haptics.perform(HapticEvent.SEGMENT_TICK)
+                                        onSelectChartsRegion(code)
+                                    }
                                     .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Text(
@@ -1410,7 +1545,11 @@ fun HomeScreen(
                 .size(52.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(palette.accent)
-                .springClickable(pressedScale = 0.96f) { onShuffleMix(combinedPool) },
+                .springClickable(pressedScale = 0.95f, haptic = false) {
+                    haptics.perform(HapticEvent.DICE_ROLL)
+                    rollGeneration++
+                    onShuffleMix(combinedPool)
+                },
             contentAlignment = Alignment.Center
         ) {
             ShuffleIcon(
@@ -1418,55 +1557,193 @@ fun HomeScreen(
                 tint = palette.onAccent
             )
         }
+
+        // 9. Optional Floating Top Bar pill overlay
+        if (floatingTopBar) {
+            HomeTopHeaderBar(
+                updateAvailable = updateAvailable,
+                floating = true,
+                modifier = Modifier.align(Alignment.TopCenter),
+                onFocusSearch = {
+                    haptics.perform(HapticEvent.PRESS)
+                    onFocusSearch()
+                },
+                onOpenWrapped = onOpenWrapped?.let { open ->
+                    {
+                        haptics.perform(HapticEvent.PRESS)
+                        open()
+                    }
+                },
+                onOpenHistory = onOpenHistory,
+                onOpenCommunity = onOpenCommunity,
+                onOpenProfile = {
+                    haptics.perform(HapticEvent.PRESS)
+                    onOpenProfile()
+                }
+            )
+        }
     }
+}
+
+@Composable
+private fun LoadingShimmerBox(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(12.dp)
+) {
+    val palette = LocalAppPalette.current
+    val transition = rememberInfiniteTransition(label = "fmShimmer")
+    val translateX by transition.animateFloat(
+        initialValue = -320f,
+        targetValue = 960f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "fmShimmerX"
+    )
+    val baseColor = if (palette.isLiquidGlass) {
+        if (palette.isLight) Color(0x40FFFFFF) else Color(0x18FFFFFF)
+    } else {
+        palette.surfaceCard
+    }
+    val highlightColor = if (palette.isLiquidGlass) {
+        if (palette.isLight) Color(0x95FFFFFF) else Color(0x34FFFFFF)
+    } else {
+        palette.surfaceElevated
+    }
+    val brush = Brush.linearGradient(
+        colors = listOf(baseColor, highlightColor, baseColor),
+        start = Offset(translateX, 0f),
+        end = Offset(translateX + 320f, 180f)
+    )
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(brush)
+            .border(0.5.dp, palette.borderSubtle, shape)
+    )
 }
 
 @Composable
 private fun HomeTopHeaderBar(
     updateAvailable: Boolean,
+    floating: Boolean = true,
+    modifier: Modifier = Modifier,
     onFocusSearch: () -> Unit,
+    onOpenWrapped: (() -> Unit)? = null,
     onOpenHistory: () -> Unit,
     onOpenCommunity: () -> Unit,
     onOpenProfile: () -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val pillBg = if (palette.isLight) {
+        palette.surfaceCard.copy(alpha = 0.94f)
+    } else {
+        palette.surfaceElevated.copy(alpha = 0.90f)
+    }
+    val pillElevation = if (floating && !palette.isLiquidGlass) {
+        if (palette.isLight) 4.dp else 6.dp
+    } else {
+        0.dp
+    }
+
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FmBrandMark(modifier = Modifier.size(26.dp), tint = palette.textPrimary)
-            Text(
-                text = "FM Music",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.2).sp,
-                color = palette.textPrimary
-            )
+        if (floating) {
+            if (palette.isLiquidGlass) {
+                Row(
+                    modifier = Modifier
+                        .height(42.dp)
+                        .liquidGlassSurface(PillShape, palette, elevated = true)
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FmBrandMark(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
+                    Text(
+                        text = "FM Music",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.2).sp,
+                        color = palette.textPrimary
+                    )
+                }
+            } else {
+                Surface(
+                    shape = PillShape,
+                    color = pillBg,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    shadowElevation = pillElevation
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .height(42.dp)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FmBrandMark(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
+                        Text(
+                            text = "FM Music",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.2).sp,
+                            color = palette.textPrimary
+                        )
+                    }
+                }
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FmBrandMark(modifier = Modifier.size(26.dp), tint = palette.textPrimary)
+                Text(
+                    text = "FM Music",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.2).sp,
+                    color = palette.textPrimary
+                )
+            }
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (floating) 8.dp else 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            HeaderCircleIconButton(onClick = onFocusSearch) {
-                SearchIcon(modifier = Modifier.size(21.dp), tint = palette.textPrimary)
+            HeaderCircleIconButton(
+                floating = floating,
+                onClick = onFocusSearch
+            ) {
+                SearchIcon(modifier = Modifier.size(19.dp), tint = palette.textPrimary)
+            }
+            if (onOpenWrapped != null) {
+                HeaderCircleIconButton(
+                    floating = floating,
+                    onClick = onOpenWrapped
+                ) {
+                    ChartIcon(modifier = Modifier.size(19.dp), tint = palette.accent)
+                }
             }
             Box {
-                HeaderCircleIconButton(onClick = onOpenProfile) {
-                    PersonProfileIcon(modifier = Modifier.size(21.dp), tint = palette.textPrimary)
+                HeaderCircleIconButton(
+                    floating = floating,
+                    onClick = onOpenProfile
+                ) {
+                    PersonProfileIcon(modifier = Modifier.size(19.dp), tint = palette.textPrimary)
                 }
                 if (updateAvailable) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 6.dp, end = 6.dp)
+                            .padding(top = 5.dp, end = 5.dp)
                             .size(8.dp)
                             .clip(CircleShape)
                             .background(palette.accent)
@@ -1479,17 +1756,50 @@ private fun HomeTopHeaderBar(
 
 @Composable
 private fun HeaderCircleIconButton(
+    floating: Boolean = false,
     onClick: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .springClickable(pressedScale = 0.96f, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        content()
+    val palette = LocalAppPalette.current
+    if (floating) {
+        if (palette.isLiquidGlass) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .liquidGlassSurface(CircleShape, palette, elevated = true)
+                    .springClickable(pressedScale = 0.94f, haptic = false, onClick = onClick),
+                contentAlignment = Alignment.Center
+            ) {
+                content()
+            }
+        } else {
+            Surface(
+                shape = CircleShape,
+                color = if (palette.isLight) palette.surfaceCard.copy(alpha = 0.94f) else palette.surfaceElevated.copy(alpha = 0.90f),
+                border = BorderStroke(1.dp, palette.borderSubtle),
+                shadowElevation = if (palette.isLight) 4.dp else 6.dp
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .springClickable(pressedScale = 0.94f, haptic = false, onClick = onClick),
+                    contentAlignment = Alignment.Center
+                ) {
+                    content()
+                }
+            }
+        }
+    } else {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .springClickable(pressedScale = 0.94f, haptic = false, onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            content()
+        }
     }
 }
 
@@ -1551,15 +1861,52 @@ private val SpeedDialScrimBrush = Brush.verticalGradient(
 private fun SpeedDialArtworkTile(
     track: MusicTrack,
     isCurrentTrack: Boolean,
+    tileIndex: Int = 0,
+    rollGeneration: Int = 0,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onMoreClick: () -> Unit
 ) {
     val palette = LocalAppPalette.current
     val shape = SpeedDialTileShape
+    val rollScale = remember { Animatable(1f) }
+    val rollRotation = remember { Animatable(0f) }
+
+    LaunchedEffect(rollGeneration) {
+        if (rollGeneration > 0) {
+            val staggerMs = tileIndex.coerceIn(0, 8) * 28L
+            delay(staggerMs)
+            val direction = if ((tileIndex + rollGeneration) % 2 == 0) 1f else -1f
+            launch {
+                rollScale.snapTo(0.88f)
+                rollScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+            }
+            launch {
+                rollRotation.snapTo(direction * 4.5f)
+                rollRotation.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                )
+            }
+        }
+    }
 
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = rollScale.value
+                scaleY = rollScale.value
+                rotationZ = rollRotation.value
+            }
             .clip(shape)
             .background(palette.surfaceCard)
             .border(
@@ -1567,7 +1914,7 @@ private fun SpeedDialArtworkTile(
                 color = if (isCurrentTrack) palette.accent else palette.borderSubtle,
                 shape = shape
             )
-            .springClickable(pressedScale = 0.96f, onClick = onClick)
+            .springClickable(pressedScale = 0.96f, haptic = false, onClick = onClick)
     ) {
         TrackArtworkImage(
             url = track.resolvedThumbnailUrl,
@@ -1618,18 +1965,49 @@ private fun SpeedDialArtworkTile(
 
 @Composable
 private fun SpeedDialRandomizeTile(
+    rollGeneration: Int = 0,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val palette = LocalAppPalette.current
     val shape = SpeedDialTileShape
+    val tileScale = remember { Animatable(1f) }
+    val diceRotation = remember { Animatable(0f) }
+
+    LaunchedEffect(rollGeneration) {
+        if (rollGeneration > 0) {
+            launch {
+                tileScale.snapTo(0.86f)
+                tileScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                )
+            }
+            launch {
+                diceRotation.animateTo(
+                    targetValue = rollGeneration * 360f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+            }
+        }
+    }
 
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = tileScale.value
+                scaleY = tileScale.value
+            }
             .clip(shape)
             .background(palette.surfaceElevated)
             .border(1.dp, palette.borderSubtle, shape)
-            .springClickable(pressedScale = 0.96f, onClick = onClick),
+            .springClickable(pressedScale = 0.94f, haptic = false, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -1638,7 +2016,9 @@ private fun SpeedDialRandomizeTile(
             modifier = Modifier.padding(6.dp)
         ) {
             DiceIcon(
-                modifier = Modifier.size(26.dp),
+                modifier = Modifier
+                    .size(26.dp)
+                    .graphicsLayer { rotationZ = diceRotation.value },
                 tint = palette.accent
             )
             Spacer(modifier = Modifier.height(6.dp))

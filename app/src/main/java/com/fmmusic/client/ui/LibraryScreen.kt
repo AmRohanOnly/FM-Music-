@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -143,9 +144,12 @@ fun LibraryScreen(
     onAddCustomFolderClick: () -> Unit = {},
     onRemoveCustomFolder: (String) -> Unit = {},
     onRescanLocalClick: () -> Unit = {},
-    onDownloadAllTracks: ((List<MusicTrack>) -> Unit)? = null
+    onDownloadAllTracks: ((List<MusicTrack>) -> Unit)? = null,
+    floatingTopBar: Boolean = true,
+    onOpenWrapped: (() -> Unit)? = null
 ) {
     val palette = LocalAppPalette.current
+    val haptics = LocalAppHaptics.current
 
     var selectedFilter by remember { mutableStateOf<String?>(null) }
     var sortOrder by remember { mutableStateOf(LibrarySortOrder.DATE_ADDED) }
@@ -344,41 +348,31 @@ fun LibraryScreen(
             }
 
             else -> {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = bottomContentPadding + 96.dp)
-                ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            top = if (floatingTopBar) 66.dp else 0.dp,
+                            bottom = bottomContentPadding + 96.dp
+                        )
+                    ) {
                     // Header
                     item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                FmBrandMark(modifier = Modifier.size(24.dp), tint = palette.textPrimary)
-                                Text(
-                                    text = "FM Music",
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = palette.textPrimary
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .springClickable(pressedScale = 0.96f) { onOpenSettingsClick() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                PersonProfileIcon(modifier = Modifier.size(21.dp), tint = palette.textPrimary)
-                            }
+                        if (!floatingTopBar) {
+                            LibraryHeaderBar(
+                                floating = false,
+                                onOpenWrapped = onOpenWrapped?.let { open ->
+                                    {
+                                        haptics.perform(HapticEvent.PRESS)
+                                        open()
+                                    }
+                                },
+                                onOpenSettingsClick = {
+                                    haptics.perform(HapticEvent.PRESS)
+                                    onOpenSettingsClick()
+                                }
+                            )
                         }
                         Text(
                             text = "Library",
@@ -388,7 +382,7 @@ fun LibraryScreen(
                             color = palette.textPrimary,
                             modifier = Modifier
                                 .padding(horizontal = 16.dp)
-                                .padding(bottom = 12.dp)
+                                .padding(top = if (floatingTopBar) 6.dp else 0.dp, bottom = 12.dp)
                         )
                     }
 
@@ -405,7 +399,10 @@ fun LibraryScreen(
                                         .clip(RoundedCornerShape(50))
                                         .background(if (isSelected) palette.accent else palette.surfaceCard)
                                         .then(if (!isSelected) Modifier.border(1.dp, palette.borderSubtle, RoundedCornerShape(50)) else Modifier)
-                                        .springClickable(pressedScale = 0.96f) { selectedFilter = null }
+                                        .springClickable(pressedScale = 0.96f, haptic = false) {
+                                            haptics.perform(HapticEvent.SEGMENT_TICK)
+                                            selectedFilter = null
+                                        }
                                         .padding(horizontal = 14.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -426,7 +423,8 @@ fun LibraryScreen(
                                         .clip(RoundedCornerShape(50))
                                         .background(if (isSelected) palette.accent else palette.surfaceCard)
                                         .then(if (!isSelected) Modifier.border(1.dp, palette.borderSubtle, RoundedCornerShape(50)) else Modifier)
-                                        .springClickable(pressedScale = 0.96f) {
+                                        .springClickable(pressedScale = 0.96f, haptic = false) {
+                                            haptics.perform(HapticEvent.SEGMENT_TICK)
                                             selectedFilter = if (isSelected) null else pill
                                         }
                                         .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -459,6 +457,7 @@ fun LibraryScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
                                     .clickable {
+                                        haptics.perform(HapticEvent.SEGMENT_TICK)
                                         val allOrders = LibrarySortOrder.entries
                                         val nextIdx = (sortOrder.ordinal + 1) % allOrders.size
                                         sortOrder = allOrders[nextIdx]
@@ -489,6 +488,7 @@ fun LibraryScreen(
                                         )
                                         .border(1.dp, palette.borderSubtle, CircleShape)
                                         .clickable {
+                                            haptics.perform(HapticEvent.PRESS)
                                             showInlineSearch = !showInlineSearch
                                             if (!showInlineSearch) inlineQuery = ""
                                         },
@@ -506,7 +506,10 @@ fun LibraryScreen(
                                         .clip(CircleShape)
                                         .background(palette.surfaceCard)
                                         .border(1.dp, palette.borderSubtle, CircleShape)
-                                        .clickable { isGridView = !isGridView },
+                                        .clickable {
+                                            haptics.perform(HapticEvent.PRESS)
+                                            isGridView = !isGridView
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (isGridView) {
@@ -548,7 +551,62 @@ fun LibraryScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                     }
 
-                    // Clean stacked collection rows matching Mockup 7
+                    // Stats & Wrapped Quick Card (when wired)
+                    if (onOpenWrapped != null && (selectedFilter == null || selectedFilter == "Playlists")) {
+                        item(key = "lib_wrapped_quick") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .padding(bottom = 12.dp)
+                                    .then(
+                                        if (palette.isLiquidGlass) {
+                                            Modifier
+                                                .liquidGlassSurface(RoundedCornerShape(16.dp), palette, elevated = true)
+                                                .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                        } else {
+                                            Modifier
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(palette.accentContainer)
+                                                .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                        }
+                                    )
+                                    .springClickable(pressedScale = 0.98f, haptic = false) {
+                                        haptics.perform(HapticEvent.PRESS)
+                                        onOpenWrapped()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.accent),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    ChartIcon(modifier = Modifier.size(19.dp), tint = palette.onAccent)
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Stats & Wrapped",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.textPrimary
+                                    )
+                                    Text(
+                                        text = "Your listening recap & top picks",
+                                        fontSize = 12.sp,
+                                        color = palette.textSecondary
+                                    )
+                                }
+                                ChevronRightIcon(modifier = Modifier.size(18.dp), tint = palette.accent)
+                            }
+                        }
+                    }
+
+                    // Clean stacked collection rows
                     if (selectedFilter == null || selectedFilter == "Playlists") {
                         item {
                             val cachedMb = cachedSizeBytes / (1024f * 1024f)
@@ -562,7 +620,10 @@ fun LibraryScreen(
                                     kind = SmartCollectionKind.LIKED,
                                     metaText = "${favoriteTracks.size} songs",
                                     modifier = Modifier.fillMaxWidth(),
-                                    onClick = { activeSmartKind = SmartCollectionKind.LIKED }
+                                    onClick = {
+                                        haptics.perform(HapticEvent.PRESS)
+                                        activeSmartKind = SmartCollectionKind.LIKED
+                                    }
                                 ) {
                                     HeartIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary, isFilled = false)
                                 }
@@ -570,7 +631,10 @@ fun LibraryScreen(
                                     kind = SmartCollectionKind.LOCAL,
                                     metaText = "${localTracks.size} songs",
                                     modifier = Modifier.fillMaxWidth(),
-                                    onClick = { activeSmartKind = SmartCollectionKind.LOCAL }
+                                    onClick = {
+                                        haptics.perform(HapticEvent.PRESS)
+                                        activeSmartKind = SmartCollectionKind.LOCAL
+                                    }
                                 ) {
                                     FolderIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
                                 }
@@ -578,7 +642,10 @@ fun LibraryScreen(
                                     kind = SmartCollectionKind.DOWNLOADED,
                                     metaText = "${downloadedTracks.size} offline songs",
                                     modifier = Modifier.fillMaxWidth(),
-                                    onClick = { activeSmartKind = SmartCollectionKind.DOWNLOADED }
+                                    onClick = {
+                                        haptics.perform(HapticEvent.PRESS)
+                                        activeSmartKind = SmartCollectionKind.DOWNLOADED
+                                    }
                                 ) {
                                     DownloadIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
                                 }
@@ -586,7 +653,10 @@ fun LibraryScreen(
                                     kind = SmartCollectionKind.TOP_100,
                                     metaText = "${top100Tracks.size} top tracks",
                                     modifier = Modifier.fillMaxWidth(),
-                                    onClick = { activeSmartKind = SmartCollectionKind.TOP_100 }
+                                    onClick = {
+                                        haptics.perform(HapticEvent.PRESS)
+                                        activeSmartKind = SmartCollectionKind.TOP_100
+                                    }
                                 ) {
                                     ChartIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
                                 }
@@ -594,7 +664,10 @@ fun LibraryScreen(
                                     kind = SmartCollectionKind.CACHED,
                                     metaText = "${"%.1f".format(java.util.Locale.US, cachedMb)} MB cached",
                                     modifier = Modifier.fillMaxWidth(),
-                                    onClick = { activeSmartKind = SmartCollectionKind.CACHED }
+                                    onClick = {
+                                        haptics.perform(HapticEvent.PRESS)
+                                        activeSmartKind = SmartCollectionKind.CACHED
+                                    }
                                 ) {
                                     CacheSyncIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
                                 }
@@ -602,7 +675,10 @@ fun LibraryScreen(
                                     kind = SmartCollectionKind.UPLOADED,
                                     metaText = "${uploadedTracks.size} uploaded songs",
                                     modifier = Modifier.fillMaxWidth(),
-                                    onClick = { activeSmartKind = SmartCollectionKind.UPLOADED }
+                                    onClick = {
+                                        haptics.perform(HapticEvent.PRESS)
+                                        activeSmartKind = SmartCollectionKind.UPLOADED
+                                    }
                                 ) {
                                     CloudUploadIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
                                 }
@@ -817,8 +893,26 @@ fun LibraryScreen(
                             }
                         }
                     }
+
+                    if (floatingTopBar) {
+                        LibraryHeaderBar(
+                            floating = true,
+                            modifier = Modifier.align(Alignment.TopCenter),
+                            onOpenWrapped = onOpenWrapped?.let { open ->
+                                {
+                                    haptics.perform(HapticEvent.PRESS)
+                                    open()
+                                }
+                            },
+                            onOpenSettingsClick = {
+                                haptics.perform(HapticEvent.PRESS)
+                                onOpenSettingsClick()
+                            }
+                        )
+                    }
                 }
             }
+        }
         }
 
         // Floating "Import" + "+ New playlist" tonal actions on main Library root
@@ -835,7 +929,10 @@ fun LibraryScreen(
                         .clip(RoundedCornerShape(16.dp))
                         .background(palette.surfaceElevated)
                         .border(1.dp, palette.borderSubtle, RoundedCornerShape(16.dp))
-                        .springClickable(pressedScale = 0.96f, onClick = onImportPlaylistClick)
+                        .springClickable(pressedScale = 0.96f, haptic = false) {
+                            haptics.perform(HapticEvent.PRESS)
+                            onImportPlaylistClick()
+                        }
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -854,7 +951,10 @@ fun LibraryScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(16.dp))
                         .background(palette.accent)
-                        .springClickable(pressedScale = 0.96f, onClick = onCreatePlaylistClick)
+                        .springClickable(pressedScale = 0.96f, haptic = false) {
+                            haptics.perform(HapticEvent.PRESS)
+                            onCreatePlaylistClick()
+                        }
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -874,6 +974,155 @@ fun LibraryScreen(
 }
 
 @Composable
+private fun LibraryHeaderBar(
+    floating: Boolean,
+    modifier: Modifier = Modifier,
+    onOpenWrapped: (() -> Unit)? = null,
+    onOpenSettingsClick: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val pillShape = RoundedCornerShape(50)
+    val pillBg = if (palette.isLight) {
+        palette.surfaceCard.copy(alpha = 0.94f)
+    } else {
+        palette.surfaceElevated.copy(alpha = 0.90f)
+    }
+    val pillElevation = if (floating && !palette.isLiquidGlass) {
+        if (palette.isLight) 4.dp else 6.dp
+    } else {
+        0.dp
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        if (floating) {
+            if (palette.isLiquidGlass) {
+                Row(
+                    modifier = Modifier
+                        .height(42.dp)
+                        .liquidGlassSurface(pillShape, palette, elevated = true)
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FmBrandMark(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
+                    Text(
+                        text = "FM Music",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary
+                    )
+                }
+            } else {
+                Surface(
+                    shape = pillShape,
+                    color = pillBg,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    shadowElevation = pillElevation
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .height(42.dp)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FmBrandMark(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
+                        Text(
+                            text = "FM Music",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary
+                        )
+                    }
+                }
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FmBrandMark(modifier = Modifier.size(24.dp), tint = palette.textPrimary)
+                Text(
+                    text = "FM Music",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary
+                )
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(if (floating) 8.dp else 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onOpenWrapped != null) {
+                LibraryCirclePillButton(floating = floating, onClick = onOpenWrapped) {
+                    ChartIcon(modifier = Modifier.size(19.dp), tint = palette.accent)
+                }
+            }
+            LibraryCirclePillButton(floating = floating, onClick = onOpenSettingsClick) {
+                PersonProfileIcon(modifier = Modifier.size(19.dp), tint = palette.textPrimary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryCirclePillButton(
+    floating: Boolean,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    if (floating) {
+        if (palette.isLiquidGlass) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .liquidGlassSurface(CircleShape, palette, elevated = true)
+                    .springClickable(pressedScale = 0.94f, haptic = false, onClick = onClick),
+                contentAlignment = Alignment.Center
+            ) {
+                content()
+            }
+        } else {
+            Surface(
+                shape = CircleShape,
+                color = if (palette.isLight) palette.surfaceCard.copy(alpha = 0.94f) else palette.surfaceElevated.copy(alpha = 0.90f),
+                border = BorderStroke(1.dp, palette.borderSubtle),
+                shadowElevation = if (palette.isLight) 4.dp else 6.dp
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .springClickable(pressedScale = 0.94f, haptic = false, onClick = onClick),
+                    contentAlignment = Alignment.Center
+                ) {
+                    content()
+                }
+            }
+        }
+    } else {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .springClickable(pressedScale = 0.94f, haptic = false, onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
 private fun SmartAutoPlaylistBentoCard(
     kind: SmartCollectionKind,
     metaText: String,
@@ -886,7 +1135,7 @@ private fun SmartAutoPlaylistBentoCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .springClickable(pressedScale = 0.98f, onClick = onClick)
+            .springClickable(pressedScale = 0.98f, haptic = false, onClick = onClick)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

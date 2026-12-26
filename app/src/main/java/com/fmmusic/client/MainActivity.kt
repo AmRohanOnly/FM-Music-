@@ -145,6 +145,8 @@ import com.fmmusic.client.ui.ThemeCustomizationDialog
 import com.fmmusic.client.ui.TrackArtworkImage
 import com.fmmusic.client.ui.TrackOptionsSheet
 import com.fmmusic.client.ui.UpNextQueueSheet
+import com.fmmusic.client.ui.WrappedStatsModalSheet
+import com.fmmusic.client.ui.shareLyricsBitmapIntent
 import com.fmmusic.client.ui.FmSnappySpringFloat
 import com.fmmusic.client.ui.FmSnappySpringIntOffset
 import com.fmmusic.client.ui.LocalArtworkShapeMode
@@ -545,15 +547,18 @@ private fun ModernMusicAppRoot(
     val themeId by app.currentThemeId.collectAsState()
     val themeSpec = LocalAppPalette.current.theme
     val accentHex by app.currentAccentHex.collectAsState()
+    val playerType by app.playerType.collectAsState()
     val playerBgStyle by app.playerBgStyle.collectAsState()
+    val thumbnailStyle by app.thumbnailStyle.collectAsState()
     val miniPlayerType by app.miniPlayerType.collectAsState()
-    @Suppress("UNUSED_VARIABLE")
     val sliderStyle by app.sliderStyle.collectAsState()
-    @Suppress("UNUSED_VARIABLE")
     val sliderThickness by app.sliderThickness.collectAsState()
+    val lyricsAnimStyle by app.lyricsAnimStyle.collectAsState()
+    val playerActionsAtBottom by app.playerActionsAtBottom.collectAsState()
+    @Suppress("UNUSED_VARIABLE")
+    val swipeSongGesture by app.swipeSongGesture.collectAsState()
     val floatingBottomNav by app.floatingBottomNav.collectAsState()
     val slimBottomNav by app.slimBottomNav.collectAsState()
-    @Suppress("UNUSED_VARIABLE")
     val floatingTopBar by app.floatingTopBar.collectAsState()
     val sessionState by app.innerTubeService.sessionState.collectAsState()
     val chartsRegion by app.chartsRegion.collectAsState()
@@ -630,6 +635,7 @@ private fun ModernMusicAppRoot(
     var optionsSheetTrack by remember { mutableStateOf<MusicTrack?>(null) }
     var browseTarget by remember { mutableStateOf<BrowseSheetTarget?>(null) }
     var showSoundCapsuleSheet by remember { mutableStateOf(false) }
+    var showWrappedSheet by remember { mutableStateOf(false) }
     var showHandoffSheet by remember { mutableStateOf(false) }
 
     val tabBackStack = remember { mutableStateListOf<NavigationTab>() }
@@ -1152,7 +1158,9 @@ private fun ModernMusicAppRoot(
                                 navigateToTab(NavigationTab.LIBRARY)
                             },
                             onFocusSearch = onFocusSearchCb,
-                            onRunMoodSearch = onRunMoodSearchCb
+                            onRunMoodSearch = onRunMoodSearchCb,
+                            floatingTopBar = floatingTopBar,
+                            onOpenWrapped = { showWrappedSheet = true }
                         )
                     }
                 }
@@ -1221,7 +1229,8 @@ private fun ModernMusicAppRoot(
                             },
                             onPlayTrack = onPlayTrack,
                             onToggleFavorite = onToggleFavorite,
-                            onOpenTrackOptions = onOpenTrackOptions
+                            onOpenTrackOptions = onOpenTrackOptions,
+                            floatingTopBar = floatingTopBar
                         )
                     }
                 }
@@ -1271,7 +1280,9 @@ private fun ModernMusicAppRoot(
                                 } else {
                                     "All tracks are already offline"
                                 }
-                            }
+                            },
+                            floatingTopBar = floatingTopBar,
+                            onOpenWrapped = { showWrappedSheet = true }
                         )
                     }
                 }
@@ -1421,7 +1432,14 @@ private fun ModernMusicAppRoot(
             onShareTrack = onShareTrackCb,
             onOpenOverflowMenu = onOpenTrackOptions,
             onOpenArtist = { artist -> browseTarget = BrowseSheetTarget.Artist(artist) },
-            onRetryTrack = playbackManager::retryCurrentTrack
+            onRetryTrack = playbackManager::retryCurrentTrack,
+            playerType = playerType,
+            playerBgStyle = playerBgStyle,
+            thumbnailStyle = thumbnailStyle,
+            sliderStyle = sliderStyle,
+            sliderThickness = sliderThickness,
+            lyricsAnimStyle = lyricsAnimStyle,
+            playerActionsAtBottom = playerActionsAtBottom
         )
     }
 
@@ -1498,6 +1516,10 @@ private fun ModernMusicAppRoot(
             onToggleDynamicIsland = onToggleDynamicIsland,
             onOpenUpdatesDialog = { showUpdateDialog = true },
             cachedSizeBytes = cachedSizeBytes,
+            onOpenWrapped = {
+                showProfileSheet = false
+                showWrappedSheet = true
+            },
             onDismiss = { showProfileSheet = false }
         )
     }
@@ -1620,6 +1642,23 @@ private fun ModernMusicAppRoot(
             onPlayTrack = onPlayTrack,
             onOpenArtist = { artist -> browseTarget = BrowseSheetTarget.Artist(artist) },
             onDismiss = { showSoundCapsuleSheet = false }
+        )
+    }
+
+    if (showWrappedSheet) {
+        val wrappedAccent = LocalAppPalette.current.accent
+        WrappedStatsModalSheet(
+            history = listeningHistory,
+            playCounts = playCounts,
+            accentColor = wrappedAccent,
+            onDismiss = { showWrappedSheet = false },
+            onPlayTrack = { track ->
+                playbackManager.playTrack(track, listOf(track))
+                showWrappedSheet = false
+            },
+            onShareSummary = { bmp ->
+                shareLyricsBitmapIntent(context, bmp, "FM Music Wrapped")
+            }
         )
     }
 

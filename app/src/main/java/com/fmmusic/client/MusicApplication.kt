@@ -97,6 +97,9 @@ class MusicApplication : Application() {
     private val customLyricsPrefs: SharedPreferences by lazy {
         getSharedPreferences(PREFS_CUSTOM_LYRICS, Context.MODE_PRIVATE)
     }
+    private val integrationsPrefs: SharedPreferences by lazy {
+        getSharedPreferences(PREFS_INTEGRATIONS, Context.MODE_PRIVATE)
+    }
 
     private val mutableFavorites = MutableStateFlow<Set<String>>(emptySet())
     val favorites = mutableFavorites.asStateFlow()
@@ -216,6 +219,21 @@ class MusicApplication : Application() {
 
     private val mutableCrossfadeSeconds = MutableStateFlow(0)
     val crossfadeSeconds = mutableCrossfadeSeconds.asStateFlow()
+
+    private val mutableMixTransitionPreset = MutableStateFlow("BLEND")
+    val mixTransitionPreset = mutableMixTransitionPreset.asStateFlow()
+
+    private val mutableMixTransitionSeconds = MutableStateFlow(8)
+    val mixTransitionSeconds = mutableMixTransitionSeconds.asStateFlow()
+
+    private val mutableListenTogetherServerUrl = MutableStateFlow("")
+    val listenTogetherServerUrl = mutableListenTogetherServerUrl.asStateFlow()
+
+    private val mutableRecognitionApiUrl = MutableStateFlow("")
+    val recognitionApiUrl = mutableRecognitionApiUrl.asStateFlow()
+
+    private val mutableScrobbleEndpointToken = MutableStateFlow("")
+    val scrobbleEndpointToken = mutableScrobbleEndpointToken.asStateFlow()
 
     private val mutablePlaybackSpeed = MutableStateFlow(1.0f)
     val playbackSpeed = mutablePlaybackSpeed.asStateFlow()
@@ -498,6 +516,25 @@ class MusicApplication : Application() {
         runCatching { mutableLyricsLanguageId.value = prefs.getString(PREF_LYRICS_LANG, "ORIGINAL") ?: "ORIGINAL" }
         runCatching { mutableDynamicIslandEnabled.value = prefs.getBoolean(PREF_DYNAMIC_ISLAND, false) }
         runCatching { mutableCrossfadeSeconds.value = prefs.getInt(PREF_CROSSFADE_SECONDS, 0).coerceIn(0, 12) }
+        runCatching {
+            val savedPreset = prefs.getString(PREF_MIX_TRANSITION_PRESET, "BLEND") ?: "BLEND"
+            mutableMixTransitionPreset.value = savedPreset.trim().uppercase()
+                .takeIf { it in VALID_MIX_TRANSITION_PRESETS } ?: "BLEND"
+        }
+        runCatching {
+            mutableMixTransitionSeconds.value = prefs.getInt(PREF_MIX_TRANSITION_SECONDS, 8).coerceIn(2, 16)
+        }
+        runCatching {
+            val rawUrl = integrationsPrefs.getString(PREF_LISTEN_TOGETHER_SERVER_URL, "").orEmpty().trim()
+            mutableListenTogetherServerUrl.value = if (isValidListenTogetherUrl(rawUrl)) rawUrl else ""
+        }
+        runCatching {
+            val rawUrl = integrationsPrefs.getString(PREF_RECOGNITION_API_URL, "").orEmpty().trim()
+            mutableRecognitionApiUrl.value = if (isValidRecognitionApiUrl(rawUrl)) rawUrl else ""
+        }
+        runCatching {
+            mutableScrobbleEndpointToken.value = integrationsPrefs.getString(PREF_SCROBBLE_ENDPOINT_TOKEN, "").orEmpty().trim()
+        }
         runCatching {
             val savedSpeed = prefs.getFloat(PREF_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f)
             mutablePlaybackSpeed.value = savedSpeed
@@ -1367,6 +1404,65 @@ class MusicApplication : Application() {
         }
     }
 
+    fun setMixTransitionPreset(presetId: String) {
+        val clean = presetId.trim().uppercase()
+            .takeIf { it in VALID_MIX_TRANSITION_PRESETS } ?: "BLEND"
+        mutableMixTransitionPreset.value = clean
+        prefs.edit().putString(PREF_MIX_TRANSITION_PRESET, clean).apply()
+        if (clean == "NONE") {
+            setCrossfadeSeconds(0)
+        } else if (mutableCrossfadeSeconds.value == 0) {
+            setCrossfadeSeconds(mutableMixTransitionSeconds.value.coerceIn(0, 12))
+        }
+    }
+
+    fun setMixTransitionSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(2, 16)
+        mutableMixTransitionSeconds.value = clamped
+        prefs.edit().putInt(PREF_MIX_TRANSITION_SECONDS, clamped).apply()
+        if (mutableMixTransitionPreset.value != "NONE") {
+            setCrossfadeSeconds(clamped.coerceIn(0, 12))
+        }
+    }
+
+    fun setListenTogetherServerUrl(url: String) {
+        val clean = url.trim().trimEnd('/')
+        if (!isValidListenTogetherUrl(clean)) return
+        mutableListenTogetherServerUrl.value = clean
+        synchronized(prefsLock) {
+            if (clean.isEmpty()) {
+                integrationsPrefs.edit().remove(PREF_LISTEN_TOGETHER_SERVER_URL).apply()
+            } else {
+                integrationsPrefs.edit().putString(PREF_LISTEN_TOGETHER_SERVER_URL, clean).apply()
+            }
+        }
+    }
+
+    fun setRecognitionApiUrl(url: String) {
+        val clean = url.trim().trimEnd('/')
+        if (!isValidRecognitionApiUrl(clean)) return
+        mutableRecognitionApiUrl.value = clean
+        synchronized(prefsLock) {
+            if (clean.isEmpty()) {
+                integrationsPrefs.edit().remove(PREF_RECOGNITION_API_URL).apply()
+            } else {
+                integrationsPrefs.edit().putString(PREF_RECOGNITION_API_URL, clean).apply()
+            }
+        }
+    }
+
+    fun setScrobbleEndpointToken(token: String) {
+        val clean = token.trim()
+        mutableScrobbleEndpointToken.value = clean
+        synchronized(prefsLock) {
+            if (clean.isEmpty()) {
+                integrationsPrefs.edit().remove(PREF_SCROBBLE_ENDPOINT_TOKEN).apply()
+            } else {
+                integrationsPrefs.edit().putString(PREF_SCROBBLE_ENDPOINT_TOKEN, clean).apply()
+            }
+        }
+    }
+
     fun setPlaybackSpeed(speed: Float) {
         setTempoAndPitch(speed, mutablePitchSemitones.value)
     }
@@ -1765,6 +1861,8 @@ class MusicApplication : Application() {
             put("accentHex", mutableAccentHex.value)
             put("dynamicColorEnabled", mutableDynamicColorEnabled.value)
             put("crossfadeSeconds", mutableCrossfadeSeconds.value)
+            put("mixTransitionPreset", mutableMixTransitionPreset.value)
+            put("mixTransitionSeconds", mutableMixTransitionSeconds.value)
             put("playbackSpeed", mutablePlaybackSpeed.value.toDouble())
             put("artworkStyle", mutableArtworkStyle.value)
             put("hapticFeedbackEnabled", mutableHapticFeedbackEnabled.value)
@@ -2124,6 +2222,12 @@ class MusicApplication : Application() {
             }
             if (cust.has("crossfadeSeconds")) {
                 setCrossfadeSeconds(cust.optInt("crossfadeSeconds", mutableCrossfadeSeconds.value))
+            }
+            if (s.has("mixTransitionPreset")) {
+                setMixTransitionPreset(s.optString("mixTransitionPreset", mutableMixTransitionPreset.value))
+            }
+            if (s.has("mixTransitionSeconds")) {
+                setMixTransitionSeconds(s.optInt("mixTransitionSeconds", mutableMixTransitionSeconds.value))
             }
             val restoredSpeed = when {
                 s.has("tempoSpeed") -> s.optDouble("tempoSpeed", mutableTempoSpeed.value.toDouble())
@@ -2814,6 +2918,16 @@ class MusicApplication : Application() {
         private const val PREF_LYRICS_LANG = "pref_lyrics_lang_v1"
         private const val PREF_DYNAMIC_ISLAND = "pref_dynamic_island_v1"
         private const val PREF_CROSSFADE_SECONDS = "pref_crossfade_seconds_v1"
+        private const val PREF_MIX_TRANSITION_PRESET = "pref_mix_transition_preset_v1"
+        private const val PREF_MIX_TRANSITION_SECONDS = "pref_mix_transition_seconds_v1"
+        private const val PREFS_INTEGRATIONS = "fm_integrations_prefs"
+        private const val PREF_LISTEN_TOGETHER_SERVER_URL = "pref_listen_together_server_url_v1"
+        private const val PREF_RECOGNITION_API_URL = "pref_recognition_api_url_v1"
+        private const val PREF_SCROBBLE_ENDPOINT_TOKEN = "pref_scrobble_endpoint_token_v1"
+        private val VALID_MIX_TRANSITION_PRESETS = setOf(
+            "NONE", "FADE", "BLEND", "DISSOLVE", "MELT",
+            "RISE", "SLAM", "SURGE", "WAVE", "AFTERGLOW"
+        )
         private const val PREF_PLAYBACK_SPEED = "pref_playback_speed_v1"
         private const val PREF_PITCH_SEMITONES = "pref_pitch_semitones_v1"
         private const val PREF_LOUDNESS_LEVEL = "pref_loudness_level_v1"
@@ -2883,6 +2997,41 @@ class MusicApplication : Application() {
         private const val PREF_LOCAL_TREE_URIS = "pref_local_tree_uris_v1"
 
         const val PUBLIC_DOWNLOAD_FOLDER_DISPLAY = "Internal Storage / Music / FM Music"
+
+        fun isValidListenTogetherUrl(raw: String): Boolean {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return true
+            val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+            val scheme = uri.scheme?.lowercase() ?: return false
+            val host = uri.host?.lowercase()?.trim() ?: return false
+            if (host.isBlank()) return false
+            if (scheme == "wss") return true
+            if (scheme == "ws") {
+                if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]" || host.endsWith(".local")) {
+                    return true
+                }
+                val parts = host.split('.')
+                if (parts.size == 4) {
+                    val octets = parts.map { it.toIntOrNull() ?: return false }
+                    val a = octets[0]
+                    val b = octets[1]
+                    if (a == 10) return true
+                    if (a == 127) return true
+                    if (a == 192 && b == 168) return true
+                    if (a == 172 && b in 16..31) return true
+                }
+            }
+            return false
+        }
+
+        fun isValidRecognitionApiUrl(raw: String): Boolean {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return true
+            val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+            val scheme = uri.scheme?.lowercase() ?: return false
+            val host = uri.host?.lowercase()?.trim() ?: return false
+            return scheme == "https" && host.isNotBlank()
+        }
 
         lateinit var instance: MusicApplication
             private set

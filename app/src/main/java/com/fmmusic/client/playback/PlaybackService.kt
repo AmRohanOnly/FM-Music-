@@ -39,6 +39,7 @@ import com.fmmusic.client.MusicApplication
 import com.fmmusic.client.R
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.ui.ArtworkPaletteCache
+import com.fmmusic.client.widget.WidgetUpdateHelper
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -229,6 +230,48 @@ class PlaybackService : MediaLibraryService() {
                         scheduleNotificationSync(notifyMetadata = true)
                     }
                 }
+        }
+
+        // Sync home screen widgets only when trackId, isPlaying, or integer progress percent changes
+        serviceScope.launch {
+            var lastWidgetTrackId: String? = null
+            var lastWidgetIsPlaying: Boolean? = null
+            var lastWidgetProgressPercent = -1
+            combine(
+                playbackManager.state,
+                playbackManager.progressState
+            ) { st, prog ->
+                val track = st.currentTrack
+                val durationMs = prog.second.takeIf { it > 0L } ?: st.durationMs
+                val positionMs = prog.first.takeIf { it >= 0L } ?: st.currentPositionMs
+                val progressPercent = if (durationMs > 0L) {
+                    ((positionMs.coerceIn(0L, durationMs) * 100L) / durationMs).toInt().coerceIn(0, 100)
+                } else {
+                    0
+                }
+                val isPlaying = st.isPlaying || st.isBuffering
+                Triple(track, isPlaying, progressPercent)
+            }.collect { (track, isPlaying, progressPercent) ->
+                val trackId = track?.id
+                if (trackId == lastWidgetTrackId &&
+                    isPlaying == lastWidgetIsPlaying &&
+                    progressPercent == lastWidgetProgressPercent
+                ) {
+                    return@collect
+                }
+                lastWidgetTrackId = trackId
+                lastWidgetIsPlaying = isPlaying
+                lastWidgetProgressPercent = progressPercent
+                runCatching {
+                    WidgetUpdateHelper.updateAll(
+                        context = this@PlaybackService,
+                        title = track?.title.orEmpty(),
+                        artist = track?.artist.orEmpty(),
+                        isPlaying = isPlaying,
+                        progressPercent = progressPercent
+                    )
+                }
+            }
         }
 
         // Notify connected Android Auto / MediaBrowser clients whenever library folders change

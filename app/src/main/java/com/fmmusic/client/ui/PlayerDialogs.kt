@@ -83,6 +83,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -752,6 +754,8 @@ private val SettingsSearchIndex = listOf(
     SettingsSearchItem("Player Actions Placement", "Move utility actions to bottom thumb reach", "player actions bottom thumb reach controls", SettingsPage.APPEARANCE),
     SettingsSearchItem("Home Shelves & Startup", "Startup tab, Continue, Mixes, Charts & Moods", "home shelves startup tab continue mixes charts moods search artists", SettingsPage.APPEARANCE),
     SettingsSearchItem("Dynamic Island Capsule", "Floating playback capsule across apps", "dynamic island overlay capsule floating", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Widgets & Auto", "Home screen widgets (Pill, Expressive, Turntable) & Android Auto", "widgets home screen pill expressive turntable android auto car media", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Transition Editor", "Custom transition presets & dual-deck mix curve", "transition editor automix blend dissolve melt rise slam surge wave afterglow crossfade", SettingsPage.PLAYBACK),
     SettingsSearchItem("Crossfade & Speed", "Smooth song transitions & playback rate", "crossfade speed tempo transition playback rate", SettingsPage.PLAYBACK),
     SettingsSearchItem("Volume Normalization", "Keep loudness balanced across tracks", "volume normalization loudness balance audio", SettingsPage.PLAYBACK),
     SettingsSearchItem("Loudness Level", "Off, Balanced (-14 dB) & Aggressive (-7 dB)", "loudness level boost volume balanced aggressive enhancer", SettingsPage.PLAYBACK),
@@ -765,7 +769,8 @@ private val SettingsSearchIndex = listOf(
     SettingsSearchItem("Equalizer", "5-band EQ filter & audio presets", "equalizer eq bass treble preset bands", SettingsPage.EQUALIZER),
     SettingsSearchItem("Downloads & Cache", "Offline files, failed retries & local folders", "downloads offline cache local folders retry history", SettingsPage.LIBRARY_DOWNLOADS),
     SettingsSearchItem("Backups & Restore", "Export JSON backup, merge or replace restore", "backup restore export import json library", SettingsPage.BACKUPS),
-    SettingsSearchItem("Updates & Diagnostics", "App updates, permissions & stream log", "updates diagnostics log permissions version", SettingsPage.UPDATES_DIAGNOSTICS)
+    SettingsSearchItem("Updates & Diagnostics", "App updates, permissions & stream log", "updates diagnostics log permissions version", SettingsPage.UPDATES_DIAGNOSTICS),
+    SettingsSearchItem("Advanced Endpoints", "Optional custom server URLs & scrobbling token", "advanced endpoints custom server wss listen together recognition api scrobbling token", SettingsPage.DIRECTORY)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -806,6 +811,11 @@ fun ProfileSettingsSheet(
     val currentAccentHex by app.currentAccentHex.collectAsState()
     val artworkStyle by app.artworkStyle.collectAsState()
     val crossfadeSeconds by app.crossfadeSeconds.collectAsState()
+    val mixTransitionPreset by app.mixTransitionPreset.collectAsState()
+    val mixTransitionSeconds by app.mixTransitionSeconds.collectAsState()
+    val listenTogetherServerUrl by app.listenTogetherServerUrl.collectAsState()
+    val recognitionApiUrl by app.recognitionApiUrl.collectAsState()
+    val scrobbleEndpointToken by app.scrobbleEndpointToken.collectAsState()
     val playbackSpeed by app.playbackSpeed.collectAsState()
     val sponsorBlockEnabled by app.sponsorBlockEnabled.collectAsState()
     val skipSilenceEnabled by app.skipSilenceEnabled.collectAsState()
@@ -866,6 +876,14 @@ fun ProfileSettingsSheet(
     var cacheStatusText by remember { mutableStateOf<String?>(null) }
     var confirmClearHistory by remember { mutableStateOf(false) }
     var copiedDiagnostics by remember { mutableStateOf(false) }
+    var showTransitionEditor by remember { mutableStateOf(false) }
+    var showAdvancedEndpoints by remember { mutableStateOf(false) }
+    var listenTogetherInput by remember(listenTogetherServerUrl) { mutableStateOf(listenTogetherServerUrl) }
+    var recognitionUrlInput by remember(recognitionApiUrl) { mutableStateOf(recognitionApiUrl) }
+    var scrobbleTokenInput by remember(scrobbleEndpointToken) { mutableStateOf(scrobbleEndpointToken) }
+    var revealScrobbleToken by remember { mutableStateOf(false) }
+    var endpointsStatusMessage by remember { mutableStateOf<String?>(null) }
+    var endpointsStatusIsError by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentPage) {
         if (currentPage == SettingsPage.LIBRARY_DOWNLOADS || currentPage == SettingsPage.UPDATES_DIAGNOSTICS) {
@@ -1337,6 +1355,231 @@ fun ProfileSettingsSheet(
                                     onClick = { currentPage = SettingsPage.UPDATES_DIAGNOSTICS }
                                 ) {
                                     CacheSyncIcon(modifier = Modifier.size(18.dp), tint = palette.accent)
+                                }
+                            }
+
+                            item {
+                                val configuredCount = listOf(
+                                    listenTogetherServerUrl,
+                                    recognitionApiUrl,
+                                    scrobbleEndpointToken
+                                ).count { it.isNotBlank() }
+                                GroupedSectionCard(containerColor = palette.surfaceCard) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    appHaptics.perform(HapticEvent.PRESS)
+                                                    showAdvancedEndpoints = !showAdvancedEndpoints
+                                                    endpointsStatusMessage = null
+                                                }
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(palette.surfaceElevated)
+                                                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(12.dp)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                SettingsIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Advanced Endpoints",
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = palette.textPrimary
+                                                )
+                                                Text(
+                                                    text = if (configuredCount > 0) {
+                                                        "Optional · $configuredCount configured locally"
+                                                    } else {
+                                                        "Optional · Custom servers & scrobbling token"
+                                                    },
+                                                    fontSize = 11.sp,
+                                                    color = palette.textSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            if (configuredCount > 0) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(50))
+                                                        .background(palette.accentContainer)
+                                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "$configuredCount Set",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = palette.accent,
+                                                        style = FmTabularNumberStyle
+                                                    )
+                                                }
+                                            }
+                                            ChevronRightIcon(
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .rotate(if (showAdvancedEndpoints) 90f else 0f),
+                                                tint = palette.textMuted
+                                            )
+                                        }
+
+                                        if (showAdvancedEndpoints) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Leave blank to disable. Values stay on this device only and are never included in plain backup exports.",
+                                                    fontSize = 11.sp,
+                                                    color = palette.textSecondary
+                                                )
+                                                OutlinedTextField(
+                                                    value = listenTogetherInput,
+                                                    onValueChange = {
+                                                        listenTogetherInput = it
+                                                        endpointsStatusMessage = null
+                                                    },
+                                                    label = { Text("Listen Together server (wss://)", fontSize = 12.sp) },
+                                                    placeholder = { Text("wss://server.example/ws or ws://192.168.1.10:8080", fontSize = 11.sp, color = palette.textMuted) },
+                                                    singleLine = true,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    colors = OutlinedTextFieldDefaults.colors(
+                                                        focusedTextColor = palette.textPrimary,
+                                                        unfocusedTextColor = palette.textPrimary,
+                                                        focusedBorderColor = palette.accent,
+                                                        unfocusedBorderColor = palette.borderSubtle
+                                                    )
+                                                )
+                                                OutlinedTextField(
+                                                    value = recognitionUrlInput,
+                                                    onValueChange = {
+                                                        recognitionUrlInput = it
+                                                        endpointsStatusMessage = null
+                                                    },
+                                                    label = { Text("Audio Recognition API URL", fontSize = 12.sp) },
+                                                    placeholder = { Text("https://api.example/recognize", fontSize = 11.sp, color = palette.textMuted) },
+                                                    singleLine = true,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    colors = OutlinedTextFieldDefaults.colors(
+                                                        focusedTextColor = palette.textPrimary,
+                                                        unfocusedTextColor = palette.textPrimary,
+                                                        focusedBorderColor = palette.accent,
+                                                        unfocusedBorderColor = palette.borderSubtle
+                                                    )
+                                                )
+                                                OutlinedTextField(
+                                                    value = scrobbleTokenInput,
+                                                    onValueChange = {
+                                                        scrobbleTokenInput = it
+                                                        endpointsStatusMessage = null
+                                                    },
+                                                    label = { Text("Scrobbling token", fontSize = 12.sp) },
+                                                    placeholder = { Text("Optional user-supplied token", fontSize = 11.sp, color = palette.textMuted) },
+                                                    singleLine = true,
+                                                    visualTransformation = if (revealScrobbleToken) {
+                                                        VisualTransformation.None
+                                                    } else {
+                                                        PasswordVisualTransformation()
+                                                    },
+                                                    trailingIcon = {
+                                                        TextButton(
+                                                            onClick = { revealScrobbleToken = !revealScrobbleToken },
+                                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = if (revealScrobbleToken) "Hide" else "Show",
+                                                                fontSize = 11.sp,
+                                                                color = palette.accent
+                                                            )
+                                                        }
+                                                    },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    colors = OutlinedTextFieldDefaults.colors(
+                                                        focusedTextColor = palette.textPrimary,
+                                                        unfocusedTextColor = palette.textPrimary,
+                                                        focusedBorderColor = palette.accent,
+                                                        unfocusedBorderColor = palette.borderSubtle
+                                                    )
+                                                )
+                                                endpointsStatusMessage?.let { msg ->
+                                                    Text(
+                                                        text = msg,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = if (endpointsStatusIsError) Color(0xFFFF8A9B) else palette.accent
+                                                    )
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Button(
+                                                        onClick = {
+                                                            val trimmedLt = listenTogetherInput.trim().trimEnd('/')
+                                                            val trimmedRec = recognitionUrlInput.trim().trimEnd('/')
+                                                            val trimmedTok = scrobbleTokenInput.trim()
+                                                            when {
+                                                                !MusicApplication.isValidListenTogetherUrl(trimmedLt) -> {
+                                                                    endpointsStatusIsError = true
+                                                                    endpointsStatusMessage = "Listen Together URL must use wss://, local ws://, or be blank."
+                                                                }
+                                                                !MusicApplication.isValidRecognitionApiUrl(trimmedRec) -> {
+                                                                    endpointsStatusIsError = true
+                                                                    endpointsStatusMessage = "Audio Recognition API URL must use https:// or be blank."
+                                                                }
+                                                                else -> {
+                                                                    appHaptics.perform(HapticEvent.CONFIRM)
+                                                                    app.setListenTogetherServerUrl(trimmedLt)
+                                                                    app.setRecognitionApiUrl(trimmedRec)
+                                                                    app.setScrobbleEndpointToken(trimmedTok)
+                                                                    listenTogetherInput = trimmedLt
+                                                                    recognitionUrlInput = trimmedRec
+                                                                    scrobbleTokenInput = trimmedTok
+                                                                    endpointsStatusIsError = false
+                                                                    endpointsStatusMessage = "Saved locally."
+                                                                }
+                                                            }
+                                                        },
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = palette.accent,
+                                                            contentColor = palette.onAccent
+                                                        ),
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        Text("Save Endpoints", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            appHaptics.perform(HapticEvent.PRESS)
+                                                            listenTogetherInput = ""
+                                                            recognitionUrlInput = ""
+                                                            scrobbleTokenInput = ""
+                                                            app.setListenTogetherServerUrl("")
+                                                            app.setRecognitionApiUrl("")
+                                                            app.setScrobbleEndpointToken("")
+                                                            endpointsStatusIsError = false
+                                                            endpointsStatusMessage = "Cleared."
+                                                        },
+                                                        border = BorderStroke(1.dp, palette.borderSubtle)
+                                                    ) {
+                                                        Text("Clear", fontSize = 12.sp, color = palette.textPrimary)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -2029,10 +2272,123 @@ fun ProfileSettingsSheet(
                                 }
                             }
 
+                            item {
+                                GroupedSectionCard(containerColor = palette.surfaceCard) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "Home Screen Widgets & Auto",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary
+                                        )
+                                        Text(
+                                            text = "Long-press your home screen to add an FM Music widget, or connect your vehicle display for hands-free browsing.",
+                                            fontSize = 12.sp,
+                                            color = palette.textSecondary
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            listOf("FM Music Pill", "Expressive", "Turntable").forEach { label ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(palette.accentContainer)
+                                                        .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = label,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = palette.accent,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = "Android Auto media browser & playback controls are enabled automatically.",
+                                            fontSize = 11.sp,
+                                            color = palette.textMuted
+                                        )
+                                    }
+                                }
+                            }
+
                             item { Spacer(modifier = Modifier.height(16.dp)) }
                         }
 
                         SettingsPage.PLAYBACK -> {
+                            item {
+                                val resolvedPreset = remember(mixTransitionPreset) {
+                                    resolveMixTransitionPreset(mixTransitionPreset)
+                                }
+                                val transitionSummary = if (resolvedPreset.id == "NONE") {
+                                    resolvedPreset.label
+                                } else {
+                                    "${resolvedPreset.label} · ${mixTransitionSeconds}s"
+                                }
+                                GroupedSectionCard(containerColor = palette.surfaceCard) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .springClickable(pressedScale = 0.98f, haptic = false) {
+                                                appHaptics.perform(HapticEvent.PRESS)
+                                                showTransitionEditor = true
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Transition Editor",
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = palette.textPrimary
+                                            )
+                                            Text(
+                                                text = "Dual-deck mix curve, EQ blend & duration preview",
+                                                fontSize = 11.sp,
+                                                color = palette.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(palette.accentContainer)
+                                                .border(1.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(50))
+                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        ) {
+                                            Text(
+                                                text = transitionSummary,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = palette.accent,
+                                                style = FmTabularNumberStyle,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        ChevronRightIcon(
+                                            modifier = Modifier.size(16.dp),
+                                            tint = palette.textMuted
+                                        )
+                                    }
+                                }
+                            }
+
                             item {
                                 SettingsSectionCard(title = "Transitions & Speed") {
                                     Row(
@@ -3304,6 +3660,21 @@ fun ProfileSettingsSheet(
                 }
             }
         }
+    }
+
+    if (showTransitionEditor) {
+        TransitionEditorModalSheet(
+            currentPresetId = mixTransitionPreset,
+            currentDurationSec = mixTransitionSeconds,
+            accentColor = palette.accent,
+            onApply = { presetId, durationSec ->
+                app.setMixTransitionPreset(presetId)
+                app.setMixTransitionSeconds(durationSec)
+                app.setCrossfadeSeconds(if (presetId == "NONE") 0 else durationSec.coerceIn(0, 12))
+                showTransitionEditor = false
+            },
+            onDismiss = { showTransitionEditor = false }
+        )
     }
 }
 

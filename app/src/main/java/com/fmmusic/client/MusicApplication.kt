@@ -12,8 +12,17 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
 import com.fmmusic.client.data.LocalMusicRepository
+import com.fmmusic.client.model.AppFontOption
+import com.fmmusic.client.model.DensityScalePref
+import com.fmmusic.client.model.LyricsAnimPref
+import com.fmmusic.client.model.MiniPlayerTypePref
 import com.fmmusic.client.model.MusicTrack
+import com.fmmusic.client.model.PaletteStylePref
+import com.fmmusic.client.model.PlayerBackgroundPref
+import com.fmmusic.client.model.PlayerTypePref
 import com.fmmusic.client.model.ResumeProgressEntry
+import com.fmmusic.client.model.ThemeModePref
+import com.fmmusic.client.model.ThumbnailStylePref
 import com.fmmusic.client.model.UserPlaylist
 import com.fmmusic.client.network.InnerTubeClientService
 import com.fmmusic.client.playback.ExoPlaybackManager
@@ -120,8 +129,56 @@ class MusicApplication : Application() {
     private val mutableLastDownloadError = MutableStateFlow<DownloadErrorInfo?>(null)
     val lastDownloadError = mutableLastDownloadError.asStateFlow()
 
-    private val mutableThemeId = MutableStateFlow("OLED_DYNAMIC")
+    private val mutableThemeId = MutableStateFlow("METROLIST_EXPRESSIVE")
     val currentThemeId = mutableThemeId.asStateFlow()
+
+    private val mutableThemeMode = MutableStateFlow(ThemeModePref.DARK.name)
+    val themeMode = mutableThemeMode.asStateFlow()
+
+    private val mutablePaletteStyle = MutableStateFlow(PaletteStylePref.TONAL_SPOT.name)
+    val paletteStyle = mutablePaletteStyle.asStateFlow()
+
+    private val mutablePlayerType = MutableStateFlow(PlayerTypePref.MODERN.name)
+    val playerType = mutablePlayerType.asStateFlow()
+
+    private val mutablePlayerBgStyle = MutableStateFlow(PlayerBackgroundPref.LIQUID.name)
+    val playerBgStyle = mutablePlayerBgStyle.asStateFlow()
+
+    private val mutableThumbnailStyle = MutableStateFlow(ThumbnailStylePref.FULLSCREEN.name)
+    val thumbnailStyle = mutableThumbnailStyle.asStateFlow()
+
+    private val mutableMiniPlayerType = MutableStateFlow(MiniPlayerTypePref.EXPRESSIVE.name)
+    val miniPlayerType = mutableMiniPlayerType.asStateFlow()
+
+    private val mutableSliderStyle = MutableStateFlow("SQUIGGLY")
+    val sliderStyle = mutableSliderStyle.asStateFlow()
+
+    private val mutableSliderThickness = MutableStateFlow(4f)
+    val sliderThickness = mutableSliderThickness.asStateFlow()
+
+    private val mutableLyricsAnimStyle = MutableStateFlow(LyricsAnimPref.APPLE.name)
+    val lyricsAnimStyle = mutableLyricsAnimStyle.asStateFlow()
+
+    private val mutableFloatingBottomNav = MutableStateFlow(true)
+    val floatingBottomNav = mutableFloatingBottomNav.asStateFlow()
+
+    private val mutableSlimBottomNav = MutableStateFlow(false)
+    val slimBottomNav = mutableSlimBottomNav.asStateFlow()
+
+    private val mutableFloatingTopBar = MutableStateFlow(true)
+    val floatingTopBar = mutableFloatingTopBar.asStateFlow()
+
+    private val mutableSwipeSongGesture = MutableStateFlow(true)
+    val swipeSongGesture = mutableSwipeSongGesture.asStateFlow()
+
+    private val mutablePlayerActionsAtBottom = MutableStateFlow(true)
+    val playerActionsAtBottom = mutablePlayerActionsAtBottom.asStateFlow()
+
+    private val mutableDensityScale = MutableStateFlow(DensityScalePref.NATIVE.name)
+    val densityScale = mutableDensityScale.asStateFlow()
+
+    private val mutableAppFont = MutableStateFlow(AppFontOption.GOOGLE_SANS.name)
+    val appFont = mutableAppFont.asStateFlow()
 
     private val mutableAccentHex = MutableStateFlow("#F5F5F7")
     val currentAccentHex = mutableAccentHex.asStateFlow()
@@ -212,6 +269,7 @@ class MusicApplication : Application() {
 
     private val mutableHapticFeedbackEnabled = MutableStateFlow(true)
     val hapticFeedbackEnabled = mutableHapticFeedbackEnabled.asStateFlow()
+    val hapticsEnabled = mutableHapticFeedbackEnabled.asStateFlow()
 
     private val mutableLyricsFontScale = MutableStateFlow("LARGE")
     val lyricsFontScale = mutableLyricsFontScale.asStateFlow()
@@ -277,21 +335,116 @@ class MusicApplication : Application() {
             prefs.getBoolean(PREF_IOS_GLASS_DEFAULT_V2, false)
         }.getOrDefault(false)
 
+        val migratedMetrolistExpressive = runCatching {
+            prefs.getBoolean(PREF_METROLIST_EXPRESSIVE_DEFAULT_V1, false)
+        }.getOrDefault(false)
+
         // Load scalar preferences safely per-key so one corrupt value never aborts others
         runCatching {
             val rawSavedTheme = prefs.getString(PREF_THEME_ID, null)
-            val resolvedTheme = when {
-                !migratedIosGlassDefault -> "LIQUID_GLASS"
-                rawSavedTheme.isNullOrBlank() || rawSavedTheme == "YT_DARK" -> "LIQUID_GLASS"
-                else -> rawSavedTheme
-            }
-            mutableThemeId.value = resolvedTheme
-            if (!migratedIosGlassDefault) {
+            if (!migratedMetrolistExpressive) {
+                val resolvedTheme = "METROLIST_EXPRESSIVE"
+                mutableThemeId.value = resolvedTheme
+                mutableThemeMode.value = ThemeModePref.DARK.name
+                mutablePaletteStyle.value = PaletteStylePref.TONAL_SPOT.name
+                mutablePlayerType.value = PlayerTypePref.MODERN.name
+                mutablePlayerBgStyle.value = PlayerBackgroundPref.LIQUID.name
+                mutableThumbnailStyle.value = ThumbnailStylePref.FULLSCREEN.name
+                mutableMiniPlayerType.value = MiniPlayerTypePref.EXPRESSIVE.name
+                mutableSliderStyle.value = "SQUIGGLY"
+                mutableSliderThickness.value = 4f
+                mutableLyricsAnimStyle.value = LyricsAnimPref.APPLE.name
+                mutableFloatingBottomNav.value = true
+                mutableSlimBottomNav.value = false
+                mutableFloatingTopBar.value = true
+                mutableHapticFeedbackEnabled.value = true
+                mutableSwipeSongGesture.value = true
+                mutablePlayerActionsAtBottom.value = true
+                mutableDensityScale.value = DensityScalePref.NATIVE.name
+                mutableAppFont.value = AppFontOption.GOOGLE_SANS.name
                 prefs.edit()
                     .putString(PREF_THEME_ID, resolvedTheme)
+                    .putString(PREF_THEME_MODE, ThemeModePref.DARK.name)
+                    .putString(PREF_PALETTE_STYLE, PaletteStylePref.TONAL_SPOT.name)
+                    .putString(PREF_PLAYER_TYPE, PlayerTypePref.MODERN.name)
+                    .putString(PREF_PLAYER_BG_STYLE, PlayerBackgroundPref.LIQUID.name)
+                    .putString(PREF_THUMBNAIL_STYLE, ThumbnailStylePref.FULLSCREEN.name)
+                    .putString(PREF_MINI_PLAYER_TYPE, MiniPlayerTypePref.EXPRESSIVE.name)
+                    .putString(PREF_SLIDER_STYLE, "SQUIGGLY")
+                    .putFloat(PREF_SLIDER_THICKNESS, 4f)
+                    .putString(PREF_LYRICS_ANIM_STYLE, LyricsAnimPref.APPLE.name)
+                    .putBoolean(PREF_FLOATING_BOTTOM_NAV, true)
+                    .putBoolean(PREF_SLIM_BOTTOM_NAV, false)
+                    .putBoolean(PREF_FLOATING_TOP_BAR, true)
+                    .putBoolean(PREF_HAPTIC_FEEDBACK, true)
+                    .putBoolean(PREF_SWIPE_SONG_GESTURE, true)
+                    .putBoolean(PREF_PLAYER_ACTIONS_AT_BOTTOM, true)
+                    .putString(PREF_DENSITY_SCALE, DensityScalePref.NATIVE.name)
+                    .putString(PREF_APP_FONT, AppFontOption.GOOGLE_SANS.name)
                     .putBoolean(PREF_IOS_GLASS_DEFAULT_V2, true)
+                    .putBoolean(PREF_AMOLED_DEFAULT_V1, true)
+                    .putBoolean(PREF_METROLIST_EXPRESSIVE_DEFAULT_V1, true)
                     .apply()
+            } else {
+                val resolvedTheme = when {
+                    !migratedIosGlassDefault -> "LIQUID_GLASS"
+                    rawSavedTheme.isNullOrBlank() || rawSavedTheme == "YT_DARK" -> "METROLIST_EXPRESSIVE"
+                    else -> rawSavedTheme
+                }
+                mutableThemeId.value = resolvedTheme
+                if (!migratedIosGlassDefault) {
+                    prefs.edit()
+                        .putString(PREF_THEME_ID, resolvedTheme)
+                        .putBoolean(PREF_IOS_GLASS_DEFAULT_V2, true)
+                        .apply()
+                }
             }
+        }
+        runCatching {
+            val saved = prefs.getString(PREF_THEME_MODE, ThemeModePref.DARK.name)
+            mutableThemeMode.value = ThemeModePref.entries.firstOrNull { it.name == saved }?.name ?: ThemeModePref.DARK.name
+        }
+        runCatching {
+            val saved = prefs.getString(PREF_PALETTE_STYLE, PaletteStylePref.TONAL_SPOT.name)
+            mutablePaletteStyle.value = PaletteStylePref.entries.firstOrNull { it.name == saved }?.name ?: PaletteStylePref.TONAL_SPOT.name
+        }
+        runCatching {
+            val saved = prefs.getString(PREF_PLAYER_TYPE, PlayerTypePref.MODERN.name)
+            mutablePlayerType.value = PlayerTypePref.entries.firstOrNull { it.name == saved }?.name ?: PlayerTypePref.MODERN.name
+        }
+        runCatching {
+            val saved = prefs.getString(PREF_PLAYER_BG_STYLE, PlayerBackgroundPref.LIQUID.name)
+            mutablePlayerBgStyle.value = PlayerBackgroundPref.entries.firstOrNull { it.name == saved }?.name ?: PlayerBackgroundPref.LIQUID.name
+        }
+        runCatching {
+            val saved = prefs.getString(PREF_THUMBNAIL_STYLE, ThumbnailStylePref.FULLSCREEN.name)
+            mutableThumbnailStyle.value = ThumbnailStylePref.entries.firstOrNull { it.name == saved }?.name ?: ThumbnailStylePref.FULLSCREEN.name
+        }
+        runCatching {
+            val saved = prefs.getString(PREF_MINI_PLAYER_TYPE, MiniPlayerTypePref.EXPRESSIVE.name)
+            mutableMiniPlayerType.value = MiniPlayerTypePref.entries.firstOrNull { it.name == saved }?.name ?: MiniPlayerTypePref.EXPRESSIVE.name
+        }
+        runCatching {
+            val saved = prefs.getString(PREF_SLIDER_STYLE, "SQUIGGLY")
+            mutableSliderStyle.value = saved?.takeIf { it in VALID_SLIDER_STYLES } ?: "SQUIGGLY"
+        }
+        runCatching { mutableSliderThickness.value = prefs.getFloat(PREF_SLIDER_THICKNESS, 4f).coerceIn(2f, 10f) }
+        runCatching {
+            val saved = prefs.getString(PREF_LYRICS_ANIM_STYLE, LyricsAnimPref.APPLE.name)
+            mutableLyricsAnimStyle.value = LyricsAnimPref.entries.firstOrNull { it.name == saved }?.name ?: LyricsAnimPref.APPLE.name
+        }
+        runCatching { mutableFloatingBottomNav.value = prefs.getBoolean(PREF_FLOATING_BOTTOM_NAV, true) }
+        runCatching { mutableSlimBottomNav.value = prefs.getBoolean(PREF_SLIM_BOTTOM_NAV, false) }
+        runCatching { mutableFloatingTopBar.value = prefs.getBoolean(PREF_FLOATING_TOP_BAR, true) }
+        runCatching { mutableSwipeSongGesture.value = prefs.getBoolean(PREF_SWIPE_SONG_GESTURE, true) }
+        runCatching { mutablePlayerActionsAtBottom.value = prefs.getBoolean(PREF_PLAYER_ACTIONS_AT_BOTTOM, true) }
+        runCatching {
+            val saved = prefs.getString(PREF_DENSITY_SCALE, DensityScalePref.NATIVE.name)
+            mutableDensityScale.value = DensityScalePref.entries.firstOrNull { it.name == saved }?.name ?: DensityScalePref.NATIVE.name
+        }
+        runCatching {
+            val saved = prefs.getString(PREF_APP_FONT, AppFontOption.GOOGLE_SANS.name)
+            mutableAppFont.value = AppFontOption.entries.firstOrNull { it.name == saved }?.name ?: AppFontOption.GOOGLE_SANS.name
         }
         runCatching {
             val savedAccent = prefs.getString(PREF_ACCENT_HEX, "#F5F5F7") ?: "#F5F5F7"
@@ -787,7 +940,99 @@ class MusicApplication : Application() {
         prefs.edit()
             .putString(PREF_THEME_ID, themeId)
             .putBoolean(PREF_AMOLED_DEFAULT_V1, true)
+            .putBoolean(PREF_METROLIST_EXPRESSIVE_DEFAULT_V1, true)
             .apply()
+    }
+
+    fun setThemeMode(mode: String) {
+        val clean = ThemeModePref.entries.firstOrNull { it.name == mode }?.name ?: ThemeModePref.DARK.name
+        mutableThemeMode.value = clean
+        prefs.edit().putString(PREF_THEME_MODE, clean).apply()
+    }
+
+    fun setPaletteStyle(style: String) {
+        val clean = PaletteStylePref.entries.firstOrNull { it.name == style }?.name ?: PaletteStylePref.TONAL_SPOT.name
+        mutablePaletteStyle.value = clean
+        prefs.edit().putString(PREF_PALETTE_STYLE, clean).apply()
+    }
+
+    fun setPlayerType(type: String) {
+        val clean = PlayerTypePref.entries.firstOrNull { it.name == type }?.name ?: PlayerTypePref.MODERN.name
+        mutablePlayerType.value = clean
+        prefs.edit().putString(PREF_PLAYER_TYPE, clean).apply()
+    }
+
+    fun setPlayerBgStyle(style: String) {
+        val clean = PlayerBackgroundPref.entries.firstOrNull { it.name == style }?.name ?: PlayerBackgroundPref.LIQUID.name
+        mutablePlayerBgStyle.value = clean
+        prefs.edit().putString(PREF_PLAYER_BG_STYLE, clean).apply()
+    }
+
+    fun setThumbnailStyle(style: String) {
+        val clean = ThumbnailStylePref.entries.firstOrNull { it.name == style }?.name ?: ThumbnailStylePref.FULLSCREEN.name
+        mutableThumbnailStyle.value = clean
+        prefs.edit().putString(PREF_THUMBNAIL_STYLE, clean).apply()
+    }
+
+    fun setMiniPlayerType(type: String) {
+        val clean = MiniPlayerTypePref.entries.firstOrNull { it.name == type }?.name ?: MiniPlayerTypePref.EXPRESSIVE.name
+        mutableMiniPlayerType.value = clean
+        prefs.edit().putString(PREF_MINI_PLAYER_TYPE, clean).apply()
+    }
+
+    fun setSliderStyle(style: String) {
+        val clean = style.takeIf { it in VALID_SLIDER_STYLES } ?: "SQUIGGLY"
+        mutableSliderStyle.value = clean
+        prefs.edit().putString(PREF_SLIDER_STYLE, clean).apply()
+    }
+
+    fun setSliderThickness(thicknessDp: Float) {
+        val clamped = thicknessDp.coerceIn(2f, 10f)
+        mutableSliderThickness.value = clamped
+        prefs.edit().putFloat(PREF_SLIDER_THICKNESS, clamped).apply()
+    }
+
+    fun setLyricsAnimStyle(style: String) {
+        val clean = LyricsAnimPref.entries.firstOrNull { it.name == style }?.name ?: LyricsAnimPref.APPLE.name
+        mutableLyricsAnimStyle.value = clean
+        prefs.edit().putString(PREF_LYRICS_ANIM_STYLE, clean).apply()
+    }
+
+    fun setFloatingBottomNav(enabled: Boolean) {
+        mutableFloatingBottomNav.value = enabled
+        prefs.edit().putBoolean(PREF_FLOATING_BOTTOM_NAV, enabled).apply()
+    }
+
+    fun setSlimBottomNav(enabled: Boolean) {
+        mutableSlimBottomNav.value = enabled
+        prefs.edit().putBoolean(PREF_SLIM_BOTTOM_NAV, enabled).apply()
+    }
+
+    fun setFloatingTopBar(enabled: Boolean) {
+        mutableFloatingTopBar.value = enabled
+        prefs.edit().putBoolean(PREF_FLOATING_TOP_BAR, enabled).apply()
+    }
+
+    fun setSwipeSongGesture(enabled: Boolean) {
+        mutableSwipeSongGesture.value = enabled
+        prefs.edit().putBoolean(PREF_SWIPE_SONG_GESTURE, enabled).apply()
+    }
+
+    fun setPlayerActionsAtBottom(enabled: Boolean) {
+        mutablePlayerActionsAtBottom.value = enabled
+        prefs.edit().putBoolean(PREF_PLAYER_ACTIONS_AT_BOTTOM, enabled).apply()
+    }
+
+    fun setDensityScale(scale: String) {
+        val clean = DensityScalePref.entries.firstOrNull { it.name == scale }?.name ?: DensityScalePref.NATIVE.name
+        mutableDensityScale.value = clean
+        prefs.edit().putString(PREF_DENSITY_SCALE, clean).apply()
+    }
+
+    fun setAppFont(font: String) {
+        val clean = AppFontOption.entries.firstOrNull { it.name == font }?.name ?: AppFontOption.GOOGLE_SANS.name
+        mutableAppFont.value = clean
+        prefs.edit().putString(PREF_APP_FONT, clean).apply()
     }
 
     fun setSponsorBlockEnabled(enabled: Boolean) {
@@ -1024,6 +1269,10 @@ class MusicApplication : Application() {
         prefs.edit().putBoolean(PREF_HAPTIC_FEEDBACK, enabled).apply()
     }
 
+    fun setHapticsEnabled(enabled: Boolean) {
+        setHapticFeedbackEnabled(enabled)
+    }
+
     fun setLyricsFontScale(scale: String) {
         val clean = if (scale in listOf("COMPACT", "LARGE", "XLARGE")) scale else "LARGE"
         mutableLyricsFontScale.value = clean
@@ -1175,6 +1424,7 @@ class MusicApplication : Application() {
 
     private fun mapBackupThemeId(raw: String): String? {
         return when (raw.trim().lowercase()) {
+            "metrolist-expressive", "metrolist_expressive", "expressive" -> "METROLIST_EXPRESSIVE"
             "apple-liquid-glass", "liquid_glass" -> "LIQUID_GLASS"
             "oled-dynamic", "oled_dynamic" -> "OLED_DYNAMIC"
             "midnight-tonal", "midnight_tonal", "yt-dark", "yt_dark" -> "MIDNIGHT_TONAL"
@@ -2213,6 +2463,27 @@ class MusicApplication : Application() {
         private const val PREF_CLEAN_SLATE_V47 = "pref_clean_slate_v47"
         private const val PREF_AMOLED_DEFAULT_V1 = "pref_amoled_default_v1"
         private const val PREF_IOS_GLASS_DEFAULT_V2 = "pref_ios_glass_default_v2"
+        private const val PREF_METROLIST_EXPRESSIVE_DEFAULT_V1 = "pref_metrolist_expressive_default_v1"
+        private const val PREF_THEME_MODE = "pref_theme_mode_v1"
+        private const val PREF_PALETTE_STYLE = "pref_palette_style_v1"
+        private const val PREF_PLAYER_TYPE = "pref_player_type_v1"
+        private const val PREF_PLAYER_BG_STYLE = "pref_player_bg_style_v1"
+        private const val PREF_THUMBNAIL_STYLE = "pref_thumbnail_style_v1"
+        private const val PREF_MINI_PLAYER_TYPE = "pref_mini_player_type_v1"
+        private const val PREF_SLIDER_STYLE = "pref_slider_style_v1"
+        private const val PREF_SLIDER_THICKNESS = "pref_slider_thickness_v1"
+        private const val PREF_LYRICS_ANIM_STYLE = "pref_lyrics_anim_style_v1"
+        private const val PREF_FLOATING_BOTTOM_NAV = "pref_floating_bottom_nav_v1"
+        private const val PREF_SLIM_BOTTOM_NAV = "pref_slim_bottom_nav_v1"
+        private const val PREF_FLOATING_TOP_BAR = "pref_floating_top_bar_v1"
+        private const val PREF_SWIPE_SONG_GESTURE = "pref_swipe_song_gesture_v1"
+        private const val PREF_PLAYER_ACTIONS_AT_BOTTOM = "pref_player_actions_at_bottom_v1"
+        private const val PREF_DENSITY_SCALE = "pref_density_scale_v1"
+        private const val PREF_APP_FONT = "pref_app_font_v1"
+        private val VALID_SLIDER_STYLES = setOf(
+            "DEFAULT", "DEFAULT_BUFFERED", "LINEAR", "LINEAR_WAVY",
+            "METRO", "SLIM", "SQUIGGLY", "WAVY"
+        )
         private const val PREF_ARTWORK_SHAPE = "pref_artwork_shape_v1"
         private const val PREF_FONT_SCALE_MODE = "pref_font_scale_mode_v1"
         private const val PREF_RECENT_SEARCHES = "pref_recent_searches_v1"

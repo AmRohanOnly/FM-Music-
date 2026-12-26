@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,6 +21,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -83,11 +85,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -113,20 +112,24 @@ import com.fmmusic.client.model.computeSoundCapsuleSummary
 import com.fmmusic.client.model.isTrackBlocked
 import com.fmmusic.client.ui.ArtistAlbumBrowseSheet
 import com.fmmusic.client.ui.BrowseSheetTarget
+import com.fmmusic.client.ui.ArtworkPaletteCache
 import com.fmmusic.client.ui.CloseIcon
-import com.fmmusic.client.ui.DefaultIdleAccent
 import com.fmmusic.client.ui.SoundCapsuleSheet
 import com.fmmusic.client.ui.WifiHandoffSheet
 import com.fmmusic.client.ui.DynamicThemeProvider
 import com.fmmusic.client.ui.EqualizerSheet
+import com.fmmusic.client.ui.HapticEvent
 import com.fmmusic.client.ui.HeartIcon
 import com.fmmusic.client.ui.HomeIcon
 import com.fmmusic.client.ui.HomeScreen
 import com.fmmusic.client.ui.LibraryIcon
 import com.fmmusic.client.ui.LibraryScreen
 import com.fmmusic.client.ui.ListeningHistorySheet
+import com.fmmusic.client.ui.LocalAppHaptics
 import com.fmmusic.client.ui.LocalAppPalette
 import com.fmmusic.client.ui.LocalDynamicPalette
+import com.fmmusic.client.ui.MetrolistLiquidBackground
+import com.fmmusic.client.ui.MorphSafeRoundedCornerShape
 import com.fmmusic.client.ui.MusicEqualizerController
 import com.fmmusic.client.ui.NowPlayingExpandedSheet
 import com.fmmusic.client.ui.PauseIcon
@@ -137,19 +140,20 @@ import com.fmmusic.client.ui.RenamePlaylistDialog
 import com.fmmusic.client.ui.SearchIcon
 import com.fmmusic.client.ui.SearchScreen
 import com.fmmusic.client.ui.SleepTimerDialog
+import com.fmmusic.client.ui.SubtleFilmGrainOverlay
 import com.fmmusic.client.ui.ThemeCustomizationDialog
 import com.fmmusic.client.ui.TrackArtworkImage
 import com.fmmusic.client.ui.TrackOptionsSheet
 import com.fmmusic.client.ui.UpNextQueueSheet
-import com.fmmusic.client.ui.findThemeSpec
 import com.fmmusic.client.ui.FmSnappySpringFloat
 import com.fmmusic.client.ui.FmSnappySpringIntOffset
 import com.fmmusic.client.ui.LocalArtworkShapeMode
 import com.fmmusic.client.ui.NextIcon
 import com.fmmusic.client.ui.iosGlassSurface
-import com.fmmusic.client.ui.liquidGlassSurface
+import com.fmmusic.client.ui.rememberAppHaptics
+import com.fmmusic.client.ui.resolveAppFontFamily
 import com.fmmusic.client.ui.resolveAppFontScaleFactor
-import com.fmmusic.client.ui.parseHexColor
+import com.fmmusic.client.ui.resolveDensityMultiplier
 import com.fmmusic.client.ui.springClickable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -200,8 +204,13 @@ class MainActivity : ComponentActivity() {
             val themeId by app.currentThemeId.collectAsState()
             val accentHex by app.currentAccentHex.collectAsState()
             val dynamicColorEnabled by app.dynamicColorEnabled.collectAsState()
+            val themeMode by app.themeMode.collectAsState()
+            val paletteStyle by app.paletteStyle.collectAsState()
             val artworkShape by app.artworkShape.collectAsState()
             val fontScaleMode by app.fontScaleMode.collectAsState()
+            val densityScale by app.densityScale.collectAsState()
+            val appFont by app.appFont.collectAsState()
+            val hapticsEnabled by app.hapticsEnabled.collectAsState()
             val activeArtworkUrl by remember {
                 playbackManager.state
                     .map { it.currentTrack?.resolvedThumbnailUrl }
@@ -235,18 +244,15 @@ class MainActivity : ComponentActivity() {
                 themeId = themeId,
                 manualAccentHex = accentHex,
                 dynamicColorEnabled = dynamicColorEnabled,
-                activeArtworkUrl = activeArtworkUrl
+                activeArtworkUrl = activeArtworkUrl,
+                themeMode = themeMode,
+                paletteStyle = paletteStyle
             ) {
-                val themeSpec = remember(themeId) { findThemeSpec(themeId) }
-                val staticAccent = remember(accentHex) { parseHexColor(accentHex, DefaultIdleAccent) }
-                val colorScheme = remember(themeSpec, staticAccent) {
-                    val primaryCol = when {
-                        themeSpec.id == "EDITORIAL_CREAM" && accentHex.equals("#F5F5F7", ignoreCase = true) -> Color(0xFFD4E86B)
-                        themeSpec.id == "IOS_GLASS_LIGHT" && accentHex.equals("#F5F5F7", ignoreCase = true) -> Color(0xFFC0EBD2)
-                        themeSpec.id == "LIQUID_GLASS" && accentHex.equals("#F5F5F7", ignoreCase = true) -> Color(0xFF336851)
-                        else -> staticAccent
-                    }
-                    val onPrimaryCol = if (primaryCol.luminance() > 0.36f) Color(0xFF141812) else Color.White
+                val appPalette = LocalAppPalette.current
+                val themeSpec = appPalette.theme
+                val primaryCol = appPalette.accent
+                val onPrimaryCol = appPalette.onAccent
+                val colorScheme = remember(themeSpec, primaryCol, onPrimaryCol, appPalette.accentContainer) {
                     if (themeSpec.isLight) {
                         lightColorScheme(
                             background = themeSpec.background,
@@ -260,7 +266,7 @@ class MainActivity : ComponentActivity() {
                             surfaceTint = Color.Transparent,
                             primary = primaryCol,
                             onPrimary = onPrimaryCol,
-                            primaryContainer = primaryCol.copy(alpha = 0.28f),
+                            primaryContainer = appPalette.accentContainer,
                             onPrimaryContainer = themeSpec.textPrimary,
                             secondary = primaryCol,
                             secondaryContainer = themeSpec.surfaceElevated,
@@ -282,7 +288,7 @@ class MainActivity : ComponentActivity() {
                             surfaceTint = Color.Transparent,
                             primary = primaryCol,
                             onPrimary = onPrimaryCol,
-                            primaryContainer = themeSpec.surfaceElevated,
+                            primaryContainer = appPalette.accentContainer,
                             onPrimaryContainer = themeSpec.textPrimary,
                             secondary = primaryCol,
                             secondaryContainer = themeSpec.surfaceElevated,
@@ -294,25 +300,45 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val appTypography = remember {
+                val rootContext = LocalContext.current
+                val appFontFamily = remember(appFont, rootContext) {
+                    resolveAppFontFamily(appFont, rootContext)
+                }
+                val appTypography = remember(appFontFamily) {
                     Typography(
-                        headlineMedium = TextStyle(fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.3).sp),
-                        titleLarge = TextStyle(fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 26.sp),
-                        titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp),
-                        bodyMedium = TextStyle(fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 18.sp),
-                        labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp)
+                        displayLarge = TextStyle(fontFamily = appFontFamily, fontWeight = FontWeight.Bold, fontSize = 57.sp, lineHeight = 64.sp, letterSpacing = (-0.25).sp),
+                        displayMedium = TextStyle(fontFamily = appFontFamily, fontWeight = FontWeight.Bold, fontSize = 45.sp, lineHeight = 52.sp),
+                        displaySmall = TextStyle(fontFamily = appFontFamily, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 44.sp),
+                        headlineLarge = TextStyle(fontFamily = appFontFamily, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 40.sp),
+                        headlineMedium = TextStyle(fontFamily = appFontFamily, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.3).sp),
+                        headlineSmall = TextStyle(fontFamily = appFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 28.sp),
+                        titleLarge = TextStyle(fontFamily = appFontFamily, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 26.sp),
+                        titleMedium = TextStyle(fontFamily = appFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp),
+                        titleSmall = TextStyle(fontFamily = appFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
+                        bodyLarge = TextStyle(fontFamily = appFontFamily, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 24.sp),
+                        bodyMedium = TextStyle(fontFamily = appFontFamily, fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 18.sp),
+                        bodySmall = TextStyle(fontFamily = appFontFamily, fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 16.sp),
+                        labelLarge = TextStyle(fontFamily = appFontFamily, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp),
+                        labelMedium = TextStyle(fontFamily = appFontFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp),
+                        labelSmall = TextStyle(fontFamily = appFontFamily, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 16.sp)
                     )
                 }
 
                 val baseDensity = LocalDensity.current
-                val scaledDensity = remember(baseDensity, fontScaleMode) {
-                    val mult = resolveAppFontScaleFactor(fontScaleMode)
-                    Density(density = baseDensity.density, fontScale = baseDensity.fontScale * mult)
+                val scaledDensity = remember(baseDensity, fontScaleMode, densityScale) {
+                    val fontMult = resolveAppFontScaleFactor(fontScaleMode)
+                    val densityMult = resolveDensityMultiplier(densityScale)
+                    Density(
+                        density = baseDensity.density * densityMult,
+                        fontScale = baseDensity.fontScale * fontMult
+                    )
                 }
+                val appHaptics = rememberAppHaptics(hapticsEnabled)
 
                 CompositionLocalProvider(
                     LocalArtworkShapeMode provides artworkShape,
-                    LocalDensity provides scaledDensity
+                    LocalDensity provides scaledDensity,
+                    LocalAppHaptics provides appHaptics
                 ) {
                 MaterialTheme(
                     colorScheme = colorScheme,
@@ -517,8 +543,18 @@ private fun ModernMusicAppRoot(
     val dynamicColorEnabled by app.dynamicColorEnabled.collectAsState()
     val dynamicIslandEnabled by app.dynamicIslandEnabled.collectAsState()
     val themeId by app.currentThemeId.collectAsState()
-    val themeSpec = remember(themeId) { findThemeSpec(themeId) }
+    val themeSpec = LocalAppPalette.current.theme
     val accentHex by app.currentAccentHex.collectAsState()
+    val playerBgStyle by app.playerBgStyle.collectAsState()
+    val miniPlayerType by app.miniPlayerType.collectAsState()
+    @Suppress("UNUSED_VARIABLE")
+    val sliderStyle by app.sliderStyle.collectAsState()
+    @Suppress("UNUSED_VARIABLE")
+    val sliderThickness by app.sliderThickness.collectAsState()
+    val floatingBottomNav by app.floatingBottomNav.collectAsState()
+    val slimBottomNav by app.slimBottomNav.collectAsState()
+    @Suppress("UNUSED_VARIABLE")
+    val floatingTopBar by app.floatingTopBar.collectAsState()
     val sessionState by app.innerTubeService.sessionState.collectAsState()
     val chartsRegion by app.chartsRegion.collectAsState()
     val continueListening by app.continueListening.collectAsState()
@@ -969,25 +1005,39 @@ private fun ModernMusicAppRoot(
     }
     val onShareTrackCb = remember(context) { { track: MusicTrack -> shareTrackIntent(context, track) } }
 
+    val showLiquidBackdrop = playerBgStyle == "LIQUID" && !themeSpec.isLight && (hasMedia || themeSpec.isExpressive)
+    val isFloatingChrome = themeSpec.isLiquidGlass || floatingBottomNav
+    val useTransparentScaffold = themeSpec.isLiquidGlass || showLiquidBackdrop
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(themeSpec.background)
     ) {
-        AmbientBackdropHost(playbackManager = playbackManager)
+        AmbientBackdropHost(
+            playbackManager = playbackManager,
+            playerBgStyle = playerBgStyle
+        )
 
         Scaffold(
-            containerColor = if (themeSpec.isLiquidGlass) Color.Transparent else themeSpec.background,
+            containerColor = if (useTransparentScaffold) Color.Transparent else themeSpec.background,
             bottomBar = {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(if (themeSpec.isLiquidGlass) Color.Transparent else themeSpec.background)
+                        .background(
+                            if (isFloatingChrome || showLiquidBackdrop) {
+                                Color.Transparent
+                            } else {
+                                themeSpec.background
+                            }
+                        )
                 ) {
                     if (hasMedia) {
                         MiniPlayerHost(
                             playbackManager = playbackManager,
                             favorites = favorites,
+                            miniPlayerType = miniPlayerType,
                             onExpand = onExpandMiniPlayer,
                             onOpenQueue = onOpenQueue,
                             onToggleFavorite = onToggleCurrentFavorite
@@ -996,12 +1046,14 @@ private fun ModernMusicAppRoot(
 
                     MaterialBottomNavBar(
                         currentTab = currentTab,
+                        floatingBottomNav = floatingBottomNav,
+                        slimBottomNav = slimBottomNav,
                         onSelectTab = navigateToTab
                     )
                 }
             }
         ) { paddingValues ->
-            val floatingBottomPad = if (themeSpec.isLiquidGlass) {
+            val floatingBottomPad = if (isFloatingChrome) {
                 paddingValues.calculateBottomPadding() + 6.dp
             } else {
                 16.dp
@@ -1010,7 +1062,7 @@ private fun ModernMusicAppRoot(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
-                        if (themeSpec.isLiquidGlass) {
+                        if (isFloatingChrome) {
                             Modifier.padding(top = paddingValues.calculateTopPadding())
                         } else {
                             Modifier.padding(paddingValues)
@@ -1728,35 +1780,62 @@ private fun FloatingMiniPlayerCard(
     state: PlaybackUiState,
     playbackManager: ExoPlaybackManager,
     isFavorite: Boolean,
+    miniPlayerType: String = "EXPRESSIVE",
     onExpand: () -> Unit,
     onTogglePlay: () -> Unit,
     onOpenQueue: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
     val palette = LocalDynamicPalette.current
+    val appHaptics = LocalAppHaptics.current
     val track = state.currentTrack ?: return
     val dragOffsetX = remember { Animatable(0f) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val haptic = LocalHapticFeedback.current
     val skipThresholdPx = remember(density) { with(density) { 82.dp.toPx() } }
     val expandThresholdPx = remember(density) { with(density) { 56.dp.toPx() } }
     var thresholdHapticFired by remember { mutableStateOf(false) }
 
-    // Floating iOS Glass capsule mini-player (Mockup 8) when Glass theme is active,
-    // or clean docked bar (Mockup 6) on Editorial / AMOLED themes.
     val isGlass = palette.isLiquidGlass
-    val glassShape = remember { RoundedCornerShape(30.dp) }
+    val isExpressiveMini = !isGlass && miniPlayerType != "MODERN" && miniPlayerType != "VINTAGE"
+    val cornerRadius = when {
+        isGlass -> 30.dp
+        miniPlayerType == "MODERN" -> 18.dp
+        miniPlayerType == "VINTAGE" -> 10.dp
+        else -> 26.dp
+    }
+    val horizontalPad = when {
+        isGlass -> 14.dp
+        miniPlayerType == "MODERN" -> 12.dp
+        miniPlayerType == "VINTAGE" -> 8.dp
+        else -> 14.dp
+    }
+    val artCornerRadius = when {
+        isGlass -> 10.dp
+        miniPlayerType == "MODERN" -> 10.dp
+        miniPlayerType == "VINTAGE" -> 6.dp
+        else -> 14.dp
+    }
+    val cardShape = remember(cornerRadius) { MorphSafeRoundedCornerShape(cornerRadius) }
+    val playCornerRadius by animateDpAsState(
+        targetValue = if (state.isPlaying) 12.dp else 20.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+        label = "miniPlayCorner"
+    )
+    val playButtonShape = MorphSafeRoundedCornerShape(playCornerRadius)
+
     val miniModifier = Modifier
         .fillMaxWidth()
+        .padding(horizontal = horizontalPad, vertical = if (isGlass) 4.dp else 2.dp)
         .then(
             if (isGlass) {
-                Modifier
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
-                    .iosGlassSurface(glassShape, palette, elevated = true)
+                Modifier.iosGlassSurface(cardShape, palette, elevated = true)
             } else {
-                Modifier.background(palette.miniPlayerBg)
+                Modifier
+                    .clip(cardShape)
+                    .background(palette.miniPlayerBg, shape = cardShape)
+                    .border(width = 1.dp, color = palette.borderSubtle, shape = cardShape)
             }
         )
         .graphicsLayer {
@@ -1774,7 +1853,7 @@ private fun FloatingMiniPlayerCard(
                     val crossed = kotlin.math.abs(nextX) >= skipThresholdPx
                     if (crossed && !thresholdHapticFired) {
                         thresholdHapticFired = true
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        appHaptics.perform(HapticEvent.DRAG_SNAP)
                     } else if (!crossed) {
                         thresholdHapticFired = false
                     }
@@ -1785,11 +1864,11 @@ private fun FloatingMiniPlayerCard(
                 val dx = dragOffsetX.value
                 when {
                     dx <= -skipThresholdPx || velocity <= -1100f -> {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        appHaptics.perform(HapticEvent.CONFIRM)
                         playbackManager.next()
                     }
                     dx >= skipThresholdPx || velocity >= 1100f -> {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        appHaptics.perform(HapticEvent.CONFIRM)
                         playbackManager.prev()
                     }
                 }
@@ -1808,34 +1887,29 @@ private fun FloatingMiniPlayerCard(
             },
             onDragStopped = { velocity ->
                 if (dragOffsetY <= -expandThresholdPx || velocity <= -900f) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    appHaptics.perform(HapticEvent.DRAG_SNAP)
                     onExpand()
                 }
                 dragOffsetY = 0f
             }
         )
-        .clickable(onClick = onExpand)
-
-    Column(modifier = miniModifier) {
-        if (!isGlass) {
-            MiniPlayerProgressBar(
-                trackKey = track.id,
-                playbackManager = playbackManager,
-                fallbackDurationMs = state.durationMs.coerceAtLeast(track.durationSeconds * 1000L).coerceAtLeast(1000L)
-            )
+        .clickable {
+            appHaptics.perform(HapticEvent.PRESS)
+            onExpand()
         }
 
+    Column(modifier = miniModifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (isGlass) 12.dp else 16.dp, vertical = if (isGlass) 8.dp else 10.dp),
+                .padding(horizontal = if (isGlass || isExpressiveMini) 12.dp else 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             TrackArtworkImage(
                 url = track.resolvedThumbnailUrl,
                 contentDescription = track.title,
                 modifier = Modifier.size(if (isGlass) 42.dp else 44.dp),
-                cornerRadius = 10.dp,
+                cornerRadius = artCornerRadius,
                 showBorder = false
             )
             Spacer(modifier = Modifier.width(12.dp))
@@ -1859,89 +1933,159 @@ private fun FloatingMiniPlayerCard(
 
             Spacer(modifier = Modifier.width(4.dp))
 
-            if (isGlass) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .springClickable(pressedScale = 0.94f, onClick = onTogglePlay),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (state.isBuffering) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = palette.textPrimary,
-                            strokeWidth = 2.dp
-                        )
-                    } else if (state.isPlaying) {
-                        PauseIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
-                    } else {
-                        PlayIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+            when {
+                isGlass -> {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .springClickable(pressedScale = 0.94f, haptic = false) {
+                                appHaptics.perform(HapticEvent.PRESS)
+                                onTogglePlay()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (state.isBuffering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = palette.textPrimary,
+                                strokeWidth = 2.dp
+                            )
+                        } else if (state.isPlaying) {
+                            PauseIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+                        } else {
+                            PlayIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .springClickable(pressedScale = 0.94f, haptic = false) {
+                                appHaptics.perform(HapticEvent.PRESS)
+                                playbackManager.next()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        NextIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .springClickable(pressedScale = 0.94f) { playbackManager.next() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    NextIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .springClickable(pressedScale = 0.96f, onClick = onToggleFavorite),
-                    contentAlignment = Alignment.Center
-                ) {
-                    HeartIcon(
-                        modifier = Modifier.size(19.dp),
-                        tint = if (isFavorite) palette.accent else palette.textSecondary,
-                        isFilled = isFavorite
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .springClickable(pressedScale = 0.96f, onClick = onOpenQueue),
-                    contentAlignment = Alignment.Center
-                ) {
-                    QueueMusicIcon(modifier = Modifier.size(19.dp), tint = palette.textSecondary)
-                }
-                Spacer(modifier = Modifier.width(2.dp))
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(palette.accent)
-                        .springClickable(pressedScale = 0.96f, onClick = onTogglePlay),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (state.isBuffering) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = palette.onAccent,
-                            strokeWidth = 2.dp
+                isExpressiveMini -> {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .springClickable(pressedScale = 0.94f, haptic = false) {
+                                appHaptics.perform(if (isFavorite) HapticEvent.TOGGLE_OFF else HapticEvent.TOGGLE_ON)
+                                onToggleFavorite()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        HeartIcon(
+                            modifier = Modifier.size(19.dp),
+                            tint = if (isFavorite) palette.accent else palette.textSecondary,
+                            isFilled = isFavorite
                         )
-                    } else if (state.isPlaying) {
-                        PauseIcon(modifier = Modifier.size(18.dp), tint = palette.onAccent)
-                    } else {
-                        PlayIcon(modifier = Modifier.size(18.dp), tint = palette.onAccent)
+                    }
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(playButtonShape)
+                            .background(palette.accent, shape = playButtonShape)
+                            .springClickable(pressedScale = 0.93f, haptic = false) {
+                                appHaptics.perform(HapticEvent.PRESS)
+                                onTogglePlay()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (state.isBuffering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = palette.onAccent,
+                                strokeWidth = 2.dp
+                            )
+                        } else if (state.isPlaying) {
+                            PauseIcon(modifier = Modifier.size(18.dp), tint = palette.onAccent)
+                        } else {
+                            PlayIcon(modifier = Modifier.size(18.dp), tint = palette.onAccent)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .springClickable(pressedScale = 0.94f, haptic = false) {
+                                appHaptics.perform(HapticEvent.PRESS)
+                                playbackManager.next()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        NextIcon(modifier = Modifier.size(19.dp), tint = palette.textPrimary)
+                    }
+                }
+                else -> {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .springClickable(pressedScale = 0.96f, haptic = false) {
+                                appHaptics.perform(if (isFavorite) HapticEvent.TOGGLE_OFF else HapticEvent.TOGGLE_ON)
+                                onToggleFavorite()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        HeartIcon(
+                            modifier = Modifier.size(19.dp),
+                            tint = if (isFavorite) palette.accent else palette.textSecondary,
+                            isFilled = isFavorite
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .springClickable(pressedScale = 0.96f, haptic = false) {
+                                appHaptics.perform(HapticEvent.PRESS)
+                                onOpenQueue()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        QueueMusicIcon(modifier = Modifier.size(19.dp), tint = palette.textSecondary)
+                    }
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(playButtonShape)
+                            .background(palette.accent, shape = playButtonShape)
+                            .springClickable(pressedScale = 0.93f, haptic = false) {
+                                appHaptics.perform(HapticEvent.PRESS)
+                                onTogglePlay()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (state.isBuffering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = palette.onAccent,
+                                strokeWidth = 2.dp
+                            )
+                        } else if (state.isPlaying) {
+                            PauseIcon(modifier = Modifier.size(18.dp), tint = palette.onAccent)
+                        } else {
+                            PlayIcon(modifier = Modifier.size(18.dp), tint = palette.onAccent)
+                        }
                     }
                 }
             }
         }
 
-        if (isGlass) {
-            MiniPlayerProgressBar(
-                trackKey = track.id,
-                playbackManager = playbackManager,
-                fallbackDurationMs = state.durationMs.coerceAtLeast(track.durationSeconds * 1000L).coerceAtLeast(1000L)
-            )
-        }
+        MiniPlayerProgressBar(
+            trackKey = track.id,
+            playbackManager = playbackManager,
+            fallbackDurationMs = state.durationMs.coerceAtLeast(track.durationSeconds * 1000L).coerceAtLeast(1000L)
+        )
     }
 }
 
@@ -1958,8 +2102,8 @@ private fun MiniPlayerProgressBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(2.dp)
-            .background(Color(0x16FFFFFF))
+            .height(2.5.dp)
+            .background(palette.borderSubtle.copy(alpha = 0.35f))
     ) {
         Box(
             modifier = Modifier
@@ -1978,9 +2122,13 @@ private fun MiniPlayerProgressBar(
 @Composable
 private fun MaterialBottomNavBar(
     currentTab: NavigationTab,
+    floatingBottomNav: Boolean = true,
+    slimBottomNav: Boolean = false,
     onSelectTab: (NavigationTab) -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val appHaptics = LocalAppHaptics.current
+
     if (palette.isLiquidGlass) {
         val dockShape = remember { RoundedCornerShape(34.dp) }
         val activePillShape = remember { RoundedCornerShape(28.dp) }
@@ -2013,42 +2161,179 @@ private fun MaterialBottomNavBar(
                                 color = if (selected) palette.accentContainer else Color.Transparent,
                                 shape = activePillShape
                             )
-                            .springClickable(pressedScale = 0.96f) { onSelectTab(tab) }
-                            .padding(vertical = 7.dp),
+                            .springClickable(pressedScale = 0.96f, haptic = false) {
+                                appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                onSelectTab(tab)
+                            }
+                            .padding(vertical = if (slimBottomNav) 10.dp else 7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         val iconTint = if (selected) palette.textPrimary else palette.textSecondary
                         Box(modifier = Modifier.graphicsLayer { scaleX = iconScale; scaleY = iconScale }) {
                             when (tab) {
                                 NavigationTab.HOME -> HomeIcon(
-                                    modifier = Modifier.size(21.dp),
+                                    modifier = Modifier.size(if (slimBottomNav) 22.dp else 21.dp),
                                     tint = iconTint,
                                     isFilled = selected
                                 )
                                 NavigationTab.SEARCH -> SearchIcon(
-                                    modifier = Modifier.size(21.dp),
+                                    modifier = Modifier.size(if (slimBottomNav) 22.dp else 21.dp),
                                     tint = iconTint
                                 )
                                 NavigationTab.LIBRARY -> LibraryIcon(
-                                    modifier = Modifier.size(21.dp),
+                                    modifier = Modifier.size(if (slimBottomNav) 22.dp else 21.dp),
                                     tint = iconTint,
                                     isFilled = selected
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = tab.label,
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = iconTint
-                        )
+                        if (!slimBottomNav) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = tab.label,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = iconTint
+                            )
+                        }
                     }
                 }
             }
         }
         return
     }
+
+    if (floatingBottomNav) {
+        val capsuleHeight = if (slimBottomNav) 54.dp else 64.dp
+        val capsuleShape = remember { RoundedCornerShape(50) }
+        val activePillShape = remember { RoundedCornerShape(50) }
+        val dockBg = palette.surfaceElevated.copy(alpha = if (palette.isLight) 0.96f else 0.94f)
+        val searchSelected = currentTab == NavigationTab.SEARCH
+        val searchBg by animateColorAsState(
+            targetValue = if (searchSelected) palette.accent else dockBg,
+            animationSpec = tween(220),
+            label = "searchFabBg"
+        )
+        val searchIconTint by animateColorAsState(
+            targetValue = if (searchSelected) palette.onAccent else palette.textPrimary,
+            animationSpec = tween(220),
+            label = "searchFabTint"
+        )
+        val capsuleTabs = remember { listOf(NavigationTab.HOME, NavigationTab.LIBRARY) }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(capsuleHeight),
+                shape = capsuleShape,
+                color = dockBg,
+                border = BorderStroke(1.dp, palette.borderSubtle),
+                shadowElevation = 6.dp,
+                tonalElevation = 4.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 6.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    capsuleTabs.forEach { tab ->
+                        val selected = tab == currentTab
+                        val pillColor by animateColorAsState(
+                            targetValue = if (selected) palette.accentContainer else Color.Transparent,
+                            animationSpec = tween(220),
+                            label = "navPill_${tab.name}"
+                        )
+                        val iconTint by animateColorAsState(
+                            targetValue = if (selected) palette.accent else palette.textSecondary,
+                            animationSpec = tween(200),
+                            label = "navTint_${tab.name}"
+                        )
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.06f else 1f,
+                            animationSpec = FmSnappySpringFloat,
+                            label = "navScale_${tab.name}"
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(activePillShape)
+                                .background(color = pillColor, shape = activePillShape)
+                                .springClickable(pressedScale = 0.95f, haptic = false) {
+                                    appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                    onSelectTab(tab)
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Box(modifier = Modifier.graphicsLayer { scaleX = iconScale; scaleY = iconScale }) {
+                                when (tab) {
+                                    NavigationTab.HOME -> HomeIcon(
+                                        modifier = Modifier.size(if (slimBottomNav) 23.dp else 21.dp),
+                                        tint = iconTint,
+                                        isFilled = selected
+                                    )
+                                    NavigationTab.LIBRARY -> LibraryIcon(
+                                        modifier = Modifier.size(if (slimBottomNav) 23.dp else 21.dp),
+                                        tint = iconTint,
+                                        isFilled = selected
+                                    )
+                                    NavigationTab.SEARCH -> SearchIcon(
+                                        modifier = Modifier.size(if (slimBottomNav) 23.dp else 21.dp),
+                                        tint = iconTint
+                                    )
+                                }
+                            }
+                            if (!slimBottomNav) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = tab.label,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) palette.textPrimary else palette.textSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .size(capsuleHeight)
+                    .clip(CircleShape)
+                    .springClickable(pressedScale = 0.92f, haptic = false) {
+                        appHaptics.perform(HapticEvent.PRESS)
+                        onSelectTab(NavigationTab.SEARCH)
+                    },
+                shape = CircleShape,
+                color = searchBg,
+                border = if (searchSelected) null else BorderStroke(1.dp, palette.borderSubtle),
+                shadowElevation = 6.dp,
+                tonalElevation = 4.dp
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    SearchIcon(
+                        modifier = Modifier.size(if (slimBottomNav) 22.dp else 23.dp),
+                        tint = searchIconTint
+                    )
+                }
+            }
+        }
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2059,7 +2344,7 @@ private fun MaterialBottomNavBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = if (slimBottomNav) 6.dp else 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -2074,7 +2359,10 @@ private fun MaterialBottomNavBar(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .springClickable(pressedScale = 0.96f) { onSelectTab(tab) }
+                        .springClickable(pressedScale = 0.96f, haptic = false) {
+                            appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                            onSelectTab(tab)
+                        }
                         .padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -2106,13 +2394,15 @@ private fun MaterialBottomNavBar(
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = tab.label,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) palette.textPrimary else palette.textSecondary
-                    )
+                    if (!slimBottomNav) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = tab.label,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) palette.textPrimary else palette.textSecondary
+                        )
+                    }
                 }
             }
         }
@@ -2148,6 +2438,7 @@ private fun shareTrackIntent(context: Context, track: MusicTrack) {
 private fun MiniPlayerHost(
     playbackManager: ExoPlaybackManager,
     favorites: Set<String>,
+    miniPlayerType: String,
     onExpand: () -> Unit,
     onOpenQueue: () -> Unit,
     onToggleFavorite: () -> Unit
@@ -2157,6 +2448,7 @@ private fun MiniPlayerHost(
         state = playbackState,
         playbackManager = playbackManager,
         isFavorite = favorites.contains(playbackState.currentTrack?.id.orEmpty()),
+        miniPlayerType = miniPlayerType,
         onExpand = onExpand,
         onTogglePlay = playbackManager::togglePlayPause,
         onOpenQueue = onOpenQueue,
@@ -2177,22 +2469,83 @@ private fun NextTrackArtworkPrefetcher(playbackManager: ExoPlaybackManager) {
     LaunchedEffect(nextTrackArtworkUrl) {
         val url = nextTrackArtworkUrl
         if (!url.isNullOrBlank()) {
-            com.fmmusic.client.ui.ArtworkPaletteCache.loadOrFetch(url, extractPalette = true)
+            ArtworkPaletteCache.loadOrFetch(url, extractPalette = true)
         }
     }
 }
 
 @Composable
-private fun AmbientBackdropHost(playbackManager: ExoPlaybackManager) {
+private fun AmbientBackdropHost(
+    playbackManager: ExoPlaybackManager,
+    playerBgStyle: String
+) {
     val palette = LocalDynamicPalette.current
     val hasMedia by remember(playbackManager) {
         playbackManager.state.map { it.hasMedia }.distinctUntilChanged()
     }.collectAsState(initial = playbackManager.state.value.hasMedia)
-    AmbientBackdrop(
-        visible = palette.isLiquidGlass && hasMedia && palette.isDynamicActive,
-        topColor = palette.ambientTop,
-        midColor = palette.ambientMid
-    )
+    val isPlaying by remember(playbackManager) {
+        playbackManager.state.map { it.isPlaying }.distinctUntilChanged()
+    }.collectAsState(initial = playbackManager.state.value.isPlaying)
+    val currentArtworkUrl by remember(playbackManager) {
+        playbackManager.state.map { it.currentTrack?.resolvedThumbnailUrl }.distinctUntilChanged()
+    }.collectAsState(initial = playbackManager.state.value.currentTrack?.resolvedThumbnailUrl)
+
+    val showLiquid = playerBgStyle == "LIQUID" && !palette.isLight && (hasMedia || palette.isExpressive)
+    if (showLiquid) {
+        var currentBitmap by remember { mutableStateOf<Bitmap?>(null) }
+        var previousBitmap by remember { mutableStateOf<Bitmap?>(null) }
+
+        LaunchedEffect(currentArtworkUrl) {
+            val url = currentArtworkUrl
+            if (url.isNullOrBlank()) {
+                if (currentBitmap != null) {
+                    previousBitmap = currentBitmap
+                    currentBitmap = null
+                }
+            } else {
+                val cached = ArtworkPaletteCache.getCached(url)
+                val loaded = cached ?: withContext(Dispatchers.IO) {
+                    ArtworkPaletteCache.loadOrFetch(url, extractPalette = true)
+                }
+                val nextBmp = loaded?.androidBitmap?.takeIf { !it.isRecycled }
+                if (nextBmp !== currentBitmap) {
+                    previousBitmap = currentBitmap
+                    currentBitmap = nextBmp
+                }
+            }
+        }
+
+        val fallbackColors = remember(palette.ambientTop, palette.ambientMid, palette.accent, palette.background) {
+            listOf(
+                palette.ambientTop,
+                palette.accent.copy(alpha = 0.55f),
+                palette.ambientMid,
+                palette.background
+            )
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            MetrolistLiquidBackground(
+                currentBitmap = currentBitmap,
+                previousBitmap = previousBitmap,
+                fallbackColors = fallbackColors,
+                modifier = Modifier.fillMaxSize(),
+                isPlaying = hasMedia && isPlaying,
+                darkScrimAlpha = 0.72f,
+                floorLuminance = 13f / 255f
+            )
+            SubtleFilmGrainOverlay(
+                modifier = Modifier.fillMaxSize(),
+                alpha = 0.025f
+            )
+        }
+    } else {
+        AmbientBackdrop(
+            visible = palette.isLiquidGlass && hasMedia && palette.isDynamicActive,
+            topColor = palette.ambientTop,
+            midColor = palette.ambientMid
+        )
+    }
 }
 
 @Composable

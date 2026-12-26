@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -39,10 +40,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.scale
@@ -54,11 +59,17 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.palette.graphics.Palette
+import com.fmmusic.client.model.AppFontOption
+import com.fmmusic.client.model.DensityScalePref
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.SyncedLyricLine
 import com.fmmusic.client.network.SharedNetworkClient
@@ -94,6 +105,7 @@ data class AppThemeSpec(
     val isLight: Boolean = false
 ) {
     val isLiquidGlass: Boolean get() = id == "LIQUID_GLASS" || id == "IOS_GLASS_LIGHT"
+    val isExpressive: Boolean get() = id == "METROLIST_EXPRESSIVE"
 }
 
 data class AccentPreset(
@@ -131,6 +143,7 @@ data class AppResolvedPalette(
     val textSecondary: Color get() = theme.textSecondary
     val textMuted: Color get() = theme.textMuted
     val isLiquidGlass: Boolean get() = theme.isLiquidGlass
+    val isExpressive: Boolean get() = theme.isExpressive
     val isLight: Boolean get() = theme.isLight
 }
 
@@ -142,9 +155,23 @@ val DefaultIdleAccent = Color(0xFFF5F5F7)
 
 val AppThemes: List<AppThemeSpec> = listOf(
     AppThemeSpec(
+        id = "METROLIST_EXPRESSIVE",
+        name = "Expressive",
+        subtitle = "Adaptive tonal surfaces with fluid motion and crisp geometry (Default)",
+        background = Color(0xFF0C0C10),
+        surfaceLow = Color(0xFF131319),
+        surfaceCard = Color(0xFF1B1B22),
+        surfaceElevated = Color(0xFF25252E),
+        borderSubtle = Color(0x18FFFFFF),
+        textPrimary = Color(0xFFF5F5F7),
+        textSecondary = Color(0xFFB4B4C0),
+        textMuted = Color(0xFF7D7D8A),
+        isLight = false
+    ),
+    AppThemeSpec(
         id = "LIQUID_GLASS",
         name = "iOS Glass (Dark)",
-        subtitle = "Translucent frosted glass controls over full-bleed artwork (Default)",
+        subtitle = "Translucent frosted glass controls over full-bleed artwork",
         background = Color(0xFF000000),
         surfaceLow = Color(0xB80E1012),
         surfaceCard = Color(0x1CFFFFFF),
@@ -253,6 +280,116 @@ fun resolveAppFontScaleFactor(mode: String): Float {
         else -> 1.0f
     }
 }
+
+fun resolveDensityMultiplier(mode: String): Float {
+    return DensityScalePref.entries.firstOrNull { it.name == mode }?.scale ?: DensityScalePref.NATIVE.scale
+}
+
+fun resolveAppFontFamily(option: String, context: Context? = null): FontFamily {
+    if (option == AppFontOption.SYSTEM.name) {
+        return FontFamily.Default
+    }
+    if (context != null) {
+        val resId = runCatching {
+            context.resources.getIdentifier("google_sans_flex", "font", context.packageName)
+        }.getOrDefault(0)
+        if (resId != 0) {
+            return runCatching { FontFamily(Font(resId)) }.getOrDefault(FontFamily.SansSerif)
+        }
+    }
+    return FontFamily.SansSerif
+}
+
+/**
+ * Rounded corner shape that clamps every corner radius to >= 0 px so animated
+ * spring/morph lerps that briefly overshoot never throw IllegalArgumentException.
+ */
+@Immutable
+class MorphSafeRoundedCornerShape(
+    val topStart: Dp,
+    val topEnd: Dp,
+    val bottomEnd: Dp,
+    val bottomStart: Dp
+) : Shape {
+    constructor(all: Dp) : this(all, all, all, all)
+
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density
+    ): Outline {
+        val maxRadius = (minOf(size.width, size.height) / 2f).coerceAtLeast(0f)
+        fun Dp.safePx(): Float = with(density) { this@safePx.toPx() }.coerceIn(0f, maxRadius)
+
+        val isLtr = layoutDirection == LayoutDirection.Ltr
+        val tl = if (isLtr) topStart.safePx() else topEnd.safePx()
+        val tr = if (isLtr) topEnd.safePx() else topStart.safePx()
+        val br = if (isLtr) bottomEnd.safePx() else bottomStart.safePx()
+        val bl = if (isLtr) bottomStart.safePx() else bottomEnd.safePx()
+
+        return Outline.Rounded(
+            RoundRect(
+                left = 0f,
+                top = 0f,
+                right = size.width.coerceAtLeast(0f),
+                bottom = size.height.coerceAtLeast(0f),
+                topLeftCornerRadius = CornerRadius(tl, tl),
+                topRightCornerRadius = CornerRadius(tr, tr),
+                bottomRightCornerRadius = CornerRadius(br, br),
+                bottomLeftCornerRadius = CornerRadius(bl, bl)
+            )
+        )
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is MorphSafeRoundedCornerShape) return false
+        return topStart == other.topStart &&
+            topEnd == other.topEnd &&
+            bottomEnd == other.bottomEnd &&
+            bottomStart == other.bottomStart
+    }
+
+    override fun hashCode(): Int {
+        var result = topStart.hashCode()
+        result = 31 * result + topEnd.hashCode()
+        result = 31 * result + bottomEnd.hashCode()
+        result = 31 * result + bottomStart.hashCode()
+        return result
+    }
+
+    companion object {
+        fun lerp(
+            start: MorphSafeRoundedCornerShape,
+            stop: MorphSafeRoundedCornerShape,
+            fraction: Float
+        ): MorphSafeRoundedCornerShape {
+            return MorphSafeRoundedCornerShape(
+                topStart = lerpDp(start.topStart, stop.topStart, fraction).coerceAtLeast(0.dp),
+                topEnd = lerpDp(start.topEnd, stop.topEnd, fraction).coerceAtLeast(0.dp),
+                bottomEnd = lerpDp(start.bottomEnd, stop.bottomEnd, fraction).coerceAtLeast(0.dp),
+                bottomStart = lerpDp(start.bottomStart, stop.bottomStart, fraction).coerceAtLeast(0.dp)
+            )
+        }
+    }
+}
+
+@Immutable
+data class ComponentShapes(
+    val AlbumArtShape: Shape = MorphSafeRoundedCornerShape(16.dp),
+    val CardShape: Shape = MorphSafeRoundedCornerShape(20.dp),
+    val BottomSheetShape: Shape = MorphSafeRoundedCornerShape(
+        topStart = 28.dp,
+        topEnd = 28.dp,
+        bottomEnd = 0.dp,
+        bottomStart = 0.dp
+    ),
+    val MenuExteriorShape: Shape = MorphSafeRoundedCornerShape(24.dp),
+    val MenuGroupShape: Shape = MorphSafeRoundedCornerShape(18.dp),
+    val MenuItemShape: Shape = MorphSafeRoundedCornerShape(12.dp)
+)
+
+val LocalComponentShapes = compositionLocalOf { ComponentShapes() }
 
 fun parseHexColor(hex: String, fallback: Color = DefaultIdleAccent): Color {
     return runCatching {
@@ -594,9 +731,33 @@ fun DynamicThemeProvider(
     manualAccentHex: String,
     dynamicColorEnabled: Boolean,
     activeArtworkUrl: String?,
+    themeMode: String = "DARK",
+    paletteStyle: String = "TONAL_SPOT",
     content: @Composable () -> Unit
 ) {
-    val themeSpec = remember(themeId) { findThemeSpec(themeId) }
+    val systemDark = isSystemInDarkTheme()
+    val themeSpec = remember(themeId, themeMode, systemDark) {
+        val base = findThemeSpec(themeId)
+        val wantLight = when (themeMode) {
+            "LIGHT" -> true
+            "AUTO" -> !systemDark
+            else -> false
+        }
+        val modeAdjusted = when {
+            wantLight && !base.isLight -> findThemeSpec(if (base.isLiquidGlass) "IOS_GLASS_LIGHT" else "EDITORIAL_CREAM")
+            !wantLight && base.isLight && (themeMode == "DARK" || themeMode == "PURE_BLACK") ->
+                findThemeSpec(if (base.isLiquidGlass) "LIQUID_GLASS" else "METROLIST_EXPRESSIVE")
+            else -> base
+        }
+        if (themeMode == "PURE_BLACK" && !modeAdjusted.isLight) {
+            modeAdjusted.copy(
+                background = Color(0xFF000000),
+                surfaceLow = Color(0xFF060608)
+            )
+        } else {
+            modeAdjusted
+        }
+    }
     val manualAccent = remember(manualAccentHex) { parseHexColor(manualAccentHex, DefaultIdleAccent) }
 
     var extracted by remember { mutableStateOf(DefaultExtractedPalette) }
@@ -616,86 +777,187 @@ fun DynamicThemeProvider(
         }
     }
 
-    val staticPalette = remember(themeSpec, manualAccent) {
+    val staticTargetAccent = remember(themeSpec, manualAccent, manualAccentHex) {
         val defaultLightAccent = when (themeSpec.id) {
             "EDITORIAL_CREAM" -> Color(0xFFD4E86B)
             "IOS_GLASS_LIGHT" -> Color(0xFFC0EBD2)
             else -> manualAccent
         }
-        val effectiveStaticAccent = when {
+        when {
             themeSpec.isLight && manualAccentHex.equals("#F5F5F7", ignoreCase = true) -> defaultLightAccent
             themeSpec.id == "LIQUID_GLASS" && manualAccentHex.equals("#F5F5F7", ignoreCase = true) -> Color(0xFF336851)
+            themeSpec.id == "METROLIST_EXPRESSIVE" && manualAccentHex.equals("#F5F5F7", ignoreCase = true) -> Color(0xFFA8C7FA)
             else -> manualAccent
         }
-        val manualOnAccent = if (effectiveStaticAccent.luminance() > 0.36f) Color(0xFF141812) else Color.White
+    }
+    val animatedStaticAccent by animateColorAsState(
+        targetValue = staticTargetAccent,
+        animationSpec = tween(durationMillis = 450),
+        label = "themeStaticAccent"
+    )
+    val animatedStaticBg by animateColorAsState(
+        targetValue = themeSpec.background,
+        animationSpec = tween(durationMillis = 450),
+        label = "themeStaticBg"
+    )
+    val animatedStaticSurfaceLow by animateColorAsState(
+        targetValue = themeSpec.surfaceLow,
+        animationSpec = tween(durationMillis = 450),
+        label = "themeStaticSurfaceLow"
+    )
+    val animatedStaticSurfaceCard by animateColorAsState(
+        targetValue = themeSpec.surfaceCard,
+        animationSpec = tween(durationMillis = 450),
+        label = "themeStaticSurfaceCard"
+    )
+    val animatedStaticSurfaceElevated by animateColorAsState(
+        targetValue = themeSpec.surfaceElevated,
+        animationSpec = tween(durationMillis = 450),
+        label = "themeStaticSurfaceElevated"
+    )
+    val animatedThemeSpec = remember(
+        themeSpec,
+        animatedStaticBg,
+        animatedStaticSurfaceLow,
+        animatedStaticSurfaceCard,
+        animatedStaticSurfaceElevated
+    ) {
+        themeSpec.copy(
+            background = animatedStaticBg,
+            surfaceLow = animatedStaticSurfaceLow,
+            surfaceCard = animatedStaticSurfaceCard,
+            surfaceElevated = animatedStaticSurfaceElevated
+        )
+    }
+
+    val staticPalette = remember(animatedThemeSpec, animatedStaticAccent) {
+        val manualOnAccent = if (animatedStaticAccent.luminance() > 0.36f) Color(0xFF141812) else Color.White
         AppResolvedPalette(
-            theme = themeSpec,
-            accent = effectiveStaticAccent,
+            theme = animatedThemeSpec,
+            accent = animatedStaticAccent,
             onAccent = manualOnAccent,
-            accentContainer = if (themeSpec.isLight) effectiveStaticAccent.copy(alpha = 0.32f) else effectiveStaticAccent.copy(alpha = 0.24f),
+            accentContainer = if (animatedThemeSpec.isLight) animatedStaticAccent.copy(alpha = 0.32f) else animatedStaticAccent.copy(alpha = 0.24f),
             miniPlayerBg = when {
-                themeSpec.id == "IOS_GLASS_LIGHT" -> Color(0xCCFFFFFF)
-                themeSpec.id == "LIQUID_GLASS" -> Color(0xA6141818)
-                else -> themeSpec.surfaceCard
+                animatedThemeSpec.id == "IOS_GLASS_LIGHT" -> Color(0xCCFFFFFF)
+                animatedThemeSpec.id == "LIQUID_GLASS" -> Color(0xA6141818)
+                else -> animatedThemeSpec.surfaceCard
             },
-            ambientTop = if (themeSpec.isLight) themeSpec.surfaceLow else themeSpec.surfaceLow,
-            ambientMid = themeSpec.background,
+            ambientTop = animatedThemeSpec.surfaceLow,
+            ambientMid = animatedThemeSpec.background,
             isDynamicActive = false
         )
     }
 
     val useExtracted = dynamicColorEnabled && extracted.isExtracted
-    val defaultThemeAccent = when {
-        themeSpec.id == "EDITORIAL_CREAM" && manualAccentHex.equals("#F5F5F7", ignoreCase = true) -> Color(0xFFD4E86B)
-        themeSpec.id == "IOS_GLASS_LIGHT" && manualAccentHex.equals("#F5F5F7", ignoreCase = true) -> Color(0xFFC0EBD2)
-        themeSpec.id == "LIQUID_GLASS" && manualAccentHex.equals("#F5F5F7", ignoreCase = true) -> Color(0xFF336851)
-        else -> manualAccent
-    }
-    val targetAccent = if (useExtracted) {
-        if (themeSpec.isLight) {
-            lerp(extracted.accent, Color(0xFF2F5E46), 0.18f)
+    val styledAccent = remember(useExtracted, extracted, themeSpec, staticTargetAccent, paletteStyle) {
+        if (!useExtracted) {
+            staticTargetAccent
         } else {
-            extracted.accent
+            val base = if (themeSpec.isLight) {
+                lerp(extracted.accent, Color(0xFF2F5E46), 0.18f)
+            } else {
+                extracted.accent
+            }
+            val hsv = FloatArray(3)
+            android.graphics.Color.colorToHSV(base.toArgb(), hsv)
+            when (paletteStyle) {
+                "VIBRANT" -> {
+                    hsv[1] = (hsv[1] * 1.45f).coerceIn(0.32f, 0.78f)
+                    hsv[2] = hsv[2].coerceIn(0.78f, 0.96f)
+                    Color(android.graphics.Color.HSVToColor(hsv))
+                }
+                "NEUTRAL" -> {
+                    hsv[1] = (hsv[1] * 0.35f).coerceIn(0.05f, 0.16f)
+                    Color(android.graphics.Color.HSVToColor(hsv))
+                }
+                "MONOCHROME" -> {
+                    hsv[1] = 0f
+                    hsv[2] = if (themeSpec.isLight) 0.18f else 0.92f
+                    Color(android.graphics.Color.HSVToColor(hsv))
+                }
+                "DYNAMIC", "CONTENT" -> {
+                    hsv[1] = (hsv[1] * 1.18f).coerceIn(0.22f, 0.62f)
+                    Color(android.graphics.Color.HSVToColor(hsv))
+                }
+                else -> base // TONAL_SPOT
+            }
         }
-    } else {
-        defaultThemeAccent
     }
-    val resolved = remember(themeSpec, targetAccent, useExtracted, extracted) {
-        val targetOnAccent = if (targetAccent.luminance() > 0.36f) Color(0xFF141812) else Color.White
-        val targetMiniBg = when {
-            themeSpec.id == "IOS_GLASS_LIGHT" && useExtracted -> lerp(Color(0xD2FFFFFF), extracted.accent, 0.14f)
-            themeSpec.id == "IOS_GLASS_LIGHT" -> Color(0xCCFFFFFF)
-            themeSpec.id == "LIQUID_GLASS" && useExtracted -> lerp(Color(0xAE121616), extracted.ambientTop, 0.45f)
-            themeSpec.id == "LIQUID_GLASS" -> Color(0xA6141818)
-            useExtracted && themeSpec.isLight -> lerp(themeSpec.surfaceCard, extracted.accent, 0.14f)
-            useExtracted -> extracted.containerTint
-            else -> themeSpec.surfaceCard
-        }
-        val targetAmbientTop = when {
-            useExtracted && themeSpec.isLight -> lerp(themeSpec.background, extracted.accent, 0.16f)
-            useExtracted -> extracted.ambientTop
-            else -> themeSpec.surfaceLow
-        }
-        val targetAmbientMid = when {
-            useExtracted && themeSpec.isLight -> lerp(themeSpec.background, extracted.accent, 0.06f)
-            useExtracted -> extracted.ambientMid
-            else -> themeSpec.background
-        }
+    val rawTargetMiniBg = when {
+        themeSpec.id == "IOS_GLASS_LIGHT" && useExtracted -> lerp(Color(0xD2FFFFFF), styledAccent, 0.14f)
+        themeSpec.id == "IOS_GLASS_LIGHT" -> Color(0xCCFFFFFF)
+        themeSpec.id == "LIQUID_GLASS" && useExtracted -> lerp(Color(0xAE121616), extracted.ambientTop, 0.45f)
+        themeSpec.id == "LIQUID_GLASS" -> Color(0xA6141818)
+        useExtracted && themeSpec.isLight -> lerp(themeSpec.surfaceCard, styledAccent, 0.14f)
+        useExtracted -> lerp(themeSpec.surfaceCard, styledAccent, 0.11f)
+        else -> themeSpec.surfaceCard
+    }
+    val rawTargetAmbientTop = when {
+        useExtracted && themeSpec.isLight -> lerp(themeSpec.background, styledAccent, 0.16f)
+        useExtracted -> extracted.ambientTop
+        else -> themeSpec.surfaceLow
+    }
+    val rawTargetAmbientMid = when {
+        useExtracted && themeSpec.isLight -> lerp(themeSpec.background, styledAccent, 0.06f)
+        useExtracted -> extracted.ambientMid
+        else -> themeSpec.background
+    }
+
+    // ColorSchemeMotion: smooth 450ms crossfade on dynamic palette/theme transitions
+    val animAccent by animateColorAsState(
+        targetValue = styledAccent,
+        animationSpec = tween(durationMillis = 450),
+        label = "dynamicAccent"
+    )
+    val animMiniBg by animateColorAsState(
+        targetValue = rawTargetMiniBg,
+        animationSpec = tween(durationMillis = 450),
+        label = "dynamicMiniBg"
+    )
+    val animAmbientTop by animateColorAsState(
+        targetValue = rawTargetAmbientTop,
+        animationSpec = tween(durationMillis = 450),
+        label = "dynamicAmbientTop"
+    )
+    val animAmbientMid by animateColorAsState(
+        targetValue = rawTargetAmbientMid,
+        animationSpec = tween(durationMillis = 450),
+        label = "dynamicAmbientMid"
+    )
+    val targetOnAccent = if (styledAccent.luminance() > 0.36f) Color(0xFF141812) else Color.White
+    val animOnAccent by animateColorAsState(
+        targetValue = targetOnAccent,
+        animationSpec = tween(durationMillis = 450),
+        label = "dynamicOnAccent"
+    )
+
+    val resolved = remember(
+        animatedThemeSpec,
+        animAccent,
+        animOnAccent,
+        animMiniBg,
+        animAmbientTop,
+        animAmbientMid,
+        useExtracted
+    ) {
         AppResolvedPalette(
-            theme = themeSpec,
-            accent = targetAccent,
-            onAccent = targetOnAccent,
-            accentContainer = if (themeSpec.isLight) targetAccent.copy(alpha = 0.28f) else targetAccent.copy(alpha = 0.22f),
-            miniPlayerBg = targetMiniBg,
-            ambientTop = targetAmbientTop,
-            ambientMid = targetAmbientMid,
+            theme = animatedThemeSpec,
+            accent = animAccent,
+            onAccent = animOnAccent,
+            accentContainer = if (animatedThemeSpec.isLight) animAccent.copy(alpha = 0.28f) else animAccent.copy(alpha = 0.22f),
+            miniPlayerBg = animMiniBg,
+            ambientTop = animAmbientTop,
+            ambientMid = animAmbientMid,
             isDynamicActive = useExtracted
         )
     }
 
+    val componentShapes = remember { ComponentShapes() }
+
     CompositionLocalProvider(
         LocalAppPalette provides staticPalette,
-        LocalDynamicPalette provides resolved
+        LocalDynamicPalette provides resolved,
+        LocalComponentShapes provides componentShapes
     ) {
         content()
     }

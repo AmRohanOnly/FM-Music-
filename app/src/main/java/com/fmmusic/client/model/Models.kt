@@ -85,6 +85,59 @@ enum class SearchMode(val id: String, val label: String) {
     YOUTUBE("youtube", "Videos")
 }
 
+enum class ThemeModePref {
+    AUTO, LIGHT, DARK, PURE_BLACK
+}
+
+enum class PaletteStylePref {
+    TONAL_SPOT, DYNAMIC, VIBRANT, NEUTRAL, MONOCHROME, CONTENT
+}
+
+enum class DensityScalePref(val label: String, val scale: Float) {
+    COMPACT("Compact (75%)", 0.85f),
+    NATIVE("Default (100%)", 1.0f),
+    LARGE("Large (125%)", 1.12f),
+    EXTRA_LARGE("Extra large (150%)", 1.24f)
+}
+
+enum class AppFontOption(val label: String) {
+    GOOGLE_SANS("Google Sans Flex"),
+    SYSTEM("System")
+}
+
+enum class PlayerTypePref(val label: String) {
+    MODERN("Modern"),
+    CLASSIC("Classic"),
+    VINTAGE("Vintage")
+}
+
+enum class PlayerBackgroundPref(val label: String) {
+    LIQUID("Liquid"),
+    BLURRED_ARTWORK("Blurred artwork"),
+    ANIMATED_GRADIENT("Animated gradient"),
+    GRADIENT("Gradient"),
+    SOLID("Solid")
+}
+
+enum class ThumbnailStylePref(val label: String) {
+    FULLSCREEN("Fullscreen"),
+    COMPACT("Compact")
+}
+
+enum class MiniPlayerTypePref(val label: String) {
+    EXPRESSIVE("Expressive"),
+    MODERN("Modern"),
+    VINTAGE("Vintage")
+}
+
+enum class LyricsAnimPref(val label: String) {
+    NONE("Off"),
+    SIMPLE("Simple"),
+    APPLE("Apple"),
+    BRACCATO("Braccato"),
+    EXPRESSIVE("Expressive")
+}
+
 @Immutable
 data class SpotifySuggestionsResult(
     val tracks: List<MusicTrack> = emptyList(),

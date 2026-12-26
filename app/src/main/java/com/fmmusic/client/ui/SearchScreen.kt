@@ -114,13 +114,13 @@ fun SearchScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Text(
                 text = "Search",
-                fontSize = 28.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-0.5).sp,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.3).sp,
                 color = palette.textPrimary
             )
             Spacer(modifier = Modifier.height(12.dp))
@@ -132,7 +132,7 @@ fun SearchScreen(
                     .background(palette.surfaceCard)
                     .border(
                         width = 1.dp,
-                        color = if (query.isNotBlank()) palette.accent.copy(alpha = 0.55f) else palette.borderSubtle,
+                        color = if (query.isNotBlank()) palette.accent.copy(alpha = 0.45f) else palette.borderSubtle,
                         shape = RoundedCornerShape(50)
                     )
                     .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -256,7 +256,7 @@ fun SearchScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 16.dp)
                     .padding(bottom = 12.dp),
                 shape = RoundedCornerShape(18.dp),
                 color = palette.surfaceCard,
@@ -304,7 +304,7 @@ fun SearchScreen(
         // Dynamic Most-Listened Artists Chips (hidden when disabled or no listening history yet)
         if (showTopArtistChips && topArtistChips.isNotEmpty()) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(bottom = 14.dp)
             ) {
@@ -341,7 +341,7 @@ fun SearchScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                 shape = RoundedCornerShape(16.dp),
                 color = palette.surfaceCard,
                 border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle)
@@ -370,7 +370,7 @@ fun SearchScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 6.dp),
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -385,7 +385,7 @@ fun SearchScreen(
                             )
                         }
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(spotifySuggestions, key = { "srch_sp_${it.id}" }) { track ->
@@ -429,7 +429,7 @@ fun SearchScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -472,7 +472,7 @@ fun SearchScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 14.dp)
-                            .liquidGlassSurface(RoundedCornerShape(20.dp), palette)
+                            .liquidGlassSurface(RoundedCornerShape(14.dp), palette)
                             .padding(18.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -503,7 +503,7 @@ fun SearchScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onPlayTrack(track, listOf(track)) }
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TrackArtworkImage(
@@ -528,7 +528,8 @@ fun SearchScreen(
                             fontSize = 12.sp,
                             color = palette.textSecondary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            style = FmTabularNumberStyle
                         )
                     }
                     Box(

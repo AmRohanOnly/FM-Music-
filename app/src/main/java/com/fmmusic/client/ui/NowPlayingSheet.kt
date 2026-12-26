@@ -9,14 +9,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -24,7 +21,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -90,9 +86,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -130,7 +123,7 @@ fun NowPlayingExpandedSheet(
     onPrev: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
-    onStartRadio: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onStartRadio: () -> Unit,
     onVolumeChange: (Float) -> Unit,
     onToggleMute: () -> Unit,
     onOpenEqualizer: () -> Unit,
@@ -167,12 +160,12 @@ fun NowPlayingExpandedSheet(
     val dragOffsetY = remember { Animatable(0f) }
     val sheetScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    val sheetDragShape = remember { RoundedCornerShape(28.dp) }
-    val bgBrush = remember(palette.ambientTop, palette.ambientMid) {
+    val sheetDragShape = remember { RoundedCornerShape(20.dp) }
+    val bgBrush = remember(palette.ambientTop, palette.ambientMid, palette.background) {
         Brush.verticalGradient(
             0.0f to palette.ambientTop,
-            0.45f to palette.ambientMid,
-            1.0f to Color(0xFF000000)
+            0.48f to palette.ambientMid,
+            1.0f to palette.background
         )
     }
 
@@ -207,10 +200,7 @@ fun NowPlayingExpandedSheet(
                         sheetScope.launch {
                             dragOffsetY.animateTo(
                                 targetValue = 0f,
-                                animationSpec = spring(
-                                    dampingRatio = 0.74f,
-                                    stiffness = Spring.StiffnessMediumLow
-                                )
+                                animationSpec = FmSnappySpringFloat
                             )
                         }
                     }
@@ -242,7 +232,7 @@ fun NowPlayingExpandedSheet(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // 1. Top Row: Chevron Dismiss | Audio/Video Pill Toggle | Overflow Menu
+                // 1. Top Row: Minimal Chevron Dismiss | Flat Audio/Visuals Toggle | Minimal Overflow Menu
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -251,17 +241,19 @@ fun NowPlayingExpandedSheet(
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .liquidGlassSurface(CircleShape, palette)
-                            .springClickable(pressedScale = 0.90f, onClick = onDismiss),
+                            .clip(CircleShape)
+                            .springClickable(pressedScale = 0.96f, onClick = onDismiss),
                         contentAlignment = Alignment.Center
                     ) {
-                        ChevronDownIcon(modifier = Modifier.size(20.dp), tint = Color.White)
+                        ChevronDownIcon(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
                     }
 
-                    // Audio / Video Pill Switcher
+                    // Audio / Visuals Tonal Switcher
                     Row(
                         modifier = Modifier
-                            .liquidGlassSurface(RoundedCornerShape(50), palette)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0x18FFFFFF))
+                            .border(1.dp, Color(0x12FFFFFF), RoundedCornerShape(50))
                             .padding(3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -287,11 +279,11 @@ fun NowPlayingExpandedSheet(
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .liquidGlassSurface(CircleShape, palette)
-                            .springClickable(pressedScale = 0.90f) { onOpenOverflowMenu(track) },
+                            .clip(CircleShape)
+                            .springClickable(pressedScale = 0.96f) { onOpenOverflowMenu(track) },
                         contentAlignment = Alignment.Center
                     ) {
-                        MoreVertIcon(modifier = Modifier.size(18.dp), tint = Color.White)
+                        MoreVertIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
                     }
                 }
 
@@ -380,13 +372,12 @@ fun NowPlayingExpandedSheet(
                                 label = "artworkCrossfade"
                             ) { thumbUrl ->
                                 val isVinyl = artworkStyle == "VINYL"
-                                val isGlow = artworkStyle == "GLOW"
-                                val artShape = if (isVinyl) CircleShape else RoundedCornerShape(22.dp)
+                                val artShape = if (isVinyl) CircleShape else RoundedCornerShape(18.dp)
                                 BoxWithConstraints(
                                     modifier = Modifier.fillMaxSize(),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    val side = minOf(maxWidth * 0.88f, maxHeight * 0.94f).coerceAtLeast(112.dp)
+                                    val side = minOf(maxWidth * 0.90f, maxHeight * 0.94f).coerceAtLeast(112.dp)
                                     Box(
                                         modifier = Modifier
                                             .size(side)
@@ -396,8 +387,8 @@ fun NowPlayingExpandedSheet(
                                             }
                                             .clip(artShape)
                                             .border(
-                                                width = if (isGlow) 2.dp else if (isVinyl) 3.dp else 1.dp,
-                                                color = if (isGlow) palette.accent.copy(alpha = 0.72f) else Color(0x28FFFFFF),
+                                                width = if (isVinyl) 2.dp else 1.dp,
+                                                color = if (isVinyl) Color(0x28FFFFFF) else Color(0x14FFFFFF),
                                                 shape = artShape
                                             )
                                     ) {
@@ -405,7 +396,7 @@ fun NowPlayingExpandedSheet(
                                             url = thumbUrl,
                                             contentDescription = track.title,
                                             modifier = Modifier.fillMaxSize(),
-                                            cornerRadius = if (isVinyl) 300.dp else 22.dp,
+                                            cornerRadius = if (isVinyl) 300.dp else 18.dp,
                                             showBorder = false,
                                             preferredMaxDimPx = 720
                                         )
@@ -528,36 +519,26 @@ fun NowPlayingExpandedSheet(
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color(0x1EFFFFFF))
-                                .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(50))
-                                .clickable { onShareTrack(track) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .springClickable(pressedScale = 0.96f) { onShareTrack(track) },
                             contentAlignment = Alignment.Center
                         ) {
-                            ShareIcon(modifier = Modifier.size(18.dp), tint = Color.White)
+                            ShareIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
                         }
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    if (isFavorite) palette.accentContainer else Color(0x1EFFFFFF)
-                                )
-                                .border(
-                                    1.dp,
-                                    if (isFavorite) palette.accent.copy(alpha = 0.6f) else Color(0x1AFFFFFF),
-                                    RoundedCornerShape(50)
-                                )
-                                .clickable(onClick = onToggleFavorite)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .springClickable(pressedScale = 0.96f, onClick = onToggleFavorite),
                             contentAlignment = Alignment.Center
                         ) {
                             HeartIcon(
-                                modifier = Modifier.size(19.dp),
-                                tint = if (isFavorite) palette.accent else Color.White,
+                                modifier = Modifier.size(21.dp),
+                                tint = if (isFavorite) palette.accent else palette.textPrimary,
                                 isFilled = isFavorite
                             )
                         }
@@ -574,38 +555,41 @@ fun NowPlayingExpandedSheet(
                     onSeek = onSeek
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                // 5. Expressive Hero Playback Controls (Squircle Prev | Large Pill Play/Pause | Squircle Next)
+                // 5. Main Playback Row: Shuffle | Prev | Solid Tonal Pill Play/Pause | Next | Repeat
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    TransportToggleIconButton(
+                        active = state.isShuffled,
+                        onClick = onToggleShuffle
+                    ) { tint ->
+                        ShuffleIcon(modifier = Modifier.size(22.dp), tint = tint)
+                    }
+
                     Box(
                         modifier = Modifier
-                            .size(58.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Color(0x20FFFFFF))
-                            .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(18.dp))
-                            .springClickable(pressedScale = 0.90f) {
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .springClickable(pressedScale = 0.96f) {
                                 if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onPrev()
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        PrevIcon(modifier = Modifier.size(26.dp), tint = Color.White)
+                        PrevIcon(modifier = Modifier.size(30.dp), tint = palette.textPrimary)
                     }
-
-                    Spacer(modifier = Modifier.width(20.dp))
 
                     Box(
                         modifier = Modifier
-                            .width(92.dp)
-                            .height(64.dp)
-                            .clip(RoundedCornerShape(32.dp))
+                            .width(88.dp)
+                            .height(60.dp)
+                            .clip(RoundedCornerShape(30.dp))
                             .background(palette.accent)
-                            .springClickable(pressedScale = 0.92f) {
+                            .springClickable(pressedScale = 0.96f) {
                                 if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onTogglePlay()
                             },
@@ -624,32 +608,98 @@ fun NowPlayingExpandedSheet(
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(20.dp))
-
                     Box(
                         modifier = Modifier
-                            .size(58.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Color(0x20FFFFFF))
-                            .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(18.dp))
-                            .springClickable(pressedScale = 0.90f) {
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .springClickable(pressedScale = 0.96f) {
                                 if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onNext()
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        NextIcon(modifier = Modifier.size(26.dp), tint = Color.White)
+                        NextIcon(modifier = Modifier.size(30.dp), tint = palette.textPrimary)
+                    }
+
+                    TransportToggleIconButton(
+                        active = state.repeatMode != RepeatMode.OFF,
+                        onClick = onCycleRepeat
+                    ) { tint ->
+                        RepeatIcon(
+                            modifier = Modifier.size(22.dp),
+                            tint = tint,
+                            isOne = state.repeatMode == RepeatMode.ONE
+                        )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(20.dp))
 
-                // 6. Bottom Utility Row: Equalizer | Start Radio | Shuffle | Lyrics | Repeat
+                // 6. Compact In-App Volume Strip
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .springClickable(pressedScale = 0.96f, onClick = onToggleMute),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        VolumeIcon(
+                            muted = state.isMuted,
+                            modifier = Modifier.size(18.dp),
+                            tint = if (state.isMuted) palette.textMuted else palette.textSecondary
+                        )
+                    }
+                    Slider(
+                        value = if (state.isMuted) 0f else state.volume,
+                        onValueChange = { onVolumeChange(it) },
+                        colors = SliderDefaults.colors(
+                            thumbColor = palette.accent,
+                            activeTrackColor = palette.accent,
+                            inactiveTrackColor = Color(0x24FFFFFF)
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    val volPct = if (state.isMuted) 0 else (state.volume * 100f).toInt().coerceIn(0, 100)
+                    Text(
+                        text = "$volPct%",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textSecondary,
+                        style = FmTabularNumberStyle,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.width(36.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // 7. Bottom Utility Row: Sleep Timer | Equalizer | Audio/Visual | Lyrics | Queue
+                val queueIds = remember(state.queue) {
+                    state.queue.mapTo(mutableSetOf()) { it.id }
+                }
+                val nextCount = state.queue.size + state.suggestedTracks.count { it.id !in queueIds }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    UtilityControlIconButton(
+                        active = state.sleepTimerMinutesRemaining != null,
+                        onClick = onOpenSleepTimer
+                    ) { tint ->
+                        TimerIcon(
+                            modifier = Modifier.size(21.dp),
+                            tint = tint,
+                            isActive = state.sleepTimerMinutesRemaining != null
+                        )
+                    }
+
                     UtilityControlIconButton(
                         active = MusicEqualizerController.selectedPresetName != "Flat",
                         onClick = onOpenEqualizer
@@ -658,20 +708,21 @@ fun NowPlayingExpandedSheet(
                     }
 
                     UtilityControlIconButton(
-                        active = state.isRadioActive,
-                        onClick = onStartRadio
+                        active = mediaMode == NowPlayingMediaMode.VIDEO,
+                        onClick = {
+                            mediaMode = if (mediaMode == NowPlayingMediaMode.AUDIO) {
+                                showSyncedLyrics = false
+                                NowPlayingMediaMode.VIDEO
+                            } else {
+                                NowPlayingMediaMode.AUDIO
+                            }
+                        }
                     ) { tint ->
-                        RadioIcon(modifier = Modifier.size(21.dp), tint = tint)
-                    }
-
-                    UtilityControlIconButton(
-                        active = state.isShuffled,
-                        onClick = onToggleShuffle
-                    ) { tint ->
-                        ShuffleIcon(
-                            modifier = Modifier.size(21.dp),
-                            tint = tint
-                        )
+                        if (mediaMode == NowPlayingMediaMode.VIDEO) {
+                            VideoSquareIcon(modifier = Modifier.size(21.dp), tint = tint)
+                        } else {
+                            HeadphonesIcon(modifier = Modifier.size(21.dp), tint = tint)
+                        }
                     }
 
                     UtilityControlIconButton(
@@ -682,83 +733,10 @@ fun NowPlayingExpandedSheet(
                     }
 
                     UtilityControlIconButton(
-                        active = state.repeatMode != RepeatMode.OFF,
-                        onClick = onCycleRepeat
+                        active = nextCount > 1,
+                        onClick = onOpenQueue
                     ) { tint ->
-                        RepeatIcon(
-                            modifier = Modifier.size(21.dp),
-                            tint = tint,
-                            isOne = state.repeatMode == RepeatMode.ONE
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // 7. Compact In-App Volume Strip
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onToggleMute),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        VolumeIcon(
-                            muted = state.isMuted,
-                            modifier = Modifier.size(18.dp),
-                            tint = if (state.isMuted) palette.textMuted else palette.textPrimary
-                        )
-                    }
-                    Slider(
-                        value = if (state.isMuted) 0f else state.volume,
-                        onValueChange = { onVolumeChange(it) },
-                        colors = SliderDefaults.colors(
-                            thumbColor = palette.accent,
-                            activeTrackColor = palette.accent,
-                            inactiveTrackColor = Color(0x28FFFFFF)
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    val volPct = if (state.isMuted) 0 else (state.volume * 100f).toInt().coerceIn(0, 100)
-                    Text(
-                        text = "$volPct%",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textSecondary,
-                        modifier = Modifier.width(36.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Up Next Queue Pill Footer
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0x18FFFFFF))
-                        .border(1.dp, Color(0x16FFFFFF), RoundedCornerShape(50))
-                        .clickable(onClick = onOpenQueue)
-                        .padding(horizontal = 16.dp, vertical = 7.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        QueueMusicIcon(modifier = Modifier.size(15.dp), tint = palette.accent)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        val queueIds = remember(state.queue) {
-                            state.queue.mapTo(mutableSetOf()) { it.id }
-                        }
-                        val nextCount = state.queue.size + state.suggestedTracks.count { it.id !in queueIds }
-                        Text(
-                            text = "Queue ($nextCount)",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.textPrimary
-                        )
+                        QueueMusicIcon(modifier = Modifier.size(21.dp), tint = tint)
                     }
                 }
             }
@@ -839,12 +817,14 @@ private fun NowPlayingSeekBarSection(
         Text(
             text = formatDurationMs(displayedPosMs),
             fontSize = 12.sp,
-            color = palette.textSecondary
+            color = palette.textSecondary,
+            style = FmTabularNumberStyle
         )
         Text(
             text = formatDurationMs(effectiveDurationMs),
             fontSize = 12.sp,
-            color = palette.textSecondary
+            color = palette.textSecondary,
+            style = FmTabularNumberStyle
         )
     }
 }
@@ -886,36 +866,6 @@ private fun VideoModeStageCard(
     isPlaying: Boolean
 ) {
     val palette = LocalDynamicPalette.current
-    val infinite = rememberInfiniteTransition(label = "visualsStageTransition")
-    val wavePhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * kotlin.math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Restart
-        ),
-        label = "eqWavePhase"
-    )
-    val glowPulse by infinite.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "ambientGlowPulse"
-    )
-    val artScale by animateFloatAsState(
-        targetValue = if (isPlaying) 1.0f + (glowPulse - 0.85f) * 0.22f else 0.96f,
-        animationSpec = tween(durationMillis = 360),
-        label = "stageArtScale"
-    )
-    val barActivity by animateFloatAsState(
-        targetValue = if (isPlaying) 1.0f else 0.22f,
-        animationSpec = tween(durationMillis = 420),
-        label = "eqBarActivity"
-    )
-
     val codecLabel = remember(streamMimeType) {
         val raw = streamMimeType.orEmpty().lowercase()
         when {
@@ -931,145 +881,72 @@ private fun VideoModeStageCard(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(16.dp),
         color = palette.surfaceCard,
-        border = BorderStroke(1.dp, palette.accent.copy(alpha = if (isPlaying) 0.28f else 0.14f))
+        border = BorderStroke(1.dp, palette.borderSubtle)
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 10f)
-                .clip(RoundedCornerShape(24.dp))
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to palette.accent.copy(alpha = if (isPlaying) 0.22f * glowPulse else 0.10f),
-                        0.55f to palette.surfaceCard,
-                        1.0f to Color(0xFF0A0A0D)
-                    )
-                )
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Soft ambient radial glow behind centered artwork
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val center = Offset(size.width * 0.5f, size.height * 0.43f)
-                val radius = size.minDimension * (0.48f + if (isPlaying) (glowPulse - 0.85f) * 0.45f else 0f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            palette.accent.copy(alpha = if (isPlaying) 0.34f else 0.12f),
-                            palette.accent.copy(alpha = 0.0f)
-                        ),
-                        center = center,
-                        radius = radius
-                    ),
-                    radius = radius,
-                    center = center
-                )
-            }
-
-            // Status pill top-left
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(12.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0x88000000))
-                    .border(1.dp, palette.accent.copy(alpha = 0.28f), RoundedCornerShape(50))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isPlaying) "VISUALS • LIVE" else "VISUALS • PAUSED",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = if (isPlaying) "Visual stage · Playing" else "Visual stage · Paused",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textSecondary
+                )
+                Text(
+                    text = "$codecLabel · $kbps kbps",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
                     color = palette.accent,
-                    letterSpacing = 0.6.sp
+                    style = FmTabularNumberStyle
                 )
             }
 
-            // Quality pill top-right
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(12.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0x88000000))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
+            TrackArtworkImage(
+                url = track.resolvedThumbnailUrl,
+                contentDescription = track.title,
+                modifier = Modifier.size(164.dp),
+                cornerRadius = 16.dp,
+                preferredMaxDimPx = 512
+            )
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "$codecLabel • $kbps kbps",
-                    fontSize = 10.sp,
+                    text = track.title,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = 0.88f)
-                )
-            }
-
-            // Centered breathing framed artwork
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(bottom = 34.dp)
-                    .size(116.dp)
-                    .graphicsLayer {
-                        scaleX = artScale
-                        scaleY = artScale
-                    }
-                    .clip(RoundedCornerShape(20.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(20.dp))
-            ) {
-                TrackArtworkImage(
-                    url = track.resolvedThumbnailUrl,
-                    contentDescription = track.title,
-                    modifier = Modifier.fillMaxSize(),
-                    cornerRadius = 20.dp
-                )
-            }
-
-            // Symmetric animated EQ waveform bars across lower edge
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(34.dp)
-                ) {
-                    val barCount = 29
-                    val centerIdx = (barCount - 1) / 2f
-                    val gap = 4.dp.toPx()
-                    val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2.dp.toPx())
-                    val maxBarH = size.height
-                    val minBarH = 4.dp.toPx()
-
-                    for (i in 0 until barCount) {
-                        val distNorm = kotlin.math.abs(i - centerIdx) / centerIdx
-                        val envelope = (1f - distNorm * 0.58f).coerceIn(0.28f, 1f)
-                        val waveA = (kotlin.math.sin(wavePhase + i * 0.52f) + 1f) * 0.5f
-                        val waveB = (kotlin.math.sin(wavePhase * 1.85f - i * 0.37f) + 1f) * 0.5f
-                        val level = (0.16f + (0.62f * waveA + 0.38f * waveB) * 0.84f) * envelope * barActivity
-                        val barH = (minBarH + (maxBarH - minBarH) * level).coerceIn(minBarH, maxBarH)
-                        val left = i * (barWidth + gap)
-                        val top = (maxBarH - barH) * 0.5f
-                        val alpha = (0.35f + 0.65f * envelope).coerceIn(0.30f, 1.0f)
-
-                        drawRoundRect(
-                            color = palette.accent.copy(alpha = alpha),
-                            topLeft = Offset(left, top),
-                            size = Size(barWidth, barH),
-                            cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "${streamSource ?: "Adaptive Stream"} • ${track.artist.ifBlank { "FM Music" }}",
-                    fontSize = 11.sp,
-                    color = Color.White.copy(alpha = 0.78f),
+                    color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = track.album.ifBlank { track.artist.ifBlank { "FM Music" } },
+                    fontSize = 12.sp,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!streamSource.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = streamSource,
+                        fontSize = 11.sp,
+                        color = palette.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -1815,7 +1692,7 @@ private fun LyricsOptionsModalSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF0E0E12),
+        containerColor = Color(0xFF171719),
         contentColor = Color.White
     ) {
         Column(
@@ -2049,7 +1926,8 @@ private fun LyricsOptionsModalSheet(
                         Text(
                             text = "${lyricsOffsetMs} ms",
                             fontSize = 12.sp,
-                            color = Color.White.copy(alpha = 0.6f)
+                            color = Color.White.copy(alpha = 0.6f),
+                            style = FmTabularNumberStyle
                         )
                     }
                 }
@@ -2211,26 +2089,54 @@ private fun LyricsActionTile(
 }
 
 @Composable
+private fun TransportToggleIconButton(
+    active: Boolean,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit
+) {
+    val palette = LocalDynamicPalette.current
+    Column(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .springClickable(pressedScale = 0.96f, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        icon(if (active) palette.accent else palette.textSecondary)
+        Spacer(modifier = Modifier.height(3.dp))
+        Box(
+            modifier = Modifier
+                .size(4.dp)
+                .clip(CircleShape)
+                .background(if (active) palette.accent else Color.Transparent)
+        )
+    }
+}
+
+@Composable
 private fun UtilityControlIconButton(
     active: Boolean,
     onClick: () -> Unit,
     icon: @Composable (Color) -> Unit
 ) {
     val palette = LocalDynamicPalette.current
-    Box(
+    Column(
         modifier = Modifier
             .size(44.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (active) palette.accentContainer else Color(0x16FFFFFF))
-            .border(
-                1.dp,
-                if (active) palette.accent.copy(alpha = 0.45f) else Color(0x12FFFFFF),
-                RoundedCornerShape(14.dp)
-            )
-            .springClickable(pressedScale = 0.88f, onClick = onClick),
-        contentAlignment = Alignment.Center
+            .clip(RoundedCornerShape(12.dp))
+            .springClickable(pressedScale = 0.96f, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        icon(if (active) palette.accent else Color.White.copy(alpha = 0.85f))
+        icon(if (active) palette.accent else palette.textSecondary)
+        Spacer(modifier = Modifier.height(3.dp))
+        Box(
+            modifier = Modifier
+                .size(4.dp)
+                .clip(CircleShape)
+                .background(if (active) palette.accent else Color.Transparent)
+        )
     }
 }
 

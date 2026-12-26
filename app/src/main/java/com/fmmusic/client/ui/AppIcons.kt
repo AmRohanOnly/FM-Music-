@@ -31,12 +31,14 @@ fun PlayIcon(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
+        val roundStroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         path.reset()
-        path.moveTo(w * 0.30f, h * 0.20f)
-        path.lineTo(w * 0.82f, h * 0.50f)
-        path.lineTo(w * 0.30f, h * 0.80f)
+        path.moveTo(w * 0.34f, h * 0.24f)
+        path.lineTo(w * 0.78f, h * 0.50f)
+        path.lineTo(w * 0.34f, h * 0.76f)
         path.close()
         drawPath(path, color = tint, style = Fill)
+        drawPath(path, color = tint, style = roundStroke)
     }
 }
 
@@ -48,14 +50,14 @@ fun PauseIcon(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val barW = w * 0.22f
-        val barH = h * 0.60f
-        val top = h * 0.20f
-        val r = barW * 0.35f
+        val barW = w * 0.20f
+        val barH = h * 0.58f
+        val top = h * 0.21f
+        val r = barW * 0.45f
 
         drawRoundRect(
             color = tint,
-            topLeft = Offset(w * 0.22f, top),
+            topLeft = Offset(w * 0.24f, top),
             size = Size(barW, barH),
             cornerRadius = CornerRadius(r, r)
         )
@@ -77,18 +79,20 @@ fun NextIcon(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
+        val roundStroke = Stroke(width = w * 0.08f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         path.reset()
-        path.moveTo(w * 0.20f, h * 0.22f)
-        path.lineTo(w * 0.64f, h * 0.50f)
-        path.lineTo(w * 0.20f, h * 0.78f)
+        path.moveTo(w * 0.24f, h * 0.26f)
+        path.lineTo(w * 0.60f, h * 0.50f)
+        path.lineTo(w * 0.24f, h * 0.74f)
         path.close()
         drawPath(path, color = tint, style = Fill)
-        val barW = w * 0.12f
+        drawPath(path, color = tint, style = roundStroke)
+        val barW = w * 0.11f
         drawRoundRect(
             color = tint,
-            topLeft = Offset(w * 0.72f, h * 0.22f),
+            topLeft = Offset(w * 0.71f, h * 0.22f),
             size = Size(barW, h * 0.56f),
-            cornerRadius = CornerRadius(barW * 0.3f, barW * 0.3f)
+            cornerRadius = CornerRadius(barW * 0.48f, barW * 0.48f)
         )
     }
 }
@@ -102,19 +106,21 @@ fun PrevIcon(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val barW = w * 0.12f
+        val barW = w * 0.11f
         drawRoundRect(
             color = tint,
-            topLeft = Offset(w * 0.16f, h * 0.22f),
+            topLeft = Offset(w * 0.18f, h * 0.22f),
             size = Size(barW, h * 0.56f),
-            cornerRadius = CornerRadius(barW * 0.3f, barW * 0.3f)
+            cornerRadius = CornerRadius(barW * 0.48f, barW * 0.48f)
         )
+        val roundStroke = Stroke(width = w * 0.08f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         path.reset()
-        path.moveTo(w * 0.80f, h * 0.22f)
-        path.lineTo(w * 0.36f, h * 0.50f)
-        path.lineTo(w * 0.80f, h * 0.78f)
+        path.moveTo(w * 0.76f, h * 0.26f)
+        path.lineTo(w * 0.40f, h * 0.50f)
+        path.lineTo(w * 0.76f, h * 0.74f)
         path.close()
         drawPath(path, color = tint, style = Fill)
+        drawPath(path, color = tint, style = roundStroke)
     }
 }
 
@@ -367,6 +373,7 @@ fun HomeIcon(
         path.close()
         if (isFilled) {
             drawPath(path, color = tint, style = Fill)
+            drawPath(path, color = tint, style = Stroke(width = strokeW * 0.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         } else {
             drawPath(path, color = tint, style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
@@ -814,11 +821,12 @@ fun QueueMusicIcon(
         drawLine(color = tint, start = Offset(w * 0.16f, h * 0.50f), end = Offset(w * 0.84f, h * 0.50f), strokeWidth = strokeW, cap = StrokeCap.Round)
         drawLine(color = tint, start = Offset(w * 0.16f, h * 0.72f), end = Offset(w * 0.56f, h * 0.72f), strokeWidth = strokeW, cap = StrokeCap.Round)
         playTri.reset()
-        playTri.moveTo(w * 0.68f, h * 0.62f)
-        playTri.lineTo(w * 0.86f, h * 0.72f)
-        playTri.lineTo(w * 0.68f, h * 0.82f)
+        playTri.moveTo(w * 0.70f, h * 0.64f)
+        playTri.lineTo(w * 0.84f, h * 0.72f)
+        playTri.lineTo(w * 0.70f, h * 0.80f)
         playTri.close()
         drawPath(playTri, color = tint, style = Fill)
+        drawPath(playTri, color = tint, style = Stroke(width = w * 0.055f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
@@ -874,12 +882,13 @@ fun VideoSquareIcon(
             style = Stroke(width = strokeW)
         )
         val tri = Path().apply {
-            moveTo(w * 0.42f, h * 0.36f)
-            lineTo(w * 0.64f, h * 0.50f)
-            lineTo(w * 0.42f, h * 0.64f)
+            moveTo(w * 0.43f, h * 0.38f)
+            lineTo(w * 0.62f, h * 0.50f)
+            lineTo(w * 0.43f, h * 0.62f)
             close()
         }
         drawPath(tri, color = tint, style = Fill)
+        drawPath(tri, color = tint, style = Stroke(width = w * 0.05f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 

@@ -43,7 +43,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -60,9 +59,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val HomeMoodFilters = listOf(
-    "Energize",
     "Chill",
     "Workout",
+    "Lo-Fi",
+    "Energize",
     "Focus",
     "Party",
     "Commute",
@@ -77,18 +77,18 @@ private data class MoodGenreTileSpec(
 )
 
 private val MoodGenreTiles = listOf(
-    MoodGenreTileSpec("Hindi Hits", "Arijit Singh Hindi hits", Color(0xFFFF8AA1)),
-    MoodGenreTileSpec("Feel good", "feel good upbeat pop", Color(0xFFFFCA7A)),
-    MoodGenreTileSpec("Chill Vibes", "chill lofi beats", Color(0xFF8BE8CB)),
-    MoodGenreTileSpec("Romance", "romantic Bollywood songs", Color(0xFFF6A5C0)),
-    MoodGenreTileSpec("Energize", "workout phonk energize", Color(0xFF9EE77A)),
-    MoodGenreTileSpec("Podcasts", "music podcast episode", Color(0xFF9EDBFF)),
-    MoodGenreTileSpec("Punjabi Pulse", "Punjabi hits Karan Aujla", Color(0xFFFFA87D)),
-    MoodGenreTileSpec("Focus", "deep focus ambient instrumental", Color(0xFFA1A1AA)),
-    MoodGenreTileSpec("Late Night", "late night midnight slow", Color(0xFFCBB2FE)),
-    MoodGenreTileSpec("Indie Gems", "indie acoustic warm", Color(0xFF7AD9D1)),
-    MoodGenreTileSpec("Commute", "drive commute synthwave", Color(0xFFEBD97A)),
-    MoodGenreTileSpec("Party", "party dance club mix", Color(0xFFFF7A90))
+    MoodGenreTileSpec("Hindi Hits", "Arijit Singh Hindi hits", Color(0xFFD1A3AE)),
+    MoodGenreTileSpec("Feel good", "feel good upbeat pop", Color(0xFFD6C2A3)),
+    MoodGenreTileSpec("Chill Vibes", "chill lofi beats", Color(0xFFA7C4B5)),
+    MoodGenreTileSpec("Romance", "romantic Bollywood songs", Color(0xFFC9A6B5)),
+    MoodGenreTileSpec("Energize", "workout phonk energize", Color(0xFFB5BEA3)),
+    MoodGenreTileSpec("Podcasts", "music podcast episode", Color(0xFF9DB4CC)),
+    MoodGenreTileSpec("Punjabi Pulse", "Punjabi hits Karan Aujla", Color(0xFFCC9A87)),
+    MoodGenreTileSpec("Focus", "deep focus ambient instrumental", Color(0xFF9E9EA7)),
+    MoodGenreTileSpec("Late Night", "late night midnight slow", Color(0xFFB4AEC7)),
+    MoodGenreTileSpec("Indie Gems", "indie acoustic warm", Color(0xFF97B9B6)),
+    MoodGenreTileSpec("Commute", "drive commute synthwave", Color(0xFFC9C09A)),
+    MoodGenreTileSpec("Party", "party dance club mix", Color(0xFFC99DA3))
 )
 
 private sealed interface SpeedDialSlot {
@@ -97,9 +97,9 @@ private sealed interface SpeedDialSlot {
 }
 
 private val PillShape = RoundedCornerShape(50)
-private val SpeedDialTileShape = RoundedCornerShape(16.dp)
-private val SquareCardShape = RoundedCornerShape(18.dp)
-private val MoodTileShape = RoundedCornerShape(14.dp)
+private val SpeedDialTileShape = RoundedCornerShape(12.dp)
+private val SquareCardShape = RoundedCornerShape(14.dp)
+private val MoodTileShape = RoundedCornerShape(12.dp)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -272,8 +272,8 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 4.dp)
-                            .liquidGlassSurface(RoundedCornerShape(18.dp), palette, elevated = true)
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .liquidGlassSurface(RoundedCornerShape(14.dp), palette, elevated = true)
                             .clickable(onClick = onEnableNotifications)
                             .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
@@ -319,8 +319,8 @@ fun HomeScreen(
                 LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 2.dp, bottom = 18.dp),
-                    contentPadding = PaddingValues(horizontal = 20.dp),
+                        .padding(top = 0.dp, bottom = 16.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(HomeMoodFilters, key = { "hm_mood_$it" }) { mood ->
@@ -331,15 +331,10 @@ fun HomeScreen(
                                 .background(
                                     if (isSelected) palette.accent else palette.surfaceCard
                                 )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isSelected) palette.accent else palette.borderSubtle,
-                                    shape = PillShape
-                                )
-                                .clickable {
+                                .springClickable(pressedScale = 0.96f) {
                                     onSelectMood(if (isSelected) null else mood)
                                 }
-                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -361,7 +356,7 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 16.dp),
-                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(artistList, key = { "follow_chip_$it" }) { artistName ->
@@ -396,8 +391,8 @@ fun HomeScreen(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 4.dp),
-                        shape = RoundedCornerShape(18.dp),
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = palette.surfaceCard,
                         border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle)
                     ) {
@@ -470,8 +465,8 @@ fun HomeScreen(
                         state = speedDialPagerState,
                         beyondViewportPageCount = 1,
                         modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        pageSpacing = 14.dp
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        pageSpacing = 12.dp
                     ) { pageIndex ->
                         val pageSlots = speedDialPages.getOrElse(pageIndex) { emptyList() }
                         Column(
@@ -553,8 +548,8 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                            .liquidGlassSurface(RoundedCornerShape(24.dp), palette, elevated = false)
+                            .padding(horizontal = 16.dp)
+                            .liquidGlassSurface(RoundedCornerShape(14.dp), palette, elevated = false)
                             .padding(20.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -615,7 +610,7 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
+                            .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -659,7 +654,7 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(visibleSuggestedTracks, key = { "rec_${it.id}" }, contentType = { "sq_card" }) { track ->
@@ -682,7 +677,7 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
+                            .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -705,7 +700,7 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(visibleSpotifySuggestions, key = { "sp_${it.id}" }, contentType = { "sq_card" }) { track ->
@@ -735,7 +730,7 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(visibleContinueListening, key = { "cont_${it.track.id}" }) { entry ->
@@ -744,7 +739,7 @@ fun HomeScreen(
                             } else 0.15f
                             val remMin = ((entry.durationMs - entry.positionMs) / 60_000L).coerceAtLeast(1L)
                             Surface(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = palette.surfaceCard,
                                 border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle),
                                 modifier = Modifier
@@ -818,7 +813,7 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(dailyMixes, key = { "dm_${it.id}" }) { mix ->
@@ -841,7 +836,7 @@ fun HomeScreen(
                                         url = leadThumb,
                                         contentDescription = mix.title,
                                         modifier = Modifier.fillMaxSize(),
-                                        cornerRadius = 18.dp,
+                                        cornerRadius = 14.dp,
                                         showBorder = false
                                     )
                                     Box(
@@ -908,7 +903,7 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(visibleOnRepeat, key = { "rep_${it.id}" }) { track ->
@@ -934,7 +929,7 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(visibleForgotten, key = { "fg_${it.id}" }) { track ->
@@ -968,13 +963,13 @@ fun HomeScreen(
                         state = quickPicksPagerState,
                         beyondViewportPageCount = 1,
                         modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         pageSpacing = 12.dp
                     ) { pageIdx ->
                         val rows = quickPickPages.getOrElse(pageIdx) { emptyList() }
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = palette.surfaceCard,
                             border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle)
                         ) {
@@ -1035,7 +1030,7 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         val regions = listOf(
@@ -1073,13 +1068,13 @@ fun HomeScreen(
                         state = trendingPagerState,
                         beyondViewportPageCount = 1,
                         modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        pageSpacing = 14.dp
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        pageSpacing = 12.dp
                     ) { pageIdx ->
                         val rows = popularEpisodesAndTrending.getOrElse(pageIdx) { emptyList() }
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = palette.surfaceCard,
                             border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle)
                         ) {
@@ -1139,7 +1134,7 @@ fun HomeScreen(
 
                 val columns = remember { MoodGenreTiles.chunked(3) }
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(columns, key = { "mcol_${it.first().title}" }) { columnItems ->
@@ -1157,28 +1152,20 @@ fun HomeScreen(
             }
         }
 
-        // 8. Prominent Floating Shuffle FAB anchored bottom-right above mini-player
+        // 8. Native Material 3 Shuffle FAB anchored bottom-right above mini-player
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = bottomContentPadding + 14.dp)
-                .size(54.dp)
-                .then(
-                    if (palette.isLiquidGlass) {
-                        Modifier.liquidGlassSurface(CircleShape, palette, elevated = true)
-                    } else {
-                        Modifier
-                            .clip(CircleShape)
-                            .background(palette.accent)
-                            .border(1.dp, Color(0x28FFFFFF), CircleShape)
-                    }
-                )
-                .clickable { onShuffleMix(combinedPool) },
+                .padding(end = 16.dp, bottom = bottomContentPadding + 14.dp)
+                .size(52.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(palette.accent)
+                .springClickable(pressedScale = 0.96f) { onShuffleMix(combinedPool) },
             contentAlignment = Alignment.Center
         ) {
             ShuffleIcon(
                 modifier = Modifier.size(22.dp),
-                tint = if (palette.isLiquidGlass) Color.White else palette.onAccent
+                tint = palette.onAccent
             )
         }
     }
@@ -1195,38 +1182,38 @@ private fun HomeTopHeaderBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
-            text = "Home",
-            fontSize = 28.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = (-0.5).sp,
+            text = "FM Music",
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.3).sp,
             color = palette.textPrimary
         )
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             HeaderCircleIconButton(onClick = onOpenHistory) {
-                HistoryIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+                HistoryIcon(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
             }
             HeaderCircleIconButton(onClick = onOpenCommunity) {
-                CommunityIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+                CommunityIcon(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
             }
             Box {
                 HeaderCircleIconButton(onClick = onOpenProfile) {
-                    PersonProfileIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+                    PersonProfileIcon(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
                 }
                 if (updateAvailable) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(2.dp)
-                            .size(9.dp)
+                            .padding(top = 6.dp, end = 6.dp)
+                            .size(8.dp)
                             .clip(CircleShape)
                             .background(palette.accent)
                     )
@@ -1241,12 +1228,11 @@ private fun HeaderCircleIconButton(
     onClick: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    val palette = LocalAppPalette.current
     Box(
         modifier = Modifier
             .size(40.dp)
-            .liquidGlassSurface(CircleShape, palette)
-            .clickable(onClick = onClick),
+            .clip(CircleShape)
+            .springClickable(pressedScale = 0.96f, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         content()
@@ -1263,7 +1249,7 @@ private fun HomeSectionHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -1288,25 +1274,23 @@ private fun HomeSectionHeader(
         }
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(36.dp)
                 .clip(CircleShape)
-                .background(palette.accentContainer)
-                .border(1.dp, palette.borderSubtle, CircleShape)
-                .clickable(onClick = onAction),
+                .springClickable(pressedScale = 0.96f, onClick = onAction),
             contentAlignment = Alignment.Center
         ) {
             ChevronRightIcon(
-                modifier = Modifier.size(16.dp),
-                tint = palette.accent
+                modifier = Modifier.size(18.dp),
+                tint = palette.textSecondary
             )
         }
     }
 }
 
 private val SpeedDialScrimBrush = Brush.verticalGradient(
-    0.0f to Color(0x18000000),
-    0.45f to Color(0x38000000),
-    1.0f to Color(0xE0000000)
+    0.0f to Color(0x10000000),
+    0.50f to Color(0x28000000),
+    1.0f to Color(0xD6000000)
 )
 
 @Composable
@@ -1325,17 +1309,17 @@ private fun SpeedDialArtworkTile(
             .clip(shape)
             .background(palette.surfaceCard)
             .border(
-                width = if (isCurrentTrack) 2.dp else 1.dp,
+                width = 1.dp,
                 color = if (isCurrentTrack) palette.accent else palette.borderSubtle,
                 shape = shape
             )
-            .clickable(onClick = onClick)
+            .springClickable(pressedScale = 0.96f, onClick = onClick)
     ) {
         TrackArtworkImage(
             url = track.resolvedThumbnailUrl,
             contentDescription = track.title,
             modifier = Modifier.fillMaxSize(),
-            cornerRadius = 16.dp,
+            cornerRadius = 12.dp,
             showBorder = false
         )
 
@@ -1384,21 +1368,14 @@ private fun SpeedDialRandomizeTile(
     onClick: () -> Unit
 ) {
     val palette = LocalAppPalette.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = SpeedDialTileShape
 
     Box(
         modifier = modifier
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        palette.accent.copy(alpha = 0.28f),
-                        palette.surfaceElevated
-                    )
-                )
-            )
-            .border(1.dp, palette.accent.copy(alpha = 0.45f), shape)
-            .clickable(onClick = onClick),
+            .background(palette.surfaceElevated)
+            .border(1.dp, palette.borderSubtle, shape)
+            .springClickable(pressedScale = 0.96f, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -1407,7 +1384,7 @@ private fun SpeedDialRandomizeTile(
             modifier = Modifier.padding(6.dp)
         ) {
             DiceIcon(
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(26.dp),
                 tint = palette.accent
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -1436,7 +1413,7 @@ private fun HomeMediumSquareCard(
         modifier = Modifier
             .width(146.dp)
             .clip(SquareCardShape)
-            .clickable(onClick = onClick)
+            .springClickable(pressedScale = 0.96f, onClick = onClick)
     ) {
         Box(modifier = Modifier.size(146.dp)) {
             TrackArtworkImage(
@@ -1447,7 +1424,7 @@ private fun HomeMediumSquareCard(
                     .then(
                         if (isPlayingThis) {
                             Modifier.border(
-                                width = 2.dp,
+                                width = 1.dp,
                                 color = palette.accent,
                                 shape = SquareCardShape
                             )
@@ -1455,7 +1432,7 @@ private fun HomeMediumSquareCard(
                             Modifier
                         }
                     ),
-                cornerRadius = 18.dp,
+                cornerRadius = 14.dp,
                 showBorder = !isPlayingThis
             )
             Box(
@@ -1543,7 +1520,8 @@ private fun CompactTrendingRow(
                 fontSize = 12.sp,
                 color = palette.textSecondary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                style = FmTabularNumberStyle
             )
         }
         Box(

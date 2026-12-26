@@ -384,7 +384,7 @@ fun SoundCapsuleSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = if (palette.isLiquidGlass) Color(0xEB0C0C0F) else palette.surfaceLow,
+        containerColor = palette.surfaceLow,
         contentColor = palette.textPrimary
     ) {
         LazyColumn(
@@ -551,7 +551,7 @@ fun WifiHandoffSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = if (palette.isLiquidGlass) Color(0xEB0C0C0F) else palette.surfaceLow,
+        containerColor = palette.surfaceLow,
         contentColor = palette.textPrimary
     ) {
         Column(
@@ -838,7 +838,7 @@ fun ProfileSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (palette.isLiquidGlass) Color(0xEB0C0C0F) else palette.surfaceLow,
+        containerColor = palette.surfaceLow,
         contentColor = palette.textPrimary
     ) {
         Column(
@@ -1215,7 +1215,7 @@ fun ProfileSettingsSheet(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        listOf("CARD" to "Card", "VINYL" to "Vinyl", "GLOW" to "Glow").forEach { (id, label) ->
+                                        listOf("CARD" to "Card", "VINYL" to "Vinyl", "GLOW" to "Framed").forEach { (id, label) ->
                                             val selected = artworkStyle == id
                                             Box(
                                                 modifier = Modifier
@@ -3329,7 +3329,7 @@ fun ArtistAlbumBrowseSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = if (palette.isLiquidGlass) Color(0xEB0C0C0F) else palette.surfaceElevated,
+        containerColor = palette.surfaceLow,
         contentColor = palette.textPrimary
     ) {
         LazyColumn(
@@ -3682,7 +3682,7 @@ fun ThemeCustomizationDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (palette.isLiquidGlass) Color(0xEB0C0C0F) else palette.surfaceCard,
+        containerColor = palette.surfaceCard,
         title = { Text("Theme & Color Engine", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(
@@ -3710,7 +3710,7 @@ fun ThemeCustomizationDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf("CARD" to "Card", "VINYL" to "Vinyl", "GLOW" to "Glow").forEach { (id, label) ->
+                    listOf("CARD" to "Card", "VINYL" to "Vinyl", "GLOW" to "Framed").forEach { (id, label) ->
                         val selected = artworkStyle == id
                         Box(
                             modifier = Modifier
@@ -4167,6 +4167,7 @@ fun AddToPlaylistDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SleepTimerDialog(
     currentMinutes: Int?,
@@ -4175,46 +4176,88 @@ fun SleepTimerDialog(
     onDismiss: () -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val options = listOf(10, 20, 30, 45, 60)
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = palette.surfaceCard,
-        title = { Text("Sleep Timer", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (currentMinutes != null) {
+        sheetState = sheetState,
+        containerColor = palette.surfaceLow,
+        contentColor = palette.textPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
                     Text(
-                        text = "Active: $currentMinutes min remaining",
-                        color = palette.accent,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = "Sleep Timer",
+                        color = palette.textPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
                     )
+                    if (currentMinutes != null) {
+                        Text(
+                            text = "Active: $currentMinutes min remaining",
+                            color = palette.accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            style = FmTabularNumberStyle
+                        )
+                    } else {
+                        Text(
+                            text = "Pause playback automatically",
+                            color = palette.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
-                options.forEach { mins ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(palette.surfaceElevated)
-                            .clickable { onSetTimer(mins) }
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("$mins minutes", color = palette.textPrimary, fontSize = 14.sp)
-                        if (currentMinutes == mins) CheckIcon(modifier = Modifier.size(16.dp), tint = palette.accent)
+                if (currentMinutes != null) {
+                    TextButton(onClick = onCancelTimer) {
+                        Text("Turn off", color = palette.accent, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
-        },
-        confirmButton = {
-            if (currentMinutes != null) {
-                TextButton(onClick = onCancelTimer) { Text("Turn off", color = palette.accent) }
+            Spacer(modifier = Modifier.height(4.dp))
+            options.forEach { mins ->
+                val selected = currentMinutes == mins
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) palette.accentContainer else palette.surfaceCard)
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) palette.accent.copy(alpha = 0.45f) else palette.borderSubtle,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .springClickable(pressedScale = 0.96f) { onSetTimer(mins) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "$mins minutes",
+                        color = if (selected) palette.accent else palette.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        style = FmTabularNumberStyle
+                    )
+                    if (selected) {
+                        CheckIcon(modifier = Modifier.size(18.dp), tint = palette.accent)
+                    }
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close", color = palette.textSecondary) }
+            Spacer(modifier = Modifier.height(12.dp))
         }
-    )
+    }
 }
 
 @Composable

@@ -51,8 +51,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.palette.graphics.Palette
 import com.fmmusic.client.model.MusicTrack
@@ -88,7 +90,7 @@ data class AppThemeSpec(
     val textSecondary: Color,
     val textMuted: Color
 ) {
-    val isLiquidGlass: Boolean get() = id == "LIQUID_GLASS"
+    val isLiquidGlass: Boolean get() = false
 }
 
 data class AccentPreset(
@@ -128,127 +130,129 @@ data class AppResolvedPalette(
     val isLiquidGlass: Boolean get() = theme.isLiquidGlass
 }
 
+val FmSnappySpringFloat = spring<Float>(dampingRatio = 0.8f, stiffness = 400f)
+val FmSnappySpringIntOffset = spring<IntOffset>(dampingRatio = 0.8f, stiffness = 400f)
+val FmTabularNumberStyle = TextStyle(fontFeatureSettings = "tnum")
+
 val DefaultIdleAccent = Color(0xFFF5F5F7)
 
 val AppThemes: List<AppThemeSpec> = listOf(
     AppThemeSpec(
-        id = "LIQUID_GLASS",
-        name = "Apple Liquid Glass",
-        subtitle = "Neutral optical glass panes with specular edge highlights and artwork depth",
-        background = Color(0xFF000000),
-        surfaceLow = Color(0x880B0B0D),
-        surfaceCard = Color(0x16FFFFFF),
-        surfaceElevated = Color(0x28FFFFFF),
-        borderSubtle = Color(0x3EFFFFFF),
-        textPrimary = Color(0xFFFFFFFF),
-        textSecondary = Color(0xCCFFFFFF),
-        textMuted = Color(0x8AFFFFFF)
-    ),
-    AppThemeSpec(
         id = "OLED_DYNAMIC",
-        name = "True OLED",
-        subtitle = "Pitch black #000000 with neutral #121214 tonal cards",
+        name = "True AMOLED",
+        subtitle = "Pure black #000000 with neutral #171719 / #202024 tonal surfaces",
         background = Color(0xFF000000),
-        surfaceLow = Color(0xFF0A0A0C),
-        surfaceCard = Color(0xFF121214),
-        surfaceElevated = Color(0xFF1C1C1F),
-        borderSubtle = Color(0x16FFFFFF),
+        surfaceLow = Color(0xFF0D0D0E),
+        surfaceCard = Color(0xFF171719),
+        surfaceElevated = Color(0xFF202024),
+        borderSubtle = Color(0x12FFFFFF),
         textPrimary = Color(0xFFF5F5F7),
         textSecondary = Color(0xFFA1A1AA),
         textMuted = Color(0xFF71717A)
     ),
     AppThemeSpec(
         id = "MIDNIGHT_TONAL",
-        name = "Graphite Studio",
-        subtitle = "Neutral carbon #08080A base with subtle elevated surfaces",
-        background = Color(0xFF08080A),
-        surfaceLow = Color(0xFF101013),
-        surfaceCard = Color(0xFF16161A),
-        surfaceElevated = Color(0xFF202026),
-        borderSubtle = Color(0x18FFFFFF),
+        name = "Neutral Charcoal",
+        subtitle = "Deep charcoal #0D0D0E base with flat #171719 / #202024 surfaces",
+        background = Color(0xFF0D0D0E),
+        surfaceLow = Color(0xFF121214),
+        surfaceCard = Color(0xFF171719),
+        surfaceElevated = Color(0xFF202024),
+        borderSubtle = Color(0x12FFFFFF),
+        textPrimary = Color(0xFFF5F5F7),
+        textSecondary = Color(0xFFA1A1AA),
+        textMuted = Color(0xFF71717A)
+    ),
+    AppThemeSpec(
+        id = "LIQUID_GLASS",
+        name = "Pitch Black",
+        subtitle = "Flat AMOLED #000000 with crisp minimal tonal hierarchy",
+        background = Color(0xFF000000),
+        surfaceLow = Color(0xFF0D0D0E),
+        surfaceCard = Color(0xFF171719),
+        surfaceElevated = Color(0xFF202024),
+        borderSubtle = Color(0x12FFFFFF),
         textPrimary = Color(0xFFF5F5F7),
         textSecondary = Color(0xFFA1A1AA),
         textMuted = Color(0xFF71717A)
     ),
     AppThemeSpec(
         id = "DEEP_OBSIDIAN",
-        name = "Obsidian Smoke",
-        subtitle = "Ultra-dark neutral slate with crisp high-contrast surfaces",
-        background = Color(0xFF040406),
-        surfaceLow = Color(0xFF0C0C0F),
-        surfaceCard = Color(0xFF141418),
-        surfaceElevated = Color(0xFF1E1E24),
-        borderSubtle = Color(0x18FFFFFF),
+        name = "Obsidian Slate",
+        subtitle = "Low-contrast dark slate with subtle tonal separation",
+        background = Color(0xFF09090B),
+        surfaceLow = Color(0xFF111113),
+        surfaceCard = Color(0xFF171719),
+        surfaceElevated = Color(0xFF222226),
+        borderSubtle = Color(0x12FFFFFF),
         textPrimary = Color(0xFFF5F5F7),
         textSecondary = Color(0xFFA1A1AA),
         textMuted = Color(0xFF71717A)
     ),
     AppThemeSpec(
         id = "MIDNIGHT_LIME",
-        name = "Midnight Lime",
-        subtitle = "Obsidian studio glass with electric chartreuse highlights",
-        background = Color(0xFF0B0B10),
-        surfaceLow = Color(0xFF121513),
-        surfaceCard = Color(0xFF181E1A),
-        surfaceElevated = Color(0xFF212B24),
-        borderSubtle = Color(0x20B9F36A),
-        textPrimary = Color(0xFFF5F5F7),
-        textSecondary = Color(0xFFB4BEB6),
-        textMuted = Color(0xFF77827A)
+        name = "Muted Moss",
+        subtitle = "Neutral charcoal surfaces with soft sage-green warmth",
+        background = Color(0xFF0B0C0B),
+        surfaceLow = Color(0xFF111311),
+        surfaceCard = Color(0xFF171A17),
+        surfaceElevated = Color(0xFF202420),
+        borderSubtle = Color(0x12FFFFFF),
+        textPrimary = Color(0xFFF4F5F4),
+        textSecondary = Color(0xFFA4ACA4),
+        textMuted = Color(0xFF727A72)
     ),
     AppThemeSpec(
         id = "AURORA_CYAN",
-        name = "Aurora Glass",
-        subtitle = "Deep twilight slate glass with glacier cyan",
-        background = Color(0xFF07101F),
-        surfaceLow = Color(0xFF0C172B),
-        surfaceCard = Color(0xFF10223A),
-        surfaceElevated = Color(0xFF172E4E),
-        borderSubtle = Color(0x2438BDF8),
-        textPrimary = Color(0xFFF5F9FF),
-        textSecondary = Color(0xFFA7C4DF),
-        textMuted = Color(0xFF6B8BAE)
+        name = "Cool Graphite",
+        subtitle = "Deep slate charcoal with understated cool tint",
+        background = Color(0xFF0A0C0F),
+        surfaceLow = Color(0xFF101317),
+        surfaceCard = Color(0xFF161A20),
+        surfaceElevated = Color(0xFF1F242C),
+        borderSubtle = Color(0x12FFFFFF),
+        textPrimary = Color(0xFFF3F6FA),
+        textSecondary = Color(0xFF9EA8B5),
+        textMuted = Color(0xFF6C7684)
     ),
     AppThemeSpec(
         id = "OBSIDIAN_ROSE",
-        name = "Velvet Rose",
-        subtitle = "Smoked plum glass with warm rose-coral highlights",
-        background = Color(0xFF120B12),
-        surfaceLow = Color(0xFF1B101B),
-        surfaceCard = Color(0xFF261522),
-        surfaceElevated = Color(0xFF331C2E),
-        borderSubtle = Color(0x24FB7185),
-        textPrimary = Color(0xFFFFF5F7),
-        textSecondary = Color(0xFFDAB4BE),
-        textMuted = Color(0xFF9E7784)
+        name = "Warm Ash",
+        subtitle = "Neutral dark charcoal with subtle muted plum undertone",
+        background = Color(0xFF0E0B0D),
+        surfaceLow = Color(0xFF141013),
+        surfaceCard = Color(0xFF1B1619),
+        surfaceElevated = Color(0xFF241E22),
+        borderSubtle = Color(0x12FFFFFF),
+        textPrimary = Color(0xFFF7F3F5),
+        textSecondary = Color(0xFFB3A4AC),
+        textMuted = Color(0xFF7D7077)
     ),
     AppThemeSpec(
         id = "AMBER_VINYL",
-        name = "Amber Vinyl",
-        subtitle = "Warm espresso studio glass with golden amber tone",
-        background = Color(0xFF120F0B),
-        surfaceLow = Color(0xFF1B1610),
-        surfaceCard = Color(0xFF251E15),
-        surfaceElevated = Color(0xFF31281B),
-        borderSubtle = Color(0x24FBBF24),
-        textPrimary = Color(0xFFFFFAF0),
-        textSecondary = Color(0xFFD6C5AA),
-        textMuted = Color(0xFF9C8A70)
+        name = "Espresso Dark",
+        subtitle = "Warm charcoal surfaces with subtle sand-umber tone",
+        background = Color(0xFF0E0C0A),
+        surfaceLow = Color(0xFF14110E),
+        surfaceCard = Color(0xFF1B1714),
+        surfaceElevated = Color(0xFF24201C),
+        borderSubtle = Color(0x12FFFFFF),
+        textPrimary = Color(0xFFF7F4F0),
+        textSecondary = Color(0xFFB5ABA0),
+        textMuted = Color(0xFF80766B)
     )
 )
 
 val AccentPresets: List<AccentPreset> = listOf(
     AccentPreset("Platinum", "#F5F5F7", Color(0xFFF5F5F7)),
-    AccentPreset("Ice Silver", "#D4D4D8", Color(0xFFD4D4D8)),
-    AccentPreset("Rose Quartz", "#FFB4C8", Color(0xFFFFB4C8)),
-    AccentPreset("Sage Mint", "#9FE2BF", Color(0xFF9FE2BF)),
-    AccentPreset("YouTube Red", "#FF0000", Color(0xFFFF0000)),
-    AccentPreset("Electric Lime", "#B9F36A", Color(0xFFB9F36A)),
-    AccentPreset("Apple Azure", "#007AFF", Color(0xFF007AFF)),
-    AccentPreset("Royal Purple", "#8B5CF6", Color(0xFF8B5CF6)),
-    AccentPreset("Warm Amber", "#FFCC99", Color(0xFFFFCC99)),
-    AccentPreset("Soft Coral", "#FF9E9E", Color(0xFFFF9E9E)),
-    AccentPreset("Glacier Sky", "#9EDBFF", Color(0xFF9EDBFF))
+    AccentPreset("Stone Silver", "#D4D4D8", Color(0xFFD4D4D8)),
+    AccentPreset("Muted Sage", "#A7C4B5", Color(0xFFA7C4B5)),
+    AccentPreset("Dusty Blue", "#9DB4CC", Color(0xFF9DB4CC)),
+    AccentPreset("Soft Clay", "#C9ADA7", Color(0xFFC9ADA7)),
+    AccentPreset("Warm Sand", "#D6C2A3", Color(0xFFD6C2A3)),
+    AccentPreset("Muted Rose", "#D1A3AE", Color(0xFFD1A3AE)),
+    AccentPreset("Slate Olive", "#B5BEA3", Color(0xFFB5BEA3)),
+    AccentPreset("Soft Terracotta", "#CC9A87", Color(0xFFCC9A87))
 )
 
 fun parseHexColor(hex: String, fallback: Color = DefaultIdleAccent): Color {
@@ -263,20 +267,20 @@ fun findThemeSpec(id: String): AppThemeSpec {
 
 private val DefaultExtractedPalette = ExtractedAlbumPalette(
     accent = DefaultIdleAccent,
-    containerTint = Color(0xFF121214),
-    ambientTop = Color(0xFF0B0B0D),
-    ambientMid = Color(0xFF040405),
+    containerTint = Color(0xFF171719),
+    ambientTop = Color(0xFF0D0D0E),
+    ambientMid = Color(0xFF050506),
     isExtracted = false
 )
 
 private val DefaultResolvedPalette = AppResolvedPalette(
     theme = AppThemes.first(),
     accent = DefaultIdleAccent,
-    onAccent = Color(0xFF0A0A0C),
-    accentContainer = Color(0x26FFFFFF),
-    miniPlayerBg = Color(0x9C111114),
-    ambientTop = Color(0xFF0B0B0D),
-    ambientMid = Color(0xFF040405),
+    onAccent = Color(0xFF0D0D0E),
+    accentContainer = Color(0x1FFFFFFF),
+    miniPlayerBg = Color(0xFF171719),
+    ambientTop = Color(0xFF0D0D0E),
+    ambientMid = Color(0xFF050506),
     isDynamicActive = false
 )
 
@@ -395,7 +399,9 @@ object ArtworkPaletteCache {
             val extracted = if (existingAny?.palette?.isExtracted == true) {
                 existingAny.palette
             } else if (extractPalette) {
-                extractPaletteFromBitmap(bitmap)
+                withContext(Dispatchers.Default) {
+                    extractPaletteFromBitmap(bitmap)
+                }
             } else {
                 DefaultExtractedPalette
             }
@@ -550,9 +556,9 @@ object ArtworkPaletteCache {
         )
 
         val tonalAccent = liftToMaterialPastelAccent(rawAccent)
-        val containerTint = lerp(Color(0xFF141416), tonalAccent, 0.15f)
-        val darkAmbientTop = capAmbientLuminance(rawAmbient, maxValue = 0.24f)
-        val darkAmbientMid = lerp(Color(0xFF000000), darkAmbientTop, 0.42f)
+        val containerTint = lerp(Color(0xFF171719), tonalAccent, 0.11f)
+        val darkAmbientTop = capAmbientLuminance(rawAmbient, maxValue = 0.19f)
+        val darkAmbientMid = lerp(Color(0xFF000000), darkAmbientTop, 0.38f)
 
         return ExtractedAlbumPalette(
             accent = tonalAccent,
@@ -566,17 +572,17 @@ object ArtworkPaletteCache {
     private fun liftToMaterialPastelAccent(source: Color): Color {
         val hsv = FloatArray(3)
         android.graphics.Color.colorToHSV(source.toArgb(), hsv)
-        // Soften overly neon hues into refined Material You dark-mode pastel accents
-        hsv[1] = hsv[1].coerceIn(0.24f, 0.58f)
-        hsv[2] = hsv[2].coerceIn(0.74f, 0.92f)
+        // Keep extracted accents muted and tasteful for native dark surfaces
+        hsv[1] = hsv[1].coerceIn(0.16f, 0.44f)
+        hsv[2] = hsv[2].coerceIn(0.74f, 0.88f)
         return Color(android.graphics.Color.HSVToColor(hsv))
     }
 
     private fun capAmbientLuminance(source: Color, maxValue: Float): Color {
         val hsv = FloatArray(3)
         android.graphics.Color.colorToHSV(source.toArgb(), hsv)
-        hsv[1] = hsv[1].coerceIn(0.20f, 0.56f)
-        hsv[2] = hsv[2].coerceIn(0.11f, maxValue)
+        hsv[1] = hsv[1].coerceIn(0.14f, 0.40f)
+        hsv[2] = hsv[2].coerceIn(0.08f, maxValue)
         return Color(android.graphics.Color.HSVToColor(hsv))
     }
 }
@@ -610,14 +616,14 @@ fun DynamicThemeProvider(
     }
 
     val staticPalette = remember(themeSpec, manualAccent) {
-        val manualOnAccent = if (manualAccent.luminance() > 0.34f) Color(0xFF0A0A0C) else Color.White
+        val manualOnAccent = if (manualAccent.luminance() > 0.34f) Color(0xFF0D0D0E) else Color.White
         AppResolvedPalette(
             theme = themeSpec,
             accent = manualAccent,
             onAccent = manualOnAccent,
-            accentContainer = manualAccent.copy(alpha = 0.18f),
-            miniPlayerBg = if (themeSpec.isLiquidGlass) Color(0xA4111114) else lerp(themeSpec.surfaceCard, manualAccent, 0.10f),
-            ambientTop = if (themeSpec.isLiquidGlass) Color(0xFF0A0A0C) else lerp(Color(0xFF060608), manualAccent, 0.14f),
+            accentContainer = manualAccent.copy(alpha = 0.14f),
+            miniPlayerBg = themeSpec.surfaceCard,
+            ambientTop = themeSpec.surfaceLow,
             ambientMid = themeSpec.background,
             isDynamicActive = false
         )
@@ -626,27 +632,15 @@ fun DynamicThemeProvider(
     val useExtracted = dynamicColorEnabled && extracted.isExtracted
     val targetAccent = if (useExtracted) extracted.accent else manualAccent
     val resolved = remember(themeSpec, targetAccent, useExtracted, extracted) {
-        val targetOnAccent = if (targetAccent.luminance() > 0.34f) Color(0xFF0A0A0C) else Color.White
-        val targetMiniBg = when {
-            themeSpec.isLiquidGlass && useExtracted -> lerp(Color(0xA60E0E11), extracted.ambientTop, 0.38f)
-            themeSpec.isLiquidGlass -> Color(0xA4111114)
-            useExtracted -> extracted.containerTint
-            else -> lerp(themeSpec.surfaceCard, targetAccent, 0.10f)
-        }
-        val targetAmbientTop = when {
-            useExtracted -> extracted.ambientTop
-            themeSpec.isLiquidGlass -> Color(0xFF0A0A0C)
-            else -> lerp(Color(0xFF060608), targetAccent, 0.14f)
-        }
-        val targetAmbientMid = when {
-            useExtracted -> extracted.ambientMid
-            else -> themeSpec.background
-        }
+        val targetOnAccent = if (targetAccent.luminance() > 0.34f) Color(0xFF0D0D0E) else Color.White
+        val targetMiniBg = if (useExtracted) extracted.containerTint else themeSpec.surfaceCard
+        val targetAmbientTop = if (useExtracted) extracted.ambientTop else themeSpec.surfaceLow
+        val targetAmbientMid = if (useExtracted) extracted.ambientMid else themeSpec.background
         AppResolvedPalette(
             theme = themeSpec,
             accent = targetAccent,
             onAccent = targetOnAccent,
-            accentContainer = targetAccent.copy(alpha = 0.18f),
+            accentContainer = targetAccent.copy(alpha = 0.14f),
             miniPlayerBg = targetMiniBg,
             ambientTop = targetAmbientTop,
             ambientMid = targetAmbientMid,
@@ -662,33 +656,17 @@ fun DynamicThemeProvider(
     }
 }
 
-private val LiquidGlassElevatedTopHighlight = Brush.verticalGradient(
-    colors = listOf(Color(0x28FFFFFF), Color(0x06FFFFFF), Color(0x14FFFFFF))
-)
-private val LiquidGlassStandardTopHighlight = Brush.verticalGradient(
-    colors = listOf(Color(0x1AFFFFFF), Color(0x04FFFFFF), Color(0x0EFFFFFF))
-)
-
 fun Modifier.liquidGlassSurface(
     shape: Shape,
     palette: AppResolvedPalette,
     elevated: Boolean = false
 ): Modifier {
-    return if (palette.isLiquidGlass) {
-        val baseVeil = if (elevated) Color(0xA40D0D10) else Color(0x7409090B)
-        val sheen = if (elevated) LiquidGlassElevatedTopHighlight else LiquidGlassStandardTopHighlight
-        val borderColor = if (elevated) Color(0x5AFFFFFF) else Color(0x38FFFFFF)
-        this
-            .clip(shape)
-            .background(baseVeil, shape = shape)
-            .background(sheen, shape = shape)
-            .border(width = 1.dp, color = borderColor, shape = shape)
-    } else {
-        this
-            .clip(shape)
-            .background(if (elevated) palette.surfaceElevated else palette.surfaceCard, shape = shape)
-            .border(1.dp, palette.borderSubtle, shape = shape)
-    }
+    // Clean flat tonal Material 3 surface (no frosted-glass blur, sheen, or heavy borders)
+    val fillColor = if (elevated) palette.surfaceElevated else palette.surfaceCard
+    return this
+        .clip(shape)
+        .background(fillColor, shape = shape)
+        .border(width = 1.dp, color = palette.borderSubtle, shape = shape)
 }
 
 @Immutable
@@ -709,58 +687,58 @@ data class LyricsThemeSpec(
 
 val LyricsThemes: List<LyricsThemeSpec> = listOf(
     LyricsThemeSpec(
-        id = "LIQUID_GLASS",
-        label = "Liquid",
-        isGlassRim = true,
+        id = "AMOLED",
+        label = "AMOLED",
+        isGlassRim = false,
         fontFamily = FontFamily.SansSerif,
-        useAccentGlow = true,
+        useAccentGlow = false,
         activeTextSizeSp = 21,
         inactiveOpacityFar = 0.28f,
-        containerBrushColors = { listOf(Color(0x32FFFFFF), Color(0x14FFFFFF)) },
-        borderColor = { Color(0x68FFFFFF) },
-        activePillColor = { Color(0x2EFFFFFF) },
+        containerBrushColors = { listOf(Color(0xFF000000), Color(0xFF000000)) },
+        borderColor = { Color(0x12FFFFFF) },
+        activePillColor = { Color(0x1AFFFFFF) },
         activeTextColor = { Color.White },
-        timestampActiveColor = { Color.White.copy(alpha = 0.9f) }
+        timestampActiveColor = { p -> p.accent }
     ),
     LyricsThemeSpec(
         id = "AMBIENT_GLOW",
-        label = "Dynamic",
+        label = "Tonal",
         isGlassRim = false,
         fontFamily = FontFamily.SansSerif,
-        useAccentGlow = true,
-        activeTextSizeSp = 20,
+        useAccentGlow = false,
+        activeTextSizeSp = 21,
         inactiveOpacityFar = 0.30f,
-        containerBrushColors = { p -> listOf(p.ambientTop.copy(alpha = 0.55f), Color(0x38000000)) },
-        borderColor = { p -> p.accent.copy(alpha = 0.28f) },
+        containerBrushColors = { p -> listOf(p.ambientTop, Color(0xFF0D0D0E)) },
+        borderColor = { Color(0x12FFFFFF) },
         activePillColor = { p -> p.accentContainer },
         activeTextColor = { Color.White },
         timestampActiveColor = { p -> p.accent }
     ),
     LyricsThemeSpec(
         id = "KARAOKE",
-        label = "Karaoke",
-        isGlassRim = true,
-        fontFamily = FontFamily.SansSerif,
-        useAccentGlow = true,
-        activeTextSizeSp = 23,
-        inactiveOpacityFar = 0.22f,
-        containerBrushColors = { p -> listOf(p.accent.copy(alpha = 0.16f), Color(0x6006070B)) },
-        borderColor = { p -> p.accent.copy(alpha = 0.45f) },
-        activePillColor = { p -> p.accent.copy(alpha = 0.26f) },
-        activeTextColor = { p -> lerp(Color.White, p.accent, 0.28f) },
-        timestampActiveColor = { p -> p.accent }
-    ),
-    LyricsThemeSpec(
-        id = "AMOLED",
-        label = "AMOLED",
+        label = "Highlight",
         isGlassRim = false,
         fontFamily = FontFamily.SansSerif,
         useAccentGlow = false,
-        activeTextSizeSp = 20,
-        inactiveOpacityFar = 0.24f,
-        containerBrushColors = { listOf(Color(0xFF000000), Color(0xFF050507)) },
-        borderColor = { Color(0x22FFFFFF) },
-        activePillColor = { Color(0x1CFFFFFF) },
+        activeTextSizeSp = 22,
+        inactiveOpacityFar = 0.26f,
+        containerBrushColors = { p -> listOf(p.surfaceLow, p.background) },
+        borderColor = { p -> p.accent.copy(alpha = 0.24f) },
+        activePillColor = { p -> p.accentContainer },
+        activeTextColor = { p -> lerp(Color.White, p.accent, 0.22f) },
+        timestampActiveColor = { p -> p.accent }
+    ),
+    LyricsThemeSpec(
+        id = "LIQUID_GLASS",
+        label = "Charcoal",
+        isGlassRim = false,
+        fontFamily = FontFamily.SansSerif,
+        useAccentGlow = false,
+        activeTextSizeSp = 21,
+        inactiveOpacityFar = 0.30f,
+        containerBrushColors = { listOf(Color(0xFF0D0D0E), Color(0xFF121214)) },
+        borderColor = { Color(0x12FFFFFF) },
+        activePillColor = { Color(0x1EFFFFFF) },
         activeTextColor = { Color.White },
         timestampActiveColor = { p -> p.accent }
     ),
@@ -772,11 +750,11 @@ val LyricsThemes: List<LyricsThemeSpec> = listOf(
         useAccentGlow = false,
         activeTextSizeSp = 21,
         inactiveOpacityFar = 0.32f,
-        containerBrushColors = { listOf(Color(0xE016110D), Color(0xE00C0907)) },
-        borderColor = { Color(0x38FFD699) },
-        activePillColor = { Color(0x26FFD699) },
-        activeTextColor = { Color(0xFFFFF4E0) },
-        timestampActiveColor = { Color(0xFFFFD699) }
+        containerBrushColors = { listOf(Color(0xFF14110E), Color(0xFF0D0B09)) },
+        borderColor = { Color(0x1AFFFFFF) },
+        activePillColor = { Color(0x20D6C2A3) },
+        activeTextColor = { Color(0xFFF5EFE6) },
+        timestampActiveColor = { Color(0xFFD6C2A3) }
     )
 )
 
@@ -786,7 +764,7 @@ fun findLyricsThemeSpec(id: String): LyricsThemeSpec {
 
 @Composable
 fun Modifier.springClickable(
-    pressedScale: Float = 0.95f,
+    pressedScale: Float = 0.96f,
     haptic: Boolean = true,
     enabled: Boolean = true,
     onClick: () -> Unit
@@ -795,10 +773,7 @@ fun Modifier.springClickable(
     val isPressed by interactionSource.collectIsPressedAsState()
     val scaleState = animateFloatAsState(
         targetValue = if (isPressed) pressedScale else 1f,
-        animationSpec = spring(
-            dampingRatio = 0.64f,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = FmSnappySpringFloat,
         label = "springPress"
     )
     val hapticFeedback = if (haptic) LocalHapticFeedback.current else null
@@ -823,15 +798,15 @@ fun Modifier.springClickable(
         }
 }
 
-private val StaticArtworkPlaceholderBg = Color(0xFF151519)
-private val StaticArtworkBorder = Color(0x1EFFFFFF)
+private val StaticArtworkPlaceholderBg = Color(0xFF171719)
+private val StaticArtworkBorder = Color(0x12FFFFFF)
 
 @Composable
 fun TrackArtworkImage(
     url: String,
     contentDescription: String?,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 14.dp,
+    cornerRadius: Dp = 12.dp,
     fallbackTint: Color? = null,
     showBorder: Boolean = true,
     preferredMaxDimPx: Int = 200

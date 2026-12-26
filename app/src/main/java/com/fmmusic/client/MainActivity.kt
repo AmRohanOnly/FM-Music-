@@ -60,12 +60,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Typography
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,7 +78,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -137,6 +139,8 @@ import com.fmmusic.client.ui.TrackArtworkImage
 import com.fmmusic.client.ui.TrackOptionsSheet
 import com.fmmusic.client.ui.UpNextQueueSheet
 import com.fmmusic.client.ui.findThemeSpec
+import com.fmmusic.client.ui.FmSnappySpringFloat
+import com.fmmusic.client.ui.FmSnappySpringIntOffset
 import com.fmmusic.client.ui.liquidGlassSurface
 import com.fmmusic.client.ui.parseHexColor
 import com.fmmusic.client.ui.springClickable
@@ -250,7 +254,20 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                MaterialTheme(colorScheme = colorScheme) {
+                val appTypography = remember {
+                    Typography(
+                        headlineMedium = TextStyle(fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.3).sp),
+                        titleLarge = TextStyle(fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 26.sp),
+                        titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp),
+                        bodyMedium = TextStyle(fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 18.sp),
+                        labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp)
+                    )
+                }
+
+                MaterialTheme(
+                    colorScheme = colorScheme,
+                    typography = appTypography
+                ) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
                         color = themeSpec.background
@@ -651,9 +668,11 @@ private fun ModernMusicAppRoot(
             val moodQuery = when (mood) {
                 "Podcasts" -> "trending music podcast conversation"
                 "Feel good" -> "feel good upbeat pop hits"
-                "Relax" -> "chill relax acoustic lofi"
+                "Chill", "Relax" -> "chill relax acoustic lofi"
+                "Lo-Fi" -> "lofi chill beats study songs"
+                "Workout", "Energize" -> "workout high energy hits"
+                "Focus" -> "deep focus ambient instrumental music"
                 "Romance" -> "romantic Hindi melodies"
-                "Energize" -> "workout high energy hits"
                 "Commute" -> "drive commute playlist mix"
                 "Gaming" -> "gaming electronic phonk bass"
                 "Party" -> "party dance club anthems"
@@ -1156,10 +1175,10 @@ private fun ModernMusicAppRoot(
                 .padding(start = 24.dp, end = 24.dp, bottom = if (hasMedia) 158.dp else 88.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = Color(0xEE232429),
-                border = BorderStroke(1.dp, Color(0x28FFFFFF)),
-                shadowElevation = 14.dp
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF202024),
+                border = BorderStroke(1.dp, Color(0x14FFFFFF)),
+                shadowElevation = 0.dp
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1201,10 +1220,10 @@ private fun ModernMusicAppRoot(
         ) {
             lastDownloadError?.let { dlErr ->
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color(0xF225181C),
-                    border = BorderStroke(1.dp, Color(0x66FF7B89)),
-                    shadowElevation = 14.dp
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF22181B),
+                    border = BorderStroke(1.dp, Color(0x38FF7B89)),
+                    shadowElevation = 0.dp
                 ) {
                     Row(
                         modifier = Modifier
@@ -1262,11 +1281,11 @@ private fun ModernMusicAppRoot(
         }
     }
 
-    // Full-Screen Now Playing Sheet (pure GPU vertical translation — no full-screen SaveLayer alpha)
+    // Full-Screen Now Playing Sheet (snappy spring slide transition)
     AnimatedVisibility(
         visible = showNowPlayingSheet && hasMedia,
-        enter = slideInVertically(animationSpec = tween(240)) { it },
-        exit = slideOutVertically(animationSpec = tween(200)) { it }
+        enter = slideInVertically(animationSpec = FmSnappySpringIntOffset) { it },
+        exit = slideOutVertically(animationSpec = FmSnappySpringIntOffset) { it }
     ) {
         val playbackState by playbackManager.state.collectAsState()
         NowPlayingExpandedSheet(
@@ -1635,16 +1654,6 @@ private fun ModernMusicAppRoot(
     }
 }
 
-private val NavPillActiveBrush = Brush.verticalGradient(
-    colors = listOf(Color(0x36FFFFFF), Color(0x18FFFFFF))
-)
-private val NavPillInactiveBrush = Brush.verticalGradient(
-    colors = listOf(Color.Transparent, Color.Transparent)
-)
-private val NavPillBorderBrush = Brush.linearGradient(
-    colors = listOf(Color(0x9CFFFFFF), Color(0x28FFFFFF), Color(0x52FFFFFF))
-)
-
 @Composable
 private fun FloatingMiniPlayerCard(
     state: PlaybackUiState,
@@ -1657,37 +1666,26 @@ private fun FloatingMiniPlayerCard(
 ) {
     val palette = LocalDynamicPalette.current
     val track = state.currentTrack ?: return
-    val cardShape = remember { RoundedCornerShape(26.dp) }
     val dragOffsetX = remember { Animatable(0f) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val skipThresholdPx = remember(density) { with(density) { 82.dp.toPx() } }
+    val expandThresholdPx = remember(density) { with(density) { 56.dp.toPx() } }
     var thresholdHapticFired by remember { mutableStateOf(false) }
 
-    Box(
+    // Clean docked mini-player right above the native bottom navigation bar
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .background(palette.miniPlayerBg)
             .graphicsLayer {
                 val dx = dragOffsetX.value
                 translationX = dx
-                val ratio = (kotlin.math.abs(dx) / (skipThresholdPx * 2.8f)).coerceIn(0f, 0.35f)
+                val ratio = (kotlin.math.abs(dx) / (skipThresholdPx * 3f)).coerceIn(0f, 0.25f)
                 alpha = 1f - ratio
-                val tilt = 1f - (ratio * 0.04f)
-                scaleX = tilt
-                scaleY = tilt
             }
-            .then(
-                if (palette.isLiquidGlass) {
-                    Modifier.liquidGlassSurface(cardShape, palette, elevated = true)
-                } else {
-                    Modifier
-                        .clip(cardShape)
-                        .background(palette.miniPlayerBg, cardShape)
-                        .border(1.dp, palette.borderSubtle, cardShape)
-                }
-            )
             .draggable(
                 orientation = Orientation.Horizontal,
                 state = rememberDraggableState { delta ->
@@ -1719,104 +1717,113 @@ private fun FloatingMiniPlayerCard(
                     scope.launch {
                         dragOffsetX.animateTo(
                             targetValue = 0f,
-                            animationSpec = spring(
-                                dampingRatio = 0.72f,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
+                            animationSpec = FmSnappySpringFloat
                         )
                     }
+                }
+            )
+            .draggable(
+                orientation = Orientation.Vertical,
+                state = rememberDraggableState { delta ->
+                    dragOffsetY = (dragOffsetY + delta).coerceAtMost(0f)
+                },
+                onDragStopped = { velocity ->
+                    if (dragOffsetY <= -expandThresholdPx || velocity <= -900f) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onExpand()
+                    }
+                    dragOffsetY = 0f
                 }
             )
             .clickable(onClick = onExpand)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TrackArtworkImage(
-                    url = track.resolvedThumbnailUrl,
-                    contentDescription = track.title,
-                    modifier = Modifier.size(44.dp),
-                    cornerRadius = 12.dp
+        // Thin 2dp linear progress indicator along top edge (zero layout invalidation)
+        MiniPlayerProgressBar(
+            trackKey = track.id,
+            playbackManager = playbackManager,
+            fallbackDurationMs = state.durationMs.coerceAtLeast(track.durationSeconds * 1000L).coerceAtLeast(1000L)
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TrackArtworkImage(
+                url = track.resolvedThumbnailUrl,
+                contentDescription = track.title,
+                modifier = Modifier.size(44.dp),
+                cornerRadius = 10.dp,
+                showBorder = false
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = track.artist,
-                        fontSize = 12.sp,
-                        color = palette.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(6.dp))
-
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onOpenQueue),
-                    contentAlignment = Alignment.Center
-                ) {
-                    QueueMusicIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onToggleFavorite),
-                    contentAlignment = Alignment.Center
-                ) {
-                    HeartIcon(
-                        modifier = Modifier.size(18.dp),
-                        tint = if (isFavorite) palette.accent else palette.textSecondary,
-                        isFilled = isFavorite
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(2.dp))
-
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(palette.accent)
-                        .clickable(onClick = onTogglePlay),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (state.isBuffering) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = palette.onAccent,
-                            strokeWidth = 2.dp
-                        )
-                    } else if (state.isPlaying) {
-                        PauseIcon(modifier = Modifier.size(18.dp), tint = palette.onAccent)
-                    } else {
-                        PlayIcon(modifier = Modifier.size(18.dp), tint = palette.onAccent)
-                    }
-                }
+                Text(
+                    text = track.artist,
+                    fontSize = 12.sp,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            // Thin continuous progress bar along bottom edge (zero layout invalidation)
-            MiniPlayerProgressBar(
-                trackKey = track.id,
-                playbackManager = playbackManager,
-                fallbackDurationMs = state.durationMs.coerceAtLeast(track.durationSeconds * 1000L).coerceAtLeast(1000L)
-            )
+            Spacer(modifier = Modifier.width(4.dp))
+
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .springClickable(pressedScale = 0.96f, onClick = onToggleFavorite),
+                contentAlignment = Alignment.Center
+            ) {
+                HeartIcon(
+                    modifier = Modifier.size(19.dp),
+                    tint = if (isFavorite) palette.accent else palette.textSecondary,
+                    isFilled = isFavorite
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .springClickable(pressedScale = 0.96f, onClick = onOpenQueue),
+                contentAlignment = Alignment.Center
+            ) {
+                QueueMusicIcon(modifier = Modifier.size(19.dp), tint = palette.textSecondary)
+            }
+
+            Spacer(modifier = Modifier.width(2.dp))
+
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(palette.accent)
+                    .springClickable(pressedScale = 0.96f, onClick = onTogglePlay),
+                contentAlignment = Alignment.Center
+            ) {
+                if (state.isBuffering) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = palette.onAccent,
+                        strokeWidth = 2.dp
+                    )
+                } else if (state.isPlaying) {
+                    PauseIcon(modifier = Modifier.size(18.dp), tint = palette.onAccent)
+                } else {
+                    PlayIcon(modifier = Modifier.size(18.dp), tint = palette.onAccent)
+                }
+            }
         }
     }
 }
@@ -1834,8 +1841,8 @@ private fun MiniPlayerProgressBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(2.5.dp)
-            .background(Color(0x20FFFFFF))
+            .height(2.dp)
+            .background(Color(0x16FFFFFF))
     ) {
         Box(
             modifier = Modifier
@@ -1857,89 +1864,6 @@ private fun MaterialBottomNavBar(
     onSelectTab: (NavigationTab) -> Unit
 ) {
     val palette = LocalAppPalette.current
-    val capsuleShape = remember { RoundedCornerShape(36.dp) }
-    val pillShape = remember { RoundedCornerShape(30.dp) }
-    if (palette.isLiquidGlass) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 18.dp, vertical = 10.dp)
-                .liquidGlassSurface(capsuleShape, palette, elevated = true)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                NavigationTab.entries.forEach { tab ->
-                    val selected = tab == currentTab
-                    val iconScale by animateFloatAsState(
-                        targetValue = if (selected) 1.07f else 1f,
-                        animationSpec = spring(
-                            dampingRatio = 0.65f,
-                            stiffness = Spring.StiffnessMediumLow
-                        ),
-                        label = "tabScale"
-                    )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(pillShape)
-                            .background(
-                                brush = if (selected) NavPillActiveBrush else NavPillInactiveBrush,
-                                shape = pillShape
-                            )
-                            .then(
-                                if (selected) {
-                                    Modifier.border(
-                                        width = 1.dp,
-                                        brush = NavPillBorderBrush,
-                                        shape = pillShape
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .springClickable(pressedScale = 0.93f) { onSelectTab(tab) }
-                            .padding(vertical = 7.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        val iconTint = if (selected) Color.White else Color(0xB3FFFFFF)
-                        Box(modifier = Modifier.graphicsLayer { scaleX = iconScale; scaleY = iconScale }) {
-                            when (tab) {
-                                NavigationTab.HOME -> HomeIcon(
-                                    modifier = Modifier.size(21.dp),
-                                    tint = iconTint,
-                                    isFilled = selected
-                                )
-                                NavigationTab.SEARCH -> SearchIcon(
-                                    modifier = Modifier.size(21.dp),
-                                    tint = iconTint
-                                )
-                                NavigationTab.LIBRARY -> LibraryIcon(
-                                    modifier = Modifier.size(21.dp),
-                                    tint = iconTint,
-                                    isFilled = selected
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = tab.label,
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) Color.White else Color(0xB3FFFFFF)
-                        )
-                    }
-                }
-            }
-        }
-        return
-    }
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1950,31 +1874,28 @@ private fun MaterialBottomNavBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
             NavigationTab.entries.forEach { tab ->
                 val selected = tab == currentTab
                 val iconScale by animateFloatAsState(
-                    targetValue = if (selected) 1.07f else 1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.65f,
-                        stiffness = Spring.StiffnessMediumLow
-                    ),
+                    targetValue = if (selected) 1.04f else 1f,
+                    animationSpec = FmSnappySpringFloat,
                     label = "tabScaleStd"
                 )
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .springClickable(pressedScale = 0.93f) { onSelectTab(tab) }
+                        .clip(RoundedCornerShape(12.dp))
+                        .springClickable(pressedScale = 0.96f) { onSelectTab(tab) }
                         .padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(62.dp)
+                            .width(64.dp)
                             .height(32.dp)
                             .clip(RoundedCornerShape(50))
                             .background(if (selected) palette.accentContainer else Color.Transparent),
@@ -1984,27 +1905,27 @@ private fun MaterialBottomNavBar(
                         Box(modifier = Modifier.graphicsLayer { scaleX = iconScale; scaleY = iconScale }) {
                             when (tab) {
                                 NavigationTab.HOME -> HomeIcon(
-                                    modifier = Modifier.size(21.dp),
+                                    modifier = Modifier.size(22.dp),
                                     tint = iconTint,
                                     isFilled = selected
                                 )
                                 NavigationTab.SEARCH -> SearchIcon(
-                                    modifier = Modifier.size(21.dp),
+                                    modifier = Modifier.size(22.dp),
                                     tint = iconTint
                                 )
                                 NavigationTab.LIBRARY -> LibraryIcon(
-                                    modifier = Modifier.size(21.dp),
+                                    modifier = Modifier.size(22.dp),
                                     tint = iconTint,
                                     isFilled = selected
                                 )
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = tab.label,
                         fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (selected) palette.textPrimary else palette.textSecondary
                     )
                 }

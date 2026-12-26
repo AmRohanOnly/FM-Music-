@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,11 +44,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -77,37 +73,37 @@ private enum class LibrarySortOrder(val label: String) {
 private enum class SmartCollectionKind(
     val title: String,
     val subtitlePrefix: String,
-    val colors: List<Color>
+    val accentTint: Color
 ) {
     LIKED(
         title = "Liked",
         subtitlePrefix = "Favorite songs",
-        colors = listOf(Color(0xFFDA4B8F), Color(0xFF962564), Color(0xFF4A1337))
+        accentTint = Color(0xFFD1A3AE)
     ),
     DOWNLOADED(
         title = "Downloaded",
         subtitlePrefix = "Offline songs",
-        colors = listOf(Color(0xFFE78D3D), Color(0xFFB55618), Color(0xFF5C2609))
+        accentTint = Color(0xFFD6C2A3)
     ),
     TOP_100(
         title = "My top 100",
         subtitlePrefix = "Your top songs",
-        colors = listOf(Color(0xFF56C96C), Color(0xFF289045), Color(0xFF0E4723))
+        accentTint = Color(0xFFA7C4B5)
     ),
     CACHED(
         title = "Cached",
         subtitlePrefix = "Cached songs",
-        colors = listOf(Color(0xFF34B8BE), Color(0xFF1A7B8A), Color(0xFF0B3E4A))
+        accentTint = Color(0xFF9DB4CC)
     ),
     UPLOADED(
         title = "Uploaded",
         subtitlePrefix = "Your uploaded songs",
-        colors = listOf(Color(0xFF517EFF), Color(0xFF2C4CC2), Color(0xFF132563))
+        accentTint = Color(0xFFB4AEC7)
     ),
     LOCAL(
         title = "Local Songs",
         subtitlePrefix = "Device & folders",
-        colors = listOf(Color(0xFF474A57), Color(0xFF23252E), Color(0xFF0E0F14))
+        accentTint = Color(0xFFA1A1AA)
     )
 }
 
@@ -284,7 +280,7 @@ fun LibraryScreen(
                 LibraryDetailView(
                     title = kind.title,
                     subtitle = detailSubtitle,
-                    accentGradient = kind.colors,
+                    accentColor = kind.accentTint,
                     tracks = tracksForKind,
                     activeTrackId = activeTrackId,
                     downloadedIds = downloadedIds,
@@ -326,7 +322,7 @@ fun LibraryScreen(
                 LibraryDetailView(
                     title = playlist.name,
                     subtitle = "${playlist.tracks.size} songs in playlist",
-                    accentGradient = listOf(palette.accent.copy(alpha = 0.5f), palette.surfaceElevated, palette.background),
+                    accentColor = palette.accent,
                     tracks = playlist.tracks,
                     activeTrackId = activeTrackId,
                     downloadedIds = downloadedIds,
@@ -358,25 +354,25 @@ fun LibraryScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
                                 text = "Library",
-                                fontSize = 28.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = (-0.5).sp,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.3).sp,
                                 color = palette.textPrimary
                             )
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
-                                    .liquidGlassSurface(CircleShape, palette)
-                                    .clickable { onOpenSettingsClick() },
+                                    .clip(CircleShape)
+                                    .springClickable(pressedScale = 0.96f) { onOpenSettingsClick() },
                                 contentAlignment = Alignment.Center
                             ) {
-                                PersonProfileIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+                                PersonProfileIcon(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
                             }
                         }
                     }
@@ -384,7 +380,7 @@ fun LibraryScreen(
                     // Filter Pills (Tracks, Playlists, Artists, Albums, Podcasts)
                     item {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(LibraryFilterOptions, key = { "lib_flt_$it" }) { pill ->
@@ -420,7 +416,7 @@ fun LibraryScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp),
+                                .padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -524,7 +520,7 @@ fun LibraryScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp),
+                                    .padding(horizontal = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Row(
@@ -537,7 +533,7 @@ fun LibraryScreen(
                                         modifier = Modifier.weight(1f),
                                         onClick = { activeSmartKind = SmartCollectionKind.LIKED }
                                     ) {
-                                        HeartIcon(modifier = Modifier.size(28.dp), tint = Color.White, isFilled = true)
+                                        HeartIcon(modifier = Modifier.size(22.dp), tint = SmartCollectionKind.LIKED.accentTint, isFilled = true)
                                     }
 
                                     SmartAutoPlaylistBentoCard(
@@ -546,7 +542,7 @@ fun LibraryScreen(
                                         modifier = Modifier.weight(1f),
                                         onClick = { activeSmartKind = SmartCollectionKind.DOWNLOADED }
                                     ) {
-                                        DownloadIcon(modifier = Modifier.size(28.dp), tint = Color.White)
+                                        DownloadIcon(modifier = Modifier.size(22.dp), tint = SmartCollectionKind.DOWNLOADED.accentTint)
                                     }
                                 }
 
@@ -560,7 +556,7 @@ fun LibraryScreen(
                                         modifier = Modifier.weight(1f),
                                         onClick = { activeSmartKind = SmartCollectionKind.TOP_100 }
                                     ) {
-                                        ChartIcon(modifier = Modifier.size(28.dp), tint = Color.White)
+                                        ChartIcon(modifier = Modifier.size(22.dp), tint = SmartCollectionKind.TOP_100.accentTint)
                                     }
 
                                     SmartAutoPlaylistBentoCard(
@@ -569,7 +565,7 @@ fun LibraryScreen(
                                         modifier = Modifier.weight(1f),
                                         onClick = { activeSmartKind = SmartCollectionKind.CACHED }
                                     ) {
-                                        CacheSyncIcon(modifier = Modifier.size(28.dp), tint = Color.White)
+                                        CacheSyncIcon(modifier = Modifier.size(22.dp), tint = SmartCollectionKind.CACHED.accentTint)
                                     }
                                 }
 
@@ -583,7 +579,7 @@ fun LibraryScreen(
                                         modifier = Modifier.weight(1f),
                                         onClick = { activeSmartKind = SmartCollectionKind.UPLOADED }
                                     ) {
-                                        CloudUploadIcon(modifier = Modifier.size(28.dp), tint = Color.White)
+                                        CloudUploadIcon(modifier = Modifier.size(22.dp), tint = SmartCollectionKind.UPLOADED.accentTint)
                                     }
 
                                     SmartAutoPlaylistBentoCard(
@@ -592,7 +588,7 @@ fun LibraryScreen(
                                         modifier = Modifier.weight(1f),
                                         onClick = { activeSmartKind = SmartCollectionKind.LOCAL }
                                     ) {
-                                        FolderIcon(modifier = Modifier.size(28.dp), tint = Color.White)
+                                        FolderIcon(modifier = Modifier.size(22.dp), tint = SmartCollectionKind.LOCAL.accentTint)
                                     }
                                 }
                             }
@@ -810,37 +806,30 @@ fun LibraryScreen(
             }
         }
 
-        // Floating "Import" + "+ New playlist" pills shown only on main Library root
+        // Floating "Import" + "+ New playlist" tonal actions on main Library root
         if (activeSmartKind == null && activeUserPlaylistId == null) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 20.dp, bottom = bottomContentPadding + 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(end = 16.dp, bottom = bottomContentPadding + 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .then(
-                            if (palette.isLiquidGlass) {
-                                Modifier.liquidGlassSurface(RoundedCornerShape(50), palette, elevated = true)
-                            } else {
-                                Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(palette.surfaceCard)
-                                    .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
-                            }
-                        )
-                        .springClickable(pressedScale = 0.94f, onClick = onImportPlaylistClick)
-                        .padding(horizontal = 15.dp, vertical = 13.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(palette.surfaceElevated)
+                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(16.dp))
+                        .springClickable(pressedScale = 0.96f, onClick = onImportPlaylistClick)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CloudUploadIcon(modifier = Modifier.size(16.dp), tint = palette.accent)
+                        CloudUploadIcon(modifier = Modifier.size(16.dp), tint = palette.textPrimary)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Import",
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = palette.textPrimary
                         )
                     }
@@ -848,19 +837,18 @@ fun LibraryScreen(
 
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(palette.accent)
-                        .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(50))
-                        .springClickable(pressedScale = 0.94f, onClick = onCreatePlaylistClick)
-                        .padding(horizontal = 18.dp, vertical = 13.dp)
+                        .springClickable(pressedScale = 0.96f, onClick = onCreatePlaylistClick)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         PlusIcon(modifier = Modifier.size(16.dp), tint = palette.onAccent)
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "New playlist",
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = palette.onAccent
                         )
                     }
@@ -878,47 +866,16 @@ private fun SmartAutoPlaylistBentoCard(
     onClick: () -> Unit,
     iconContent: @Composable () -> Unit
 ) {
-    val shape = remember { RoundedCornerShape(22.dp) }
+    val palette = LocalAppPalette.current
+    val shape = remember { RoundedCornerShape(14.dp) }
     Box(
         modifier = modifier
-            .aspectRatio(1.16f)
+            .height(112.dp)
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = kind.colors
-                )
-            )
-            .border(1.dp, Color(0x24FFFFFF), shape)
-            .springClickable(pressedScale = 0.95f, onClick = onClick)
+            .background(palette.surfaceCard)
+            .border(1.dp, palette.borderSubtle, shape)
+            .springClickable(pressedScale = 0.96f, onClick = onClick)
     ) {
-        // Custom-illustrated fluid wave background
-        val wave1 = remember { Path() }
-        val wave2 = remember { Path() }
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            wave1.reset()
-            wave1.moveTo(0f, h * 0.58f)
-            wave1.cubicTo(w * 0.28f, h * 0.36f, w * 0.62f, h * 0.78f, w, h * 0.44f)
-            wave1.lineTo(w, h)
-            wave1.lineTo(0f, h)
-            wave1.close()
-            drawPath(wave1, color = Color(0x28FFFFFF))
-
-            wave2.reset()
-            wave2.moveTo(0f, h * 0.76f)
-            wave2.cubicTo(w * 0.35f, h * 0.92f, w * 0.72f, h * 0.54f, w, h * 0.70f)
-            wave2.lineTo(w, h)
-            wave2.lineTo(0f, h)
-            wave2.close()
-            drawPath(wave2, color = Color(0x1E000000))
-            drawCircle(
-                color = Color(0x20FFFFFF),
-                radius = w * 0.28f,
-                center = Offset(w * 0.86f, h * 0.16f)
-            )
-        }
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -927,9 +884,9 @@ private fun SmartAutoPlaylistBentoCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0x36000000)),
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(kind.accentTint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 iconContent()
@@ -938,9 +895,9 @@ private fun SmartAutoPlaylistBentoCard(
             Column {
                 Text(
                     text = kind.title,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -948,9 +905,10 @@ private fun SmartAutoPlaylistBentoCard(
                 Text(
                     text = metaText,
                     fontSize = 12.sp,
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = palette.textSecondary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    style = FmTabularNumberStyle
                 )
             }
         }
@@ -969,14 +927,14 @@ private fun LibraryGroupRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         TrackArtworkImage(
             url = artUrl,
             contentDescription = title,
             modifier = Modifier.size(56.dp),
-            cornerRadius = 16.dp
+            cornerRadius = 12.dp
         )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -1012,7 +970,7 @@ private fun LibraryTrackListRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         TrackArtworkImage(
@@ -1037,7 +995,8 @@ private fun LibraryTrackListRow(
                 fontSize = 12.sp,
                 color = palette.textSecondary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                style = FmTabularNumberStyle
             )
         }
         Box(
@@ -1087,7 +1046,7 @@ private fun LibraryEmptyStateCard(title: String, subtitle: String) {
 private fun LibraryDetailView(
     title: String,
     subtitle: String,
-    accentGradient: List<Color>,
+    accentColor: Color,
     tracks: List<MusicTrack>,
     activeTrackId: String?,
     downloadedIds: Set<String> = emptySet(),
@@ -1114,12 +1073,12 @@ private fun LibraryDetailView(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                accentGradient.first().copy(alpha = 0.45f),
-                                if (palette.isLiquidGlass) Color.Transparent else palette.background
+                                accentColor.copy(alpha = 0.14f),
+                                palette.background
                             )
                         )
                     )
-                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .padding(horizontal = 16.dp, vertical = 16.dp)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -1129,12 +1088,12 @@ private fun LibraryDetailView(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .liquidGlassSurface(CircleShape, palette)
-                                .clickable(onClick = onBack),
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .springClickable(pressedScale = 0.96f, onClick = onBack),
                             contentAlignment = Alignment.Center
                         ) {
-                            BackArrowIcon(modifier = Modifier.size(18.dp), tint = palette.textPrimary)
+                            BackArrowIcon(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
                         }
                         if (extraHeaderActionLabel != null && onExtraHeaderAction != null) {
                             Box(
@@ -1311,7 +1270,7 @@ private fun LocalSongsFolderPanel(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .liquidGlassSurface(RoundedCornerShape(18.dp), palette)
+                    .liquidGlassSurface(RoundedCornerShape(14.dp), palette)
                     .padding(16.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

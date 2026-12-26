@@ -47,10 +47,20 @@ import java.net.URL
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import androidx.annotation.OptIn
+import androidx.compose.runtime.Immutable
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+
+@Immutable
+data class EqSavedProfile(
+    val id: String,
+    val name: String,
+    val bandLevelsMb: List<Int>,
+    val bassBoost: Int = 0,
+    val virtualizer: Int = 0
+)
 
 data class DownloadErrorInfo(
     val track: MusicTrack,
@@ -84,6 +94,9 @@ class MusicApplication : Application() {
         private set
 
     private lateinit var prefs: SharedPreferences
+    private val customLyricsPrefs: SharedPreferences by lazy {
+        getSharedPreferences(PREFS_CUSTOM_LYRICS, Context.MODE_PRIVATE)
+    }
 
     private val mutableFavorites = MutableStateFlow<Set<String>>(emptySet())
     val favorites = mutableFavorites.asStateFlow()
@@ -206,6 +219,18 @@ class MusicApplication : Application() {
 
     private val mutablePlaybackSpeed = MutableStateFlow(1.0f)
     val playbackSpeed = mutablePlaybackSpeed.asStateFlow()
+
+    private val mutableTempoSpeed = MutableStateFlow(1.0f)
+    val tempoSpeed = mutableTempoSpeed.asStateFlow()
+
+    private val mutablePitchSemitones = MutableStateFlow(0f)
+    val pitchSemitones = mutablePitchSemitones.asStateFlow()
+
+    private val mutableLoudnessLevel = MutableStateFlow("OFF")
+    val loudnessLevel = mutableLoudnessLevel.asStateFlow()
+
+    private val mutableEqSavedProfiles = MutableStateFlow<List<EqSavedProfile>>(emptyList())
+    val eqSavedProfiles = mutableEqSavedProfiles.asStateFlow()
 
     private val mutableLyricsOffsetMs = MutableStateFlow(0L)
     val lyricsOffsetMs = mutableLyricsOffsetMs.asStateFlow()
@@ -473,7 +498,22 @@ class MusicApplication : Application() {
         runCatching { mutableLyricsLanguageId.value = prefs.getString(PREF_LYRICS_LANG, "ORIGINAL") ?: "ORIGINAL" }
         runCatching { mutableDynamicIslandEnabled.value = prefs.getBoolean(PREF_DYNAMIC_ISLAND, false) }
         runCatching { mutableCrossfadeSeconds.value = prefs.getInt(PREF_CROSSFADE_SECONDS, 0).coerceIn(0, 12) }
-        runCatching { mutablePlaybackSpeed.value = prefs.getFloat(PREF_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f) }
+        runCatching {
+            val savedSpeed = prefs.getFloat(PREF_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f)
+            mutablePlaybackSpeed.value = savedSpeed
+            mutableTempoSpeed.value = savedSpeed
+        }
+        runCatching { mutablePitchSemitones.value = prefs.getFloat(PREF_PITCH_SEMITONES, 0f).coerceIn(-12f, 12f) }
+        runCatching {
+            val savedLevel = prefs.getString(PREF_LOUDNESS_LEVEL, "OFF") ?: "OFF"
+            mutableLoudnessLevel.value = savedLevel.trim().uppercase().takeIf { it in VALID_LOUDNESS_LEVELS } ?: "OFF"
+        }
+        runCatching {
+            val rawProfiles = prefs.getString(PREF_EQ_SAVED_PROFILES, null)
+            if (!rawProfiles.isNullOrBlank()) {
+                mutableEqSavedProfiles.value = parseEqSavedProfilesJson(JSONArray(rawProfiles))
+            }
+        }
         runCatching { mutableLyricsOffsetMs.value = prefs.getLong(PREF_LYRICS_OFFSET_MS, 0L).coerceIn(-5000L, 5000L) }
         runCatching { mutableChartsRegion.value = prefs.getString(PREF_CHARTS_REGION, "ZZ") ?: "ZZ" }
         runCatching { mutableHandoffPeerUrl.value = prefs.getString(PREF_HANDOFF_PEER_URL, "") ?: "" }
@@ -1043,7 +1083,163 @@ class MusicApplication : Application() {
     fun setSkipSilenceEnabled(enabled: Boolean) {
         mutableSkipSilenceEnabled.value = enabled
         prefs.edit().putBoolean(PREF_SKIP_SILENCE_ENABLED, enabled).apply()
-        playbackManager.applyAudioEnhancementPreferences()
+        if (::playbackManager.isInitialized) {
+            playbackManager.setSkipSilence(enabled)
+        }
+    }
+
+    fun setLoudnessLevel(level: String) {
+        val clean = level.trim().uppercase().takeIf { it in VALID_LOUDNESS_LEVELS } ?: "OFF"
+        mutableLoudnessLevel.value = clean
+        prefs.edit().putString(PREF_LOUDNESS_LEVEL, clean).apply()
+        if (::playbackManager.isInitialized) {
+            playbackManager.setLoudnessLevel(clean)
+        }
+    }
+
+    fun setTempoSpeed(speed: Float) {
+        setTempoAndPitch(speed, mutablePitchSemitones.value)
+    }
+
+    fun setPitchSemitones(semitones: Float) {
+        setTempoAndPitch(mutableTempoSpeed.value, semitones)
+    }
+
+    fun setTempoAndPitch(speed: Float, semitones: Float) {
+        val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
+        val clampedPitch = semitones.coerceIn(-12f, 12f)
+        mutableTempoSpeed.value = clampedSpeed
+        mutablePlaybackSpeed.value = clampedSpeed
+        mutablePitchSemitones.value = clampedPitch
+        prefs.edit()
+            .putFloat(PREF_PLAYBACK_SPEED, clampedSpeed)
+            .putFloat(PREF_PITCH_SEMITONES, clampedPitch)
+            .apply()
+        if (::playbackManager.isInitialized) {
+            playbackManager.setTempoAndPitch(clampedSpeed, clampedPitch)
+        }
+    }
+
+    private fun parseEqSavedProfilesJson(arr: JSONArray): List<EqSavedProfile> {
+        val out = mutableListOf<EqSavedProfile>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val name = obj.optString("name", "").trim()
+            if (name.isBlank()) continue
+            val id = obj.optString("id", "").trim().ifBlank { UUID.randomUUID().toString() }
+            val bandsArr = obj.optJSONArray("bandLevelsMb") ?: continue
+            val bands = List(bandsArr.length()) { idx ->
+                bandsArr.optInt(idx, 0).coerceIn(-1500, 1500)
+            }
+            val bass = obj.optInt("bassBoost", 0).coerceIn(0, 1000)
+            val virt = obj.optInt("virtualizer", 0).coerceIn(0, 1000)
+            out.add(
+                EqSavedProfile(
+                    id = id,
+                    name = name,
+                    bandLevelsMb = bands,
+                    bassBoost = bass,
+                    virtualizer = virt
+                )
+            )
+        }
+        return out
+    }
+
+    private fun eqSavedProfilesToJson(profiles: List<EqSavedProfile>): JSONArray {
+        return JSONArray().apply {
+            profiles.forEach { profile ->
+                put(JSONObject().apply {
+                    put("id", profile.id)
+                    put("name", profile.name)
+                    put("bandLevelsMb", JSONArray().apply {
+                        profile.bandLevelsMb.forEach { put(it) }
+                    })
+                    put("bassBoost", profile.bassBoost)
+                    put("virtualizer", profile.virtualizer)
+                })
+            }
+        }
+    }
+
+    private fun persistEqSavedProfiles(profiles: List<EqSavedProfile>) {
+        val encoded = eqSavedProfilesToJson(profiles).toString()
+        synchronized(prefsLock) {
+            prefs.edit().putString(PREF_EQ_SAVED_PROFILES, encoded).apply()
+        }
+    }
+
+    fun saveEqProfile(
+        name: String,
+        bandLevelsMb: List<Int>,
+        bassBoost: Int,
+        virtualizer: Int
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return
+        val cleanBands = bandLevelsMb.map { it.coerceIn(-1500, 1500) }
+        val cleanBass = bassBoost.coerceIn(0, 1000)
+        val cleanVirt = virtualizer.coerceIn(0, 1000)
+        val updated = mutableEqSavedProfiles.value.toMutableList()
+        val existingIdx = updated.indexOfFirst { it.name.equals(cleanName, ignoreCase = true) }
+        val profile = if (existingIdx >= 0) {
+            EqSavedProfile(
+                id = updated[existingIdx].id,
+                name = cleanName,
+                bandLevelsMb = cleanBands,
+                bassBoost = cleanBass,
+                virtualizer = cleanVirt
+            ).also { updated[existingIdx] = it }
+        } else {
+            EqSavedProfile(
+                id = UUID.randomUUID().toString(),
+                name = cleanName,
+                bandLevelsMb = cleanBands,
+                bassBoost = cleanBass,
+                virtualizer = cleanVirt
+            ).also { updated.add(it) }
+        }
+        mutableEqSavedProfiles.value = updated
+        persistEqSavedProfiles(updated)
+    }
+
+    fun deleteEqProfile(id: String) {
+        val cleanId = id.trim()
+        if (cleanId.isBlank()) return
+        val updated = mutableEqSavedProfiles.value.filterNot { it.id == cleanId }
+        if (updated.size != mutableEqSavedProfiles.value.size) {
+            mutableEqSavedProfiles.value = updated
+            persistEqSavedProfiles(updated)
+        }
+    }
+
+    fun computeEqPeakReductionDb(bandLevelsMb: List<Int>, bassBoost: Int): Float {
+        val maxBandDb = (bandLevelsMb.maxOrNull() ?: 0).coerceAtLeast(0) / 100f
+        val bassDb = (bassBoost.coerceIn(0, 1000) / 1000f) * 3.0f
+        val total = maxBandDb + bassDb
+        return if (total <= 0f) 0f else total
+    }
+
+    fun getCustomLyrics(trackId: String): String? {
+        val key = trackId.trim()
+        if (key.isBlank()) return null
+        return customLyricsPrefs.getString(key, null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun saveCustomLyrics(trackId: String, lrcText: String) {
+        val key = trackId.trim()
+        if (key.isBlank()) return
+        if (lrcText.isBlank()) {
+            customLyricsPrefs.edit().remove(key).apply()
+        } else {
+            customLyricsPrefs.edit().putString(key, lrcText).apply()
+        }
+    }
+
+    fun clearCustomLyrics(trackId: String) {
+        val key = trackId.trim()
+        if (key.isBlank()) return
+        customLyricsPrefs.edit().remove(key).apply()
     }
 
     fun setLoudnessNormalizationEnabled(enabled: Boolean) {
@@ -1172,12 +1368,7 @@ class MusicApplication : Application() {
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.5f, 2.0f)
-        mutablePlaybackSpeed.value = clamped
-        prefs.edit().putFloat(PREF_PLAYBACK_SPEED, clamped).apply()
-        if (::playbackManager.isInitialized) {
-            playbackManager.setPlaybackSpeed(clamped)
-        }
+        setTempoAndPitch(speed, mutablePitchSemitones.value)
     }
 
     fun setLyricsOffsetMs(offsetMs: Long) {
@@ -1549,12 +1740,35 @@ class MusicApplication : Application() {
 
         val settingsObj = JSONObject().apply {
             put("theme", mutableThemeId.value)
+            put("themeId", mutableThemeId.value)
+            put("themeMode", mutableThemeMode.value)
+            put("paletteStyle", mutablePaletteStyle.value)
+            put("playerType", mutablePlayerType.value)
+            put("playerBgStyle", mutablePlayerBgStyle.value)
+            put("thumbnailStyle", mutableThumbnailStyle.value)
+            put("miniPlayerType", mutableMiniPlayerType.value)
+            put("sliderStyle", mutableSliderStyle.value)
+            put("sliderThickness", mutableSliderThickness.value.toDouble())
+            put("lyricsAnimStyle", mutableLyricsAnimStyle.value)
+            put("floatingBottomNav", mutableFloatingBottomNav.value)
+            put("slimBottomNav", mutableSlimBottomNav.value)
+            put("floatingTopBar", mutableFloatingTopBar.value)
+            put("swipeSongGesture", mutableSwipeSongGesture.value)
+            put("playerActionsAtBottom", mutablePlayerActionsAtBottom.value)
+            put("densityScale", mutableDensityScale.value)
+            put("appFont", mutableAppFont.value)
+            put("skipSilenceEnabled", mutableSkipSilenceEnabled.value)
+            put("loudnessLevel", mutableLoudnessLevel.value)
+            put("tempoSpeed", mutableTempoSpeed.value.toDouble())
+            put("pitchSemitones", mutablePitchSemitones.value.toDouble())
+            put("eqSavedProfiles", eqSavedProfilesToJson(mutableEqSavedProfiles.value))
             put("accentHex", mutableAccentHex.value)
             put("dynamicColorEnabled", mutableDynamicColorEnabled.value)
             put("crossfadeSeconds", mutableCrossfadeSeconds.value)
             put("playbackSpeed", mutablePlaybackSpeed.value.toDouble())
             put("artworkStyle", mutableArtworkStyle.value)
             put("hapticFeedbackEnabled", mutableHapticFeedbackEnabled.value)
+            put("hapticsEnabled", mutableHapticFeedbackEnabled.value)
             put("loudnessNormalization", com.fmmusic.client.ui.MusicEqualizerController.loudnessNormalizationEnabled)
             put("chartsRegion", mutableChartsRegion.value)
             put("startupTab", mutableStartupTab.value)
@@ -1588,6 +1802,40 @@ class MusicApplication : Application() {
         }.toString(2)
     }
 
+    fun exportFullBackupJson(): String = exportBackupJson()
+
+    fun importFullBackupJson(json: String): Result<String> {
+        return runCatching {
+            val trimmed = json.trim()
+            if (trimmed.isBlank()) {
+                throw IllegalArgumentException("Backup JSON is empty.")
+            }
+            val root = JSONObject(trimmed)
+            val eqProfilesCount = (
+                root.optJSONObject("settings")?.optJSONArray("eqSavedProfiles")
+                    ?: root.optJSONArray("eqSavedProfiles")
+                )?.let { parseEqSavedProfilesJson(it).size } ?: 0
+            val (importedLikes, importedPlaylists) = importBackupJson(trimmed, replaceExisting = false)
+            val hasSettings = root.has("settings")
+            buildString {
+                append("Restored ")
+                append(importedLikes)
+                append(if (importedLikes == 1) " like, " else " likes, ")
+                append(importedPlaylists)
+                append(if (importedPlaylists == 1) " playlist" else " playlists")
+                if (eqProfilesCount > 0) {
+                    append(", ")
+                    append(eqProfilesCount)
+                    append(if (eqProfilesCount == 1) " EQ profile" else " EQ profiles")
+                }
+                if (hasSettings) {
+                    append(", and settings")
+                }
+                append(".")
+            }
+        }
+    }
+
     fun importBackupJson(rawJson: String, replaceExisting: Boolean = false): Pair<Int, Int> {
         val root = JSONObject(rawJson)
         val hasKnownData = root.has("likedTracks") ||
@@ -1595,58 +1843,37 @@ class MusicApplication : Application() {
             root.has("downloadedTracks") ||
             root.has("listeningHistory") ||
             root.has("resumePositions") ||
-            root.has("settings")
+            root.has("settings") ||
+            root.has("eqSavedProfiles")
         if (!hasKnownData) {
             throw IllegalArgumentException("Backup does not contain recognized FM Music data.")
         }
 
-        val likedArr = root.optJSONArray("likedTracks") ?: JSONArray()
-        val plArr = root.optJSONArray("playlists") ?: JSONArray()
-
-        val newFavMap = if (replaceExisting) mutableMapOf() else mutableFavoriteTracks.value.toMutableMap()
-        val newFavIds = if (replaceExisting) mutableSetOf() else mutableFavorites.value.toMutableSet()
-        var importedLikes = 0
-        for (i in 0 until likedArr.length()) {
-            val obj = likedArr.optJSONObject(i) ?: continue
-            val t = parseTrackFromJson(obj, defaultIsFavorite = true).copy(isFavorite = true)
-            if (t.id.isNotBlank() && (replaceExisting || !newFavIds.contains(t.id))) {
-                newFavIds.add(t.id)
-                newFavMap[t.id] = t
-                importedLikes++
+        // Pre-parse all collections before mutating state so malformed JSON never wipes user data.
+        val parsedLikes = mutableListOf<MusicTrack>()
+        root.optJSONArray("likedTracks")?.let { likedArr ->
+            for (i in 0 until likedArr.length()) {
+                val obj = likedArr.optJSONObject(i) ?: continue
+                val t = parseTrackFromJson(obj, defaultIsFavorite = true).copy(isFavorite = true)
+                if (t.id.isNotBlank()) parsedLikes.add(t)
             }
         }
-        mutableFavoriteTracks.value = newFavMap
-        mutableFavorites.value = newFavIds
-        saveFavorites()
 
-        val currentPlaylists = if (replaceExisting) mutableListOf() else mutablePlaylists.value.toMutableList()
-        var importedPlaylists = 0
-        for (i in 0 until plArr.length()) {
-            val pObj = plArr.optJSONObject(i) ?: continue
-            val pId = pObj.optString("id", UUID.randomUUID().toString()).ifBlank { UUID.randomUUID().toString() }
-            val pName = pObj.optString("name", "Imported Playlist").ifBlank { "Imported Playlist" }
-            val createdAt = pObj.optLong("createdAt", System.currentTimeMillis())
-            val tArr = pObj.optJSONArray("tracks") ?: JSONArray()
-            val tracks = mutableListOf<MusicTrack>()
-            for (j in 0 until tArr.length()) {
-                val tObj = tArr.optJSONObject(j) ?: continue
-                val t = parseTrackFromJson(tObj, defaultIsFavorite = false)
-                if (t.id.isNotBlank()) tracks.add(t)
-            }
-            val matchIdx = currentPlaylists.indexOfFirst {
-                it.id == pId || it.name.equals(pName, ignoreCase = true)
-            }
-            if (matchIdx >= 0) {
-                if (!replaceExisting) {
-                    val existingPl = currentPlaylists[matchIdx]
-                    val mergedTracks = (existingPl.tracks + tracks).distinctBy { it.id }
-                    if (mergedTracks.size > existingPl.tracks.size) {
-                        currentPlaylists[matchIdx] = existingPl.copy(tracks = mergedTracks)
-                        importedPlaylists++
-                    }
+        val parsedPlaylists = mutableListOf<UserPlaylist>()
+        root.optJSONArray("playlists")?.let { plArr ->
+            for (i in 0 until plArr.length()) {
+                val pObj = plArr.optJSONObject(i) ?: continue
+                val pId = pObj.optString("id", UUID.randomUUID().toString()).ifBlank { UUID.randomUUID().toString() }
+                val pName = pObj.optString("name", "Imported Playlist").ifBlank { "Imported Playlist" }
+                val createdAt = pObj.optLong("createdAt", System.currentTimeMillis())
+                val tArr = pObj.optJSONArray("tracks") ?: JSONArray()
+                val tracks = mutableListOf<MusicTrack>()
+                for (j in 0 until tArr.length()) {
+                    val tObj = tArr.optJSONObject(j) ?: continue
+                    val t = parseTrackFromJson(tObj, defaultIsFavorite = false)
+                    if (t.id.isNotBlank()) tracks.add(t)
                 }
-            } else {
-                currentPlaylists.add(
+                parsedPlaylists.add(
                     UserPlaylist(
                         id = pId,
                         name = pName,
@@ -1654,49 +1881,30 @@ class MusicApplication : Application() {
                         createdAt = createdAt
                     )
                 )
-                importedPlaylists++
             }
         }
-        mutablePlaylists.value = currentPlaylists
-        savePlaylists()
 
-        // Restore listening history & play counts if present
-        var historyChanged = false
-        root.optJSONArray("listeningHistory")?.let { hArr ->
-            val parsedHistory = mutableListOf<MusicTrack>()
-            for (i in 0 until hArr.length()) {
-                val obj = hArr.optJSONObject(i) ?: continue
-                val t = parseTrackFromJson(obj, defaultIsFavorite = false).copy(isFavorite = false)
-                if (t.id.isNotBlank()) parsedHistory.add(t)
-            }
-            mutableHistory.value = if (replaceExisting) {
-                parsedHistory.distinctBy { it.id }.take(50)
-            } else {
-                (mutableHistory.value + parsedHistory).distinctBy { it.id }.take(50)
-            }
-            historyChanged = true
-        }
-
-        root.optJSONObject("playCounts")?.let { cObj ->
-            val mergedCounts = if (replaceExisting) {
-                mutableMapOf()
-            } else {
-                mutablePlayCounts.value.toMutableMap()
-            }
-            cObj.keys().forEach { key ->
-                val count = cObj.optInt(key, 0).coerceAtLeast(0)
-                if (key.isNotBlank() && count > 0) {
-                    mergedCounts[key] = maxOf(mergedCounts[key] ?: 0, count)
+        val parsedHistory: List<MusicTrack>? = root.optJSONArray("listeningHistory")?.let { hArr ->
+            buildList {
+                for (i in 0 until hArr.length()) {
+                    val obj = hArr.optJSONObject(i) ?: continue
+                    val t = parseTrackFromJson(obj, defaultIsFavorite = false).copy(isFavorite = false)
+                    if (t.id.isNotBlank()) add(t)
                 }
             }
-            mutablePlayCounts.value = mergedCounts
-            historyChanged = true
-        }
-        if (historyChanged) {
-            saveHistoryAndPlayCounts()
         }
 
-        // Restore Continue Listening / resume positions (supports both Web object-map and Android array)
+        val parsedCounts: Map<String, Int>? = root.optJSONObject("playCounts")?.let { cObj ->
+            buildMap {
+                cObj.keys().forEach { key ->
+                    val count = cObj.optInt(key, 0).coerceAtLeast(0)
+                    if (key.isNotBlank() && count > 0) {
+                        put(key, count)
+                    }
+                }
+            }
+        }
+
         val restoredResumes = mutableListOf<ResumeProgressEntry>()
         fun parseResumeObj(obj: JSONObject?) {
             if (obj == null) return
@@ -1724,6 +1932,81 @@ class MusicApplication : Application() {
         root.optJSONArray("resumePositions")?.let { rArr ->
             for (i in 0 until rArr.length()) parseResumeObj(rArr.optJSONObject(i))
         }
+
+        val settingsObj = root.optJSONObject("settings")
+        val parsedEqProfiles: List<EqSavedProfile>? = (
+            settingsObj?.optJSONArray("eqSavedProfiles") ?: root.optJSONArray("eqSavedProfiles")
+            )?.let { parseEqSavedProfilesJson(it) }
+
+        val newFavMap = if (replaceExisting) mutableMapOf() else mutableFavoriteTracks.value.toMutableMap()
+        val newFavIds = if (replaceExisting) mutableSetOf() else mutableFavorites.value.toMutableSet()
+        var importedLikes = 0
+        for (t in parsedLikes) {
+            if (replaceExisting || !newFavIds.contains(t.id)) {
+                newFavIds.add(t.id)
+                newFavMap[t.id] = t
+                importedLikes++
+            }
+        }
+        if (root.has("likedTracks")) {
+            mutableFavoriteTracks.value = newFavMap
+            mutableFavorites.value = newFavIds
+            saveFavorites()
+        }
+
+        val currentPlaylists = if (replaceExisting) mutableListOf() else mutablePlaylists.value.toMutableList()
+        var importedPlaylists = 0
+        for (pl in parsedPlaylists) {
+            val matchIdx = currentPlaylists.indexOfFirst {
+                it.id == pl.id || it.name.equals(pl.name, ignoreCase = true)
+            }
+            if (matchIdx >= 0) {
+                if (!replaceExisting) {
+                    val existingPl = currentPlaylists[matchIdx]
+                    val mergedTracks = (existingPl.tracks + pl.tracks).distinctBy { it.id }
+                    if (mergedTracks.size > existingPl.tracks.size) {
+                        currentPlaylists[matchIdx] = existingPl.copy(tracks = mergedTracks)
+                        importedPlaylists++
+                    }
+                }
+            } else {
+                currentPlaylists.add(pl)
+                importedPlaylists++
+            }
+        }
+        if (root.has("playlists")) {
+            mutablePlaylists.value = currentPlaylists
+            savePlaylists()
+        }
+
+        // Restore listening history & play counts if present
+        var historyChanged = false
+        if (parsedHistory != null) {
+            mutableHistory.value = if (replaceExisting) {
+                parsedHistory.distinctBy { it.id }.take(50)
+            } else {
+                (mutableHistory.value + parsedHistory).distinctBy { it.id }.take(50)
+            }
+            historyChanged = true
+        }
+
+        if (parsedCounts != null) {
+            val mergedCounts = if (replaceExisting) {
+                mutableMapOf()
+            } else {
+                mutablePlayCounts.value.toMutableMap()
+            }
+            parsedCounts.forEach { (key, count) ->
+                mergedCounts[key] = maxOf(mergedCounts[key] ?: 0, count)
+            }
+            mutablePlayCounts.value = mergedCounts
+            historyChanged = true
+        }
+        if (historyChanged) {
+            saveHistoryAndPlayCounts()
+        }
+
+        // Restore Continue Listening / resume positions (supports both Web object-map and Android array)
         if (restoredResumes.isNotEmpty() || (replaceExisting && root.has("resumePositions"))) {
             synchronized(resumeLock) {
                 val combined = if (replaceExisting) {
@@ -1740,11 +2023,87 @@ class MusicApplication : Application() {
             persistResumeList()
         }
 
-        root.optJSONObject("settings")?.let { s ->
+        // Restore saved EQ profiles
+        if (parsedEqProfiles != null) {
+            val mergedProfiles = if (replaceExisting) {
+                mutableListOf()
+            } else {
+                mutableEqSavedProfiles.value.toMutableList()
+            }
+            parsedEqProfiles.forEach { incoming ->
+                val matchIdx = mergedProfiles.indexOfFirst {
+                    it.id == incoming.id || it.name.equals(incoming.name, ignoreCase = true)
+                }
+                if (matchIdx >= 0) {
+                    mergedProfiles[matchIdx] = incoming
+                } else {
+                    mergedProfiles.add(incoming)
+                }
+            }
+            mutableEqSavedProfiles.value = mergedProfiles
+            persistEqSavedProfiles(mergedProfiles)
+        }
+
+        settingsObj?.let { s ->
             val cust = s.optJSONObject("customization") ?: s
-            val rawTheme = s.optString("theme", "")
+            val rawTheme = s.optString("themeId", "").ifBlank { s.optString("theme", "") }
             if (rawTheme.isNotBlank()) {
                 mapBackupThemeId(rawTheme)?.let { setTheme(it) }
+            }
+            if (s.has("themeMode")) {
+                setThemeMode(s.optString("themeMode", mutableThemeMode.value))
+            }
+            if (s.has("paletteStyle")) {
+                setPaletteStyle(s.optString("paletteStyle", mutablePaletteStyle.value))
+            }
+            if (s.has("playerType")) {
+                setPlayerType(s.optString("playerType", mutablePlayerType.value))
+            }
+            if (s.has("playerBgStyle")) {
+                setPlayerBgStyle(s.optString("playerBgStyle", mutablePlayerBgStyle.value))
+            }
+            if (s.has("thumbnailStyle")) {
+                setThumbnailStyle(s.optString("thumbnailStyle", mutableThumbnailStyle.value))
+            }
+            if (s.has("miniPlayerType")) {
+                setMiniPlayerType(s.optString("miniPlayerType", mutableMiniPlayerType.value))
+            }
+            if (s.has("sliderStyle")) {
+                setSliderStyle(s.optString("sliderStyle", mutableSliderStyle.value))
+            }
+            if (s.has("sliderThickness")) {
+                val t = s.optDouble("sliderThickness", mutableSliderThickness.value.toDouble())
+                if (t.isFinite()) setSliderThickness(t.toFloat())
+            }
+            if (s.has("lyricsAnimStyle")) {
+                setLyricsAnimStyle(s.optString("lyricsAnimStyle", mutableLyricsAnimStyle.value))
+            }
+            if (s.has("floatingBottomNav")) {
+                setFloatingBottomNav(s.optBoolean("floatingBottomNav", mutableFloatingBottomNav.value))
+            }
+            if (s.has("slimBottomNav")) {
+                setSlimBottomNav(s.optBoolean("slimBottomNav", mutableSlimBottomNav.value))
+            }
+            if (s.has("floatingTopBar")) {
+                setFloatingTopBar(s.optBoolean("floatingTopBar", mutableFloatingTopBar.value))
+            }
+            if (s.has("swipeSongGesture")) {
+                setSwipeSongGesture(s.optBoolean("swipeSongGesture", mutableSwipeSongGesture.value))
+            }
+            if (s.has("playerActionsAtBottom")) {
+                setPlayerActionsAtBottom(s.optBoolean("playerActionsAtBottom", mutablePlayerActionsAtBottom.value))
+            }
+            if (s.has("densityScale")) {
+                setDensityScale(s.optString("densityScale", mutableDensityScale.value))
+            }
+            if (s.has("appFont")) {
+                setAppFont(s.optString("appFont", mutableAppFont.value))
+            }
+            if (s.has("skipSilenceEnabled")) {
+                setSkipSilenceEnabled(s.optBoolean("skipSilenceEnabled", mutableSkipSilenceEnabled.value))
+            }
+            if (s.has("loudnessLevel")) {
+                setLoudnessLevel(s.optString("loudnessLevel", mutableLoudnessLevel.value))
             }
             val rawAccentHex = s.optString("accentHex", "").trim()
             if (rawAccentHex.matches(Regex("^#[0-9A-Fa-f]{6}$"))) {
@@ -1766,10 +2125,22 @@ class MusicApplication : Application() {
             if (cust.has("crossfadeSeconds")) {
                 setCrossfadeSeconds(cust.optInt("crossfadeSeconds", mutableCrossfadeSeconds.value))
             }
-            if (cust.has("playbackSpeed")) {
-                setPlaybackSpeed(cust.optDouble("playbackSpeed", mutablePlaybackSpeed.value.toDouble()).toFloat())
-            } else if (cust.has("playbackRate")) {
-                setPlaybackSpeed(cust.optDouble("playbackRate", mutablePlaybackSpeed.value.toDouble()).toFloat())
+            val restoredSpeed = when {
+                s.has("tempoSpeed") -> s.optDouble("tempoSpeed", mutableTempoSpeed.value.toDouble())
+                cust.has("playbackSpeed") -> cust.optDouble("playbackSpeed", mutablePlaybackSpeed.value.toDouble())
+                cust.has("playbackRate") -> cust.optDouble("playbackRate", mutablePlaybackSpeed.value.toDouble())
+                else -> Double.NaN
+            }
+            val restoredPitch = if (s.has("pitchSemitones")) {
+                s.optDouble("pitchSemitones", mutablePitchSemitones.value.toDouble())
+            } else {
+                Double.NaN
+            }
+            if (restoredSpeed.isFinite() || restoredPitch.isFinite()) {
+                setTempoAndPitch(
+                    speed = if (restoredSpeed.isFinite()) restoredSpeed.toFloat() else mutableTempoSpeed.value,
+                    semitones = if (restoredPitch.isFinite()) restoredPitch.toFloat() else mutablePitchSemitones.value
+                )
             }
             if (cust.has("dynamicColorEnabled")) {
                 setDynamicColorEnabled(cust.optBoolean("dynamicColorEnabled", true))
@@ -1785,7 +2156,9 @@ class MusicApplication : Application() {
                 com.fmmusic.client.ui.MusicEqualizerController.setLoudnessNormalization(enabled)
                 setLoudnessNormalizationEnabled(enabled)
             }
-            if (cust.has("hapticFeedbackEnabled")) {
+            if (s.has("hapticsEnabled")) {
+                setHapticFeedbackEnabled(s.optBoolean("hapticsEnabled", mutableHapticFeedbackEnabled.value))
+            } else if (cust.has("hapticFeedbackEnabled")) {
                 setHapticFeedbackEnabled(cust.optBoolean("hapticFeedbackEnabled", true))
             }
             if (cust.has("chartsRegion")) {
@@ -2442,6 +2815,11 @@ class MusicApplication : Application() {
         private const val PREF_DYNAMIC_ISLAND = "pref_dynamic_island_v1"
         private const val PREF_CROSSFADE_SECONDS = "pref_crossfade_seconds_v1"
         private const val PREF_PLAYBACK_SPEED = "pref_playback_speed_v1"
+        private const val PREF_PITCH_SEMITONES = "pref_pitch_semitones_v1"
+        private const val PREF_LOUDNESS_LEVEL = "pref_loudness_level_v1"
+        private const val PREF_EQ_SAVED_PROFILES = "pref_eq_saved_profiles_v1"
+        private const val PREFS_CUSTOM_LYRICS = "fm_custom_lyrics"
+        private val VALID_LOUDNESS_LEVELS = setOf("OFF", "BALANCED", "AGGRESSIVE")
         private const val PREF_LYRICS_OFFSET_MS = "pref_lyrics_offset_ms_v1"
         private const val PREF_CHARTS_REGION = "pref_charts_region_v1"
         private const val PREF_RESUME_POSITIONS = "pref_resume_positions_v1"

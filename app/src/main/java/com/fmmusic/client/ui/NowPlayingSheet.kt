@@ -22,6 +22,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -88,6 +89,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -1585,6 +1590,7 @@ private fun FullScreenSyncedLyricsOverlay(
     val palette = LocalDynamicPalette.current
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val appSafe = context.applicationContext as? MusicApplication
     val appHaptics = LocalAppHaptics.current
 
     val lyricsThemeId by app.lyricsThemeId.collectAsState()
@@ -1598,12 +1604,14 @@ private fun FullScreenSyncedLyricsOverlay(
 
     var controlsExpanded by remember { mutableStateOf(false) }
     var showOptionsSheet by remember { mutableStateOf(false) }
+    var showLyricsEditor by remember(track.id) { mutableStateOf(false) }
     var showShareLyricsDialog by remember { mutableStateOf(false) }
     var refreshTrigger by remember(track.id) { mutableIntStateOf(0) }
     var manualLyricsTitle by remember(track.id) { mutableStateOf<String?>(null) }
     var manualLyricsArtist by remember(track.id) { mutableStateOf<String?>(null) }
     var isLoading by remember(track.id) { mutableStateOf(true) }
     var lyricsResult by remember(track.id) { mutableStateOf<LyricsResult?>(null) }
+    var customLyricsLrc by remember(track.id) { mutableStateOf(appSafe?.getCustomLyrics(track.id)) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(statusNotice) {
@@ -1626,14 +1634,36 @@ private fun FullScreenSyncedLyricsOverlay(
         isLoading = false
     }
 
-    val lines = remember(lyricsResult, totalDurationMs) {
-        val res = lyricsResult ?: return@remember emptyList()
-        if (res.isTimeSynced) {
-            res.syncedLines
-        } else if (res.plainLines.isNotEmpty()) {
-            LyricsRepository.timePlainLines(res.plainLines, totalDurationMs)
+    val customParsedLines = remember(customLyricsLrc) {
+        val raw = customLyricsLrc
+        if (raw.isNullOrBlank()) emptyList() else LyricsRepository.parseLrc(raw)
+    }
+    val hasCustomLyrics = !customLyricsLrc.isNullOrBlank()
+    val lines = remember(customLyricsLrc, customParsedLines, lyricsResult, totalDurationMs) {
+        if (!customLyricsLrc.isNullOrBlank()) {
+            if (customParsedLines.isNotEmpty()) {
+                customParsedLines
+            } else {
+                val plain = customLyricsLrc.orEmpty()
+                    .lineSequence()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .toList()
+                if (plain.isNotEmpty()) {
+                    LyricsRepository.timePlainLines(plain, totalDurationMs)
+                } else {
+                    emptyList()
+                }
+            }
         } else {
-            res.syncedLines
+            val res = lyricsResult ?: return@remember emptyList()
+            if (res.isTimeSynced) {
+                res.syncedLines
+            } else if (res.plainLines.isNotEmpty()) {
+                LyricsRepository.timePlainLines(res.plainLines, totalDurationMs)
+            } else {
+                res.syncedLines
+            }
         }
     }
 
@@ -1794,7 +1824,7 @@ private fun FullScreenSyncedLyricsOverlay(
                                 val nextMs = nextLine?.timestampMs ?: (lyricLine.timestampMs + 4200L)
                                 val gapMs = if (nextLine != null) nextLine.timestampMs - lyricLine.timestampMs else 0L
                                 val showInterlude = isCurrent &&
-                                    lyricsResult?.isTimeSynced == true &&
+                                    ((hasCustomLyrics && customParsedLines.isNotEmpty()) || lyricsResult?.isTimeSynced == true) &&
                                     nextLine != null &&
                                     gapMs >= 6_000L &&
                                     adjustedPosMs >= lyricLine.timestampMs + 3_200L &&
@@ -1980,6 +2010,23 @@ private fun FullScreenSyncedLyricsOverlay(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
+                            .background(if (hasCustomLyrics) palette.accentContainer else Color(0x22FFFFFF))
+                            .clickable {
+                                appHaptics.perform(HapticEvent.PRESS)
+                                showLyricsEditor = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        LyricsEditPencilIcon(
+                            modifier = Modifier.size(16.dp),
+                            tint = if (hasCustomLyrics) palette.accent else Color.White
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
                             .background(Color(0x22FFFFFF))
                             .clickable {
                                 appHaptics.perform(HapticEvent.PRESS)
@@ -2135,7 +2182,7 @@ private fun FullScreenSyncedLyricsOverlay(
     if (showOptionsSheet) {
         LyricsOptionsModalSheet(
             track = track,
-            providerLabel = lyricsResult?.provider ?: "Searching...",
+            providerLabel = if (hasCustomLyrics) "Custom (edited)" else (lyricsResult?.provider ?: "Searching..."),
             lyricsLines = lines.map { it.text },
             lyricsLangId = lyricsLangId,
             lyricsThemeId = lyricsThemeId,
@@ -2175,7 +2222,50 @@ private fun FullScreenSyncedLyricsOverlay(
                 showOptionsSheet = false
                 showShareLyricsDialog = true
             },
+            onEditLyrics = {
+                showOptionsSheet = false
+                showLyricsEditor = true
+            },
             onDismiss = { showOptionsSheet = false }
+        )
+    }
+
+    if (showLyricsEditor) {
+        val editorProgressPair = if (appSafe != null) {
+            appSafe.playbackManager.progressState.collectAsState().value
+        } else {
+            0L to 0L
+        }
+        val seedLrc = remember(track.id, customLyricsLrc, lines) {
+            val saved = appSafe?.getCustomLyrics(track.id)
+            if (!saved.isNullOrBlank()) {
+                saved
+            } else {
+                lines.joinToString("\n") { line ->
+                    "${formatLrcTimestamp(line.timestampMs)} ${line.text}"
+                }
+            }
+        }
+        LyricsEditorModalSheet(
+            trackTitle = track.title,
+            artistName = track.artist,
+            initialLrc = seedLrc,
+            currentPositionMs = editorProgressPair.first,
+            accentColor = palette.accent,
+            onSave = { newLrc ->
+                appSafe?.saveCustomLyrics(track.id, newLrc)
+                customLyricsLrc = newLrc.takeIf { it.isNotBlank() }
+                statusNotice = "Saved custom lyrics"
+                showLyricsEditor = false
+            },
+            onRevertToProvider = {
+                appSafe?.clearCustomLyrics(track.id)
+                customLyricsLrc = null
+                refreshTrigger++
+                statusNotice = "Reverted to provider lyrics"
+                showLyricsEditor = false
+            },
+            onDismiss = { showLyricsEditor = false }
         )
     }
 
@@ -2255,6 +2345,7 @@ private fun LyricsOptionsModalSheet(
     onSelectTheme: (String) -> Unit,
     onAdjustOffset: (Long) -> Unit,
     onShareLyrics: (() -> Unit)? = null,
+    onEditLyrics: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val palette = LocalDynamicPalette.current
@@ -2613,6 +2704,37 @@ private fun LyricsOptionsModalSheet(
                 }
             }
 
+            if (onEditLyrics != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0x18FFFFFF))
+                        .clickable(onClick = onEditLyrics)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LyricsEditPencilIcon(modifier = Modifier.size(19.dp), tint = palette.accent)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Edit lyrics",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Adjust timing, paste LRC, or revert to provider",
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.6f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    ChevronRightIcon(modifier = Modifier.size(16.dp), tint = Color.White.copy(alpha = 0.5f))
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2642,6 +2764,34 @@ private fun LyricsOptionsModalSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
         }
+    }
+}
+
+@Composable
+private fun LyricsEditPencilIcon(
+    modifier: Modifier = Modifier,
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val body = Path().apply {
+            moveTo(w * 0.22f, h * 0.78f)
+            lineTo(w * 0.28f, h * 0.56f)
+            lineTo(w * 0.68f, h * 0.16f)
+            lineTo(w * 0.84f, h * 0.32f)
+            lineTo(w * 0.44f, h * 0.72f)
+            close()
+        }
+        drawPath(body, color = tint, style = stroke)
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.60f, h * 0.24f),
+            end = Offset(w * 0.76f, h * 0.40f),
+            strokeWidth = w * 0.10f,
+            cap = StrokeCap.Round
+        )
     }
 }
 

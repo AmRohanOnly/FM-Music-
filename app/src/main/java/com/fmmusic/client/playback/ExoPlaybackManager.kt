@@ -2,6 +2,7 @@ package com.fmmusic.client.playback
 
 import android.content.Context
 import android.content.Intent
+import android.media.audiofx.LoudnessEnhancer
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -14,6 +15,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
@@ -46,6 +48,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.pow
 
 @OptIn(UnstableApi::class)
 class ExoPlaybackManager(context: Context) {
@@ -129,6 +132,19 @@ class ExoPlaybackManager(context: Context) {
     private var lastSponsorSkipAtMs: Long = 0L
     @Volatile
     private var currentLoudnessGain: Float = 1.0f
+    @Volatile
+    private var skipSilenceEnabled: Boolean = volumePrefs.getBoolean("pref_skip_silence_enabled_v1", false)
+    @Volatile
+    private var loudnessLevel: String = normalizeLoudnessLevel(
+        volumePrefs.getString("pref_loudness_level_v1", "OFF") ?: "OFF"
+    )
+    @Volatile
+    private var tempoSpeed: Float = volumePrefs.getFloat("pref_playback_speed_v1", 1.0f).coerceIn(0.5f, 2.0f)
+    @Volatile
+    private var pitchSemitones: Float = volumePrefs.getFloat("pref_pitch_semitones_v1", 0f).coerceIn(-12f, 12f)
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var attachedLoudnessSessionId: Int = -1
+    private val failedLoudnessSessionIds = mutableSetOf<Int>()
     private var crossfadeAdvancedForTrackId: String? = null
     private var prefetchedTrackId: String? = null
     private val failedSourcesForTrack = mutableSetOf<String>()
@@ -171,8 +187,18 @@ class ExoPlaybackManager(context: Context) {
 
     init {
         player.volume = currentBaseVolume()
-        player.setPlaybackSpeed(mutableState.value.playbackSpeed)
+        player.skipSilenceEnabled = skipSilenceEnabled
+        applyPlaybackParameters()
         player.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                if (audioSessionId > 0) {
+                    runCatching {
+                        com.fmmusic.client.ui.MusicEqualizerController.onAudioSessionChanged(audioSessionId)
+                    }
+                    syncLoudnessEnhancer(audioSessionId)
+                }
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying && !awaitingNewMediaSource) {
                     consecutiveTrackFailures = 0
@@ -225,6 +251,7 @@ class ExoPlaybackManager(context: Context) {
                     runCatching {
                         com.fmmusic.client.ui.MusicEqualizerController.onAudioSessionChanged(player.audioSessionId)
                     }
+                    syncLoudnessEnhancer(player.audioSessionId)
                 }
                 mutableState.update {
                     it.copy(
@@ -674,6 +701,8 @@ class ExoPlaybackManager(context: Context) {
                 lastActiveMediaItem = mediaItem
                 lastActiveLocalUri = playableLocalUri
                 lastActiveStreamInfo = null
+                player.skipSilenceEnabled = skipSilenceEnabled
+                applyPlaybackParameters()
                 if (effectiveInitialPositionMs > 0L) {
                     player.setMediaSource(localSource, effectiveInitialPositionMs)
                 } else {
@@ -764,7 +793,8 @@ class ExoPlaybackManager(context: Context) {
                 lastActiveStreamInfo = streamInfo
                 lastActiveLocalUri = null
                 currentLoudnessGain = computeLoudnessGain(streamInfo.loudnessDb)
-                player.skipSilenceEnabled = MusicApplication.instance.skipSilenceEnabled.value
+                player.skipSilenceEnabled = skipSilenceEnabled
+                applyPlaybackParameters()
                 player.volume = currentBaseVolume()
                 if (effectiveInitialPositionMs > 0L) {
                     player.setMediaSource(mediaSource, effectiveInitialPositionMs)
@@ -1053,8 +1083,92 @@ class ExoPlaybackManager(context: Context) {
     }
 
     fun applyAudioEnhancementPreferences() {
-        player.skipSilenceEnabled = MusicApplication.instance.skipSilenceEnabled.value
+        skipSilenceEnabled = MusicApplication.instance.skipSilenceEnabled.value
+        loudnessLevel = normalizeLoudnessLevel(MusicApplication.instance.loudnessLevel.value)
+        player.skipSilenceEnabled = skipSilenceEnabled
+        syncLoudnessEnhancer(player.audioSessionId)
         player.volume = currentBaseVolume()
+    }
+
+    fun setSkipSilence(enabled: Boolean) {
+        skipSilenceEnabled = enabled
+        volumePrefs.edit().putBoolean("pref_skip_silence_enabled_v1", enabled).apply()
+        runCatching { player.skipSilenceEnabled = enabled }
+    }
+
+    fun setLoudnessLevel(level: String) {
+        val clean = normalizeLoudnessLevel(level)
+        loudnessLevel = clean
+        volumePrefs.edit().putString("pref_loudness_level_v1", clean).apply()
+        syncLoudnessEnhancer(player.audioSessionId)
+    }
+
+    fun setTempoAndPitch(speed: Float, pitchSemitones: Float) {
+        val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
+        val clampedPitch = pitchSemitones.coerceIn(-12f, 12f)
+        tempoSpeed = clampedSpeed
+        this.pitchSemitones = clampedPitch
+        volumePrefs.edit()
+            .putFloat("pref_playback_speed_v1", clampedSpeed)
+            .putFloat("pref_pitch_semitones_v1", clampedPitch)
+            .apply()
+        applyPlaybackParameters()
+        mutableState.update { it.copy(playbackSpeed = clampedSpeed) }
+    }
+
+    private fun applyPlaybackParameters() {
+        runCatching {
+            player.playbackParameters = buildPlaybackParameters(tempoSpeed, pitchSemitones)
+        }
+    }
+
+    @Synchronized
+    private fun syncLoudnessEnhancer(sessionId: Int) {
+        val targetGainMb = loudnessTargetGainMb(loudnessLevel)
+        val baseNormMb = if (
+            MusicApplication.instance.loudnessNormalizationEnabled.value &&
+            com.fmmusic.client.ui.MusicEqualizerController.loudnessNormalizationEnabled
+        ) 350 else 0
+        val effectiveGainMb = if (targetGainMb <= 0) 0 else (targetGainMb - baseNormMb).coerceAtLeast(0)
+        if (effectiveGainMb <= 0) {
+            releaseLoudnessEnhancer()
+            return
+        }
+        if (sessionId <= 0 || sessionId == C.AUDIO_SESSION_ID_UNSET || failedLoudnessSessionIds.contains(sessionId)) {
+            return
+        }
+        if (attachedLoudnessSessionId != sessionId || loudnessEnhancer == null) {
+            releaseLoudnessEnhancer()
+            runCatching {
+                val enhancer = LoudnessEnhancer(sessionId).apply {
+                    setTargetGain(effectiveGainMb)
+                    enabled = true
+                }
+                loudnessEnhancer = enhancer
+                attachedLoudnessSessionId = sessionId
+            }.onFailure {
+                failedLoudnessSessionIds.add(sessionId)
+                releaseLoudnessEnhancer()
+            }
+        } else {
+            runCatching {
+                loudnessEnhancer?.setTargetGain(effectiveGainMb)
+                loudnessEnhancer?.enabled = true
+            }.onFailure {
+                failedLoudnessSessionIds.add(sessionId)
+                releaseLoudnessEnhancer()
+            }
+        }
+    }
+
+    @Synchronized
+    private fun releaseLoudnessEnhancer() {
+        runCatching {
+            loudnessEnhancer?.enabled = false
+            loudnessEnhancer?.release()
+        }
+        loudnessEnhancer = null
+        attachedLoudnessSessionId = -1
     }
 
     private fun clearOutgoingCrossfadePlayer() {
@@ -1117,7 +1231,7 @@ class ExoPlaybackManager(context: Context) {
                         false // Never steal AudioFocus from primary MediaSession player
                     )
                     volume = base
-                    setPlaybackSpeed(mutableState.value.playbackSpeed)
+                    playbackParameters = buildPlaybackParameters(tempoSpeed, pitchSemitones)
                     setMediaSource(sourceFactory.createMediaSource(mediaItem), posMs.coerceAtLeast(0L))
                     prepare()
                     play()
@@ -1178,10 +1292,7 @@ class ExoPlaybackManager(context: Context) {
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.5f, 2.0f)
-        player.setPlaybackSpeed(clamped)
-        volumePrefs.edit().putFloat("pref_playback_speed_v1", clamped).apply()
-        mutableState.update { it.copy(playbackSpeed = clamped) }
+        setTempoAndPitch(speed, pitchSemitones)
     }
 
     fun setVolume(volume: Float) {
@@ -1892,6 +2003,7 @@ class ExoPlaybackManager(context: Context) {
         stopProgressTracker()
         sleepTimerJob?.cancel()
         releaseResolveWakeLock()
+        releaseLoudnessEnhancer()
         com.fmmusic.client.ui.MusicEqualizerController.release()
         scope.cancel()
         player.release()
@@ -1919,6 +2031,25 @@ class ExoPlaybackManager(context: Context) {
             if (loudnessDb == null || !loudnessDb.isFinite()) return 1.0f
             val linear = Math.pow(10.0, (-14.0 - loudnessDb) / 20.0).toFloat()
             return linear.coerceIn(0.45f, 1.0f)
+        }
+
+        internal fun normalizeLoudnessLevel(level: String): String = when (level.trim().uppercase()) {
+            "BALANCED" -> "BALANCED"
+            "AGGRESSIVE" -> "AGGRESSIVE"
+            else -> "OFF"
+        }
+
+        internal fun loudnessTargetGainMb(level: String): Int = when (normalizeLoudnessLevel(level)) {
+            "BALANCED" -> 600
+            "AGGRESSIVE" -> 1100
+            else -> 0
+        }
+
+        internal fun buildPlaybackParameters(speed: Float, pitchSemitones: Float): PlaybackParameters {
+            val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
+            val clampedPitch = pitchSemitones.coerceIn(-12f, 12f)
+            val pitchFactor = 2.0.pow((clampedPitch / 12f).toDouble()).toFloat()
+            return PlaybackParameters(clampedSpeed, pitchFactor)
         }
     }
 }

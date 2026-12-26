@@ -754,6 +754,8 @@ private val SettingsSearchIndex = listOf(
     SettingsSearchItem("Dynamic Island Capsule", "Floating playback capsule across apps", "dynamic island overlay capsule floating", SettingsPage.APPEARANCE),
     SettingsSearchItem("Crossfade & Speed", "Smooth song transitions & playback rate", "crossfade speed tempo transition playback rate", SettingsPage.PLAYBACK),
     SettingsSearchItem("Volume Normalization", "Keep loudness balanced across tracks", "volume normalization loudness balance audio", SettingsPage.PLAYBACK),
+    SettingsSearchItem("Loudness Level", "Off, Balanced (-14 dB) & Aggressive (-7 dB)", "loudness level boost volume balanced aggressive enhancer", SettingsPage.PLAYBACK),
+    SettingsSearchItem("Tempo & Pitch", "Independent speed, pitch semitones, Nightcore & Slowed", "tempo pitch speed semitones nightcore slowed playback rate", SettingsPage.PLAYBACK),
     SettingsSearchItem("Skip Silence & Segments", "Trim pauses & skip non-music intros", "skip silence sponsorblock intro outro segments", SettingsPage.PLAYBACK),
     SettingsSearchItem("Swipe Song Gesture", "Swipe rows to play next or add to queue", "swipe song gesture queue play next row", SettingsPage.PLAYBACK),
     SettingsSearchItem("Lyrics Animation Style", "Off, Simple, Apple, Braccato & Expressive", "lyrics animation style apple braccato expressive simple off", SettingsPage.PLAYBACK),
@@ -807,6 +809,9 @@ fun ProfileSettingsSheet(
     val playbackSpeed by app.playbackSpeed.collectAsState()
     val sponsorBlockEnabled by app.sponsorBlockEnabled.collectAsState()
     val skipSilenceEnabled by app.skipSilenceEnabled.collectAsState()
+    val loudnessLevel by app.loudnessLevel.collectAsState()
+    val tempoSpeed by app.tempoSpeed.collectAsState()
+    val pitchSemitones by app.pitchSemitones.collectAsState()
     val loudnessNormEnabled by app.loudnessNormalizationEnabled.collectAsState()
     val autoSyncWifiOnly by app.autoSyncWifiOnly.collectAsState()
     val hapticEnabled by app.hapticFeedbackEnabled.collectAsState()
@@ -1270,7 +1275,7 @@ fun ProfileSettingsSheet(
                             item {
                                 SettingsDirectoryRow(
                                     title = "Playback & Audio",
-                                    subtitle = "Crossfade ${if (crossfadeSeconds == 0) "Off" else "${crossfadeSeconds}s"} • ${playbackSpeed}x • Lyrics",
+                                    subtitle = "Crossfade ${if (crossfadeSeconds == 0) "Off" else "${crossfadeSeconds}s"} • ${String.format(java.util.Locale.US, "%.2f", tempoSpeed).trimEnd('0').trimEnd('.')}x • Lyrics",
                                     onClick = { currentPage = SettingsPage.PLAYBACK }
                                 ) {
                                     SettingsIcon(modifier = Modifier.size(18.dp), tint = palette.accent)
@@ -2117,6 +2122,173 @@ fun ProfileSettingsSheet(
                             }
 
                             item {
+                                GroupedSectionCard(containerColor = palette.surfaceCard) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            text = "Audio Shaping & Pitch",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = palette.textPrimary
+                                        )
+
+                                        SettingsToggleRow(
+                                            title = "Skip silence",
+                                            subtitle = "Trim silent pauses inside tracks automatically",
+                                            checked = skipSilenceEnabled,
+                                            onCheckedChange = {
+                                                appHaptics.perform(if (it) HapticEvent.TOGGLE_ON else HapticEvent.TOGGLE_OFF)
+                                                app.setSkipSilenceEnabled(it)
+                                            }
+                                        )
+
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = "Loudness level",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = palette.textPrimary
+                                            )
+                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                items(
+                                                    listOf(
+                                                        "OFF" to "Off",
+                                                        "BALANCED" to "Balanced (-14 dB)",
+                                                        "AGGRESSIVE" to "Aggressive (-7 dB)"
+                                                    ),
+                                                    key = { it.first }
+                                                ) { (id, label) ->
+                                                    val selected = loudnessLevel.equals(id, ignoreCase = true)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .background(if (selected) palette.accent else palette.surfaceElevated)
+                                                            .border(
+                                                                1.dp,
+                                                                if (selected) palette.accent else palette.borderSubtle,
+                                                                RoundedCornerShape(12.dp)
+                                                            )
+                                                            .clickable {
+                                                                appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                                                app.setLoudnessLevel(id)
+                                                            }
+                                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = label,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (selected) palette.onAccent else palette.textSecondary,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            val pitchRounded = kotlin.math.round(pitchSemitones).toInt()
+                                            val pitchText = if (pitchRounded > 0) "+${pitchRounded} st" else "${pitchRounded} st"
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text("Tempo", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                                Text(
+                                                    text = String.format(java.util.Locale.US, "%.2f×", tempoSpeed),
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = palette.accent,
+                                                    style = FmTabularNumberStyle
+                                                )
+                                            }
+                                            Slider(
+                                                value = tempoSpeed.coerceIn(0.5f, 2.0f),
+                                                onValueChange = { app.setTempoAndPitch(it, pitchSemitones) },
+                                                valueRange = 0.5f..2.0f,
+                                                colors = SliderDefaults.colors(
+                                                    thumbColor = palette.accent,
+                                                    activeTrackColor = palette.accent,
+                                                    inactiveTrackColor = palette.surfaceElevated
+                                                )
+                                            )
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text("Pitch", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                                Text(
+                                                    text = pitchText,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = palette.accent,
+                                                    style = FmTabularNumberStyle
+                                                )
+                                            }
+                                            Slider(
+                                                value = pitchSemitones.coerceIn(-12f, 12f),
+                                                onValueChange = { app.setTempoAndPitch(tempoSpeed, kotlin.math.round(it)) },
+                                                valueRange = -12f..12f,
+                                                steps = 23,
+                                                colors = SliderDefaults.colors(
+                                                    thumbColor = palette.accent,
+                                                    activeTrackColor = palette.accent,
+                                                    inactiveTrackColor = palette.surfaceElevated
+                                                )
+                                            )
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                listOf(
+                                                    Triple("Normal", 1.0f, 0f),
+                                                    Triple("Nightcore", 1.25f, 3f),
+                                                    Triple("Slowed", 0.85f, -2f)
+                                                ).forEach { (presetLabel, presetSpeed, presetPitch) ->
+                                                    val selected = kotlin.math.abs(tempoSpeed - presetSpeed) < 0.02f &&
+                                                        kotlin.math.abs(pitchSemitones - presetPitch) < 0.25f
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .background(if (selected) palette.accent else palette.surfaceElevated)
+                                                            .border(
+                                                                1.dp,
+                                                                if (selected) palette.accent else palette.borderSubtle,
+                                                                RoundedCornerShape(12.dp)
+                                                            )
+                                                            .clickable {
+                                                                appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                                                app.setTempoAndPitch(presetSpeed, presetPitch)
+                                                            }
+                                                            .padding(vertical = 8.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = presetLabel,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (selected) palette.onAccent else palette.textSecondary,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            item {
                                 SettingsSectionCard(title = "Audio Processing & Controls") {
                                     Row(
                                         modifier = Modifier
@@ -2143,28 +2315,6 @@ fun ProfileSettingsSheet(
                                                 MusicEqualizerController.setLoudnessNormalization(it)
                                                 app.setLoudnessNormalizationEnabled(it)
                                             },
-                                            colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
-                                        )
-                                    }
-
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(palette.surfaceElevated)
-                                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
-                                            .clickable { app.setSkipSilenceEnabled(!skipSilenceEnabled) }
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Skip Silence", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                                            Text("Trim silent pauses inside tracks automatically", fontSize = 11.sp, color = palette.textSecondary)
-                                        }
-                                        Switch(
-                                            checked = skipSilenceEnabled,
-                                            onCheckedChange = { app.setSkipSilenceEnabled(it) },
                                             colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
                                         )
                                     }
@@ -2846,7 +2996,7 @@ fun ProfileSettingsSheet(
                                     }
 
                                     Text(
-                                        text = "Includes liked songs, playlists, listening history, play counts, resume positions, themes, accents, and EQ presets.",
+                                        text = "Full backup includes liked songs, playlists, listening history, play counts, resume positions, themes, accents, saved EQ profiles, and playback & audio settings.",
                                         fontSize = 12.sp,
                                         color = palette.textSecondary
                                     )
@@ -3707,10 +3857,82 @@ private fun EqualizerControlsContent(
     showHeading: Boolean = false
 ) {
     val palette = LocalAppPalette.current
+    val app = LocalContext.current.applicationContext as? MusicApplication
+    val savedProfiles = if (app != null) {
+        app.eqSavedProfiles.collectAsState().value
+    } else {
+        emptyList()
+    }
     var showSavePresetRow by remember { mutableStateOf(false) }
     var customPresetName by remember { mutableStateOf("") }
+    var showSaveProfileDialog by remember { mutableStateOf(false) }
+    var profileNameInput by remember { mutableStateOf("") }
     val eqOn = MusicEqualizerController.isEnabled
     val isFlat = MusicEqualizerController.bandGainsDb.all { kotlin.math.abs(it) < 0.05f }
+    val currentBandLevelsMb = MusicEqualizerController.bandGainsDb.map { (it * 100f).toInt() }
+    val currentBassBoostMb = (MusicEqualizerController.bassBoostLevel * 1000f).toInt()
+    val currentVirtualizerMb = (MusicEqualizerController.virtualizerLevel * 1000f).toInt()
+    val peakReductionDb = app?.computeEqPeakReductionDb(currentBandLevelsMb, currentBassBoostMb) ?: 0f
+    val peakBadgeText = if (peakReductionDb > 0.05f) {
+        String.format(java.util.Locale.US, "Peak: -%.1f dB", peakReductionDb)
+    } else {
+        "Peak: 0.0 dB"
+    }
+
+    if (showSaveProfileDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveProfileDialog = false },
+            containerColor = palette.surfaceLow,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            title = { Text("Save EQ profile", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Saves all 5 EQ bands, bass boost, and virtualizer levels under a custom profile name.",
+                        fontSize = 12.sp,
+                        color = palette.textSecondary
+                    )
+                    OutlinedTextField(
+                        value = profileNameInput,
+                        onValueChange = { profileNameInput = it },
+                        placeholder = { Text("e.g. Studio Headphones", color = palette.textMuted, fontSize = 13.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
+                            focusedBorderColor = palette.accent,
+                            unfocusedBorderColor = palette.borderSubtle
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        app?.saveEqProfile(
+                            name = profileNameInput,
+                            bandLevelsMb = currentBandLevelsMb,
+                            bassBoost = currentBassBoostMb,
+                            virtualizer = currentVirtualizerMb
+                        )
+                        profileNameInput = ""
+                        showSaveProfileDialog = false
+                    },
+                    enabled = profileNameInput.isNotBlank() && app != null,
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveProfileDialog = false }) {
+                    Text("Cancel", color = palette.textSecondary)
+                }
+            }
+        )
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -3730,18 +3952,46 @@ private fun EqualizerControlsContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = if (showHeading) "Equalizer" else "Equalizer (${MusicEqualizerController.selectedPresetName})",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.textPrimary
                     )
-                    Text(
-                        text = if (!eqOn) "Bypassed" else if (isFlat) "Flat • 0 dB" else "Active • ${MusicEqualizerController.selectedPresetName}",
-                        fontSize = 11.sp,
-                        color = palette.textSecondary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (!eqOn) "Bypassed" else if (isFlat) "Flat • 0 dB" else "Active • ${MusicEqualizerController.selectedPresetName}",
+                            fontSize = 11.sp,
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (peakReductionDb > 0.05f) palette.accentContainer else palette.surfaceElevated)
+                                .border(
+                                    1.dp,
+                                    if (peakReductionDb > 0.05f) palette.accent.copy(alpha = 0.45f) else palette.borderSubtle,
+                                    RoundedCornerShape(50)
+                                )
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = peakBadgeText,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (peakReductionDb > 0.05f) palette.accent else palette.textSecondary,
+                                style = FmTabularNumberStyle,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
                 Switch(
                     checked = eqOn,
@@ -3751,6 +4001,104 @@ private fun EqualizerControlsContent(
                         checkedTrackColor = palette.accent
                     )
                 )
+            }
+        }
+
+        // Saved Profiles Row (EQ bands + bass boost + virtualizer snapshots)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = palette.surfaceCard,
+            border = BorderStroke(1.dp, palette.borderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Saved profiles",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(palette.accentContainer)
+                            .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                            .springClickable(pressedScale = 0.96f) {
+                                profileNameInput = ""
+                                showSaveProfileDialog = true
+                            }
+                            .padding(horizontal = 11.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "Save as…",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.accent
+                        )
+                    }
+                }
+                if (savedProfiles.isEmpty()) {
+                    Text(
+                        text = "No saved profiles yet — snapshot your current EQ, bass & virtualizer.",
+                        fontSize = 11.sp,
+                        color = palette.textMuted
+                    )
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(savedProfiles, key = { "eq_prof_${it.id}" }) { profile ->
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palette.surfaceElevated)
+                                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
+                                    .springClickable(pressedScale = 0.96f) {
+                                        profile.bandLevelsMb.forEachIndexed { idx, mb ->
+                                            if (idx < MusicEqualizerController.bandGainsDb.size) {
+                                                MusicEqualizerController.setBandGainDb(idx, mb / 100f)
+                                            }
+                                        }
+                                        MusicEqualizerController.setBassBoost((profile.bassBoost / 1000f).coerceIn(0f, 1f))
+                                        MusicEqualizerController.setVirtualizer((profile.virtualizer / 1000f).coerceIn(0f, 1f))
+                                    }
+                                    .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = profile.name,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                    maxLines = 1
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .clickable { app?.deleteEqProfile(profile.id) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "×",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.textMuted
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 

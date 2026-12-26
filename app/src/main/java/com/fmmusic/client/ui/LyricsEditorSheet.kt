@@ -81,9 +81,10 @@ private const val MAX_UNDO_HISTORY = 100
 private const val TIMING_STEP_MS = 500L
 private const val FEEDBACK_BANNER_DURATION_MS = 2400L
 
-private val LrcTimestampRegex = Regex("""\[(\d{1,3}):([0-5]\d)(?:\.(\d{2,3}))?]""")
-private val LrcTimestampStartRegex = Regex("""^\[(\d{1,3}):([0-5]\d)(?:\.(\d{2,3}))?]""")
+private val LrcTimestampRegex = Regex("""\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?]""")
+private val LrcTimestampStartRegex = Regex("""^\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?]""")
 private val LrcMetadataTagRegex = Regex("""^\[[a-zA-Z]{2,8}:.*]$""")
+private val LrcSectionTagRegex = Regex("""^\[[A-Za-z][^:\]\r\n]*]$""")
 
 /**
  * Formats a millisecond position as an LRC timestamp `[mm:ss.cc]`.
@@ -107,6 +108,7 @@ fun shiftLrcTimestamps(raw: String, deltaMs: Long): String {
         val seconds = match.groupValues[2].toLongOrNull() ?: return@replace match.value
         val fracRaw = match.groupValues[3]
         val fracMs = when (fracRaw.length) {
+            1 -> fracRaw.toLongOrNull()?.times(100L) ?: 0L
             2 -> fracRaw.toLongOrNull()?.times(10L) ?: 0L
             3 -> fracRaw.toLongOrNull() ?: 0L
             else -> 0L
@@ -119,15 +121,17 @@ fun shiftLrcTimestamps(raw: String, deltaMs: Long): String {
 
 /**
  * Validates LRC lines and returns the 1-indexed line number of the first line that starts with `[`
- * (after optional leading whitespace) but fails `[mm:ss.cc]`, `[mm:ss.ccc]`, or `[mm:ss]`.
- * Standard LRC metadata tags (e.g. `[ar:Artist]`, `[ti:Title]`), plain unsynced lines, and blank
- * lines are considered valid.
+ * (after optional leading whitespace) with a malformed timestamp.
+ * Valid timestamp shapes include `[mm:ss]`, `[mm:ss.d]`, `[mm:ss.cc]`, `[mm:ss.ccc]`, and `[mm:ss:cc]`.
+ * Standard LRC metadata tags (e.g. `[ar:Artist]`, `[ti:Title]`), plain section tags (e.g. `[Chorus]`,
+ * `[Verse 1]`), plain unsynced lines, and blank lines are considered valid.
  */
 fun findInvalidLrcLine(raw: String): Int? {
     raw.lines().forEachIndexed { index, line ->
         val trimmed = line.trim()
         if (!trimmed.startsWith("[")) return@forEachIndexed
         if (LrcMetadataTagRegex.matches(trimmed)) return@forEachIndexed
+        if (LrcSectionTagRegex.matches(trimmed)) return@forEachIndexed
         var remaining = trimmed
         while (remaining.startsWith("[")) {
             val match = LrcTimestampStartRegex.find(remaining) ?: return index + 1
@@ -148,12 +152,15 @@ private fun insertOrReplaceTimestampAtFocusedLine(
     val lineEnd = text.indexOf('\n', cursor).let { if (it == -1) text.length else it }
     val currentLine = text.substring(lineStart, lineEnd)
 
-    val existingMatch = LrcTimestampStartRegex.find(currentLine)
-    val replaceEnd = if (existingMatch != null) lineStart + existingMatch.value.length else lineStart
-    val updatedText = text.replaceRange(lineStart, replaceEnd, tag)
-    val deltaLen = tag.length - (replaceEnd - lineStart)
+    val firstNonWs = currentLine.indexOfFirst { !it.isWhitespace() }.let { if (it == -1) 0 else it }
+    val contentAfterWs = currentLine.substring(firstNonWs)
+    val existingMatch = LrcTimestampStartRegex.find(contentAfterWs)
+    val replaceStart = lineStart + firstNonWs
+    val replaceEnd = if (existingMatch != null) replaceStart + existingMatch.value.length else replaceStart
+    val updatedText = text.replaceRange(replaceStart, replaceEnd, tag)
+    val deltaLen = tag.length - (replaceEnd - replaceStart)
     val newCursor = if (cursor <= replaceEnd) {
-        (lineStart + tag.length).coerceIn(0, updatedText.length)
+        (replaceStart + tag.length).coerceIn(0, updatedText.length)
     } else {
         (cursor + deltaLen).coerceIn(0, updatedText.length)
     }
@@ -189,7 +196,7 @@ fun LyricsEditorModalSheet(
     val errorColor = if (palette.isLight) Color(0xFFB3261E) else Color(0xFFFF8A80)
     val errorContainer = errorColor.copy(alpha = if (palette.isLight) 0.12f else 0.16f)
 
-    var draft by remember(initialLrc) {
+    var draft by remember(Unit) {
         mutableStateOf(
             TextFieldValue(
                 text = initialLrc,
@@ -197,8 +204,8 @@ fun LyricsEditorModalSheet(
             )
         )
     }
-    val undoStack = remember(initialLrc) { mutableStateListOf<TextFieldValue>() }
-    val redoStack = remember(initialLrc) { mutableStateListOf<TextFieldValue>() }
+    val undoStack = remember(Unit) { mutableStateListOf<TextFieldValue>() }
+    val redoStack = remember(Unit) { mutableStateListOf<TextFieldValue>() }
 
     var showImportDialog by remember { mutableStateOf(false) }
     var importBuffer by remember { mutableStateOf("") }
@@ -551,7 +558,7 @@ fun LyricsEditorModalSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .heightIn(min = 210.dp, max = 360.dp),
+                    .heightIn(min = 96.dp, max = 360.dp),
                 textStyle = editorTextStyle,
                 isError = invalidLine != null,
                 placeholder = {

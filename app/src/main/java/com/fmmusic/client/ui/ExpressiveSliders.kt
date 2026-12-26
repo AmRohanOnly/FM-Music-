@@ -73,8 +73,8 @@ fun ExpressivePlaybackSlider(
     trackThicknessDp: Float = 4f,
     enabled: Boolean = true
 ) {
-    val clampedValue = value.coerceIn(0f, 1f)
-    val clampedBuffered = bufferedValue.coerceIn(0f, 1f)
+    val clampedValue = value.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+    val clampedBuffered = bufferedValue.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
 
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
@@ -154,7 +154,7 @@ fun ExpressivePlaybackSlider(
             disabled()
         } else {
             setProgress { target ->
-                val clamped = target.coerceIn(0f, 1f)
+                val clamped = target.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
                 dragFraction = clamped
                 currentOnValueChange(clamped)
                 currentOnValueChangeFinished?.invoke()

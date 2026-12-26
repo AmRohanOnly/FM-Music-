@@ -109,7 +109,7 @@ class SliderDetents(
     private var wasAtEndEdge: Boolean = false
 
     fun onStart(initialValue: Float, steps: Int = 0) {
-        val clamped = initialValue.coerceIn(0f, 1f)
+        val clamped = sanitizeFraction(initialValue)
         isDragging = true
         wasAtStartEdge = clamped <= EDGE_EPSILON
         wasAtEndEdge = clamped >= 1f - EDGE_EPSILON
@@ -118,7 +118,7 @@ class SliderDetents(
     }
 
     fun onMove(newValue: Float, steps: Int = 0) {
-        val clamped = newValue.coerceIn(0f, 1f)
+        val clamped = sanitizeFraction(newValue)
         if (!isDragging) {
             onStart(clamped, steps)
             return
@@ -142,7 +142,7 @@ class SliderDetents(
     }
 
     fun onTap(value: Float, steps: Int = 0) {
-        val clamped = value.coerceIn(0f, 1f)
+        val clamped = sanitizeFraction(value)
         when {
             clamped <= EDGE_EPSILON || clamped >= 1f - EDGE_EPSILON -> {
                 haptics.perform(HapticEvent.DRAG_SNAP)
@@ -159,8 +159,13 @@ class SliderDetents(
         wasAtEndEdge = false
     }
 
+    private fun sanitizeFraction(value: Float): Float {
+        return value.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+    }
+
     private fun stepIndex(value: Float, steps: Int): Int {
-        return if (steps > 0) (value * steps).roundToInt().coerceIn(0, steps) else -1
+        val safe = sanitizeFraction(value)
+        return if (steps > 0) (safe * steps).roundToInt().coerceIn(0, steps) else -1
     }
 
     private companion object {

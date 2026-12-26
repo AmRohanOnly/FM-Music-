@@ -96,9 +96,10 @@ class BoundedRangeDataSource(
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
-        if (currentUpstream == null) return C.RESULT_END_OF_INPUT
+        if (isClosed || currentUpstream == null) return C.RESULT_END_OF_INPUT
+        val spec = originalDataSpec ?: return C.RESULT_END_OF_INPUT
 
-        val uriString = originalDataSpec?.uri?.toString().orEmpty()
+        val uriString = spec.uri.toString()
         val needsBoundedChunking = uriString.contains("googlevideo.com") &&
             !uriString.contains("c=VISIONOS") &&
             !uriString.contains("c=WEB_REMIX") &&
@@ -109,24 +110,27 @@ class BoundedRangeDataSource(
 
         // When current chunk is exhausted, advance and open the next bounded chunk
         var readInCurrentChunk = 0L
-        while (true) {
+        var consecutiveEmptyChunks = 0
+        while (!isClosed) {
             while (bytesRemainingInCurrentChunk <= 0L) {
+                if (isClosed) return C.RESULT_END_OF_INPUT
                 if (totalStreamLength != C.LENGTH_UNSET.toLong() && currentPosition >= totalStreamLength) {
                     return C.RESULT_END_OF_INPUT
                 }
-                if (bytesToReadTotal != C.LENGTH_UNSET.toLong() && currentPosition >= (originalDataSpec!!.position + bytesToReadTotal)) {
+                if (bytesToReadTotal != C.LENGTH_UNSET.toLong() && currentPosition >= (spec.position + bytesToReadTotal)) {
                     return C.RESULT_END_OF_INPUT
                 }
 
                 try {
                     currentUpstream?.close()
                 } catch (_: Exception) {}
+                currentUpstream = null
 
                 val nextChunkLength = if (totalStreamLength != C.LENGTH_UNSET.toLong()) {
                     val remainingTotal = totalStreamLength - currentPosition
                     minOf(chunkSize, remainingTotal)
                 } else if (bytesToReadTotal != C.LENGTH_UNSET.toLong()) {
-                    val remainingTotal = (originalDataSpec!!.position + bytesToReadTotal) - currentPosition
+                    val remainingTotal = (spec.position + bytesToReadTotal) - currentPosition
                     minOf(chunkSize, remainingTotal)
                 } else {
                     chunkSize
@@ -136,7 +140,7 @@ class BoundedRangeDataSource(
                     return C.RESULT_END_OF_INPUT
                 }
 
-                val nextSpec = originalDataSpec!!.buildUpon()
+                val nextSpec = spec.buildUpon()
                     .setPosition(currentPosition)
                     .setLength(nextChunkLength)
                     .build()
@@ -145,18 +149,25 @@ class BoundedRangeDataSource(
                 var opened = false
 
                 while (attempts < 4 && !opened) {
+                    if (isClosed) return C.RESULT_END_OF_INPUT
                     attempts++
+                    var nextUpstream: DataSource? = null
                     try {
-                        val nextUpstream = upstreamFactory.createDataSource()
-                        listeners.forEach { nextUpstream.addTransferListener(it) }
-                        val chunkOpened = nextUpstream.open(nextSpec)
-                        currentUpstream = nextUpstream
+                        val ds = upstreamFactory.createDataSource()
+                        nextUpstream = ds
+                        listeners.forEach { ds.addTransferListener(it) }
+                        val chunkOpened = ds.open(nextSpec)
+                        if (isClosed) {
+                            runCatching { ds.close() }
+                            return C.RESULT_END_OF_INPUT
+                        }
+                        currentUpstream = ds
                         bytesRemainingInCurrentChunk = if (chunkOpened > 0) chunkOpened else nextChunkLength
                         readInCurrentChunk = 0L
                         opened = true
 
                         if (totalStreamLength == C.LENGTH_UNSET.toLong()) {
-                            val respHeaders = nextUpstream.responseHeaders
+                            val respHeaders = ds.responseHeaders
                             val crList = respHeaders["Content-Range"] ?: respHeaders["content-range"]
                             val cr = crList?.firstOrNull()
                             if (!cr.isNullOrBlank() && cr.contains("/")) {
@@ -165,9 +176,17 @@ class BoundedRangeDataSource(
                             }
                         }
                     } catch (e: Exception) {
+                        runCatching { nextUpstream?.close() }
+                        if (isClosed) return C.RESULT_END_OF_INPUT
+                        if (e is HttpDataSource.InvalidResponseCodeException &&
+                            e.responseCode == 416 &&
+                            currentPosition > spec.position
+                        ) {
+                            return C.RESULT_END_OF_INPUT
+                        }
                         val nonTransientHttp = e is HttpDataSource.InvalidResponseCodeException &&
-                            e.responseCode in setOf(403, 404, 410)
-                        if (nonTransientHttp || attempts >= 4 || isClosed) throw e
+                            e.responseCode in setOf(403, 404, 410, 416)
+                        if (nonTransientHttp || attempts >= 4) throw e
                         try {
                             val backoffMs = when (attempts) {
                                 1 -> 180L
@@ -181,10 +200,12 @@ class BoundedRangeDataSource(
                                 initCause(ie)
                             }
                         }
+                        if (isClosed) return C.RESULT_END_OF_INPUT
                     }
                 }
             }
 
+            if (isClosed) return C.RESULT_END_OF_INPUT
             val toRead = minOf(length.toLong(), bytesRemainingInCurrentChunk).toInt()
             val bytesRead = currentUpstream?.read(buffer, offset, toRead) ?: C.RESULT_END_OF_INPUT
 
@@ -192,22 +213,30 @@ class BoundedRangeDataSource(
                 bytesRemainingInCurrentChunk -= bytesRead
                 currentPosition += bytesRead
                 readInCurrentChunk += bytesRead
+                consecutiveEmptyChunks = 0
                 return bytesRead
             }
 
             // End of current bounded chunk: close it and advance to next chunk if more stream remains.
             bytesRemainingInCurrentChunk = 0L
+            if (isClosed) return C.RESULT_END_OF_INPUT
             if (totalStreamLength != C.LENGTH_UNSET.toLong() && currentPosition >= totalStreamLength) {
                 return C.RESULT_END_OF_INPUT
             }
-            if (bytesToReadTotal != C.LENGTH_UNSET.toLong() && currentPosition >= (originalDataSpec!!.position + bytesToReadTotal)) {
+            if (bytesToReadTotal != C.LENGTH_UNSET.toLong() && currentPosition >= (spec.position + bytesToReadTotal)) {
                 return C.RESULT_END_OF_INPUT
             }
-            if (totalStreamLength == C.LENGTH_UNSET.toLong() && readInCurrentChunk == 0L) {
-                return C.RESULT_END_OF_INPUT
+            if (readInCurrentChunk == 0L) {
+                consecutiveEmptyChunks++
+                if (totalStreamLength == C.LENGTH_UNSET.toLong() || consecutiveEmptyChunks >= 2) {
+                    return C.RESULT_END_OF_INPUT
+                }
+            } else {
+                consecutiveEmptyChunks = 0
             }
             readInCurrentChunk = 0L
         }
+        return C.RESULT_END_OF_INPUT
     }
 
     override fun getUri(): Uri? = currentUpstream?.uri ?: originalDataSpec?.uri

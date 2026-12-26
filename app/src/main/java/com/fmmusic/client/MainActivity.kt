@@ -70,6 +70,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -85,8 +86,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -94,6 +97,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
 import com.fmmusic.client.model.SearchMode
@@ -151,7 +155,6 @@ import com.fmmusic.client.ui.FmSnappySpringFloat
 import com.fmmusic.client.ui.FmSnappySpringIntOffset
 import com.fmmusic.client.ui.LocalArtworkShapeMode
 import com.fmmusic.client.ui.NextIcon
-import com.fmmusic.client.ui.iosGlassSurface
 import com.fmmusic.client.ui.rememberAppHaptics
 import com.fmmusic.client.ui.resolveAppFontFamily
 import com.fmmusic.client.ui.resolveAppFontScaleFactor
@@ -250,54 +253,84 @@ class MainActivity : ComponentActivity() {
                 themeMode = themeMode,
                 paletteStyle = paletteStyle
             ) {
-                val appPalette = LocalAppPalette.current
+                val appPalette = LocalDynamicPalette.current
                 val themeSpec = appPalette.theme
                 val primaryCol = appPalette.accent
                 val onPrimaryCol = appPalette.onAccent
-                val colorScheme = remember(themeSpec, primaryCol, onPrimaryCol, appPalette.accentContainer) {
-                    if (themeSpec.isLight) {
+                val view = LocalView.current
+                SideEffect {
+                    val window = (view.context as? Activity)?.window ?: return@SideEffect
+                    @Suppress("DEPRECATION")
+                    window.statusBarColor = appPalette.background.toArgb()
+                    @Suppress("DEPRECATION")
+                    window.navigationBarColor = appPalette.background.toArgb()
+                    WindowCompat.getInsetsController(window, view).apply {
+                        isAppearanceLightStatusBars = appPalette.isLight
+                        isAppearanceLightNavigationBars = appPalette.isLight
+                    }
+                }
+                val colorScheme = remember(appPalette) {
+                    if (appPalette.isLight) {
+                        val errCol = Color(0xFFB3261E)
+                        val onErrCol = Color(0xFFFFFFFF)
                         lightColorScheme(
-                            background = themeSpec.background,
-                            surface = themeSpec.surfaceCard,
-                            surfaceContainer = themeSpec.surfaceCard,
-                            surfaceContainerLow = themeSpec.surfaceLow,
-                            surfaceContainerHigh = themeSpec.surfaceElevated,
-                            surfaceContainerHighest = themeSpec.surfaceElevated,
-                            surfaceContainerLowest = themeSpec.background,
-                            surfaceVariant = themeSpec.surfaceCard,
+                            background = appPalette.background,
+                            surface = appPalette.surfaceCard,
+                            surfaceContainer = appPalette.surfaceCard,
+                            surfaceContainerLow = appPalette.surfaceLow,
+                            surfaceContainerHigh = appPalette.surfaceElevated,
+                            surfaceContainerHighest = appPalette.surfaceElevated,
+                            surfaceContainerLowest = appPalette.background,
+                            surfaceVariant = appPalette.surfaceCard,
                             surfaceTint = Color.Transparent,
                             primary = primaryCol,
                             onPrimary = onPrimaryCol,
                             primaryContainer = appPalette.accentContainer,
-                            onPrimaryContainer = themeSpec.textPrimary,
+                            onPrimaryContainer = appPalette.textPrimary,
                             secondary = primaryCol,
-                            secondaryContainer = themeSpec.surfaceElevated,
-                            onBackground = themeSpec.textPrimary,
-                            onSurface = themeSpec.textPrimary,
-                            onSurfaceVariant = themeSpec.textSecondary,
-                            outline = themeSpec.borderSubtle
+                            onSecondary = onPrimaryCol,
+                            secondaryContainer = appPalette.surfaceElevated,
+                            onSecondaryContainer = appPalette.textPrimary,
+                            onBackground = appPalette.textPrimary,
+                            onSurface = appPalette.textPrimary,
+                            onSurfaceVariant = appPalette.textSecondary,
+                            outline = appPalette.borderSubtle,
+                            outlineVariant = appPalette.borderSubtle.copy(alpha = 0.6f),
+                            error = errCol,
+                            onError = onErrCol,
+                            inverseSurface = appPalette.textPrimary,
+                            inverseOnSurface = appPalette.background
                         )
                     } else {
+                        val errCol = Color(0xFFFF8A80)
+                        val onErrCol = Color(0xFF1A0E0E)
                         darkColorScheme(
-                            background = themeSpec.background,
-                            surface = themeSpec.surfaceCard,
-                            surfaceContainer = themeSpec.surfaceCard,
-                            surfaceContainerLow = themeSpec.surfaceLow,
-                            surfaceContainerHigh = themeSpec.surfaceElevated,
-                            surfaceContainerHighest = themeSpec.surfaceElevated,
-                            surfaceContainerLowest = themeSpec.background,
-                            surfaceVariant = themeSpec.surfaceCard,
+                            background = appPalette.background,
+                            surface = appPalette.surfaceCard,
+                            surfaceContainer = appPalette.surfaceCard,
+                            surfaceContainerLow = appPalette.surfaceLow,
+                            surfaceContainerHigh = appPalette.surfaceElevated,
+                            surfaceContainerHighest = appPalette.surfaceElevated,
+                            surfaceContainerLowest = appPalette.background,
+                            surfaceVariant = appPalette.surfaceCard,
                             surfaceTint = Color.Transparent,
                             primary = primaryCol,
                             onPrimary = onPrimaryCol,
                             primaryContainer = appPalette.accentContainer,
-                            onPrimaryContainer = themeSpec.textPrimary,
+                            onPrimaryContainer = appPalette.textPrimary,
                             secondary = primaryCol,
-                            secondaryContainer = themeSpec.surfaceElevated,
-                            onBackground = themeSpec.textPrimary,
-                            onSurface = themeSpec.textPrimary,
-                            onSurfaceVariant = themeSpec.textSecondary,
-                            outline = themeSpec.borderSubtle
+                            onSecondary = onPrimaryCol,
+                            secondaryContainer = appPalette.surfaceElevated,
+                            onSecondaryContainer = appPalette.textPrimary,
+                            onBackground = appPalette.textPrimary,
+                            onSurface = appPalette.textPrimary,
+                            onSurfaceVariant = appPalette.textSecondary,
+                            outline = appPalette.borderSubtle,
+                            outlineVariant = appPalette.borderSubtle.copy(alpha = 0.6f),
+                            error = errCol,
+                            onError = onErrCol,
+                            inverseSurface = appPalette.textPrimary,
+                            inverseOnSurface = appPalette.background
                         )
                     }
                 }
@@ -329,10 +362,10 @@ class MainActivity : ComponentActivity() {
                 val baseDensity = LocalDensity.current
                 val scaledDensity = remember(baseDensity, fontScaleMode, densityScale) {
                     val fontMult = resolveAppFontScaleFactor(fontScaleMode)
-                    val densityMult = resolveDensityMultiplier(densityScale)
+                    val densityMult = resolveDensityMultiplier(densityScale).coerceAtLeast(0.5f)
                     Density(
                         density = baseDensity.density * densityMult,
-                        fontScale = baseDensity.fontScale * fontMult
+                        fontScale = baseDensity.fontScale * (fontMult / densityMult)
                     )
                 }
                 val appHaptics = rememberAppHaptics(hapticsEnabled)
@@ -555,8 +588,6 @@ private fun ModernMusicAppRoot(
     val sliderThickness by app.sliderThickness.collectAsState()
     val lyricsAnimStyle by app.lyricsAnimStyle.collectAsState()
     val playerActionsAtBottom by app.playerActionsAtBottom.collectAsState()
-    @Suppress("UNUSED_VARIABLE")
-    val swipeSongGesture by app.swipeSongGesture.collectAsState()
     val floatingBottomNav by app.floatingBottomNav.collectAsState()
     val slimBottomNav by app.slimBottomNav.collectAsState()
     val floatingTopBar by app.floatingTopBar.collectAsState()
@@ -734,6 +765,9 @@ private fun ModernMusicAppRoot(
     }
 
     // Notify equalizer controller of active audio session without blocking Main or attaching on Flat preset
+    LaunchedEffect(hasMedia) {
+        if (!hasMedia) showNowPlayingSheet = false
+    }
     LaunchedEffect(hasMedia, activeTrackId) {
         if (hasMedia) {
             delay(450L)
@@ -1011,9 +1045,9 @@ private fun ModernMusicAppRoot(
     }
     val onShareTrackCb = remember(context) { { track: MusicTrack -> shareTrackIntent(context, track) } }
 
-    val showLiquidBackdrop = playerBgStyle == "LIQUID" && !themeSpec.isLight && (hasMedia || themeSpec.isExpressive)
-    val isFloatingChrome = themeSpec.isLiquidGlass || floatingBottomNav
-    val useTransparentScaffold = themeSpec.isLiquidGlass || showLiquidBackdrop
+    val showLiquidBackdrop = playerBgStyle == "LIQUID" && !themeSpec.isLight && hasMedia
+    val isFloatingChrome = floatingBottomNav
+    val useTransparentScaffold = showLiquidBackdrop
 
     Box(
         modifier = Modifier
@@ -1298,11 +1332,12 @@ private fun ModernMusicAppRoot(
                 .navigationBarsPadding()
                 .padding(start = 24.dp, end = 24.dp, bottom = if (hasMedia) 158.dp else 88.dp)
         ) {
+            val toastPalette = LocalDynamicPalette.current
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF202024),
-                border = BorderStroke(1.dp, Color(0x14FFFFFF)),
-                shadowElevation = 0.dp
+                color = toastPalette.surfaceElevated,
+                border = BorderStroke(1.dp, toastPalette.borderSubtle),
+                shadowElevation = if (toastPalette.isLight) 4.dp else 0.dp
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1313,17 +1348,17 @@ private fun ModernMusicAppRoot(
                         modifier = Modifier
                             .size(22.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(LocalAppPalette.current.accent.copy(alpha = 0.25f)),
+                            .background(toastPalette.accent.copy(alpha = 0.22f)),
                         contentAlignment = Alignment.Center
                     ) {
                         MusicNoteLogo(
                             modifier = Modifier.size(14.dp),
-                            tint = LocalAppPalette.current.accent
+                            tint = toastPalette.accent
                         )
                     }
                     Text(
                         text = bottomPillMessage.orEmpty(),
-                        color = Color.White,
+                        color = toastPalette.textPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -1343,11 +1378,13 @@ private fun ModernMusicAppRoot(
                 .padding(start = 18.dp, end = 18.dp, bottom = if (hasMedia) 158.dp else 88.dp)
         ) {
             lastDownloadError?.let { dlErr ->
+                val toastPalette = LocalDynamicPalette.current
+                val errorColor = MaterialTheme.colorScheme.error
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF22181B),
-                    border = BorderStroke(1.dp, Color(0x38FF7B89)),
-                    shadowElevation = 0.dp
+                    color = toastPalette.surfaceElevated,
+                    border = BorderStroke(1.dp, errorColor.copy(alpha = 0.42f)),
+                    shadowElevation = if (toastPalette.isLight) 4.dp else 0.dp
                 ) {
                     Row(
                         modifier = Modifier
@@ -1359,7 +1396,7 @@ private fun ModernMusicAppRoot(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Download failed: ${dlErr.track.title}",
-                                color = Color.White,
+                                color = toastPalette.textPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -1367,7 +1404,7 @@ private fun ModernMusicAppRoot(
                             )
                             Text(
                                 text = dlErr.message,
-                                color = Color(0xFFFFA5B0),
+                                color = errorColor,
                                 fontSize = 11.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
@@ -1376,7 +1413,7 @@ private fun ModernMusicAppRoot(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(LocalAppPalette.current.accent)
+                                .background(toastPalette.accent)
                                 .clickable {
                                     app.retryDownload(dlErr.track)
                                     bottomPillMessage = "Retrying \"${dlErr.track.title}\"..."
@@ -1385,7 +1422,7 @@ private fun ModernMusicAppRoot(
                         ) {
                             Text(
                                 text = "Retry",
-                                color = LocalAppPalette.current.onAccent,
+                                color = toastPalette.onAccent,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1397,7 +1434,7 @@ private fun ModernMusicAppRoot(
                                 .clickable { app.clearLastDownloadError() },
                             contentAlignment = Alignment.Center
                         ) {
-                            CloseIcon(modifier = Modifier.size(13.dp), tint = Color(0xCCFFFFFF))
+                            CloseIcon(modifier = Modifier.size(13.dp), tint = toastPalette.textSecondary)
                         }
                     }
                 }
@@ -1836,24 +1873,20 @@ private fun FloatingMiniPlayerCard(
     val expandThresholdPx = remember(density) { with(density) { 56.dp.toPx() } }
     var thresholdHapticFired by remember { mutableStateOf(false) }
 
-    val isGlass = palette.isLiquidGlass
-    val isExpressiveMini = !isGlass && miniPlayerType != "MODERN" && miniPlayerType != "VINTAGE"
-    val cornerRadius = when {
-        isGlass -> 30.dp
-        miniPlayerType == "MODERN" -> 18.dp
-        miniPlayerType == "VINTAGE" -> 10.dp
+    val isExpressiveMini = miniPlayerType != "MODERN" && miniPlayerType != "VINTAGE"
+    val cornerRadius = when (miniPlayerType) {
+        "MODERN" -> 18.dp
+        "VINTAGE" -> 10.dp
         else -> 26.dp
     }
-    val horizontalPad = when {
-        isGlass -> 14.dp
-        miniPlayerType == "MODERN" -> 12.dp
-        miniPlayerType == "VINTAGE" -> 8.dp
+    val horizontalPad = when (miniPlayerType) {
+        "MODERN" -> 12.dp
+        "VINTAGE" -> 8.dp
         else -> 14.dp
     }
-    val artCornerRadius = when {
-        isGlass -> 10.dp
-        miniPlayerType == "MODERN" -> 10.dp
-        miniPlayerType == "VINTAGE" -> 6.dp
+    val artCornerRadius = when (miniPlayerType) {
+        "MODERN" -> 10.dp
+        "VINTAGE" -> 6.dp
         else -> 14.dp
     }
     val cardShape = remember(cornerRadius) { MorphSafeRoundedCornerShape(cornerRadius) }
@@ -1866,17 +1899,10 @@ private fun FloatingMiniPlayerCard(
 
     val miniModifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = horizontalPad, vertical = if (isGlass) 4.dp else 2.dp)
-        .then(
-            if (isGlass) {
-                Modifier.iosGlassSurface(cardShape, palette, elevated = true)
-            } else {
-                Modifier
-                    .clip(cardShape)
-                    .background(palette.miniPlayerBg, shape = cardShape)
-                    .border(width = 1.dp, color = palette.borderSubtle, shape = cardShape)
-            }
-        )
+        .padding(horizontal = horizontalPad, vertical = 2.dp)
+        .clip(cardShape)
+        .background(palette.miniPlayerBg, shape = cardShape)
+        .border(width = 1.dp, color = palette.borderSubtle, shape = cardShape)
         .graphicsLayer {
             val dx = dragOffsetX.value
             translationX = dx
@@ -1941,13 +1967,13 @@ private fun FloatingMiniPlayerCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (isGlass || isExpressiveMini) 12.dp else 14.dp, vertical = 8.dp),
+                .padding(horizontal = if (isExpressiveMini) 12.dp else 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             TrackArtworkImage(
                 url = track.resolvedThumbnailUrl,
                 contentDescription = track.title,
-                modifier = Modifier.size(if (isGlass) 42.dp else 44.dp),
+                modifier = Modifier.size(44.dp),
                 cornerRadius = artCornerRadius,
                 showBorder = false
             )
@@ -1973,42 +1999,6 @@ private fun FloatingMiniPlayerCard(
             Spacer(modifier = Modifier.width(4.dp))
 
             when {
-                isGlass -> {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .springClickable(pressedScale = 0.94f, haptic = false) {
-                                appHaptics.perform(HapticEvent.PRESS)
-                                onTogglePlay()
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (state.isBuffering) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                color = palette.textPrimary,
-                                strokeWidth = 2.dp
-                            )
-                        } else if (state.isPlaying) {
-                            PauseIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
-                        } else {
-                            PlayIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .springClickable(pressedScale = 0.94f, haptic = false) {
-                                appHaptics.perform(HapticEvent.PRESS)
-                                playbackManager.next()
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        NextIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
-                    }
-                }
                 isExpressiveMini -> {
                     Box(
                         modifier = Modifier
@@ -2167,80 +2157,6 @@ private fun MaterialBottomNavBar(
 ) {
     val palette = LocalAppPalette.current
     val appHaptics = LocalAppHaptics.current
-
-    if (palette.isLiquidGlass) {
-        val dockShape = remember { RoundedCornerShape(34.dp) }
-        val activePillShape = remember { RoundedCornerShape(28.dp) }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .iosGlassSurface(dockShape, palette, elevated = true)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                NavigationTab.entries.forEach { tab ->
-                    val selected = tab == currentTab
-                    val iconScale by animateFloatAsState(
-                        targetValue = if (selected) 1.05f else 1f,
-                        animationSpec = FmSnappySpringFloat,
-                        label = "tabScaleGlass"
-                    )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(activePillShape)
-                            .background(
-                                color = if (selected) palette.accentContainer else Color.Transparent,
-                                shape = activePillShape
-                            )
-                            .springClickable(pressedScale = 0.96f, haptic = false) {
-                                appHaptics.perform(HapticEvent.SEGMENT_TICK)
-                                onSelectTab(tab)
-                            }
-                            .padding(vertical = if (slimBottomNav) 10.dp else 7.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        val iconTint = if (selected) palette.textPrimary else palette.textSecondary
-                        Box(modifier = Modifier.graphicsLayer { scaleX = iconScale; scaleY = iconScale }) {
-                            when (tab) {
-                                NavigationTab.HOME -> HomeIcon(
-                                    modifier = Modifier.size(if (slimBottomNav) 22.dp else 21.dp),
-                                    tint = iconTint,
-                                    isFilled = selected
-                                )
-                                NavigationTab.SEARCH -> SearchIcon(
-                                    modifier = Modifier.size(if (slimBottomNav) 22.dp else 21.dp),
-                                    tint = iconTint
-                                )
-                                NavigationTab.LIBRARY -> LibraryIcon(
-                                    modifier = Modifier.size(if (slimBottomNav) 22.dp else 21.dp),
-                                    tint = iconTint,
-                                    isFilled = selected
-                                )
-                            }
-                        }
-                        if (!slimBottomNav) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = tab.label,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = iconTint
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        return
-    }
 
     if (floatingBottomNav) {
         val capsuleHeight = if (slimBottomNav) 54.dp else 64.dp
@@ -2529,7 +2445,7 @@ private fun AmbientBackdropHost(
         playbackManager.state.map { it.currentTrack?.resolvedThumbnailUrl }.distinctUntilChanged()
     }.collectAsState(initial = playbackManager.state.value.currentTrack?.resolvedThumbnailUrl)
 
-    val showLiquid = playerBgStyle == "LIQUID" && !palette.isLight && (hasMedia || palette.isExpressive)
+    val showLiquid = playerBgStyle == "LIQUID" && !palette.isLight && hasMedia
     if (showLiquid) {
         var currentBitmap by remember { mutableStateOf<Bitmap?>(null) }
         var previousBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -2580,7 +2496,7 @@ private fun AmbientBackdropHost(
         }
     } else {
         AmbientBackdrop(
-            visible = palette.isLiquidGlass && hasMedia && palette.isDynamicActive,
+            visible = !palette.isLight && hasMedia && palette.isDynamicActive,
             topColor = palette.ambientTop,
             midColor = palette.ambientMid
         )
@@ -2598,8 +2514,8 @@ private fun AmbientBackdrop(
     val animMid by animateColorAsState(midColor, tween(450), label = "ambMid")
     val ambientBrush = remember(animTop, animMid) {
         Brush.verticalGradient(
-            0.0f to animTop.copy(alpha = 0.68f),
-            0.52f to animMid.copy(alpha = 0.28f),
+            0.0f to animTop.copy(alpha = 0.28f),
+            0.52f to animMid.copy(alpha = 0.12f),
             1.0f to Color.Transparent
         )
     }

@@ -1152,6 +1152,7 @@ private fun WrappedPagerContent(
     onPlayTrack: (MusicTrack) -> Unit,
     onShareSummary: ((Bitmap) -> Unit)?
 ) {
+    val palette = LocalDynamicPalette.current
     val haptics = LocalAppHaptics.current
     val scope = rememberCoroutineScope()
     val chapters = WrappedChapter.entries
@@ -1239,7 +1240,7 @@ private fun WrappedPagerContent(
                         .height(4.dp)
                         .clip(CircleShape)
                         .background(
-                            if (isReached) accentColor else Color.White.copy(alpha = 0.22f)
+                            if (isReached) accentColor else palette.textPrimary.copy(alpha = 0.22f)
                         )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -2134,6 +2135,7 @@ private fun WrappedPatternBackground(
 ) {
     val path = remember { Path() }
     Canvas(modifier = modifier) {
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
         when (pattern) {
             WrappedPattern.CHEVRONS -> drawChevronsPattern(tint, phase, path)
             WrappedPattern.DIAL -> drawDialPattern(tint, phase)
@@ -2276,6 +2278,7 @@ private fun DrawScope.drawStripesPattern(tint: Color, phase: Float) {
 private fun DrawScope.drawWavesPattern(tint: Color, phase: Float, path: Path) {
     val w = size.width
     val h = size.height
+    if (w <= 0f || h <= 0f) return
     val waveCount = 7
     val phaseRad = phase * 2.0 * PI
     val stroke = Stroke(width = 5f, cap = StrokeCap.Round)

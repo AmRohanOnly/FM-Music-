@@ -113,7 +113,7 @@ fun SearchScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (palette.isLiquidGlass) Color.Transparent else palette.background)
+            .background(palette.background)
     ) {
         // Title + Floating Pill Search Field
         Column(
@@ -122,36 +122,20 @@ fun SearchScreen(
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             if (floatingTopBar) {
-                if (palette.isLiquidGlass) {
-                    Box(
-                        modifier = Modifier
-                            .liquidGlassSurface(RoundedCornerShape(50), palette, elevated = true)
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = "Search",
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.2).sp,
-                            color = palette.textPrimary
-                        )
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (palette.isLight) palette.surfaceCard.copy(alpha = 0.94f) else palette.surfaceElevated.copy(alpha = 0.90f),
-                        border = BorderStroke(1.dp, palette.borderSubtle),
-                        shadowElevation = if (palette.isLight) 4.dp else 6.dp
-                    ) {
-                        Text(
-                            text = "Search",
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.2).sp,
-                            color = palette.textPrimary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
-                    }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (palette.isLight) palette.surfaceCard.copy(alpha = 0.94f) else palette.surfaceElevated.copy(alpha = 0.90f),
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    shadowElevation = if (palette.isLight) 4.dp else 6.dp
+                ) {
+                    Text(
+                        text = "Search",
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.2).sp,
+                        color = palette.textPrimary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
                 }
             } else {
                 Text(
@@ -233,35 +217,18 @@ fun SearchScreen(
                 }
             }
 
-            if (floatingTopBar && palette.isLiquidGlass) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(RoundedCornerShape(50), palette, elevated = true)
-                        .then(
-                            if (query.isNotBlank() || isSearchFocused) {
-                                Modifier.border(1.dp, searchPillBorder, RoundedCornerShape(50))
-                            } else {
-                                Modifier
-                            }
-                        )
-                ) {
-                    searchPillContent()
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(50),
+                color = if (floatingTopBar && !palette.isLight) palette.surfaceElevated.copy(alpha = 0.92f) else palette.surfaceCard,
+                border = BorderStroke(1.dp, searchPillBorder),
+                shadowElevation = if (floatingTopBar) {
+                    if (palette.isLight) 4.dp else 6.dp
+                } else {
+                    0.dp
                 }
-            } else {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(50),
-                    color = if (floatingTopBar && !palette.isLight) palette.surfaceElevated.copy(alpha = 0.92f) else palette.surfaceCard,
-                    border = BorderStroke(1.dp, searchPillBorder),
-                    shadowElevation = if (floatingTopBar) {
-                        if (palette.isLight) 4.dp else 6.dp
-                    } else {
-                        0.dp
-                    }
-                ) {
-                    searchPillContent()
-                }
+            ) {
+                searchPillContent()
             }
 
             // Search Mode toggle (Songs vs YouTube) — ONLY visible when search is focused or active
@@ -326,56 +293,6 @@ fun SearchScreen(
             }
         }
 
-        if (query.trim().length >= 2 && suggestions.isNotEmpty()) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 12.dp),
-                shape = RoundedCornerShape(18.dp),
-                color = palette.surfaceCard,
-                border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle)
-            ) {
-                val visibleSuggestions = suggestions.take(6)
-                Column {
-                    visibleSuggestions.forEachIndexed { idx, suggestion ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    haptics.perform(HapticEvent.PRESS)
-                                    keyboardController?.hide()
-                                    onQueryChange(suggestion)
-                                    onSelectSuggestion(suggestion)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SearchIcon(modifier = Modifier.size(15.dp), tint = palette.textMuted)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = suggestion,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = palette.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        if (idx < visibleSuggestions.lastIndex) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(0.5.dp)
-                                    .background(palette.borderSubtle)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         // Dynamic Most-Listened Artists Chips (hidden when disabled or no listening history yet)
         if (showTopArtistChips && topArtistChips.isNotEmpty()) {
             LazyRow(
@@ -436,6 +353,58 @@ fun SearchScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomContentPadding + 24.dp)
         ) {
+            if (query.trim().length >= 2 && suggestions.isNotEmpty()) {
+                item(key = "srch_suggestions") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 12.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        color = palette.surfaceCard,
+                        border = BorderStroke(1.dp, palette.borderSubtle)
+                    ) {
+                        val visibleSuggestions = suggestions.take(6)
+                        Column {
+                            visibleSuggestions.forEachIndexed { idx, suggestion ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            haptics.perform(HapticEvent.PRESS)
+                                            keyboardController?.hide()
+                                            onQueryChange(suggestion)
+                                            onSelectSuggestion(suggestion)
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    SearchIcon(modifier = Modifier.size(15.dp), tint = palette.textMuted)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = suggestion,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (idx < visibleSuggestions.lastIndex) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(0.5.dp)
+                                            .background(palette.borderSubtle)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (query.isBlank() && recentSearches.isNotEmpty()) {
                 item(key = "srch_recent_hdr") {
                     Text(
@@ -452,16 +421,9 @@ fun SearchScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .then(
-                                if (palette.isLiquidGlass) {
-                                    Modifier.liquidGlassSurface(RoundedCornerShape(20.dp), palette)
-                                } else {
-                                    Modifier
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .background(palette.surfaceCard)
-                                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(20.dp))
-                                }
-                            )
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(palette.surfaceCard)
+                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(20.dp))
                     ) {
                         Column {
                             visibleRecents.forEachIndexed { idx, recent ->
@@ -700,7 +662,9 @@ fun SearchScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 14.dp)
-                            .liquidGlassSurface(RoundedCornerShape(14.dp), palette)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.surfaceCard)
+                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
                             .padding(18.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

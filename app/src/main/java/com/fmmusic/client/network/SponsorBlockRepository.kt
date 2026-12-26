@@ -2,15 +2,17 @@ package com.fmmusic.client.network
 
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import java.net.URLEncoder
 
 data class SponsorSkipSegment(
@@ -33,10 +35,10 @@ object SponsorBlockRepository {
                 val obj = el as? JsonObject ?: continue
                 val seg = obj["segment"] as? JsonArray ?: continue
                 if (seg.size < 2) continue
-                val startSec = seg[0].jsonPrimitive.doubleOrNull ?: continue
-                val endSec = seg[1].jsonPrimitive.doubleOrNull ?: continue
-                if (endSec - startSec < 1.5) continue
-                val cat = obj["category"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "music_offtopic" }
+                val startSec = (seg[0] as? JsonPrimitive)?.doubleOrNull ?: continue
+                val endSec = (seg[1] as? JsonPrimitive)?.doubleOrNull ?: continue
+                if (!startSec.isFinite() || !endSec.isFinite() || endSec - startSec < 1.5) continue
+                val cat = (obj["category"] as? JsonPrimitive)?.contentOrNull.orEmpty().ifBlank { "music_offtopic" }
                 add(
                     SponsorSkipSegment(
                         startMs = (startSec * 1000.0).toLong().coerceAtLeast(0L),
@@ -72,14 +74,32 @@ object SponsorBlockRepository {
 
         val categories = URLEncoder.encode("""["music_offtopic","intro","outro"]""", "UTF-8")
         val url = "https://sponsor.ajay.app/api/skipSegments?videoID=${URLEncoder.encode(cleanId, "UTF-8")}&categories=$categories"
-        val body = runCatching {
+        val result = try {
             withTimeoutOrNull(3500L) {
-                SharedNetworkClient.httpClient.get(url).bodyAsText()
+                val resp = SharedNetworkClient.httpClient.get(url)
+                when (resp.status) {
+                    HttpStatusCode.OK -> {
+                        val body = resp.bodyAsText().trim()
+                        if (body.startsWith("[")) {
+                            parseSegmentsJson(body) to true
+                        } else {
+                            emptyList<SponsorSkipSegment>() to false
+                        }
+                    }
+                    HttpStatusCode.NotFound -> emptyList<SponsorSkipSegment>() to true
+                    else -> emptyList<SponsorSkipSegment>() to false
+                }
             }
-        }.getOrNull() ?: return@withContext emptyList()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return@withContext emptyList()
 
-        val parsed = parseSegmentsJson(body)
-        cache[cleanId] = parsed
+        val (parsed, shouldCache) = result
+        if (shouldCache) {
+            cache[cleanId] = parsed
+        }
         parsed
     }
 }

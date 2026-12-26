@@ -636,6 +636,7 @@ fun LyricsSharePreviewDialog(
     onDismiss: () -> Unit,
     onShareBitmap: (Bitmap) -> Unit
 ) {
+    val palette = LocalAppPalette.current
     var selectedStyle by remember { mutableStateOf(LyricsShareCardStyle.EDITORIAL) }
     val cleanedLines = remember(selectedLines) {
         selectedLines.map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty {
@@ -661,8 +662,8 @@ fun LyricsSharePreviewDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 24.dp),
             shape = RoundedCornerShape(28.dp),
-            color = Color(0xFF121318),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f))
+            color = palette.surfaceElevated,
+            border = BorderStroke(1.dp, palette.borderSubtle)
         ) {
             Column(
                 modifier = Modifier
@@ -678,7 +679,7 @@ fun LyricsSharePreviewDialog(
                 ) {
                     Text(
                         text = "Share lyrics",
-                        color = Color.White,
+                        color = palette.textPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -686,13 +687,14 @@ fun LyricsSharePreviewDialog(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f))
+                            .background(palette.surfaceCard)
+                            .border(1.dp, palette.borderSubtle, CircleShape)
                             .clickable(onClick = onDismiss),
                         contentAlignment = Alignment.Center
                     ) {
                         CloseIcon(
                             modifier = Modifier.size(15.dp),
-                            tint = Color.White.copy(alpha = 0.85f)
+                            tint = palette.textSecondary
                         )
                     }
                 }
@@ -720,13 +722,13 @@ fun LyricsSharePreviewDialog(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(
-                                    if (isSelected) accentColor.copy(alpha = 0.24f)
-                                    else Color.White.copy(alpha = 0.06f)
+                                    if (isSelected) accentColor.copy(alpha = if (palette.isLight) 0.20f else 0.24f)
+                                    else palette.surfaceCard
                                 )
                                 .border(
                                     width = 1.dp,
                                     color = if (isSelected) accentColor.copy(alpha = 0.8f)
-                                    else Color.White.copy(alpha = 0.12f),
+                                    else palette.borderSubtle,
                                     shape = RoundedCornerShape(14.dp)
                                 )
                                 .clickable { selectedStyle = cardStyle }
@@ -735,7 +737,7 @@ fun LyricsSharePreviewDialog(
                         ) {
                             Text(
                                 text = cardStyle.label,
-                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.72f),
+                                color = if (isSelected) palette.textPrimary else palette.textSecondary,
                                 fontSize = 13.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                 maxLines = 1,
@@ -753,14 +755,15 @@ fun LyricsSharePreviewDialog(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(18.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
+                            .background(palette.surfaceCard)
+                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(18.dp))
                             .clickable(onClick = onDismiss)
                             .padding(horizontal = 20.dp, vertical = 14.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "Cancel",
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = palette.textSecondary,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -1281,28 +1284,36 @@ private fun renderLyricsShareBitmap(
     canvas.drawText(ellipsizedTitle, metaLeft, headerTop + 48f, titlePaint)
     canvas.drawText(ellipsizedArtist, metaLeft, headerTop + 92f, artistPaint)
 
+    // Compute footer boundary early so long lyrics and accent bar stay clipped cleanly above it.
+    val dividerY = height - footerHeight.toFloat()
+    val lyricsBottomLimit = (dividerY - 24f).coerceAtLeast(lyricsTop)
+
     // Editorial accent rule alongside the lyrics block.
     if (hasBar) {
-        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentArgb
+        val barTop = lyricsTop + 6f
+        val barBottom = (lyricsTop + lyricLayout.height - 4f).coerceAtMost(lyricsBottomLimit)
+        if (barBottom > barTop) {
+            val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accentArgb
+            }
+            val barRect = RectF(
+                outerPad,
+                barTop,
+                outerPad + 9f,
+                barBottom
+            )
+            canvas.drawRoundRect(barRect, 4.5f, 4.5f, barPaint)
         }
-        val barRect = RectF(
-            outerPad,
-            lyricsTop + 6f,
-            outerPad + 9f,
-            lyricsTop + lyricLayout.height - 4f
-        )
-        canvas.drawRoundRect(barRect, 4.5f, 4.5f, barPaint)
     }
 
-    // Lyrics body via API 24+ StaticLayout.Builder.
+    // Lyrics body via API 24+ StaticLayout.Builder, clipped strictly above footer divider.
     canvas.save()
+    canvas.clipRect(0f, lyricsTop, width.toFloat(), lyricsBottomLimit)
     canvas.translate(outerPad + barOffset, lyricsTop)
     lyricLayout.draw(canvas)
     canvas.restore()
 
     // Footer divider & FM Music brand mark (zero third-party labels).
-    val dividerY = height - footerHeight.toFloat()
     val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = AndroidColor.argb(38, 255, 255, 255)
         strokeWidth = 2f

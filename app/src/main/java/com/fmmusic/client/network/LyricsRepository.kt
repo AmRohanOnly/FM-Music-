@@ -13,6 +13,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -20,6 +21,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -126,13 +128,20 @@ object LyricsRepository {
     fun timePlainLines(lines: List<String>, durationMs: Long): List<SyncedLyricLine> {
         val cleaned = lines.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleaned.isEmpty()) return emptyList()
-        val safeDur = durationMs.coerceAtLeast(120_000L)
+        val safeDur = durationMs.coerceAtLeast(30_000L)
         val introOffsetMs = (safeDur * 0.06).toLong().coerceAtMost(10_000L)
-        val usableDur = (safeDur - introOffsetMs).coerceAtLeast(60_000L)
-        val step = ((usableDur * 0.90) / cleaned.size).toLong().coerceAtLeast(2500L)
+        val maxEndMs = (safeDur - 1500L).coerceAtLeast(introOffsetMs)
+        val usableDur = (maxEndMs - introOffsetMs).coerceAtLeast(1_000L)
+        val rawStep = ((usableDur * 0.90) / cleaned.size).toLong()
+        val maxStepForFit = if (cleaned.size > 1) {
+            (usableDur / (cleaned.size - 1)).coerceAtLeast(1L)
+        } else {
+            rawStep.coerceAtLeast(1L)
+        }
+        val step = rawStep.coerceAtMost(maxStepForFit).coerceAtLeast(1L)
         return cleaned.mapIndexed { idx, line ->
             SyncedLyricLine(
-                timestampMs = (introOffsetMs + idx * step).coerceAtMost((safeDur - 1500L).coerceAtLeast(0L)),
+                timestampMs = (introOffsetMs + idx * step).coerceAtMost(maxEndMs),
                 text = line
             )
         }
@@ -161,7 +170,7 @@ object LyricsRepository {
             cache[localizedCacheKey]?.let { return@withContext it }
             cache[rawCacheKey]?.let { baseCached ->
                 val transformed = transformLyricsLanguage(baseCached, languageMode)
-                if (transformed.found) {
+                if (transformed.found && transformed.languageMode == languageMode) {
                     cache[localizedCacheKey] = transformed
                 }
                 return@withContext transformed
@@ -173,8 +182,8 @@ object LyricsRepository {
             }
         }
 
-        val durationSec = ((totalDurationMs.takeIf { it > 0L } ?: (track.durationSeconds * 1000L)) / 1000L)
-            .coerceAtLeast(0L)
+        val effectiveDurationMs = totalDurationMs.takeIf { it > 0L } ?: (track.durationSeconds * 1000L)
+        val durationSec = (effectiveDurationMs / 1000L).coerceAtLeast(0L)
         val videoId = if (!customTitle.isNullOrBlank()) {
             ""
         } else {
@@ -189,7 +198,7 @@ object LyricsRepository {
                 cache[rawCacheKey] = base
             }
             val localized = transformLyricsLanguage(base, languageMode)
-            if (localized.found) {
+            if (localized.found && localized.languageMode == languageMode) {
                 cache[localizedCacheKey] = localized
             }
             return localized
@@ -201,7 +210,7 @@ object LyricsRepository {
                 title = cleanTitle,
                 artist = cleanArtist,
                 durationSec = durationSec,
-                durationMs = totalDurationMs
+                durationMs = effectiveDurationMs
             )
         } else {
             null
@@ -216,7 +225,7 @@ object LyricsRepository {
                 title = cleanTitle,
                 artist = cleanArtist,
                 durationSec = 0L,
-                durationMs = totalDurationMs
+                durationMs = effectiveDurationMs
             )
         } else {
             null
@@ -232,8 +241,9 @@ object LyricsRepository {
                 artistNameParam = cleanArtist,
                 freeQuery = null,
                 expectedTitle = cleanTitle,
+                expectedArtist = cleanArtist,
                 targetDurationSec = durationSec,
-                durationMs = totalDurationMs
+                durationMs = effectiveDurationMs
             )
         } else {
             null
@@ -248,16 +258,18 @@ object LyricsRepository {
             artistNameParam = null,
             freeQuery = if (cleanArtist.isNotBlank()) "$cleanTitle $cleanArtist" else cleanTitle,
             expectedTitle = cleanTitle,
+            expectedArtist = cleanArtist,
             targetDurationSec = durationSec,
-            durationMs = totalDurationMs
+            durationMs = effectiveDurationMs
         ) ?: if (cleanArtist.isNotBlank()) {
             queryLrclibSearch(
                 trackNameParam = null,
                 artistNameParam = null,
                 freeQuery = cleanTitle,
                 expectedTitle = cleanTitle,
+                expectedArtist = cleanArtist,
                 targetDurationSec = durationSec,
-                durationMs = totalDurationMs
+                durationMs = effectiveDurationMs
             )
         } else {
             null
@@ -271,7 +283,7 @@ object LyricsRepository {
             title = cleanTitle,
             artist = cleanArtist,
             durationSec = durationSec,
-            durationMs = totalDurationMs
+            durationMs = effectiveDurationMs
         )
         if (lyricsPlusResult != null && lyricsPlusResult.isTimeSynced) {
             return@withContext resolveAndCache(lyricsPlusResult)
@@ -279,7 +291,7 @@ object LyricsRepository {
 
         // 5. YouTube Music official lyrics (InnerTube next -> MPLYt browse)
         val ytmResult = if (videoId.isNotBlank()) {
-            queryYouTubeMusicLyrics(videoId = videoId, durationMs = totalDurationMs)
+            queryYouTubeMusicLyrics(videoId = videoId, durationMs = effectiveDurationMs)
         } else {
             null
         }
@@ -292,7 +304,7 @@ object LyricsRepository {
             title = cleanTitle,
             artist = cleanArtist,
             durationSec = durationSec,
-            durationMs = totalDurationMs
+            durationMs = effectiveDurationMs
         )
         if (neteaseResult != null && neteaseResult.isTimeSynced) {
             return@withContext resolveAndCache(neteaseResult)
@@ -314,7 +326,7 @@ object LyricsRepository {
         val lyristResult = queryLyristLyrics(
             title = cleanTitle,
             artist = cleanArtist,
-            durationMs = totalDurationMs
+            durationMs = effectiveDurationMs
         )
         if (lyristResult != null) {
             return@withContext resolveAndCache(lyristResult)
@@ -324,7 +336,7 @@ object LyricsRepository {
         val ovhResult = queryLyricsOvh(
             artist = cleanArtist,
             title = cleanTitle,
-            durationMs = totalDurationMs
+            durationMs = effectiveDurationMs
         )
         if (ovhResult != null) {
             return@withContext resolveAndCache(ovhResult)
@@ -334,7 +346,7 @@ object LyricsRepository {
         val geniusResult = queryGeniusLyrics(
             title = cleanTitle,
             artist = cleanArtist,
-            durationMs = totalDurationMs
+            durationMs = effectiveDurationMs
         )
         if (geniusResult != null) {
             return@withContext resolveAndCache(geniusResult)
@@ -342,7 +354,7 @@ object LyricsRepository {
 
         // 10. Embedded track lyrics fallback
         if (track.lyrics.isNotEmpty()) {
-            val localTimed = timePlainLines(track.lyrics, totalDurationMs)
+            val localTimed = timePlainLines(track.lyrics, effectiveDurationMs)
             val res = LyricsResult(
                 found = true,
                 provider = "Embedded",
@@ -432,6 +444,8 @@ object LyricsRepository {
                 }.bodyAsText()
             } ?: return null
             parseLyricsPlusJson(body, durationMs)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -459,6 +473,8 @@ object LyricsRepository {
             val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
             if (obj["statusCode"] != null) return null
             parseLrclibItem(obj, durationMs)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -469,6 +485,7 @@ object LyricsRepository {
         artistNameParam: String?,
         freeQuery: String?,
         expectedTitle: String,
+        expectedArtist: String = artistNameParam.orEmpty(),
         targetDurationSec: Long,
         durationMs: Long
     ): LyricsResult? {
@@ -494,26 +511,30 @@ object LyricsRepository {
 
             val candidates = arr.mapNotNull { el -> runCatching { el.jsonObject }.getOrNull() }
                 .filter { obj ->
-                    val candidateTitle = obj["trackName"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    matchesTitleLoosely(expectedTitle, candidateTitle)
+                    val candidateTitle = (obj["trackName"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    if (!matchesTitleStrictly(expectedTitle, candidateTitle)) return@filter false
+                    val candidateArtist = (obj["artistName"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    if (expectedArtist.isNotBlank() && !matchesArtist(expectedArtist, candidateArtist)) return@filter false
+                    val candDur = (obj["duration"] as? JsonPrimitive)?.doubleOrNull?.toLong() ?: 0L
+                    isDurationDeltaAcceptable(targetDurationSec, candDur)
                 }
-                .ifEmpty { arr.mapNotNull { el -> runCatching { el.jsonObject }.getOrNull() } }
+            if (candidates.isEmpty()) return null
 
             val syncedCandidates = candidates.filter { obj ->
-                !obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+                !(obj["syncedLyrics"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()
             }
             val pool = if (syncedCandidates.isNotEmpty()) {
                 syncedCandidates
             } else {
                 candidates.filter { obj ->
-                    !obj["plainLyrics"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+                    !(obj["plainLyrics"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()
                 }
             }
             if (pool.isEmpty()) return null
 
             val best = if (targetDurationSec > 0L) {
                 pool.minByOrNull { item ->
-                    val dur = item["duration"]?.jsonPrimitive?.doubleOrNull?.toLong() ?: targetDurationSec
+                    val dur = (item["duration"] as? JsonPrimitive)?.doubleOrNull?.toLong() ?: targetDurationSec
                     abs(dur - targetDurationSec)
                 }
             } else {
@@ -521,20 +542,47 @@ object LyricsRepository {
             } ?: return null
 
             parseLrclibItem(best, durationMs)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun matchesTitleLoosely(expected: String, candidate: String): Boolean {
-        val normExp = expected.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").trim()
-        val normCand = candidate.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").trim()
-        if (normExp.isBlank() || normCand.isBlank()) return true
+    private fun matchesTitleStrictly(expected: String, candidate: String): Boolean {
+        val normExp = expected.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+        val normCand = candidate.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+        if (normExp.isBlank() || normCand.isBlank()) return false
+        if (normExp == normCand) return true
+        val minLen = minOf(normExp.length, normCand.length).toDouble()
+        val maxLen = maxOf(normExp.length, normCand.length).toDouble()
+        if (minLen >= 4.0 && minLen / maxLen >= 0.45 && (normCand.contains(normExp) || normExp.contains(normCand))) {
+            return true
+        }
+        val expTokens = normExp.split(" ").filter { it.length >= 2 }.toSet()
+        if (expTokens.isEmpty()) return normCand.contains(normExp)
+        val candTokens = normCand.split(" ").filter { it.length >= 2 }.toSet()
+        val hits = expTokens.count { it in candTokens }
+        return hits.toDouble() / expTokens.size.toDouble() >= 0.6
+    }
+
+    private fun matchesArtist(expected: String, candidate: String): Boolean {
+        val normExp = expected.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+        val normCand = candidate.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+        if (normExp.isBlank()) return true
+        if (normCand.isBlank()) return false
         if (normCand.contains(normExp) || normExp.contains(normCand)) return true
-        val expTokens = normExp.split(Regex("""\s+""")).filter { it.length >= 2 }.toSet()
-        if (expTokens.isEmpty()) return true
-        val candTokens = normCand.split(Regex("""\s+""")).toSet()
-        return expTokens.count { it in candTokens } >= 1
+        val stop = setOf("the", "and", "feat", "ft", "with")
+        val expTokens = normExp.split(" ").filter { it.length >= 2 && it !in stop }.toSet()
+        if (expTokens.isEmpty()) return false
+        val candTokens = normCand.split(" ").filter { it.length >= 2 && it !in stop }.toSet()
+        return expTokens.count { it in candTokens }.toDouble() / expTokens.size.toDouble() >= 0.5
+    }
+
+    private fun isDurationDeltaAcceptable(targetSec: Long, candidateSec: Long): Boolean {
+        if (targetSec <= 0L || candidateSec <= 0L) return true
+        val maxDelta = minOf(60L, maxOf(25L, (targetSec * 0.25).toLong()))
+        return abs(candidateSec - targetSec) <= maxDelta
     }
 
     private fun parseLrclibItem(obj: JsonObject, durationMs: Long): LyricsResult? {
@@ -580,6 +628,8 @@ object LyricsRepository {
                 syncedLines = timePlainLines(plain, durationMs),
                 plainLines = plain
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -686,6 +736,8 @@ object LyricsRepository {
                 syncedLines = timePlainLines(lines, durationMs),
                 plainLines = lines
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -737,12 +789,23 @@ object LyricsRepository {
             val root = runCatching { json.parseToJsonElement(searchBody).jsonObject }.getOrNull() ?: return null
             val songs = root["result"]?.jsonObject?.get("songs")?.jsonArray ?: return null
             val matching = songs.mapNotNull { it as? JsonObject }.filter { song ->
-                val sName = song["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                matchesTitleLoosely(title, sName)
-            }.ifEmpty { songs.mapNotNull { it as? JsonObject } }
+                val sName = (song["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                if (!matchesTitleStrictly(title, sName)) return@filter false
+                val artistsArr = (song["artists"] as? JsonArray) ?: (song["ar"] as? JsonArray)
+                val candArtists = artistsArr?.mapNotNull { a ->
+                    ((a as? JsonObject)?.get("name") as? JsonPrimitive)?.contentOrNull
+                }?.joinToString(" ").orEmpty()
+                if (artist.isNotBlank() && !matchesArtist(artist, candArtists)) return@filter false
+                val durMs = (song["duration"] as? JsonPrimitive)?.longOrNull
+                    ?: (song["dt"] as? JsonPrimitive)?.longOrNull
+                    ?: 0L
+                isDurationDeltaAcceptable(durationSec, durMs / 1000L)
+            }
             val picked = if (durationSec > 0L) {
                 matching.minByOrNull { s ->
-                    val durMs = s["duration"]?.jsonPrimitive?.longOrNull ?: (durationSec * 1000L)
+                    val durMs = (s["duration"] as? JsonPrimitive)?.longOrNull
+                        ?: (s["dt"] as? JsonPrimitive)?.longOrNull
+                        ?: (durationSec * 1000L)
                     abs((durMs / 1000L) - durationSec)
                 }
             } else {
@@ -787,6 +850,8 @@ object LyricsRepository {
                 syncedLines = timePlainLines(plain, durationMs),
                 plainLines = plain
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -824,6 +889,8 @@ object LyricsRepository {
                 syncedLines = timePlainLines(plain, durationMs),
                 plainLines = plain
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -891,10 +958,12 @@ object LyricsRepository {
             val hits = sections.firstOrNull()?.jsonObject?.get("hits")?.jsonArray ?: return null
             val pickedResult = hits.mapNotNull { (it as? JsonObject)?.get("result")?.jsonObject }
                 .firstOrNull { res ->
-                    val resTitle = res["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    matchesTitleLoosely(title, resTitle)
+                    val resTitle = (res["title"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    if (!matchesTitleStrictly(title, resTitle)) return@firstOrNull false
+                    val resArtist = (res["artist_names"] as? JsonPrimitive)?.contentOrNull
+                        ?: ((res["primary_artist"] as? JsonObject)?.get("name") as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    artist.isBlank() || matchesArtist(artist, resArtist)
                 }
-                ?: hits.firstOrNull()?.jsonObject?.get("result")?.jsonObject
                 ?: return null
 
             val songUrl = pickedResult["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -936,6 +1005,8 @@ object LyricsRepository {
                 syncedLines = timePlainLines(plain, durationMs),
                 plainLines = plain
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -946,6 +1017,11 @@ object LyricsRepository {
 
     private fun containsGurmukhi(text: String): Boolean =
         text.any { it in '\u0A00'..'\u0A7F' }
+
+    private fun hasNonLatinScriptLetter(text: String): Boolean =
+        text.any { ch ->
+            ch.isLetter() && ch.code !in 0x0041..0x024F && ch.code !in 0x1E00..0x1EFF
+        }
 
     fun romanizeIndicToHinglish(input: String): String {
         if (input.isBlank() || (!containsDevanagari(input) && !containsGurmukhi(input))) {
@@ -1144,6 +1220,8 @@ object LyricsRepository {
                 for (idx in chunk.indices) {
                     out.add(splitLines.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: chunk[idx])
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 return null
             }
@@ -1164,7 +1242,7 @@ object LyricsRepository {
             base.plainLines
         }
         if (baseTexts.isEmpty()) {
-            return base.copy(languageMode = mode)
+            return base.copy(languageMode = LyricsLanguageMode.ORIGINAL)
         }
 
         val transformed: List<String> = when (mode) {
@@ -1185,22 +1263,28 @@ object LyricsRepository {
                         baseTexts.map(::romanizeIndicToHinglish)
                     }
                 } else {
-                    val hasNonAscii = baseTexts.any { line -> line.any { it.code > 127 } }
-                    if (hasNonAscii) {
-                        googleGtxBatch(baseTexts, targetLang = "hi", wantRoman = true)
-                            ?.map(::romanizeIndicToHinglish)
-                            ?: baseTexts
+                    val hasNonLatin = baseTexts.any(::hasNonLatinScriptLetter)
+                    if (hasNonLatin) {
+                        val gtxRoman = googleGtxBatch(baseTexts, targetLang = "hi", wantRoman = true)
+                            ?: return base.copy(languageMode = LyricsLanguageMode.ORIGINAL)
+                        // Reject Devanagari fallback when source had no Indic characters
+                        if (gtxRoman.any { containsDevanagari(it) || containsGurmukhi(it) }) {
+                            return base.copy(languageMode = LyricsLanguageMode.ORIGINAL)
+                        }
+                        gtxRoman
                     } else {
-                        baseTexts
+                        return base.copy(languageMode = LyricsLanguageMode.ORIGINAL)
                     }
                 }
             }
             LyricsLanguageMode.HINDI -> {
                 val alreadyHindi = baseTexts.all { containsDevanagari(it) }
-                if (alreadyHindi) baseTexts else (googleGtxBatch(baseTexts, targetLang = "hi", wantRoman = false) ?: baseTexts)
+                if (alreadyHindi) baseTexts else (googleGtxBatch(baseTexts, targetLang = "hi", wantRoman = false)
+                    ?: return base.copy(languageMode = LyricsLanguageMode.ORIGINAL))
             }
             LyricsLanguageMode.ENGLISH -> {
-                googleGtxBatch(baseTexts, targetLang = "en", wantRoman = false) ?: baseTexts
+                googleGtxBatch(baseTexts, targetLang = "en", wantRoman = false)
+                    ?: return base.copy(languageMode = LyricsLanguageMode.ORIGINAL)
             }
         }
 

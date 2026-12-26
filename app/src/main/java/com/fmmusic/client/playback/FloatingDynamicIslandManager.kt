@@ -139,6 +139,8 @@ class FloatingDynamicIslandManager(
         waveAnimator = null
         lastPlaying = false
         isExpanded = false
+        lastArtworkUrl = null
+        lastArtworkBitmap = null
         val root = rootContainer
         if (root != null) {
             runCatching { windowManager.removeViewImmediate(root) }

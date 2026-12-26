@@ -106,16 +106,19 @@ object LocalMusicRepository {
             MediaStore.Audio.Media.DATA
         }
 
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM,
-            MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.ALBUM_ID,
-            MediaStore.Audio.Media.DISPLAY_NAME,
-            relCol
-        )
+        val projection = buildList {
+            add(MediaStore.Audio.Media._ID)
+            add(MediaStore.Audio.Media.TITLE)
+            add(MediaStore.Audio.Media.ARTIST)
+            add(MediaStore.Audio.Media.ALBUM)
+            add(MediaStore.Audio.Media.DURATION)
+            add(MediaStore.Audio.Media.ALBUM_ID)
+            add(MediaStore.Audio.Media.DISPLAY_NAME)
+            add(relCol)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Audio.Media.VOLUME_NAME)
+            }
+        }.toTypedArray()
 
         val selection = if (selectedFolders.isNotEmpty()) {
             "${MediaStore.Audio.Media.DURATION} >= 5000"
@@ -140,6 +143,11 @@ object LocalMusicRepository {
                 val albumIdIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
                 val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
                 val pathIdx = cursor.getColumnIndex(relCol)
+                val volumeIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Audio.Media.VOLUME_NAME)
+                } else {
+                    -1
+                }
 
                 val filterByMediaFolders = selectedFolders.isNotEmpty()
                 // If user picked only custom SAF trees and zero MediaStore folders, skip broad MediaStore dump
@@ -147,10 +155,17 @@ object LocalMusicRepository {
 
                 while (cursor.moveToNext()) {
                     val mediaId = cursor.getLong(idIdx)
-                    val contentUri = ContentUris.withAppendedId(
-                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                        mediaId
-                    ).toString()
+                    val itemCollection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && volumeIdx >= 0) {
+                        val volumeName = cursor.getString(volumeIdx)?.trim()
+                        if (!volumeName.isNullOrBlank()) {
+                            MediaStore.Audio.Media.getContentUri(volumeName)
+                        } else {
+                            collection
+                        }
+                    } else {
+                        collection
+                    }
+                    val contentUri = ContentUris.withAppendedId(itemCollection, mediaId).toString()
 
                     val rawPath = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
                     val folderLabel = normalizeMediaFolderLabel(rawPath)
@@ -180,7 +195,7 @@ object LocalMusicRepository {
 
                     val durationSec = (cursor.getLong(durIdx) / 1000L).coerceAtLeast(1L)
                     val albumId = cursor.getLong(albumIdIdx)
-                    val artUri = if (albumId > 0L) {
+                    val artUri = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && albumId > 0L) {
                         ContentUris.withAppendedId(
                             Uri.parse("content://media/external/audio/albumart"),
                             albumId

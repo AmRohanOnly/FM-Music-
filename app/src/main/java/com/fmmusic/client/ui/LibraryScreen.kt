@@ -242,7 +242,7 @@ fun LibraryScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (palette.isLiquidGlass) Color.Transparent else palette.background)
+            .background(palette.background)
     ) {
         AnimatedContent(
             targetState = Pair(activeSmartKind, activePlaylist),
@@ -559,18 +559,9 @@ fun LibraryScreen(
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp)
                                     .padding(bottom = 12.dp)
-                                    .then(
-                                        if (palette.isLiquidGlass) {
-                                            Modifier
-                                                .liquidGlassSurface(RoundedCornerShape(16.dp), palette, elevated = true)
-                                                .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                                        } else {
-                                            Modifier
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(palette.accentContainer)
-                                                .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                                        }
-                                    )
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(palette.accentContainer)
+                                    .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
                                     .springClickable(pressedScale = 0.98f, haptic = false) {
                                         haptics.perform(HapticEvent.PRESS)
                                         onOpenWrapped()
@@ -837,7 +828,7 @@ fun LibraryScreen(
                             }
                             if (isGridView) {
                                 val rows = sortedKnownTracks.chunked(2)
-                                items(rows, key = { "lgrid_${it.first().id}" }) { pair ->
+                                itemsIndexed(rows, key = { idx, pair -> "lgrid_${idx}_${pair.first().id}" }) { _, pair ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -987,7 +978,7 @@ private fun LibraryHeaderBar(
     } else {
         palette.surfaceElevated.copy(alpha = 0.90f)
     }
-    val pillElevation = if (floating && !palette.isLiquidGlass) {
+    val pillElevation = if (floating) {
         if (palette.isLight) 4.dp else 6.dp
     } else {
         0.dp
@@ -1001,11 +992,15 @@ private fun LibraryHeaderBar(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         if (floating) {
-            if (palette.isLiquidGlass) {
+            Surface(
+                shape = pillShape,
+                color = pillBg,
+                border = BorderStroke(1.dp, palette.borderSubtle),
+                shadowElevation = pillElevation
+            ) {
                 Row(
                     modifier = Modifier
                         .height(42.dp)
-                        .liquidGlassSurface(pillShape, palette, elevated = true)
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1017,29 +1012,6 @@ private fun LibraryHeaderBar(
                         fontWeight = FontWeight.Bold,
                         color = palette.textPrimary
                     )
-                }
-            } else {
-                Surface(
-                    shape = pillShape,
-                    color = pillBg,
-                    border = BorderStroke(1.dp, palette.borderSubtle),
-                    shadowElevation = pillElevation
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .height(42.dp)
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FmBrandMark(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
-                        Text(
-                            text = "FM Music",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.textPrimary
-                        )
-                    }
                 }
             }
         } else {
@@ -1081,32 +1053,20 @@ private fun LibraryCirclePillButton(
 ) {
     val palette = LocalAppPalette.current
     if (floating) {
-        if (palette.isLiquidGlass) {
+        Surface(
+            shape = CircleShape,
+            color = if (palette.isLight) palette.surfaceCard.copy(alpha = 0.94f) else palette.surfaceElevated.copy(alpha = 0.90f),
+            border = BorderStroke(1.dp, palette.borderSubtle),
+            shadowElevation = if (palette.isLight) 4.dp else 6.dp
+        ) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .liquidGlassSurface(CircleShape, palette, elevated = true)
+                    .clip(CircleShape)
                     .springClickable(pressedScale = 0.94f, haptic = false, onClick = onClick),
                 contentAlignment = Alignment.Center
             ) {
                 content()
-            }
-        } else {
-            Surface(
-                shape = CircleShape,
-                color = if (palette.isLight) palette.surfaceCard.copy(alpha = 0.94f) else palette.surfaceElevated.copy(alpha = 0.90f),
-                border = BorderStroke(1.dp, palette.borderSubtle),
-                shadowElevation = if (palette.isLight) 4.dp else 6.dp
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .springClickable(pressedScale = 0.94f, haptic = false, onClick = onClick),
-                    contentAlignment = Alignment.Center
-                ) {
-                    content()
-                }
             }
         }
     } else {
@@ -1527,7 +1487,9 @@ private fun LocalSongsFolderPanel(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .liquidGlassSurface(RoundedCornerShape(14.dp), palette)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.surfaceCard)
+                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
                     .padding(16.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1554,7 +1516,9 @@ private fun LocalSongsFolderPanel(
                         }
                         Box(
                             modifier = Modifier
-                                .liquidGlassSurface(RoundedCornerShape(50), palette)
+                                .clip(RoundedCornerShape(50))
+                                .background(palette.surfaceElevated)
+                                .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
                                 .clickable(onClick = onAddCustomFolderClick)
                                 .padding(horizontal = 14.dp, vertical = 8.dp)
                         ) {

@@ -271,7 +271,7 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (palette.isLiquidGlass) Color.Transparent else palette.background)
+            .background(palette.background)
     ) {
         LazyColumn(
             state = listState,
@@ -359,7 +359,9 @@ fun HomeScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
-                                .liquidGlassSurface(RoundedCornerShape(18.dp), palette)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(palette.surfaceCard)
+                                .border(1.dp, palette.borderSubtle, RoundedCornerShape(18.dp))
                                 .padding(20.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -413,7 +415,7 @@ fun HomeScreen(
                     }
                 }
             } else {
-                // Featured tall cards shelf + Recent tracks rows matching Mockup 8
+                // Featured tall cards shelf + Recent tracks rows
                 if (combinedPool.isNotEmpty()) {
                     item(key = "home_featured_hero") {
                         LazyRow(
@@ -558,7 +560,6 @@ fun HomeScreen(
                         item(key = "home_recent_sp") { Spacer(modifier = Modifier.height(16.dp)) }
                     }
                 }
-            }
 
             if (!notificationsAllowed) {
                 item(key = "home_notif", contentType = "banner") {
@@ -566,7 +567,9 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .liquidGlassSurface(RoundedCornerShape(14.dp), palette, elevated = true)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.surfaceElevated)
+                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
                             .clickable(onClick = onEnableNotifications)
                             .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
@@ -926,7 +929,9 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .liquidGlassSurface(RoundedCornerShape(14.dp), palette, elevated = false)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.surfaceCard)
+                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
                             .padding(20.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -962,7 +967,9 @@ fun HomeScreen(
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .liquidGlassSurface(RoundedCornerShape(50), palette)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(palette.surfaceElevated)
+                                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
                                         .clickable {
                                             haptics.perform(HapticEvent.PRESS)
                                             onOpenImportPlaylist()
@@ -1535,6 +1542,7 @@ fun HomeScreen(
                 }
             }
             }
+            }
         }
 
         // 8. Native Material 3 Shuffle FAB anchored bottom-right above mini-player
@@ -1601,16 +1609,8 @@ private fun LoadingShimmerBox(
         ),
         label = "fmShimmerX"
     )
-    val baseColor = if (palette.isLiquidGlass) {
-        if (palette.isLight) Color(0x40FFFFFF) else Color(0x18FFFFFF)
-    } else {
-        palette.surfaceCard
-    }
-    val highlightColor = if (palette.isLiquidGlass) {
-        if (palette.isLight) Color(0x95FFFFFF) else Color(0x34FFFFFF)
-    } else {
-        palette.surfaceElevated
-    }
+    val baseColor = palette.surfaceCard
+    val highlightColor = palette.surfaceElevated
     val brush = Brush.linearGradient(
         colors = listOf(baseColor, highlightColor, baseColor),
         start = Offset(translateX, 0f),
@@ -1641,7 +1641,7 @@ private fun HomeTopHeaderBar(
     } else {
         palette.surfaceElevated.copy(alpha = 0.90f)
     }
-    val pillElevation = if (floating && !palette.isLiquidGlass) {
+    val pillElevation = if (floating) {
         if (palette.isLight) 4.dp else 6.dp
     } else {
         0.dp
@@ -1655,11 +1655,15 @@ private fun HomeTopHeaderBar(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         if (floating) {
-            if (palette.isLiquidGlass) {
+            Surface(
+                shape = PillShape,
+                color = pillBg,
+                border = BorderStroke(1.dp, palette.borderSubtle),
+                shadowElevation = pillElevation
+            ) {
                 Row(
                     modifier = Modifier
                         .height(42.dp)
-                        .liquidGlassSurface(PillShape, palette, elevated = true)
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1672,30 +1676,6 @@ private fun HomeTopHeaderBar(
                         letterSpacing = (-0.2).sp,
                         color = palette.textPrimary
                     )
-                }
-            } else {
-                Surface(
-                    shape = PillShape,
-                    color = pillBg,
-                    border = BorderStroke(1.dp, palette.borderSubtle),
-                    shadowElevation = pillElevation
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .height(42.dp)
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FmBrandMark(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
-                        Text(
-                            text = "FM Music",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.2).sp,
-                            color = palette.textPrimary
-                        )
-                    }
                 }
             }
         } else {
@@ -1762,32 +1742,20 @@ private fun HeaderCircleIconButton(
 ) {
     val palette = LocalAppPalette.current
     if (floating) {
-        if (palette.isLiquidGlass) {
+        Surface(
+            shape = CircleShape,
+            color = if (palette.isLight) palette.surfaceCard.copy(alpha = 0.94f) else palette.surfaceElevated.copy(alpha = 0.90f),
+            border = BorderStroke(1.dp, palette.borderSubtle),
+            shadowElevation = if (palette.isLight) 4.dp else 6.dp
+        ) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .liquidGlassSurface(CircleShape, palette, elevated = true)
+                    .clip(CircleShape)
                     .springClickable(pressedScale = 0.94f, haptic = false, onClick = onClick),
                 contentAlignment = Alignment.Center
             ) {
                 content()
-            }
-        } else {
-            Surface(
-                shape = CircleShape,
-                color = if (palette.isLight) palette.surfaceCard.copy(alpha = 0.94f) else palette.surfaceElevated.copy(alpha = 0.90f),
-                border = BorderStroke(1.dp, palette.borderSubtle),
-                shadowElevation = if (palette.isLight) 4.dp else 6.dp
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .springClickable(pressedScale = 0.94f, haptic = false, onClick = onClick),
-                    contentAlignment = Alignment.Center
-                ) {
-                    content()
-                }
             }
         }
     } else {

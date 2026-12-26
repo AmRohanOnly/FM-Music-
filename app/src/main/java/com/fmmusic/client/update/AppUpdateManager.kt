@@ -240,48 +240,49 @@ class AppUpdateManager(
                             acceptHeader = "application/octet-stream",
                             timeoutMs = 30000
                         )
+                        try {
+                            if (conn.responseCode !in 200..299) {
+                                throw IllegalStateException("Download failed (HTTP ${conn.responseCode})")
+                            }
 
-                        if (conn.responseCode !in 200..299) {
-                            conn.disconnect()
-                            throw IllegalStateException("Download failed (HTTP ${conn.responseCode})")
-                        }
+                            val totalBytes = conn.contentLengthLong.takeIf { it > 0 } ?: release.apkSizeBytes
+                            var downloaded = 0L
+                            var lastReportedPct = -1
+                            val digest = MessageDigest.getInstance("SHA-256")
 
-                        val totalBytes = conn.contentLengthLong.takeIf { it > 0 } ?: release.apkSizeBytes
-                        var downloaded = 0L
-                        var lastReportedPct = -1
-                        val digest = MessageDigest.getInstance("SHA-256")
-
-                        conn.inputStream.use { input ->
-                            FileOutputStream(outFile).use { output ->
-                                val buffer = ByteArray(16 * 1024)
-                                while (true) {
-                                    val read = input.read(buffer)
-                                    if (read == -1) break
-                                    digest.update(buffer, 0, read)
-                                    output.write(buffer, 0, read)
-                                    downloaded += read
-                                    if (totalBytes > 0L) {
-                                        val progress = (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                                        val pct = (progress * 100).toInt()
-                                        if (pct != lastReportedPct) {
-                                            lastReportedPct = pct
-                                            mutableState.update { it.copy(downloadProgress = progress) }
+                            conn.inputStream.use { input ->
+                                FileOutputStream(outFile).use { output ->
+                                    val buffer = ByteArray(16 * 1024)
+                                    while (true) {
+                                        val read = input.read(buffer)
+                                        if (read == -1) break
+                                        digest.update(buffer, 0, read)
+                                        output.write(buffer, 0, read)
+                                        downloaded += read
+                                        if (totalBytes > 0L) {
+                                            val progress = (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                            val pct = (progress * 100).toInt()
+                                            if (pct != lastReportedPct) {
+                                                lastReportedPct = pct
+                                                mutableState.update { it.copy(downloadProgress = progress) }
+                                            }
                                         }
                                     }
+                                    output.flush()
                                 }
-                                output.flush()
                             }
-                        }
-                        conn.disconnect()
 
-                        if (!outFile.exists() || outFile.length() == 0L) {
-                            throw IllegalStateException("Downloaded APK file was empty.")
+                            if (!outFile.exists() || outFile.length() == 0L) {
+                                throw IllegalStateException("Downloaded APK file was empty.")
+                            }
+                            val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                            if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                                throw IllegalStateException("APK integrity verification failed (SHA-256 mismatch).")
+                            }
+                            outFile
+                        } finally {
+                            conn.disconnect()
                         }
-                        val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-                        if (!actualSha.equals(expectedSha, ignoreCase = true)) {
-                            throw IllegalStateException("APK integrity verification failed (SHA-256 mismatch).")
-                        }
-                        outFile
                     } catch (err: Exception) {
                         runCatching { outFile.delete() }
                         throw err
@@ -500,19 +501,16 @@ class AppUpdateManager(
             throw IllegalStateException("Insecure update manifest URL rejected; HTTPS is required.")
         }
         val conn = openHttpsConnection(manifestUrl, "application/json", 10000)
-
-        if (conn.responseCode == 404) {
-            conn.disconnect()
-            return null
-        }
-        if (conn.responseCode !in 200..299) {
+        val mJson = try {
             val code = conn.responseCode
+            if (code == 404) return null
+            if (code !in 200..299) {
+                throw IllegalStateException("Update server returned HTTP $code")
+            }
+            JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        } finally {
             conn.disconnect()
-            throw IllegalStateException("Update server returned HTTP $code")
         }
-
-        val mJson = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-        conn.disconnect()
         val rawApkUrl = mJson.optString("apkUrl", "").trim()
         val versionName = mJson.optString("versionName", "1.0.0")
             .removePrefix("v")
@@ -620,7 +618,10 @@ class AppUpdateManager(
 
         fun isDirectManifestUrl(raw: String): Boolean {
             val t = raw.trim().lowercase()
-            return t.startsWith("https://") && !t.startsWith("https://github.com/")
+            if (!t.startsWith("https://")) return false
+            if (!t.startsWith("https://github.com/")) return true
+            val path = t.substringBefore('?').substringBefore('#')
+            return path.endsWith("/update-manifest.json") || path.endsWith(".json")
         }
 
         fun sanitizeRepoSlug(raw: String): String {

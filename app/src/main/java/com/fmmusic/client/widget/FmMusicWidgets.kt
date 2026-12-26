@@ -97,13 +97,16 @@ object WidgetUpdateHelper {
 
     /**
      * Safely updates all active instances of all 3 home screen widgets.
+     * When [progressOnly] is true, only [ExpressiveWidgetProvider] is redrawn because
+     * the pill and turntable widgets do not display a progress bar.
      */
     fun updateAll(
         context: Context,
         title: String,
         artist: String,
         isPlaying: Boolean,
-        progressPercent: Int = 0
+        progressPercent: Int = 0,
+        progressOnly: Boolean = false
     ) {
         runCatching {
             val appContext = context.applicationContext ?: context
@@ -112,12 +115,14 @@ object WidgetUpdateHelper {
             val safeArtist = artist.trim().ifBlank { DEFAULT_ARTIST }
             val safeProgress = progressPercent.coerceIn(0, 100)
 
-            val pillIds = manager.getAppWidgetIds(
-                ComponentName(appContext, MusicPillWidgetProvider::class.java)
-            )
-            if (pillIds.isNotEmpty()) {
-                val views = buildPillViews(appContext, safeTitle, safeArtist, isPlaying)
-                manager.updateAppWidget(pillIds, views)
+            if (!progressOnly) {
+                val pillIds = manager.getAppWidgetIds(
+                    ComponentName(appContext, MusicPillWidgetProvider::class.java)
+                )
+                if (pillIds.isNotEmpty()) {
+                    val views = buildPillViews(appContext, safeTitle, safeArtist, isPlaying)
+                    manager.updateAppWidget(pillIds, views)
+                }
             }
 
             val expressiveIds = manager.getAppWidgetIds(
@@ -134,12 +139,14 @@ object WidgetUpdateHelper {
                 manager.updateAppWidget(expressiveIds, views)
             }
 
-            val turntableIds = manager.getAppWidgetIds(
-                ComponentName(appContext, TurntableWidgetProvider::class.java)
-            )
-            if (turntableIds.isNotEmpty()) {
-                val views = buildTurntableViews(appContext, safeTitle, safeArtist, isPlaying)
-                manager.updateAppWidget(turntableIds, views)
+            if (!progressOnly) {
+                val turntableIds = manager.getAppWidgetIds(
+                    ComponentName(appContext, TurntableWidgetProvider::class.java)
+                )
+                if (turntableIds.isNotEmpty()) {
+                    val views = buildTurntableViews(appContext, safeTitle, safeArtist, isPlaying)
+                    manager.updateAppWidget(turntableIds, views)
+                }
             }
         }
     }

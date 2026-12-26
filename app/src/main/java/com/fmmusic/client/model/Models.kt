@@ -94,10 +94,10 @@ enum class PaletteStylePref {
 }
 
 enum class DensityScalePref(val label: String, val scale: Float) {
-    COMPACT("Compact (75%)", 0.85f),
+    COMPACT("Compact (85%)", 0.85f),
     NATIVE("Default (100%)", 1.0f),
-    LARGE("Large (125%)", 1.12f),
-    EXTRA_LARGE("Extra large (150%)", 1.24f)
+    LARGE("Large (112%)", 1.12f),
+    EXTRA_LARGE("Extra large (124%)", 1.24f)
 }
 
 enum class AppFontOption(val label: String) {
@@ -209,6 +209,33 @@ fun normalizeArtistKey(artist: String): String {
         .trim()
 }
 
+private val ARTIST_SPLIT_REGEX = Regex(
+    "(?:\\s*[,&;|/]\\s*|\\s+(?:feat\\.?|ft\\.?|with|x)\\s+)",
+    RegexOption.IGNORE_CASE
+)
+
+private fun splitArtistTokens(artist: String): Set<String> {
+    val raw = artist.trim().lowercase()
+    if (raw.isBlank()) return emptySet()
+    val tokens = linkedSetOf<String>()
+    val primary = normalizeArtistKey(raw)
+    if (primary.isNotBlank()) tokens.add(primary)
+    raw.split(ARTIST_SPLIT_REGEX).forEach { part ->
+        val normalized = normalizeArtistKey(part)
+        if (normalized.isNotBlank()) tokens.add(normalized)
+    }
+    return tokens
+}
+
+private fun artistMatchesKey(rawArtist: String, key: String): Boolean {
+    val target = normalizeArtistKey(key)
+    if (target.isBlank()) return false
+    val rawLower = rawArtist.trim().lowercase()
+    if (rawLower.isBlank()) return false
+    if (rawLower == target) return true
+    return target in splitArtistTokens(rawLower)
+}
+
 fun isTrackBlocked(
     track: MusicTrack,
     blockedTrackIds: Set<String>,
@@ -219,15 +246,7 @@ fun isTrackBlocked(
     if (blockedArtists.isEmpty()) return false
     val rawArtist = track.artist.trim().lowercase()
     if (rawArtist.isBlank()) return false
-    val primaryArtist = normalizeArtistKey(track.artist)
-    return blockedArtists.any { blocked ->
-        val key = normalizeArtistKey(blocked)
-        key.isNotBlank() && (
-            primaryArtist == key ||
-                rawArtist == key ||
-                rawArtist.contains(key)
-            )
-    }
+    return blockedArtists.any { blocked -> artistMatchesKey(rawArtist, blocked) }
 }
 
 fun buildTasteDailyMixes(
@@ -250,9 +269,7 @@ fun buildTasteDailyMixes(
     val followedNorm = followedArtists.map(::normalizeArtistKey).filter { it.isNotBlank() }.toSet()
     if (followedNorm.isNotEmpty()) {
         val followedTracks = allowedPool.filter { t ->
-            val key = normalizeArtistKey(t.artist)
-            val raw = t.artist.trim().lowercase()
-            followedNorm.any { f -> key == f || raw.contains(f) }
+            followedNorm.any { f -> artistMatchesKey(t.artist, f) }
         }.take(16)
         if (followedTracks.size >= 2) {
             mixes.add(
@@ -285,8 +302,7 @@ fun buildTasteDailyMixes(
             val key = entry.key
             val displayName = entry.value.first
             val artistTracks = allowedPool.filter { t ->
-                val tk = normalizeArtistKey(t.artist)
-                tk == key || t.artist.lowercase().contains(key)
+                artistMatchesKey(t.artist, key)
             }
             if (artistTracks.size >= 2 && usedLeadArtistKeys.add(key)) {
                 mixes.add(
@@ -365,8 +381,7 @@ fun computeTopListenedArtists(
             .trim()
         val key = normalizeArtistKey(primary)
         if (key.length < 2 || key in GenericTopArtistLabels) return@forEach
-        val rawLower = rawArtist.lowercase()
-        if (blockedNorm.any { b -> key == b || rawLower.contains(b) }) return@forEach
+        if (blockedNorm.any { b -> artistMatchesKey(rawArtist, b) }) return@forEach
 
         val plays = (playCounts[track.id] ?: 1).coerceAtLeast(1)
         val bonus = if (track.id in likedIds) 2 else 0

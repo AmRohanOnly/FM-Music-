@@ -10,6 +10,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -20,6 +21,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -56,6 +58,33 @@ object PlaylistImportRepository {
 
     private const val WEB_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+    private fun decodeHtmlEntities(raw: String): String {
+        if (!raw.contains('&')) return raw
+        val withNumeric = raw
+            .replace(Regex("&#x([0-9a-fA-F]+);")) { m ->
+                m.groupValues[1].toIntOrNull(16)?.let { code ->
+                    runCatching { String(Character.toChars(code)) }.getOrNull()
+                } ?: m.value
+            }
+            .replace(Regex("&#(\\d+);")) { m ->
+                m.groupValues[1].toIntOrNull()?.let { code ->
+                    runCatching { String(Character.toChars(code)) }.getOrNull()
+                } ?: m.value
+            }
+        return withNumeric
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+    }
+
+    private fun isUnavailableTrackTitle(title: String): Boolean {
+        val norm = title.trim().lowercase().removeSurrounding("[", "]").trim()
+        return norm == "deleted video" || norm == "private video" || norm == "unavailable video"
+    }
 
     suspend fun importPlaylist(
         rawUrlOrText: String,
@@ -184,6 +213,8 @@ object PlaylistImportRepository {
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {}
 
         if (out.isEmpty()) {
@@ -196,6 +227,7 @@ object PlaylistImportRepository {
                 if (title.isBlank()) {
                     title = Regex("""<title>([^<]+)</title>""", RegexOption.IGNORE_CASE).find(html)
                         ?.groupValues?.getOrNull(1)
+                        ?.let(::decodeHtmlEntities)
                         ?.replace(Regex("""\s*[-|]\s*(?:playlist|Spotify).*$""", RegexOption.IGNORE_CASE), "")
                         ?.trim().orEmpty()
                 }
@@ -214,6 +246,8 @@ object PlaylistImportRepository {
                         out.add(ImportedStub(title = trackTitle))
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {}
         }
 
@@ -226,7 +260,7 @@ object PlaylistImportRepository {
         try {
             val innerTube = MusicApplication.instance.innerTubeService
             val browseId = if (listId.startsWith("VL")) listId else "VL$listId"
-            val visitor = innerTube.sessionState.value.visitorData
+            val visitor = innerTube.visitorData.value
             val payload = buildJsonObject {
                 put("context", buildJsonObject {
                     put("client", buildJsonObject {
@@ -265,11 +299,12 @@ object PlaylistImportRepository {
                     is JsonObject -> {
                         val mrl = el["musicResponsiveListItemRenderer"] as? JsonObject
                         if (mrl != null) {
-                            val vid = mrl["playlistItemData"]?.jsonObject?.get("videoId")?.jsonPrimitive?.contentOrNull
+                            val vid = (mrl["playlistItemData"]?.jsonObject?.get("videoId")?.jsonPrimitive?.contentOrNull
                                 ?: mrl["overlay"]?.jsonObject?.get("musicItemThumbnailOverlayRenderer")?.jsonObject
                                     ?.get("content")?.jsonObject?.get("musicPlayButtonRenderer")?.jsonObject
                                     ?.get("playNavigationEndpoint")?.jsonObject?.get("watchEndpoint")?.jsonObject
-                                    ?.get("videoId")?.jsonPrimitive?.contentOrNull
+                                    ?.get("videoId")?.jsonPrimitive?.contentOrNull)
+                                ?.trim()?.takeIf { it.isNotBlank() }
                             val cols = mrl["flexColumns"]?.jsonArray
                             val tTitle = cols?.getOrNull(0)?.jsonObject
                                 ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject
@@ -286,12 +321,12 @@ object PlaylistImportRepository {
                                 ?.get("thumbnail")?.jsonObject?.get("thumbnails")?.jsonArray
                             val thumb = (thumbs?.lastOrNull() as? JsonObject)?.get("url")?.jsonPrimitive?.contentOrNull
                                 ?: vid?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }.orEmpty()
-                            if (tTitle.isNotBlank() && (vid == null || seen.add(vid))) {
+                            if (vid != null && tTitle.isNotBlank() && !isUnavailableTrackTitle(tTitle) && seen.add(vid)) {
                                 out.add(
                                     ImportedStub(
                                         title = tTitle,
                                         artist = tArtist,
-                                        youtubeId = vid.orEmpty(),
+                                        youtubeId = vid,
                                         thumbnailUrl = thumb
                                     )
                                 )
@@ -299,12 +334,12 @@ object PlaylistImportRepository {
                         }
                         val pvr = el["playlistVideoRenderer"] as? JsonObject
                         if (pvr != null) {
-                            val vid = pvr["videoId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                            val vid = pvr["videoId"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                             val tTitle = pvr["title"]?.jsonObject?.get("runs")?.jsonArray?.firstOrNull()?.jsonObject
                                 ?.get("text")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                             val tArtist = pvr["shortBylineText"]?.jsonObject?.get("runs")?.jsonArray?.firstOrNull()?.jsonObject
                                 ?.get("text")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                            if (vid.isNotBlank() && tTitle.isNotBlank() && seen.add(vid)) {
+                            if (vid.isNotBlank() && tTitle.isNotBlank() && !isUnavailableTrackTitle(tTitle) && seen.add(vid)) {
                                 out.add(
                                     ImportedStub(
                                         title = tTitle,
@@ -321,6 +356,8 @@ object PlaylistImportRepository {
                 }
             }
             walk(root)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {}
         return title to out
     }
@@ -334,30 +371,51 @@ object PlaylistImportRepository {
             }.orEmpty()
             title = Regex("""<title>([^<]+)</title>""", RegexOption.IGNORE_CASE).find(html)
                 ?.groupValues?.getOrNull(1)
+                ?.let(::decodeHtmlEntities)
                 ?.replace(Regex("""\s*[-|•]\s*(?:Apple Music|JioSaavn|SoundCloud).*$""", RegexOption.IGNORE_CASE), "")
                 ?.trim().orEmpty()
+
+            fun extractLdItems(el: JsonElement) {
+                when (el) {
+                    is JsonArray -> el.forEach { extractLdItems(it) }
+                    is JsonObject -> {
+                        (el["@graph"] as? JsonArray)?.let { graph -> extractLdItems(graph) }
+                        val items = (el["track"] as? JsonArray) ?: (el["itemListElement"] as? JsonArray)
+                        if (items != null) {
+                            for (entry in items) {
+                                val item = entry as? JsonObject ?: continue
+                                val nestedItem = item["item"] as? JsonObject
+                                val name = (item["name"] as? JsonPrimitive)?.contentOrNull
+                                    ?: (nestedItem?.get("name") as? JsonPrimitive)?.contentOrNull
+                                val artistEl = item["byArtist"] ?: nestedItem?.get("byArtist")
+                                val artist = when (artistEl) {
+                                    is JsonObject -> (artistEl["name"] as? JsonPrimitive)?.contentOrNull
+                                    is JsonArray -> (artistEl.firstOrNull() as? JsonObject)?.get("name")?.let { (it as? JsonPrimitive)?.contentOrNull }
+                                    else -> null
+                                }.orEmpty()
+                                if (!name.isNullOrBlank()) {
+                                    out.add(
+                                        ImportedStub(
+                                            title = decodeHtmlEntities(name.trim()),
+                                            artist = decodeHtmlEntities(artist.trim())
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+            }
 
             val ldMatches = Regex("""<script[^>]*type="application/ld\+json"[^>]*>([\s\S]*?)</script>""", RegexOption.IGNORE_CASE)
                 .findAll(html)
             for (m in ldMatches) {
-                val obj = runCatching { json.parseToJsonElement(m.groupValues[1]).jsonObject }.getOrNull() ?: continue
-                val items = (obj["track"] as? JsonArray) ?: (obj["itemListElement"] as? JsonArray) ?: continue
-                for (el in items) {
-                    val item = el as? JsonObject ?: continue
-                    val name = item["name"]?.jsonPrimitive?.contentOrNull
-                        ?: item["item"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
-                    val artist = item["byArtist"]?.let { ba ->
-                        when (ba) {
-                            is JsonObject -> ba["name"]?.jsonPrimitive?.contentOrNull
-                            is JsonArray -> (ba.firstOrNull() as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull
-                            else -> null
-                        }
-                    }.orEmpty()
-                    if (!name.isNullOrBlank()) {
-                        out.add(ImportedStub(title = name.trim(), artist = artist.trim()))
-                    }
-                }
+                val parsed = runCatching { json.parseToJsonElement(m.groupValues[1]) }.getOrNull() ?: continue
+                extractLdItems(parsed)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {}
         return title to out
     }
@@ -380,11 +438,16 @@ object PlaylistImportRepository {
                         val o = el as? JsonObject ?: return@mapNotNull null
                         val t = o["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                         if (t.isBlank()) return@mapNotNull null
+                        val durSec = (o["durationSeconds"] as? JsonPrimitive)?.doubleOrNull?.toInt()
+                            ?: (o["duration"] as? JsonPrimitive)?.doubleOrNull?.toInt()
+                            ?: 210
                         ImportedStub(
                             title = t,
-                            artist = o["artist"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
-                            youtubeId = o["youtubeId"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
-                            thumbnailUrl = o["thumbnailUrl"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                            artist = (o["artist"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty(),
+                            album = (o["album"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty(),
+                            durationSec = durSec.takeIf { it > 0 } ?: 210,
+                            youtubeId = (o["youtubeId"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty(),
+                            thumbnailUrl = (o["thumbnailUrl"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
                         )
                     }
                     if (stubs.isNotEmpty()) return Triple(fallbackName, "JSON Backup", stubs)
@@ -511,24 +574,34 @@ object PlaylistImportRepository {
             val deferred = batch.mapIndexed { idxInChunk, stub ->
                 async {
                     val absIdx = chunkIdx * 4 + idxInChunk
-                    if (stub.youtubeId.isNotBlank()) {
+                    val cleanStubVid = stub.youtubeId.trim().removePrefix("ytm_")
+                    if (cleanStubVid.isNotBlank()) {
                         return@async MusicTrack(
-                            id = "ytm_${stub.youtubeId}",
-                            youtubeId = stub.youtubeId,
+                            id = cleanStubVid,
+                            youtubeId = cleanStubVid,
                             title = stub.title,
                             artist = stub.artist.ifBlank { "YouTube Music" },
                             album = stub.album.ifBlank { playlistName },
                             durationSeconds = stub.durationSec.toLong(),
                             thumbnailUrl = stub.thumbnailUrl.ifBlank {
-                                "https://i.ytimg.com/vi/${stub.youtubeId}/hqdefault.jpg"
+                                "https://i.ytimg.com/vi/$cleanStubVid/hqdefault.jpg"
                             }
                         )
                     }
                     if (absIdx < maxResolve) {
                         val query = "${stub.title} ${stub.artist}".trim()
-                        val match = runCatching { innerTube.searchTracks(query).firstOrNull() }.getOrNull()
+                        val match = try {
+                            innerTube.searchTracks(query).firstOrNull()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
                         if (match != null) {
+                            val normVid = match.youtubeId.ifBlank { match.id }.trim().removePrefix("ytm_")
                             return@async match.copy(
+                                id = normVid.ifBlank { match.id },
+                                youtubeId = normVid.ifBlank { match.youtubeId },
                                 title = stub.title.ifBlank { match.title },
                                 artist = stub.artist.ifBlank { match.artist },
                                 album = stub.album.ifBlank { match.album.ifBlank { playlistName } }
@@ -547,6 +620,7 @@ object PlaylistImportRepository {
             }
             out.addAll(deferred.awaitAll())
         }
-        out
+        val seenIds = mutableSetOf<String>()
+        out.filter { track -> seenIds.add(track.id) }
     }
 }

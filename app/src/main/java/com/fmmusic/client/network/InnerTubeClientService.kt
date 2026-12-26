@@ -20,6 +20,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -168,6 +169,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
     @Volatile
     private var visitorDataFetchedAtMs = 0L
 
+    @Volatile
     private var visitorFetchJob: Job? = null
 
     private val streamCache = BoundedMemoryCache<String, PlayerStreamInfo>(maxEntries = 120)
@@ -201,19 +203,19 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
     }
 
     fun startVisitorSession(): VisitorSessionState {
-        val initialToken = mutableVisitorData.value
+        val displayToken = mutableVisitorData.value
             ?.takeIf { it.isNotBlank() }
             ?: ("Cgt" + UUID.randomUUID().toString().replace("-", "").take(11).uppercase())
         hasVerifiedVisitorData = false
         visitorDataFetchedAtMs = 0L
         runCatching {
-            mutableVisitorData.value = initialToken
-            innerTube.visitorData = initialToken
+            mutableVisitorData.value = null
+            innerTube.visitorData = null
         }
 
         val newState = VisitorSessionState(
             isInitialized = true,
-            visitorData = initialToken,
+            visitorData = displayToken,
             clientName = "WEB_REMIX",
             clientVersion = "1.20260707.12.00",
             isPublicBrowsingActive = true,
@@ -256,14 +258,16 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             val root = json.parseToJsonElement(text).jsonObject
             root["responseContext"]?.jsonObject?.get("visitorData")?.jsonPrimitive?.contentOrNull
                 ?.trim()?.takeIf { it.isNotBlank() }
-        }.getOrNull()
+        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
     }
 
     private suspend fun fetchAndStoreFreshVisitorData(baseState: VisitorSessionState? = null): String? {
         val directToken = fetchVisitorIdFromApi()
         val libToken = if (directToken.isNullOrBlank()) {
             withTimeoutOrNull(4500L) {
-                runCatching { innerTube.fetchFreshVisitorData() }.getOrNull()
+                runCatching { innerTube.fetchFreshVisitorData() }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
             }?.trim()?.takeIf { it.isNotBlank() }
         } else {
             null
@@ -323,9 +327,11 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                         return@withContext songsOnly
                     }
                     if (parsedTracks.isNotEmpty()) {
-                        return@withContext parsedTracks
+                        return@withContext filterTracksForSearchMode(parsedTracks, SearchMode.YOUTUBE)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Fall through to standard WEB_REMIX search with strict song filtering
             }
@@ -344,6 +350,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                         return@withContext songsOnly
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Fall through gracefully
             }
@@ -376,6 +384,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             if (!ytWebRaw.isNullOrBlank()) {
                 combined.addAll(parseYouTubeVideoSearchResponse(ytWebRaw))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // Fall through to unfiltered WEB_REMIX search
         }
@@ -391,6 +401,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 if (response != null) {
                     combined.addAll(parseInnerTubeSearchResponse(response.bodyAsText()))
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Fall through gracefully
             }
@@ -414,7 +426,9 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         val combined = mutableListOf<MusicTrack>()
         val queries = listOf("trending music hits", "popular new songs")
         for (q in queries) {
-            val found = runCatching { searchTracks(q) }.getOrDefault(emptyList())
+            val found = runCatching { searchTracks(q) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrDefault(emptyList())
             if (found.isNotEmpty()) {
                 combined.addAll(found)
                 if (combined.size >= 14) break
@@ -474,7 +488,9 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         if (tunerMode == RadioTunerMode.CHILL || tunerMode == RadioTunerMode.UPBEAT || tunerMode == RadioTunerMode.DEEP_CUTS) {
             val tunerQuery = buildTunerQuery(seedTrack, tunerMode)
             if (tunerQuery.isNotBlank()) {
-                val tuned = runCatching { searchTracks(tunerQuery, SearchMode.SONGS) }.getOrDefault(emptyList())
+                val tuned = runCatching { searchTracks(tunerQuery, SearchMode.SONGS) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyList())
                 val optimized = deduplicateAndDiversifySuggestions(
                     candidates = tuned,
                     seedTrack = seedTrack,
@@ -540,6 +556,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                     return@withContext optimized
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {}
 
         // Also try innertubex built-in next() endpoint if direct POST returned empty
@@ -565,6 +583,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                     return@withContext optimized
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {}
 
         val cachedPool = deduplicateAndDiversifySuggestions(
@@ -581,6 +601,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             ?: seedTrack?.title?.takeIf { it.isNotBlank() }
             ?: "trending music hits"
         val searched = runCatching { searchTracks(fallbackQuery, SearchMode.SONGS) }
+            .onFailure { if (it is CancellationException) throw it }
             .getOrDefault(emptyList())
         return@withContext deduplicateAndDiversifySuggestions(
             candidates = searched,
@@ -640,7 +661,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 maxResults = safeLimit
             )
             parsed.copy(tracks = diversified)
-        }.getOrElse {
+        }.onFailure { if (it is CancellationException) throw it }.getOrElse {
             SpotifySuggestionsResult(
                 tracks = emptyList(),
                 spotifyConfigured = false,
@@ -685,7 +706,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             combined.addAll(
                 runCatching {
                     fetchUpNextSuggestions(vid, seedTrack, tunerMode, effectiveExcluded)
-                }.getOrDefault(emptyList())
+                }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
             )
         }
 
@@ -711,7 +732,9 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             }.distinct()
 
             for (q in extraQueries) {
-                val found = runCatching { searchTracks(q, SearchMode.SONGS) }.getOrDefault(emptyList())
+                val found = runCatching { searchTracks(q, SearchMode.SONGS) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyList())
                 combined.addAll(found)
                 if (combined.size >= 28) break
             }
@@ -794,12 +817,12 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
 
     private fun mapPanelRendererToTrack(renderer: JsonObject): MusicTrack? {
         try {
-            val videoId = renderer["videoId"]?.jsonPrimitive?.content?.trim()
+            val videoId = renderer["videoId"]?.jsonPrimitive?.contentOrNull?.trim()
                 ?.takeIf { it.isNotBlank() } ?: return null
 
             val title = renderer["title"]?.jsonObject
                 ?.get("runs")?.jsonArray?.getOrNull(0)
-                ?.jsonObject?.get("text")?.jsonPrimitive?.content
+                ?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
                 ?.trim()?.takeIf { it.isNotBlank() } ?: return null
 
             val bylineRuns = (renderer["longBylineText"] ?: renderer["shortBylineText"])
@@ -829,7 +852,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             val thumbnails = renderer["thumbnail"]?.jsonObject
                 ?.get("thumbnails")?.jsonArray
             val rawThumb = thumbnails?.lastOrNull()
-                ?.jsonObject?.get("url")?.jsonPrimitive?.content
+                ?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
 
             return MusicTrack(
                 id = videoId,
@@ -909,12 +932,12 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 ?.jsonObject?.get("playNavigationEndpoint")
                 ?.jsonObject?.get("watchEndpoint")
                 ?.jsonObject?.get("videoId")
-                ?.jsonPrimitive?.content
+                ?.jsonPrimitive?.contentOrNull
 
             val navVideoId = renderer["navigationEndpoint"]
                 ?.jsonObject?.get("watchEndpoint")
                 ?.jsonObject?.get("videoId")
-                ?.jsonPrimitive?.content
+                ?.jsonPrimitive?.contentOrNull
 
             val videoId = playNav ?: navVideoId ?: return null
 
@@ -927,7 +950,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 ?.jsonObject?.get("runs")
                 ?.jsonArray?.getOrNull(0)
                 ?.jsonObject?.get("text")
-                ?.jsonPrimitive?.content ?: "Unknown Track"
+                ?.jsonPrimitive?.contentOrNull ?: "Unknown Track"
 
             val artistRuns = flexColumns.getOrNull(1)
                 ?.jsonObject?.get("musicResponsiveListItemFlexColumnRenderer")
@@ -1044,13 +1067,13 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 durationSec = durationSec,
                 allowAltLookup = false
             )
-        }.getOrNull()
+        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
     }
 
     suspend fun refreshVisitorData(): String? = withContext(Dispatchers.IO) {
         hasVerifiedVisitorData = false
         visitorDataFetchedAtMs = 0L
-        fetchAndStoreFreshVisitorData() ?: mutableVisitorData.value
+        fetchAndStoreFreshVisitorData() ?: if (hasVerifiedVisitorData) mutableVisitorData.value else null
     }
 
     /**
@@ -1099,7 +1122,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             val expectedCoreTitle = extractCoreSaavnTitle(title, artist)
             val altCandidates = runCatching {
                 searchTracks("${title.trim()} ${artist.trim()}".trim())
-            }.getOrDefault(emptyList())
+            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
                 .filter { cand ->
                     val candId = cand.youtubeId.ifBlank { cand.id }.trim()
                     if (candId.isBlank() || candId == cleanId) return@filter false
@@ -1304,6 +1327,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 } else if (!outcome.isBotOrLoginBlocked) {
                     StreamDiagnosticsLog.record(cleanId, profile.label, "MISS", System.currentTimeMillis() - t0)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 StreamDiagnosticsLog.record(cleanId, profile.label, "ERR", System.currentTimeMillis() - t0, e.javaClass.simpleName)
             }
@@ -1320,7 +1345,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                     rawArtist = artist,
                     expectedDurationSec = durationSec
                 )
-            }.getOrNull()
+            }.onFailure { if (it is CancellationException) throw it }.getOrNull()
             if (saavnStream != null) {
                 StreamDiagnosticsLog.record(cleanId, "Saavn Parallel", "OK", System.currentTimeMillis() - t0, "${saavnStream.bitrate / 1000}kbps")
                 return saavnStream
@@ -1387,6 +1412,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                             return parsed
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {}
             }
             if (!iosResolved) {
@@ -1445,6 +1472,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 }
             }
             StreamDiagnosticsLog.record(cleanId, "InnerTubeX", "MISS", System.currentTimeMillis() - tX)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             StreamDiagnosticsLog.record(cleanId, "InnerTubeX", "ERR", System.currentTimeMillis() - tX, e.javaClass.simpleName)
         }
@@ -1503,6 +1532,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                     }
                 }
                 StreamDiagnosticsLog.record(cleanId, androidProgLabel, "MISS", System.currentTimeMillis() - tProg)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 StreamDiagnosticsLog.record(cleanId, androidProgLabel, "ERR", System.currentTimeMillis() - tProg, e.javaClass.simpleName)
             }
@@ -1525,6 +1556,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                         StreamDiagnosticsLog.record(cleanId, "Piped", "OK", System.currentTimeMillis() - tPiped)
                         return parsed
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {}
             }
             StreamDiagnosticsLog.record(cleanId, "Piped", "MISS", System.currentTimeMillis() - tPiped)
@@ -1657,8 +1690,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 val oeText = withTimeoutOrNull(3500L) { httpClient.get(oeUrl).bodyAsText() }
                 if (!oeText.isNullOrBlank()) {
                     val oeJson = JSONObject(oeText)
-                    val oeTitle = oeJson.optString("title", "").trim()
-                    val oeAuthor = oeJson.optString("author_name", "").replace(Regex("\\s*-\\s*Topic$", RegexOption.IGNORE_CASE), "").trim()
+                    val oeTitle = oeJson.safeOptString("title", "").trim()
+                    val oeAuthor = oeJson.safeOptString("author_name", "").replace(Regex("\\s*-\\s*Topic$", RegexOption.IGNORE_CASE), "").trim()
                     if (oeTitle.isNotBlank()) {
                         val dashParts = oeTitle.split(Regex("\\s+[-–—]\\s+"))
                         if (dashParts.size >= 2) {
@@ -1678,7 +1711,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                         }
                     }
                 }
-            }
+            }.onFailure { if (it is CancellationException) throw it }
         }
         val coreTitle = extractCoreSaavnTitle(title, artist)
         if (coreTitle.isBlank()) return null
@@ -1725,9 +1758,9 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         for (q in queries) {
             val pool = coroutineScope {
                 listOf(
-                    async { runCatching { fetchOfficial(q) }.getOrDefault(emptyList()) },
-                    async { runCatching { fetchMirror("https://saavn.sumit.co/api/search/songs", q) }.getOrDefault(emptyList()) },
-                    async { runCatching { fetchMirror("https://jiosaavn-api-privatecvc2.vercel.app/search/songs", q) }.getOrDefault(emptyList()) }
+                    async { runCatching { fetchOfficial(q) }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList()) },
+                    async { runCatching { fetchMirror("https://saavn.sumit.co/api/search/songs", q) }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList()) },
+                    async { runCatching { fetchMirror("https://jiosaavn-api-privatecvc2.vercel.app/search/songs", q) }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList()) }
                 ).awaitAll().flatten()
             }
 
@@ -1792,7 +1825,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 }.bodyAsText()
             }?.trim() ?: return null
             parseWorkerRelayOutcome(videoId, text) { url -> probeHttpRangeOk(url) }
-        }.getOrNull()
+        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
     }
 
     private data class PlayerParseOutcome(
@@ -1831,7 +1864,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             if (!trimmed.startsWith("{")) return PlayerParseOutcome()
             val root = json.parseToJsonElement(trimmed).jsonObject
             val playability = root["playabilityStatus"]?.jsonObject
-            val status = playability?.get("status")?.jsonPrimitive?.content
+            val status = playability?.get("status")?.jsonPrimitive?.contentOrNull
             val reason = playability?.get("reason")?.jsonPrimitive?.contentOrNull.orEmpty()
             if (status != null && !status.equals("OK", ignoreCase = true)) {
                 val botBlocked = status.equals("LOGIN_REQUIRED", ignoreCase = true) ||
@@ -1841,10 +1874,10 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             }
 
             val streamingData = root["streamingData"]?.jsonObject ?: return PlayerParseOutcome()
-            val expiresIn = streamingData["expiresInSeconds"]?.jsonPrimitive?.content?.toLongOrNull() ?: 21600L
+            val expiresIn = streamingData["expiresInSeconds"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 21600L
 
             var bestUrl: String? = null
-            var bestScore = -1
+            var bestScore = Int.MIN_VALUE
             var bestBitrate = 0
             var bestMime = "audio/mp4"
             var bestItag: Int? = null
@@ -1855,23 +1888,32 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 if (adaptiveFormats != null) {
                     for (fmtElement in adaptiveFormats) {
                         val fmt = fmtElement.jsonObject
-                        val mime = fmt["mimeType"]?.jsonPrimitive?.content ?: ""
+                        val mime = fmt["mimeType"]?.jsonPrimitive?.contentOrNull ?: ""
                         if (mime.startsWith("audio/")) {
-                            val url = fmt["url"]?.jsonPrimitive?.content
+                            val url = fmt["url"]?.jsonPrimitive?.contentOrNull
                             if (!url.isNullOrBlank() && url.startsWith("http")) {
-                                val itag = fmt["itag"]?.jsonPrimitive?.content?.toIntOrNull()
+                                val itag = fmt["itag"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                                 // Filter out known restricted itags (139, 249, 599, 600) that trigger 403 on seeking/ranges
                                 if (itag in setOf(139, 249, 599, 600)) {
                                     continue
                                 }
 
-                                val bitrate = fmt["bitrate"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
-                                val contentLength = fmt["contentLength"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+                                val bitrate = fmt["bitrate"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+                                val contentLength = fmt["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+                                val isDrc = fmt["isDrc"]?.jsonPrimitive?.contentOrNull?.equals("true", ignoreCase = true) == true
+                                val audioTrackObj = fmt["audioTrack"] as? JsonObject
+                                val audioIsDefault = audioTrackObj?.get("audioIsDefault")?.jsonPrimitive?.contentOrNull
+                                val defaultBonus = when {
+                                    audioTrackObj == null -> 0
+                                    audioIsDefault.equals("true", ignoreCase = true) -> 50000
+                                    else -> -50000
+                                }
+                                val drcPenalty = if (isDrc) -40000 else 0
                                 // Heavily bonus proven seekable itags (140 = 128k AAC mp4, 251 = 160k Opus)
                                 val itagBonus = if (itag == 140) 80000 else if (itag == 251) 60000 else 0
                                 val containerBonus = if (mime.contains("mp4", ignoreCase = true)) 20000 else 0
-                                val score = bitrate + containerBonus + itagBonus
-                                if (score >= bestScore) {
+                                val score = bitrate + containerBonus + itagBonus + defaultBonus + drcPenalty
+                                if (score > bestScore) {
                                     bestScore = score
                                     bestBitrate = bitrate
                                     bestUrl = url
@@ -1891,15 +1933,15 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 if (progressiveFormats != null) {
                     for (fmtElement in progressiveFormats) {
                         val fmt = fmtElement.jsonObject
-                        val url = fmt["url"]?.jsonPrimitive?.content
+                        val url = fmt["url"]?.jsonPrimitive?.contentOrNull
                         if (!url.isNullOrBlank() && url.startsWith("http")) {
-                            val itag = fmt["itag"]?.jsonPrimitive?.content?.toIntOrNull()
-                            val mime = fmt["mimeType"]?.jsonPrimitive?.content ?: "video/mp4"
-                            val bitrate = fmt["bitrate"]?.jsonPrimitive?.content?.toIntOrNull() ?: 96000
-                            val contentLength = fmt["contentLength"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+                            val itag = fmt["itag"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                            val mime = fmt["mimeType"]?.jsonPrimitive?.contentOrNull ?: "video/mp4"
+                            val bitrate = fmt["bitrate"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 96000
+                            val contentLength = fmt["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
                             val itagBonus = if (itag == 18) 50000 else 0
                             val score = bitrate + itagBonus
-                            if (score >= bestScore) {
+                            if (score > bestScore) {
                                 bestScore = score
                                 bestBitrate = bitrate
                                 bestUrl = url
@@ -1954,7 +1996,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 if (!url.isNullOrBlank() && url.startsWith("http")) {
                     val bonus = if (mime.contains("mp4", ignoreCase = true)) 15000 else 0
                     val score = bitrate + bonus
-                    if (score >= bestScore) {
+                    if (score > bestScore) {
                         bestScore = score
                         bestBitrate = bitrate
                         bestUrl = url
@@ -2102,6 +2144,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                     addUnique(joinRunsText(firstText))
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {}
 
         if (suggestions.isNotEmpty()) {
@@ -2145,7 +2189,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
 
         return runCatching {
             searchOnce(filterParams).ifBlank { searchOnce(null) }
-        }.getOrDefault("")
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault("")
     }
 
     private fun parseBrowseTrackRenderer(
@@ -2155,12 +2199,24 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         defaultThumbnailUrl: String
     ): MusicTrack? {
         mapRendererToTrack(renderer)?.let { parsed ->
+            val fixedCols = renderer["fixedColumns"] as? JsonArray
+            val fixedDurationText = joinRunsText(
+                fixedCols?.getOrNull(0)?.jsonObject
+                    ?.get("musicResponsiveListItemFixedColumnRenderer")?.jsonObject
+                    ?.get("text") as? JsonObject
+            ).trim()
+            val fixedDurationOverride = if (fixedDurationText.isNotBlank() && Regex("""^\d{1,2}:\d{2}(?::\d{2})?$""").matches(fixedDurationText)) {
+                parseDurationToSeconds(fixedDurationText)
+            } else {
+                null
+            }
             val fixedArtist = if (parsed.artist == "FM Music Artist") defaultArtist else parsed.artist
             val fixedAlbum = if (parsed.album == "YouTube Music") defaultAlbum else parsed.album
             val fixedThumb = parsed.thumbnailUrl.ifBlank { defaultThumbnailUrl }
             return parsed.copy(
                 artist = fixedArtist.ifBlank { "FM Music Artist" },
                 album = fixedAlbum.ifBlank { defaultAlbum },
+                durationSeconds = fixedDurationOverride ?: parsed.durationSeconds,
                 thumbnailUrl = fixedThumb
             )
         }
@@ -2313,11 +2369,15 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {}
         }
 
         if (topSongs.isEmpty()) {
-            val searched = runCatching { searchTracks(artistName) }.getOrDefault(emptyList())
+            val searched = runCatching { searchTracks(artistName) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrDefault(emptyList())
             topSongs.addAll(searched.take(12))
             if (thumbnailUrl.isBlank()) {
                 thumbnailUrl = topSongs.firstOrNull()?.thumbnailUrl.orEmpty()
@@ -2334,7 +2394,9 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             albums = albums,
             singles = singles
         )
-        artistDetailCache[cacheKey] = result
+        if (topSongs.isNotEmpty() || albums.isNotEmpty() || singles.isNotEmpty()) {
+            artistDetailCache[cacheKey] = result
+        }
         result
     }
 
@@ -2406,11 +2468,14 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {}
         }
 
         if (tracks.isEmpty()) {
             val searched = runCatching { searchTracks("$cleanTitle $cleanArtist".trim()) }
+                .onFailure { if (it is CancellationException) throw it }
                 .getOrDefault(emptyList())
                 .map { if (it.album == "YouTube Music") it.copy(album = albumTitle) else it }
             tracks.addAll(searched.take(14))
@@ -2429,7 +2494,9 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             thumbnailUrl = thumbnailUrl,
             tracks = tracks
         )
-        albumDetailCache[cacheKey] = result
+        if (tracks.isNotEmpty()) {
+            albumDetailCache[cacheKey] = result
+        }
         result
     }
 
@@ -2470,6 +2537,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                     if (tracks.size >= 24) break
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {}
 
         if (tracks.size < 6) {
@@ -2479,7 +2548,9 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                 "GB" -> "uk top 40 official charts hits"
                 else -> "global top 50 songs hits"
             }
-            val found = runCatching { searchTracks(fallbackQ) }.getOrDefault(emptyList())
+            val found = runCatching { searchTracks(fallbackQ) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrDefault(emptyList())
             found.forEach { t ->
                 if (seen.add(t.id) && tracks.size < 20) tracks.add(t)
             }
@@ -2490,6 +2561,9 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
         }
         tracks
     }
+
+    private fun JSONObject.safeOptString(key: String, fallback: String = ""): String =
+        if (isNull(key)) fallback else optString(key, fallback)
 
     suspend fun discoverLanPeers(): List<LanPeerDevice> = withContext(Dispatchers.IO) {
         val found = linkedMapOf<String, LanPeerDevice>()
@@ -2509,10 +2583,11 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                     val ok = runCatching { s.receive(reply); true }.getOrDefault(false)
                     if (!ok) break
                     val text = String(reply.data, 0, reply.length, Charsets.UTF_8)
-                    val obj = JSONObject(text)
-                    val primary = obj.optString("primaryUrl", "").trim()
-                    val name = obj.optString("deviceName", "FM Music Desktop").ifBlank { "FM Music Desktop" }
-                    val fallbackUrl = "http://${reply.address.hostAddress}:${obj.optInt("port", 41337)}"
+                    val obj = runCatching { JSONObject(text) }.getOrNull() ?: continue
+                    val primary = obj.safeOptString("primaryUrl", "").trim()
+                    val name = obj.safeOptString("deviceName", "FM Music Desktop").ifBlank { "FM Music Desktop" }
+                    val port = if (obj.isNull("port")) 41337 else obj.optInt("port", 41337)
+                    val fallbackUrl = "http://${reply.address.hostAddress}:$port"
                     val url = primary.ifBlank { fallbackUrl }
                     found[url] = LanPeerDevice(deviceName = name, url = url)
                 }
@@ -2535,21 +2610,26 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
     }
 
     private fun parseHandoffTrackJson(obj: JSONObject): MusicTrack? {
-        val title = obj.optString("title", "").trim()
+        val title = obj.safeOptString("title", "").trim()
         if (title.isBlank()) return null
-        val vid = obj.optString("youtubeId", "").trim()
-        val id = obj.optString("id", if (vid.isNotBlank()) "ytm_$vid" else UUID.randomUUID().toString())
-        val durSec = obj.optLong("duration", obj.optLong("durationSeconds", 210L))
+        val vid = obj.safeOptString("youtubeId", "").trim()
+        val id = obj.safeOptString("id", if (vid.isNotBlank()) "ytm_$vid" else UUID.randomUUID().toString())
+        val durSec = if (obj.isNull("duration")) {
+            if (obj.isNull("durationSeconds")) 210L else obj.optLong("durationSeconds", 210L)
+        } else {
+            obj.optLong("duration", 210L)
+        }
+        val thumbFallback = obj.safeOptString("thumbnailUrl", "")
         return MusicTrack(
             id = id,
             title = title,
-            artist = obj.optString("artist", "Unknown Artist"),
-            album = obj.optString("album", "FM Music"),
+            artist = obj.safeOptString("artist", "Unknown Artist"),
+            album = obj.safeOptString("album", "FM Music"),
             durationSeconds = durSec.coerceAtLeast(1L),
-            vibe = obj.optString("vibe", "Top hits"),
+            vibe = obj.safeOptString("vibe", "Top hits"),
             youtubeId = vid.ifBlank { id.removePrefix("ytm_") },
-            thumbnailUrl = obj.optString("thumbnail", obj.optString("thumbnailUrl", "")),
-            isPodcast = obj.optBoolean("isPodcast", false)
+            thumbnailUrl = obj.safeOptString("thumbnail", thumbFallback),
+            isPodcast = if (obj.isNull("isPodcast")) false else obj.optBoolean("isPodcast", false)
         )
     }
 
@@ -2650,7 +2730,7 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             val playlists = buildList {
                 for (i in 0 until plArr.length()) {
                     val pObj = plArr.optJSONObject(i) ?: continue
-                    val pName = pObj.optString("name", "").trim()
+                    val pName = pObj.safeOptString("name", "").trim()
                     if (pName.isBlank()) continue
                     val tArr = pObj.optJSONArray("tracks") ?: JSONArray()
                     val tList = buildList {
@@ -2660,10 +2740,10 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
                     }
                     add(
                         UserPlaylist(
-                            id = pObj.optString("id", UUID.randomUUID().toString()),
+                            id = pObj.safeOptString("id", UUID.randomUUID().toString()),
                             name = pName,
                             tracks = tList,
-                            createdAt = pObj.optLong("createdAt", System.currentTimeMillis())
+                            createdAt = if (pObj.isNull("createdAt")) System.currentTimeMillis() else pObj.optLong("createdAt", System.currentTimeMillis())
                         )
                     )
                 }
@@ -2671,8 +2751,8 @@ class InnerTubeClientService(private val scope: CoroutineScope) {
             HandoffPullResult(
                 track = mainTrack ?: qTracks.firstOrNull(),
                 queue = if (qTracks.isNotEmpty()) qTracks else listOfNotNull(mainTrack),
-                positionSec = root.optInt("positionSec", 0),
-                deviceName = root.optString("deviceName", "FM Music Desktop"),
+                positionSec = if (root.isNull("positionSec")) 0 else root.optInt("positionSec", 0),
+                deviceName = root.safeOptString("deviceName", "FM Music Desktop"),
                 playlists = playlists
             )
         }.getOrNull()

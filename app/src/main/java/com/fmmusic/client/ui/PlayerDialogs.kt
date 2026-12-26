@@ -81,10 +81,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -740,7 +739,7 @@ private data class SettingsSearchItem(
 private val SettingsSearchIndex = listOf(
     SettingsSearchItem("Statistics & Wrapped", "Listening heatmap, top artists & shareable cards", "stats wrapped summary analytics history", SettingsPage.DIRECTORY, "WRAPPED"),
     SettingsSearchItem("Sound Capsule", "Listening highlights & top vibes", "sound capsule stats top songs", SettingsPage.DIRECTORY, "CAPSULE"),
-    SettingsSearchItem("Theme & Colors", "Expressive, Glass, Cream & accent palette", "theme dark light glass cream color accent hex dynamic", SettingsPage.APPEARANCE),
+    SettingsSearchItem("Theme & Colors", "Soft Dark, Soft Light & accent palette", "theme soft charcoal cream sage lavender rose mist dark light color accent hex dynamic", SettingsPage.APPEARANCE),
     SettingsSearchItem("Theme Mode", "Auto, Light, Dark & Pure Black", "theme mode auto light dark pure black amoled oled", SettingsPage.APPEARANCE),
     SettingsSearchItem("Palette Style", "Tonal Spot, Dynamic, Vibrant, Neutral, Monochrome, Content", "palette style tonal vibrant monochrome neutral content dynamic", SettingsPage.APPEARANCE),
     SettingsSearchItem("App Font & Density", "Google Sans Flex, System font & display scale", "font typography google sans system density compact large scale", SettingsPage.APPEARANCE),
@@ -754,7 +753,6 @@ private val SettingsSearchIndex = listOf(
     SettingsSearchItem("Player Actions Placement", "Move utility actions to bottom thumb reach", "player actions bottom thumb reach controls", SettingsPage.APPEARANCE),
     SettingsSearchItem("Home Shelves & Startup", "Startup tab, Continue, Mixes, Charts & Moods", "home shelves startup tab continue mixes charts moods search artists", SettingsPage.APPEARANCE),
     SettingsSearchItem("Dynamic Island Capsule", "Floating playback capsule across apps", "dynamic island overlay capsule floating", SettingsPage.APPEARANCE),
-    SettingsSearchItem("Widgets & Auto", "Home screen widgets (Pill, Expressive, Turntable) & Android Auto", "widgets home screen pill expressive turntable android auto car media", SettingsPage.APPEARANCE),
     SettingsSearchItem("Transition Editor", "Custom transition presets & dual-deck mix curve", "transition editor automix blend dissolve melt rise slam surge wave afterglow crossfade", SettingsPage.PLAYBACK),
     SettingsSearchItem("Crossfade & Speed", "Smooth song transitions & playback rate", "crossfade speed tempo transition playback rate", SettingsPage.PLAYBACK),
     SettingsSearchItem("Volume Normalization", "Keep loudness balanced across tracks", "volume normalization loudness balance audio", SettingsPage.PLAYBACK),
@@ -769,8 +767,7 @@ private val SettingsSearchIndex = listOf(
     SettingsSearchItem("Equalizer", "5-band EQ filter & audio presets", "equalizer eq bass treble preset bands", SettingsPage.EQUALIZER),
     SettingsSearchItem("Downloads & Cache", "Offline files, failed retries & local folders", "downloads offline cache local folders retry history", SettingsPage.LIBRARY_DOWNLOADS),
     SettingsSearchItem("Backups & Restore", "Export JSON backup, merge or replace restore", "backup restore export import json library", SettingsPage.BACKUPS),
-    SettingsSearchItem("Updates & Diagnostics", "App updates, permissions & stream log", "updates diagnostics log permissions version", SettingsPage.UPDATES_DIAGNOSTICS),
-    SettingsSearchItem("Advanced Endpoints", "Optional custom server URLs & scrobbling token", "advanced endpoints custom server wss listen together recognition api scrobbling token", SettingsPage.DIRECTORY)
+    SettingsSearchItem("Updates & Diagnostics", "App updates, permissions & stream log", "updates diagnostics log permissions version", SettingsPage.UPDATES_DIAGNOSTICS)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -813,9 +810,6 @@ fun ProfileSettingsSheet(
     val crossfadeSeconds by app.crossfadeSeconds.collectAsState()
     val mixTransitionPreset by app.mixTransitionPreset.collectAsState()
     val mixTransitionSeconds by app.mixTransitionSeconds.collectAsState()
-    val listenTogetherServerUrl by app.listenTogetherServerUrl.collectAsState()
-    val recognitionApiUrl by app.recognitionApiUrl.collectAsState()
-    val scrobbleEndpointToken by app.scrobbleEndpointToken.collectAsState()
     val playbackSpeed by app.playbackSpeed.collectAsState()
     val sponsorBlockEnabled by app.sponsorBlockEnabled.collectAsState()
     val skipSilenceEnabled by app.skipSilenceEnabled.collectAsState()
@@ -877,13 +871,6 @@ fun ProfileSettingsSheet(
     var confirmClearHistory by remember { mutableStateOf(false) }
     var copiedDiagnostics by remember { mutableStateOf(false) }
     var showTransitionEditor by remember { mutableStateOf(false) }
-    var showAdvancedEndpoints by remember { mutableStateOf(false) }
-    var listenTogetherInput by remember(listenTogetherServerUrl) { mutableStateOf(listenTogetherServerUrl) }
-    var recognitionUrlInput by remember(recognitionApiUrl) { mutableStateOf(recognitionApiUrl) }
-    var scrobbleTokenInput by remember(scrobbleEndpointToken) { mutableStateOf(scrobbleEndpointToken) }
-    var revealScrobbleToken by remember { mutableStateOf(false) }
-    var endpointsStatusMessage by remember { mutableStateOf<String?>(null) }
-    var endpointsStatusIsError by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentPage) {
         if (currentPage == SettingsPage.LIBRARY_DOWNLOADS || currentPage == SettingsPage.UPDATES_DIAGNOSTICS) {
@@ -1358,231 +1345,6 @@ fun ProfileSettingsSheet(
                                 }
                             }
 
-                            item {
-                                val configuredCount = listOf(
-                                    listenTogetherServerUrl,
-                                    recognitionApiUrl,
-                                    scrobbleEndpointToken
-                                ).count { it.isNotBlank() }
-                                GroupedSectionCard(containerColor = palette.surfaceCard) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    appHaptics.perform(HapticEvent.PRESS)
-                                                    showAdvancedEndpoints = !showAdvancedEndpoints
-                                                    endpointsStatusMessage = null
-                                                }
-                                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(38.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(palette.surfaceElevated)
-                                                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(12.dp)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                SettingsIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)
-                                            }
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "Advanced Endpoints",
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = palette.textPrimary
-                                                )
-                                                Text(
-                                                    text = if (configuredCount > 0) {
-                                                        "Optional · $configuredCount configured locally"
-                                                    } else {
-                                                        "Optional · Custom servers & scrobbling token"
-                                                    },
-                                                    fontSize = 11.sp,
-                                                    color = palette.textSecondary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            if (configuredCount > 0) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(50))
-                                                        .background(palette.accentContainer)
-                                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "$configuredCount Set",
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = palette.accent,
-                                                        style = FmTabularNumberStyle
-                                                    )
-                                                }
-                                            }
-                                            ChevronRightIcon(
-                                                modifier = Modifier
-                                                    .size(16.dp)
-                                                    .rotate(if (showAdvancedEndpoints) 90f else 0f),
-                                                tint = palette.textMuted
-                                            )
-                                        }
-
-                                        if (showAdvancedEndpoints) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                                            ) {
-                                                Text(
-                                                    text = "Leave blank to disable. Values stay on this device only and are never included in plain backup exports.",
-                                                    fontSize = 11.sp,
-                                                    color = palette.textSecondary
-                                                )
-                                                OutlinedTextField(
-                                                    value = listenTogetherInput,
-                                                    onValueChange = {
-                                                        listenTogetherInput = it
-                                                        endpointsStatusMessage = null
-                                                    },
-                                                    label = { Text("Listen Together server (wss://)", fontSize = 12.sp) },
-                                                    placeholder = { Text("wss://server.example/ws or ws://192.168.1.10:8080", fontSize = 11.sp, color = palette.textMuted) },
-                                                    singleLine = true,
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    colors = OutlinedTextFieldDefaults.colors(
-                                                        focusedTextColor = palette.textPrimary,
-                                                        unfocusedTextColor = palette.textPrimary,
-                                                        focusedBorderColor = palette.accent,
-                                                        unfocusedBorderColor = palette.borderSubtle
-                                                    )
-                                                )
-                                                OutlinedTextField(
-                                                    value = recognitionUrlInput,
-                                                    onValueChange = {
-                                                        recognitionUrlInput = it
-                                                        endpointsStatusMessage = null
-                                                    },
-                                                    label = { Text("Audio Recognition API URL", fontSize = 12.sp) },
-                                                    placeholder = { Text("https://api.example/recognize", fontSize = 11.sp, color = palette.textMuted) },
-                                                    singleLine = true,
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    colors = OutlinedTextFieldDefaults.colors(
-                                                        focusedTextColor = palette.textPrimary,
-                                                        unfocusedTextColor = palette.textPrimary,
-                                                        focusedBorderColor = palette.accent,
-                                                        unfocusedBorderColor = palette.borderSubtle
-                                                    )
-                                                )
-                                                OutlinedTextField(
-                                                    value = scrobbleTokenInput,
-                                                    onValueChange = {
-                                                        scrobbleTokenInput = it
-                                                        endpointsStatusMessage = null
-                                                    },
-                                                    label = { Text("Scrobbling token", fontSize = 12.sp) },
-                                                    placeholder = { Text("Optional user-supplied token", fontSize = 11.sp, color = palette.textMuted) },
-                                                    singleLine = true,
-                                                    visualTransformation = if (revealScrobbleToken) {
-                                                        VisualTransformation.None
-                                                    } else {
-                                                        PasswordVisualTransformation()
-                                                    },
-                                                    trailingIcon = {
-                                                        TextButton(
-                                                            onClick = { revealScrobbleToken = !revealScrobbleToken },
-                                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                                        ) {
-                                                            Text(
-                                                                text = if (revealScrobbleToken) "Hide" else "Show",
-                                                                fontSize = 11.sp,
-                                                                color = palette.accent
-                                                            )
-                                                        }
-                                                    },
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    colors = OutlinedTextFieldDefaults.colors(
-                                                        focusedTextColor = palette.textPrimary,
-                                                        unfocusedTextColor = palette.textPrimary,
-                                                        focusedBorderColor = palette.accent,
-                                                        unfocusedBorderColor = palette.borderSubtle
-                                                    )
-                                                )
-                                                endpointsStatusMessage?.let { msg ->
-                                                    Text(
-                                                        text = msg,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Medium,
-                                                        color = if (endpointsStatusIsError) Color(0xFFFF8A9B) else palette.accent
-                                                    )
-                                                }
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    Button(
-                                                        onClick = {
-                                                            val trimmedLt = listenTogetherInput.trim().trimEnd('/')
-                                                            val trimmedRec = recognitionUrlInput.trim().trimEnd('/')
-                                                            val trimmedTok = scrobbleTokenInput.trim()
-                                                            when {
-                                                                !MusicApplication.isValidListenTogetherUrl(trimmedLt) -> {
-                                                                    endpointsStatusIsError = true
-                                                                    endpointsStatusMessage = "Listen Together URL must use wss://, local ws://, or be blank."
-                                                                }
-                                                                !MusicApplication.isValidRecognitionApiUrl(trimmedRec) -> {
-                                                                    endpointsStatusIsError = true
-                                                                    endpointsStatusMessage = "Audio Recognition API URL must use https:// or be blank."
-                                                                }
-                                                                else -> {
-                                                                    appHaptics.perform(HapticEvent.CONFIRM)
-                                                                    app.setListenTogetherServerUrl(trimmedLt)
-                                                                    app.setRecognitionApiUrl(trimmedRec)
-                                                                    app.setScrobbleEndpointToken(trimmedTok)
-                                                                    listenTogetherInput = trimmedLt
-                                                                    recognitionUrlInput = trimmedRec
-                                                                    scrobbleTokenInput = trimmedTok
-                                                                    endpointsStatusIsError = false
-                                                                    endpointsStatusMessage = "Saved locally."
-                                                                }
-                                                            }
-                                                        },
-                                                        colors = ButtonDefaults.buttonColors(
-                                                            containerColor = palette.accent,
-                                                            contentColor = palette.onAccent
-                                                        ),
-                                                        modifier = Modifier.weight(1f)
-                                                    ) {
-                                                        Text("Save Endpoints", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                                    }
-                                                    OutlinedButton(
-                                                        onClick = {
-                                                            appHaptics.perform(HapticEvent.PRESS)
-                                                            listenTogetherInput = ""
-                                                            recognitionUrlInput = ""
-                                                            scrobbleTokenInput = ""
-                                                            app.setListenTogetherServerUrl("")
-                                                            app.setRecognitionApiUrl("")
-                                                            app.setScrobbleEndpointToken("")
-                                                            endpointsStatusIsError = false
-                                                            endpointsStatusMessage = "Cleared."
-                                                        },
-                                                        border = BorderStroke(1.dp, palette.borderSubtle)
-                                                    ) {
-                                                        Text("Clear", fontSize = 12.sp, color = palette.textPrimary)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
                             item { Spacer(modifier = Modifier.height(16.dp)) }
                             }
                         }
@@ -1706,87 +1468,47 @@ fun ProfileSettingsSheet(
                             }
 
                             item {
-                                SettingsSectionCard(title = "Theme") {
+                                val effectiveThemeId = remember(currentThemeId) { findThemeSpec(currentThemeId).id }
+                                val darkThemes = remember { AppThemes.filter { !it.isLight } }
+                                val lightThemes = remember { AppThemes.filter { it.isLight } }
+                                SettingsSectionCard(title = "Soft Themes") {
+                                    Text(
+                                        text = "Soft Dark",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textSecondary
+                                    )
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        items(AppThemes, key = { "thm_prev_${it.id}" }) { themeSpec ->
-                                            val selected = themeSpec.id == currentThemeId
-                                            val previewAccent = when (themeSpec.id) {
-                                                "EDITORIAL_CREAM" -> Color(0xFFD4E86B)
-                                                "IOS_GLASS_LIGHT" -> Color(0xFFC0EBD2)
-                                                "LIQUID_GLASS" -> Color(0xFF336851)
-                                                else -> palette.accent
-                                            }
-                                            Column(
-                                                modifier = Modifier
-                                                    .width(104.dp)
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(if (selected) palette.accentContainer else palette.surfaceElevated)
-                                                    .border(
-                                                        width = if (selected) 2.dp else 1.dp,
-                                                        color = if (selected) palette.accent else palette.borderSubtle,
-                                                        shape = RoundedCornerShape(14.dp)
-                                                    )
-                                                    .springClickable(pressedScale = 0.96f) { app.setTheme(themeSpec.id) }
-                                                    .padding(8.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(62.dp)
-                                                        .clip(RoundedCornerShape(9.dp))
-                                                        .background(themeSpec.background)
-                                                        .border(1.dp, if (themeSpec.isLight) Color(0x18000000) else Color(0x24FFFFFF), RoundedCornerShape(9.dp))
-                                                        .padding(6.dp)
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(22.dp)
-                                                            .align(Alignment.TopStart)
-                                                            .clip(RoundedCornerShape(5.dp))
-                                                            .background(themeSpec.surfaceElevated)
-                                                    )
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .width(34.dp)
-                                                            .height(5.dp)
-                                                            .align(Alignment.CenterStart)
-                                                            .clip(CircleShape)
-                                                            .background(themeSpec.textPrimary.copy(alpha = 0.65f))
-                                                    )
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(14.dp)
-                                                            .align(Alignment.BottomEnd)
-                                                            .clip(CircleShape)
-                                                            .background(previewAccent)
-                                                    )
+                                        items(darkThemes, key = { "thm_dark_${it.id}" }) { themeSpec ->
+                                            val selected = themeSpec.id == effectiveThemeId
+                                            SoftThemePreviewCard(
+                                                themeSpec = themeSpec,
+                                                selected = selected,
+                                                onClick = {
+                                                    appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                                    app.setTheme(themeSpec.id)
                                                 }
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                                ) {
-                                                    if (selected) CheckIcon(modifier = Modifier.size(11.dp), tint = palette.accent)
-                                                    Text(
-                                                        text = themeSpec.name.substringBefore(" ("),
-                                                        fontSize = 11.sp,
-                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                        color = palette.textPrimary,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = "Soft Light",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textSecondary
+                                    )
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        items(lightThemes, key = { "thm_light_${it.id}" }) { themeSpec ->
+                                            val selected = themeSpec.id == effectiveThemeId
+                                            SoftThemePreviewCard(
+                                                themeSpec = themeSpec,
+                                                selected = selected,
+                                                onClick = {
+                                                    appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                                    app.setTheme(themeSpec.id)
                                                 }
-                                                Text(
-                                                    text = if (themeSpec.id == "LIQUID_GLASS") "Glass Dark"
-                                                    else if (themeSpec.id == "IOS_GLASS_LIGHT") "Glass Light"
-                                                    else if (themeSpec.isLight) "Light"
-                                                    else "Dark",
-                                                    fontSize = 9.sp,
-                                                    color = palette.textMuted,
-                                                    maxLines = 1
-                                                )
-                                            }
+                                            )
                                         }
                                     }
                                 }
@@ -2272,59 +1994,6 @@ fun ProfileSettingsSheet(
                                 }
                             }
 
-                            item {
-                                GroupedSectionCard(containerColor = palette.surfaceCard) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Text(
-                                            text = "Home Screen Widgets & Auto",
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = palette.textPrimary
-                                        )
-                                        Text(
-                                            text = "Long-press your home screen to add an FM Music widget, or connect your vehicle display for hands-free browsing.",
-                                            fontSize = 12.sp,
-                                            color = palette.textSecondary
-                                        )
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            listOf("FM Music Pill", "Expressive", "Turntable").forEach { label ->
-                                                Box(
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(palette.accentContainer)
-                                                        .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                                                        .padding(horizontal = 6.dp, vertical = 8.dp),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = label,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = palette.accent,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        Text(
-                                            text = "Android Auto media browser & playback controls are enabled automatically.",
-                                            fontSize = 11.sp,
-                                            color = palette.textMuted
-                                        )
-                                    }
-                                }
-                            }
-
                             item { Spacer(modifier = Modifier.height(16.dp)) }
                         }
 
@@ -2502,51 +2171,6 @@ fun ProfileSettingsSheet(
                                             }
                                         )
 
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(
-                                                text = "Loudness level",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = palette.textPrimary
-                                            )
-                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                items(
-                                                    listOf(
-                                                        "OFF" to "Off",
-                                                        "BALANCED" to "Balanced (-14 dB)",
-                                                        "AGGRESSIVE" to "Aggressive (-7 dB)"
-                                                    ),
-                                                    key = { it.first }
-                                                ) { (id, label) ->
-                                                    val selected = loudnessLevel.equals(id, ignoreCase = true)
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(12.dp))
-                                                            .background(if (selected) palette.accent else palette.surfaceElevated)
-                                                            .border(
-                                                                1.dp,
-                                                                if (selected) palette.accent else palette.borderSubtle,
-                                                                RoundedCornerShape(12.dp)
-                                                            )
-                                                            .clickable {
-                                                                appHaptics.perform(HapticEvent.SEGMENT_TICK)
-                                                                app.setLoudnessLevel(id)
-                                                            }
-                                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Text(
-                                                            text = label,
-                                                            fontSize = 12.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = if (selected) palette.onAccent else palette.textSecondary,
-                                                            maxLines = 1
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-
                                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             val pitchRounded = kotlin.math.round(pitchSemitones).toInt()
                                             val pitchText = if (pitchRounded > 0) "+${pitchRounded} st" else "${pitchRounded} st"
@@ -2646,33 +2270,83 @@ fun ProfileSettingsSheet(
 
                             item {
                                 SettingsSectionCard(title = "Audio Processing & Controls") {
-                                    Row(
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(palette.surfaceElevated)
                                             .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
-                                            .clickable {
-                                                val next = !(loudnessNormEnabled && MusicEqualizerController.loudnessNormalizationEnabled)
-                                                MusicEqualizerController.setLoudnessNormalization(next)
-                                                app.setLoudnessNormalizationEnabled(next)
-                                            }
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Volume Normalization", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                                            Text("Keep volume balanced across songs", fontSize = 11.sp, color = palette.textSecondary)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    val next = !loudnessNormEnabled
+                                                    MusicEqualizerController.setLoudnessNormalization(next)
+                                                    app.setLoudnessNormalizationEnabled(next)
+                                                },
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("Volume Normalization", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                                Text("Single balanced loudness pass across tracks", fontSize = 11.sp, color = palette.textSecondary)
+                                            }
+                                            Switch(
+                                                checked = loudnessNormEnabled,
+                                                onCheckedChange = {
+                                                    MusicEqualizerController.setLoudnessNormalization(it)
+                                                    app.setLoudnessNormalizationEnabled(it)
+                                                },
+                                                colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
+                                            )
                                         }
-                                        Switch(
-                                            checked = loudnessNormEnabled && MusicEqualizerController.loudnessNormalizationEnabled,
-                                            onCheckedChange = {
-                                                MusicEqualizerController.setLoudnessNormalization(it)
-                                                app.setLoudnessNormalizationEnabled(it)
-                                            },
-                                            colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
-                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = "Loudness level",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = palette.textSecondary
+                                            )
+                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                items(
+                                                    listOf(
+                                                        "OFF" to "Off",
+                                                        "BALANCED" to "Balanced (-14 dB)",
+                                                        "AGGRESSIVE" to "Aggressive (-7 dB)"
+                                                    ),
+                                                    key = { it.first }
+                                                ) { (id, label) ->
+                                                    val selected = loudnessLevel.equals(id, ignoreCase = true)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .background(if (selected) palette.accent else palette.surfaceCard)
+                                                            .border(
+                                                                1.dp,
+                                                                if (selected) palette.accent else palette.borderSubtle,
+                                                                RoundedCornerShape(12.dp)
+                                                            )
+                                                            .clickable {
+                                                                appHaptics.perform(HapticEvent.SEGMENT_TICK)
+                                                                app.setLoudnessLevel(id)
+                                                            }
+                                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = label,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (selected) palette.onAccent else palette.textSecondary,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
 
                                     Row(
@@ -2768,9 +2442,11 @@ fun ProfileSettingsSheet(
                                         onClick = { currentPage = SettingsPage.EQUALIZER }
                                     )
 
-                                    val timerSub = playbackState.sleepTimerMinutesRemaining?.let {
-                                        "Active: ${it}m remaining"
-                                    } ?: "Automatically pause playback after a set duration"
+                                    val timerSub = when {
+                                        playbackState.sleepAtEndOfTrack -> "Active: End of track"
+                                        playbackState.sleepTimerMinutesRemaining != null -> "Active: ${playbackState.sleepTimerMinutesRemaining}m remaining"
+                                        else -> "Automatically pause playback after a set duration"
+                                    }
                                     ProfileActionRow(
                                         title = "Sleep Timer",
                                         subtitle = timerSub,
@@ -3665,15 +3341,93 @@ fun ProfileSettingsSheet(
     if (showTransitionEditor) {
         TransitionEditorModalSheet(
             currentPresetId = mixTransitionPreset,
-            currentDurationSec = mixTransitionSeconds,
+            currentDurationSec = mixTransitionSeconds.coerceIn(0, 12),
             accentColor = palette.accent,
             onApply = { presetId, durationSec ->
+                val clamped = if (presetId == "NONE") 0 else durationSec.coerceIn(2, 12)
                 app.setMixTransitionPreset(presetId)
-                app.setMixTransitionSeconds(durationSec)
-                app.setCrossfadeSeconds(if (presetId == "NONE") 0 else durationSec.coerceIn(0, 12))
+                app.setMixTransitionSeconds(clamped)
+                app.setCrossfadeSeconds(clamped)
                 showTransitionEditor = false
             },
             onDismiss = { showTransitionEditor = false }
+        )
+    }
+}
+
+@Composable
+private fun SoftThemePreviewCard(
+    themeSpec: AppThemeSpec,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    Column(
+        modifier = Modifier
+            .width(108.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) palette.accentContainer else palette.surfaceElevated)
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) palette.accent else palette.borderSubtle,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .springClickable(pressedScale = 0.96f, onClick = onClick)
+            .padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(62.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(themeSpec.background)
+                .border(1.dp, themeSpec.borderSubtle, RoundedCornerShape(9.dp))
+                .padding(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .align(Alignment.TopStart)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(themeSpec.surfaceElevated)
+            )
+            Box(
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(5.dp)
+                    .align(Alignment.CenterStart)
+                    .clip(CircleShape)
+                    .background(themeSpec.textPrimary.copy(alpha = 0.65f))
+            )
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .align(Alignment.BottomEnd)
+                    .clip(CircleShape)
+                    .background(themeSpec.defaultAccent)
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (selected) CheckIcon(modifier = Modifier.size(11.dp), tint = palette.accent)
+            Text(
+                text = themeSpec.name,
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Text(
+            text = if (themeSpec.isLight) "Soft Light" else "Soft Dark",
+            fontSize = 9.sp,
+            color = palette.textMuted,
+            maxLines = 1
         )
     }
 }
@@ -4309,7 +4063,7 @@ private fun EqualizerControlsContent(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Top Equalizer Switch Card (Mockup 1)
+        // Top Equalizer Switch Card
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = palette.surfaceCard,
@@ -4433,13 +4187,16 @@ private fun EqualizerControlsContent(
                                     .background(palette.surfaceElevated)
                                     .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
                                     .springClickable(pressedScale = 0.96f) {
-                                        profile.bandLevelsMb.forEachIndexed { idx, mb ->
-                                            if (idx < MusicEqualizerController.bandGainsDb.size) {
-                                                MusicEqualizerController.setBandGainDb(idx, mb / 100f)
-                                            }
+                                        val gainsDb = List(MusicEqualizerController.bandGainsDb.size) { idx ->
+                                            val mb = profile.bandLevelsMb.getOrNull(idx) ?: 0
+                                            (mb / 100f).coerceIn(-12f, 12f)
                                         }
-                                        MusicEqualizerController.setBassBoost((profile.bassBoost / 1000f).coerceIn(0f, 1f))
-                                        MusicEqualizerController.setVirtualizer((profile.virtualizer / 1000f).coerceIn(0f, 1f))
+                                        MusicEqualizerController.applyProfile(
+                                            gainsDb = gainsDb,
+                                            bassBoost = (profile.bassBoost / 1000f).coerceIn(0f, 1f),
+                                            virtualizer = (profile.virtualizer / 1000f).coerceIn(0f, 1f),
+                                            label = profile.name
+                                        )
                                     }
                                     .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -4473,7 +4230,7 @@ private fun EqualizerControlsContent(
             }
         }
 
-        // Preset Pills Row with checkmark on selected (Mockup 1)
+        // Preset Pills Row with checkmark on selected
         val builtInNames = remember { EqualizerPresets.map { it.name }.toSet() }
         val allPresets = EqualizerPresets + MusicEqualizerController.customPresets
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -4568,7 +4325,8 @@ private fun EqualizerControlsContent(
             }
         }
 
-        // Vertical 5-Band Slider Card (+12 dB / 0 dB / -12 dB — Mockup 1)
+        // Vertical 5-Band Slider Card (+12 dB / 0 dB / -12 dB)
+        val eqTrackHeightPx = with(LocalDensity.current) { 170.dp.toPx() }
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = palette.surfaceCard,
@@ -4615,7 +4373,7 @@ private fun EqualizerControlsContent(
                                     orientation = Orientation.Vertical,
                                     state = rememberDraggableState { delta ->
                                         val cur = MusicEqualizerController.bandGainsDb[idx]
-                                        val next = (cur - (delta / 170f) * 24f).coerceIn(-12f, 12f)
+                                        val next = (cur - (delta / eqTrackHeightPx) * 24f).coerceIn(-12f, 12f)
                                         MusicEqualizerController.setBandGainDb(idx, next)
                                     }
                                 ),
@@ -4644,7 +4402,7 @@ private fun EqualizerControlsContent(
                                     cap = StrokeCap.Round
                                 )
                                 drawCircle(
-                                    color = if (palette.isLight) Color(0xFF3E4518) else palette.textPrimary,
+                                    color = palette.textPrimary,
                                     radius = 7.dp.toPx(),
                                     center = Offset(cx, thumbY)
                                 )
@@ -4662,7 +4420,7 @@ private fun EqualizerControlsContent(
             }
         }
 
-        // Bass boost card (Mockup 1)
+        // Bass boost card
         val bassBoostLevel = MusicEqualizerController.bassBoostLevel
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -4690,7 +4448,7 @@ private fun EqualizerControlsContent(
             }
         }
 
-        // Virtualizer card (Mockup 1)
+        // Virtualizer card
         val virtualizerLevel = MusicEqualizerController.virtualizerLevel
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -4718,7 +4476,7 @@ private fun EqualizerControlsContent(
             }
         }
 
-        // Full-width Reset button (Mockup 1)
+        // Full-width Reset button
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -5403,8 +5161,9 @@ fun ThemeCustomizationDialog(
                 }
 
                 Text("Surface Style", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                val effectiveDialogThemeId = remember(currentThemeId) { findThemeSpec(currentThemeId).id }
                 AppThemes.forEach { themeSpec ->
-                    val selected = themeSpec.id == currentThemeId
+                    val selected = themeSpec.id == effectiveDialogThemeId
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -5849,12 +5608,13 @@ fun SleepTimerDialog(
 ) {
     val palette = LocalAppPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    // Selection ids: 0 = Off, 15/30/45/60 = minutes, -1 = End of track (Mockups 4 & 5)
-    var selectedChoice by remember(currentMinutes, sleepAtEndOfTrack) {
+    // Selection ids: 0 = Off, 15/30/45/60 = minutes, -1 = End of track
+    val presetMinutes = remember { setOf(15, 30, 45, 60) }
+    var selectedChoice by remember {
         mutableStateOf(
             when {
                 sleepAtEndOfTrack -> -1
-                currentMinutes != null -> currentMinutes
+                currentMinutes != null && currentMinutes in presetMinutes -> currentMinutes
                 else -> 0
             }
         )

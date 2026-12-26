@@ -47,14 +47,41 @@ class MusicAppTest {
     }
 
     @Test
-    fun testLiquidGlassNeutralDefaultsAndThemeRegistry() {
+    fun testSoftThemesRegistryAndDefaults() {
         assertEquals(
             com.fmmusic.client.ui.DefaultIdleAccent,
             androidx.compose.ui.graphics.Color(0xFFF5F5F7)
         )
-        val liquidGlass = com.fmmusic.client.ui.findThemeSpec("LIQUID_GLASS")
-        assertEquals("LIQUID_GLASS", liquidGlass.id)
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF000000), liquidGlass.background)
+        val themes = com.fmmusic.client.ui.AppThemes
+        assertEquals(9, themes.size)
+        assertTrue(themes.none { it.id == "LIQUID_GLASS" || it.id == "IOS_GLASS_LIGHT" })
+        assertEquals("SOFT_CHARCOAL", themes.first().id)
+        assertEquals(5, themes.count { it.isLight })
+        assertEquals("SOFT_CHARCOAL", com.fmmusic.client.ui.findThemeSpec("LIQUID_GLASS").id)
+        assertEquals("SOFT_CREAM", com.fmmusic.client.ui.findThemeSpec("IOS_GLASS_LIGHT").id)
+        assertEquals(
+            androidx.compose.ui.graphics.Color(0xFF000000),
+            com.fmmusic.client.ui.findThemeSpec("AMOLED_SOFT").background
+        )
+    }
+
+    @Test
+    fun testArtistBoundaryMatchingAndDensityLabels() {
+        val edwardTrack = MusicTrack(
+            id = "t1",
+            title = "Echoes",
+            artist = "Edward & Red Hot Chili Peppers"
+        )
+        val collabTrack = MusicTrack(
+            id = "t2",
+            title = "Shape",
+            artist = "Ed, Justin Bieber"
+        )
+        assertFalse(com.fmmusic.client.model.isTrackBlocked(edwardTrack, emptySet(), setOf("Ed")))
+        assertTrue(com.fmmusic.client.model.isTrackBlocked(collabTrack, emptySet(), setOf("Ed")))
+        assertEquals("Compact (85%)", com.fmmusic.client.model.DensityScalePref.COMPACT.label)
+        assertEquals("Large (112%)", com.fmmusic.client.model.DensityScalePref.LARGE.label)
+        assertEquals("Extra large (124%)", com.fmmusic.client.model.DensityScalePref.EXTRA_LARGE.label)
     }
 
     @Test

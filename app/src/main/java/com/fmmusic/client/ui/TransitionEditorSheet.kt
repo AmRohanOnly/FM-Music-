@@ -83,7 +83,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val MIN_TRANSITION_SEC = 2
-private const val MAX_TRANSITION_SEC = 16
+private const val MAX_TRANSITION_SEC = 12
 private const val SLIDER_INTERVALS = MAX_TRANSITION_SEC - MIN_TRANSITION_SEC
 private const val SLIDER_INTERIOR_STEPS = SLIDER_INTERVALS - 1
 private const val CURVE_SAMPLE_COUNT = 72
@@ -239,7 +239,7 @@ private fun evaluateTransitionEnvelope(
         }
         MixTransitionPreset.BLEND -> {
             val s = smoothStep(t)
-            val sweep = sin(t * PI.toFloat()).pow(1.25f)
+            val sweep = sin(t * PI.toFloat()).coerceAtLeast(0f).pow(1.25f)
             DeckEnvelopeSample(
                 deckA = cos(s * halfPi),
                 deckB = sin(s * halfPi),
@@ -689,7 +689,7 @@ fun TransitionEditorModalSheet(
                         color = palette.textMuted
                     )
                     Text(
-                        text = "9 s",
+                        text = "7 s",
                         style = MaterialTheme.typography.labelSmall.merge(FmTabularNumberStyle),
                         color = palette.textMuted
                     )

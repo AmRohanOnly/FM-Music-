@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Immutable
@@ -301,24 +302,44 @@ fun SwipeSongRow(
     val pillInsetVerticalPx = with(density) { 3.dp.toPx() }
     val offsetX = remember { Animatable(0f) }
 
+    LaunchedEffect(canSwipe) {
+        if (!canSwipe && offsetX.value != 0f) {
+            offsetX.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
     val gestureModifier = if (canSwipe) {
         Modifier.pointerInput(hasRight, hasLeft, thresholdPx, maxDragPx) {
             var rawDrag = 0f
+            var lastDampedOffset = 0f
+            var snapJob: Job? = null
             var dragStarted = false
             var crossedThreshold = false
 
             detectHorizontalDragGestures(
                 onDragStart = {
+                    snapJob?.cancel()
+                    snapJob = null
                     rawDrag = offsetX.value
+                    lastDampedOffset = offsetX.value
                     dragStarted = false
                     crossedThreshold = abs(rawDrag) >= thresholdPx
                 },
                 onDragEnd = {
-                    val finalOffset = offsetX.value
+                    snapJob?.cancel()
+                    snapJob = null
+                    val finalOffset = lastDampedOffset
                     val triggeredRight = finalOffset >= thresholdPx && currentOnSwipeRight != null
                     val triggeredLeft = finalOffset <= -thresholdPx && currentOnSwipeLeft != null
                     dragStarted = false
                     crossedThreshold = false
+                    lastDampedOffset = 0f
                     if (currentEnabled) {
                         when {
                             triggeredRight -> currentOnSwipeRight?.invoke()
@@ -336,8 +357,11 @@ fun SwipeSongRow(
                     }
                 },
                 onDragCancel = {
+                    snapJob?.cancel()
+                    snapJob = null
                     dragStarted = false
                     crossedThreshold = false
+                    lastDampedOffset = 0f
                     coroutineScope.launch {
                         offsetX.animateTo(
                             targetValue = 0f,
@@ -366,6 +390,7 @@ fun SwipeSongRow(
                         thresholdPx + (rawAbs - thresholdPx) * 0.35f
                     }.coerceAtMost(maxDragPx)
                     val dampedOffset = if (clampedRaw >= 0f) dampedAbs else -dampedAbs
+                    lastDampedOffset = dampedOffset
 
                     if (clampedRaw != 0f || (dragAmount > 0f && allowRight) || (dragAmount < 0f && allowLeft)) {
                         change.consume()
@@ -383,7 +408,8 @@ fun SwipeSongRow(
                         crossedThreshold = false
                     }
 
-                    coroutineScope.launch {
+                    snapJob?.cancel()
+                    snapJob = coroutineScope.launch {
                         offsetX.snapTo(dampedOffset)
                     }
                 }

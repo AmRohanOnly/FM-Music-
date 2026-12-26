@@ -1,5 +1,6 @@
 package com.fmmusic.client.playback
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -259,6 +260,7 @@ class PlaybackService : MediaLibraryService() {
                 ) {
                     return@collect
                 }
+                val progressOnly = trackId == lastWidgetTrackId && isPlaying == lastWidgetIsPlaying
                 lastWidgetTrackId = trackId
                 lastWidgetIsPlaying = isPlaying
                 lastWidgetProgressPercent = progressPercent
@@ -268,7 +270,8 @@ class PlaybackService : MediaLibraryService() {
                         title = track?.title.orEmpty(),
                         artist = track?.artist.orEmpty(),
                         isPlaying = isPlaying,
-                        progressPercent = progressPercent
+                        progressPercent = progressPercent,
+                        progressOnly = progressOnly
                     )
                 }
             }
@@ -338,7 +341,11 @@ class PlaybackService : MediaLibraryService() {
         val requestForeground = intent?.getBooleanExtra(EXTRA_START_FOREGROUND, false) == true
         val st = app.playbackManager.state.value
         if (requestForeground || st.hasMedia || st.isPlaying || st.isBuffering) {
-            promoteToForegroundImmediately()
+            val promoted = promoteToForegroundImmediately()
+            if (requestForeground && !promoted) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
         if (st.hasMedia) {
             scheduleNotificationSync(notifyMetadata = requestForeground)
@@ -376,17 +383,18 @@ class PlaybackService : MediaLibraryService() {
     private fun buildServiceActionPendingIntent(action: String, requestCode: Int): PendingIntent {
         val intent = Intent(this, PlaybackService::class.java).apply {
             this.action = action
+            putExtra(EXTRA_START_FOREGROUND, true)
         }
-        return PendingIntent.getService(
-            this,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, requestCode, intent, flags)
+        } else {
+            PendingIntent.getService(this, requestCode, intent, flags)
+        }
     }
 
-    private fun promoteToForegroundImmediately() {
-        val session = mediaSession ?: return
+    private fun promoteToForegroundImmediately(): Boolean {
+        val session = mediaSession ?: return false
         val app = MusicApplication.instance
         val st = app.playbackManager.state.value
         val track = st.currentTrack
@@ -439,7 +447,7 @@ class PlaybackService : MediaLibraryService() {
             builder.setLargeIcon(artwork)
         }
 
-        runCatching {
+        return try {
             val notification = builder.build()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -450,6 +458,14 @@ class PlaybackService : MediaLibraryService() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            true
+        } catch (e: Exception) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
+                Log.w(TAG, "Foreground promotion denied by OS", e)
+            } else {
+                Log.w(TAG, "Foreground promotion failed", e)
+            }
+            false
         }
     }
 
@@ -1406,6 +1422,112 @@ class PlaybackService : MediaLibraryService() {
 
         override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
             playbackManager.toggleShuffle(shuffleModeEnabled)
+        }
+
+        private fun isVirtualMediaItem(item: MediaItem): Boolean {
+            return item.localConfiguration == null
+        }
+
+        private fun handleVirtualMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long): Boolean {
+            if (mediaItems.isEmpty() || !mediaItems.all(::isVirtualMediaItem)) {
+                return false
+            }
+            // onSetMediaItems / onPlaybackResumption already initiated playbackManager.playTrack(...)
+            // asynchronously; avoid overwriting ExoPlayer with URI-less MediaItems.
+            val target = mediaItems.getOrNull(startIndex.coerceAtLeast(0)) ?: mediaItems.firstOrNull()
+            if (target != null && playbackManager.state.value.currentTrack == null) {
+                val rawId = target.mediaId
+                val trackId = if (rawId.startsWith(AUTO_TRACK_PREFIX)) {
+                    rawId.removePrefix(AUTO_TRACK_PREFIX).substringAfter("::", "")
+                } else {
+                    rawId
+                }
+                val app = MusicApplication.instance
+                val found = app.listeningHistory.value.firstOrNull { it.id == trackId }
+                    ?: app.favoriteTracks.value[trackId]
+                    ?: app.downloadedTracksMap.value[trackId]
+                    ?: app.playlists.value.asSequence().flatMap { it.tracks.asSequence() }.firstOrNull { it.id == trackId }
+                if (found != null) {
+                    playbackManager.playTrack(
+                        track = found,
+                        initialPositionMs = startPositionMs.coerceAtLeast(0L)
+                    )
+                }
+            }
+            notifyMetadataChanged()
+            return true
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem) {
+            if (handleVirtualMediaItems(listOf(mediaItem), 0, 0L)) return
+            super.setMediaItem(mediaItem)
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) {
+            if (handleVirtualMediaItems(listOf(mediaItem), 0, startPositionMs)) return
+            super.setMediaItem(mediaItem, startPositionMs)
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem, resetPosition: Boolean) {
+            if (handleVirtualMediaItems(listOf(mediaItem), 0, 0L)) return
+            super.setMediaItem(mediaItem, resetPosition)
+        }
+
+        override fun setMediaItems(mediaItems: List<MediaItem>) {
+            if (handleVirtualMediaItems(mediaItems, 0, 0L)) return
+            super.setMediaItems(mediaItems)
+        }
+
+        override fun setMediaItems(mediaItems: List<MediaItem>, resetPosition: Boolean) {
+            if (handleVirtualMediaItems(mediaItems, 0, 0L)) return
+            super.setMediaItems(mediaItems, resetPosition)
+        }
+
+        override fun setMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long) {
+            if (handleVirtualMediaItems(mediaItems, startIndex, startPositionMs)) return
+            super.setMediaItems(mediaItems, startIndex, startPositionMs)
+        }
+
+        override fun addMediaItem(mediaItem: MediaItem) {
+            if (isVirtualMediaItem(mediaItem)) {
+                notifyMetadataChanged()
+                return
+            }
+            super.addMediaItem(mediaItem)
+        }
+
+        override fun addMediaItem(index: Int, mediaItem: MediaItem) {
+            if (isVirtualMediaItem(mediaItem)) {
+                notifyMetadataChanged()
+                return
+            }
+            super.addMediaItem(index, mediaItem)
+        }
+
+        override fun addMediaItems(mediaItems: List<MediaItem>) {
+            val playable = mediaItems.filterNot(::isVirtualMediaItem)
+            if (playable.isEmpty()) {
+                notifyMetadataChanged()
+                return
+            }
+            super.addMediaItems(playable)
+        }
+
+        override fun addMediaItems(index: Int, mediaItems: List<MediaItem>) {
+            val playable = mediaItems.filterNot(::isVirtualMediaItem)
+            if (playable.isEmpty()) {
+                notifyMetadataChanged()
+                return
+            }
+            super.addMediaItems(index, playable)
+        }
+
+        override fun prepare() {
+            if (super.getMediaItemCount() == 0 && playbackManager.state.value.hasMedia) {
+                notifyMetadataChanged()
+                return
+            }
+            super.prepare()
         }
 
         override fun play() {

@@ -381,30 +381,6 @@ fun HomeIcon(
 }
 
 @Composable
-fun ExploreIcon(
-    modifier: Modifier = Modifier.size(24.dp),
-    tint: Color = Color.White,
-    isFilled: Boolean = false
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val strokeW = w * 0.08f
-        // Compass outer ring
-        drawCircle(color = tint, radius = w * 0.38f, style = Stroke(width = strokeW))
-        // Compass needle diamond
-        val needle = Path().apply {
-            moveTo(w * 0.50f, h * 0.26f)
-            lineTo(w * 0.60f, h * 0.50f)
-            lineTo(w * 0.50f, h * 0.74f)
-            lineTo(w * 0.40f, h * 0.50f)
-            close()
-        }
-        drawPath(needle, color = tint, style = if (isFilled) Fill else Stroke(width = strokeW * 0.8f))
-    }
-}
-
-@Composable
 fun LibraryIcon(
     modifier: Modifier = Modifier.size(24.dp),
     tint: Color = Color.White,
@@ -432,44 +408,6 @@ fun LibraryIcon(
         tilted.lineTo(w * 0.58f, h * 0.70f)
         tilted.close()
         drawPath(tilted, color = tint, style = if (isFilled) Fill else Stroke(width = strokeW, join = StrokeJoin.Round))
-    }
-}
-
-@Composable
-fun OfflineIcon(
-    modifier: Modifier = Modifier.size(24.dp),
-    tint: Color = Color.White,
-    isFilled: Boolean = false
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val strokeW = w * 0.08f
-
-        // Folder outline
-        val folder = Path().apply {
-            moveTo(w * 0.18f, h * 0.34f)
-            lineTo(w * 0.40f, h * 0.34f)
-            lineTo(w * 0.48f, h * 0.42f)
-            lineTo(w * 0.82f, h * 0.42f)
-            lineTo(w * 0.82f, h * 0.80f)
-            lineTo(w * 0.18f, h * 0.80f)
-            close()
-        }
-        drawPath(folder, color = tint, style = if (isFilled) Fill else Stroke(width = strokeW, join = StrokeJoin.Round))
-
-        // Inside down arrow
-        val arrow = Path().apply {
-            moveTo(w * 0.50f, h * 0.48f)
-            lineTo(w * 0.50f, h * 0.68f)
-        }
-        drawPath(arrow, color = if (isFilled) Color.Black else tint, style = Stroke(width = strokeW, cap = StrokeCap.Round))
-        val head = Path().apply {
-            moveTo(w * 0.40f, h * 0.60f)
-            lineTo(w * 0.50f, h * 0.70f)
-            lineTo(w * 0.60f, h * 0.60f)
-        }
-        drawPath(head, color = if (isFilled) Color.Black else tint, style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
@@ -606,40 +544,6 @@ fun HistoryIcon(
         // Clock hands
         drawLine(color = tint, start = Offset(w * 0.50f, h * 0.32f), end = Offset(w * 0.50f, h * 0.52f), strokeWidth = strokeW, cap = StrokeCap.Round)
         drawLine(color = tint, start = Offset(w * 0.50f, h * 0.52f), end = Offset(w * 0.64f, h * 0.60f), strokeWidth = strokeW, cap = StrokeCap.Round)
-    }
-}
-
-@Composable
-fun CommunityIcon(
-    modifier: Modifier = Modifier.size(24.dp),
-    tint: Color = Color.White
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val strokeW = w * 0.08f
-        // Primary user head & shoulders
-        drawCircle(color = tint, center = Offset(w * 0.38f, h * 0.33f), radius = w * 0.13f, style = Stroke(width = strokeW))
-        drawArc(
-            color = tint,
-            startAngle = 180f,
-            sweepAngle = 180f,
-            useCenter = false,
-            topLeft = Offset(w * 0.14f, h * 0.54f),
-            size = Size(w * 0.48f, h * 0.44f),
-            style = Stroke(width = strokeW, cap = StrokeCap.Round)
-        )
-        // Secondary user head & shoulders
-        drawCircle(color = tint, center = Offset(w * 0.68f, h * 0.38f), radius = w * 0.105f, style = Stroke(width = strokeW))
-        drawArc(
-            color = tint,
-            startAngle = 200f,
-            sweepAngle = 160f,
-            useCenter = false,
-            topLeft = Offset(w * 0.50f, h * 0.57f),
-            size = Size(w * 0.38f, h * 0.38f),
-            style = Stroke(width = strokeW, cap = StrokeCap.Round)
-        )
     }
 }
 
@@ -862,33 +766,6 @@ fun HeadphonesIcon(
             cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
             style = Stroke(width = strokeW)
         )
-    }
-}
-
-@Composable
-fun VideoSquareIcon(
-    modifier: Modifier = Modifier.size(20.dp),
-    tint: Color = Color.White
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val strokeW = w * 0.085f
-        drawRoundRect(
-            color = tint,
-            topLeft = Offset(w * 0.14f, h * 0.22f),
-            size = Size(w * 0.72f, h * 0.56f),
-            cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
-            style = Stroke(width = strokeW)
-        )
-        val tri = Path().apply {
-            moveTo(w * 0.43f, h * 0.38f)
-            lineTo(w * 0.62f, h * 0.50f)
-            lineTo(w * 0.43f, h * 0.62f)
-            close()
-        }
-        drawPath(tri, color = tint, style = Fill)
-        drawPath(tri, color = tint, style = Stroke(width = w * 0.05f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 

@@ -97,9 +97,6 @@ class MusicApplication : Application() {
     private val customLyricsPrefs: SharedPreferences by lazy {
         getSharedPreferences(PREFS_CUSTOM_LYRICS, Context.MODE_PRIVATE)
     }
-    private val integrationsPrefs: SharedPreferences by lazy {
-        getSharedPreferences(PREFS_INTEGRATIONS, Context.MODE_PRIVATE)
-    }
 
     private val mutableFavorites = MutableStateFlow<Set<String>>(emptySet())
     val favorites = mutableFavorites.asStateFlow()
@@ -145,7 +142,7 @@ class MusicApplication : Application() {
     private val mutableLastDownloadError = MutableStateFlow<DownloadErrorInfo?>(null)
     val lastDownloadError = mutableLastDownloadError.asStateFlow()
 
-    private val mutableThemeId = MutableStateFlow("METROLIST_EXPRESSIVE")
+    private val mutableThemeId = MutableStateFlow("SOFT_CHARCOAL")
     val currentThemeId = mutableThemeId.asStateFlow()
 
     private val mutableThemeMode = MutableStateFlow(ThemeModePref.DARK.name)
@@ -225,15 +222,6 @@ class MusicApplication : Application() {
 
     private val mutableMixTransitionSeconds = MutableStateFlow(8)
     val mixTransitionSeconds = mutableMixTransitionSeconds.asStateFlow()
-
-    private val mutableListenTogetherServerUrl = MutableStateFlow("")
-    val listenTogetherServerUrl = mutableListenTogetherServerUrl.asStateFlow()
-
-    private val mutableRecognitionApiUrl = MutableStateFlow("")
-    val recognitionApiUrl = mutableRecognitionApiUrl.asStateFlow()
-
-    private val mutableScrobbleEndpointToken = MutableStateFlow("")
-    val scrobbleEndpointToken = mutableScrobbleEndpointToken.asStateFlow()
 
     private val mutablePlaybackSpeed = MutableStateFlow(1.0f)
     val playbackSpeed = mutablePlaybackSpeed.asStateFlow()
@@ -370,77 +358,24 @@ class MusicApplication : Application() {
             prefs.getBoolean(PREF_CLEAN_SLATE_V47, false)
         }.getOrDefault(false)
 
-        val migratedAmoledDefault = runCatching {
-            prefs.getBoolean(PREF_AMOLED_DEFAULT_V1, false)
-        }.getOrDefault(false)
-
-        val migratedIosGlassDefault = runCatching {
-            prefs.getBoolean(PREF_IOS_GLASS_DEFAULT_V2, false)
-        }.getOrDefault(false)
-
-        val migratedMetrolistExpressive = runCatching {
-            prefs.getBoolean(PREF_METROLIST_EXPRESSIVE_DEFAULT_V1, false)
+        val migratedSoftThemes = runCatching {
+            prefs.getBoolean(PREF_SOFT_THEMES_V1, false)
         }.getOrDefault(false)
 
         // Load scalar preferences safely per-key so one corrupt value never aborts others
         runCatching {
-            val rawSavedTheme = prefs.getString(PREF_THEME_ID, null)
-            if (!migratedMetrolistExpressive) {
-                val resolvedTheme = "METROLIST_EXPRESSIVE"
-                mutableThemeId.value = resolvedTheme
-                mutableThemeMode.value = ThemeModePref.DARK.name
-                mutablePaletteStyle.value = PaletteStylePref.TONAL_SPOT.name
-                mutablePlayerType.value = PlayerTypePref.MODERN.name
-                mutablePlayerBgStyle.value = PlayerBackgroundPref.LIQUID.name
-                mutableThumbnailStyle.value = ThumbnailStylePref.FULLSCREEN.name
-                mutableMiniPlayerType.value = MiniPlayerTypePref.EXPRESSIVE.name
-                mutableSliderStyle.value = "SQUIGGLY"
-                mutableSliderThickness.value = 4f
-                mutableLyricsAnimStyle.value = LyricsAnimPref.APPLE.name
-                mutableFloatingBottomNav.value = true
-                mutableSlimBottomNav.value = false
-                mutableFloatingTopBar.value = true
-                mutableHapticFeedbackEnabled.value = true
-                mutableSwipeSongGesture.value = true
-                mutablePlayerActionsAtBottom.value = true
-                mutableDensityScale.value = DensityScalePref.NATIVE.name
-                mutableAppFont.value = AppFontOption.GOOGLE_SANS.name
+            val rawSavedTheme = prefs.getString(PREF_THEME_ID, null).orEmpty()
+            val resolvedTheme = if (rawSavedTheme.isBlank() || rawSavedTheme == "YT_DARK") {
+                "SOFT_CHARCOAL"
+            } else {
+                com.fmmusic.client.ui.resolveLegacyThemeId(rawSavedTheme)
+            }
+            mutableThemeId.value = resolvedTheme
+            if (!migratedSoftThemes || resolvedTheme != rawSavedTheme) {
                 prefs.edit()
                     .putString(PREF_THEME_ID, resolvedTheme)
-                    .putString(PREF_THEME_MODE, ThemeModePref.DARK.name)
-                    .putString(PREF_PALETTE_STYLE, PaletteStylePref.TONAL_SPOT.name)
-                    .putString(PREF_PLAYER_TYPE, PlayerTypePref.MODERN.name)
-                    .putString(PREF_PLAYER_BG_STYLE, PlayerBackgroundPref.LIQUID.name)
-                    .putString(PREF_THUMBNAIL_STYLE, ThumbnailStylePref.FULLSCREEN.name)
-                    .putString(PREF_MINI_PLAYER_TYPE, MiniPlayerTypePref.EXPRESSIVE.name)
-                    .putString(PREF_SLIDER_STYLE, "SQUIGGLY")
-                    .putFloat(PREF_SLIDER_THICKNESS, 4f)
-                    .putString(PREF_LYRICS_ANIM_STYLE, LyricsAnimPref.APPLE.name)
-                    .putBoolean(PREF_FLOATING_BOTTOM_NAV, true)
-                    .putBoolean(PREF_SLIM_BOTTOM_NAV, false)
-                    .putBoolean(PREF_FLOATING_TOP_BAR, true)
-                    .putBoolean(PREF_HAPTIC_FEEDBACK, true)
-                    .putBoolean(PREF_SWIPE_SONG_GESTURE, true)
-                    .putBoolean(PREF_PLAYER_ACTIONS_AT_BOTTOM, true)
-                    .putString(PREF_DENSITY_SCALE, DensityScalePref.NATIVE.name)
-                    .putString(PREF_APP_FONT, AppFontOption.GOOGLE_SANS.name)
-                    .putBoolean(PREF_IOS_GLASS_DEFAULT_V2, true)
-                    .putBoolean(PREF_AMOLED_DEFAULT_V1, true)
-                    .putBoolean(PREF_METROLIST_EXPRESSIVE_DEFAULT_V1, true)
+                    .putBoolean(PREF_SOFT_THEMES_V1, true)
                     .apply()
-            } else {
-                val resolvedTheme = when {
-                    !migratedIosGlassDefault -> "LIQUID_GLASS"
-                    rawSavedTheme.isNullOrBlank() || rawSavedTheme == "YT_DARK" -> "METROLIST_EXPRESSIVE"
-                    else -> rawSavedTheme
-                }
-                mutableThemeId.value = resolvedTheme
-                if (!migratedIosGlassDefault) {
-                    prefs.edit()
-                        .putString(PREF_THEME_ID, resolvedTheme)
-                        .putBoolean(PREF_IOS_GLASS_DEFAULT_V2, true)
-                        .apply()
-                }
             }
         }
         runCatching {
@@ -502,15 +437,12 @@ class MusicApplication : Application() {
             val rawLyricsTheme = prefs.getString(PREF_LYRICS_THEME, null)
             val resolvedLyricsTheme = when {
                 rawLyricsTheme.isNullOrBlank() -> "AMOLED"
-                !migratedAmoledDefault && rawLyricsTheme == "LIQUID_GLASS" -> "AMOLED"
+                rawLyricsTheme == "LIQUID_GLASS" -> "CHARCOAL"
                 else -> rawLyricsTheme
             }
             mutableLyricsThemeId.value = resolvedLyricsTheme
-            if (!migratedAmoledDefault) {
-                prefs.edit()
-                    .putString(PREF_LYRICS_THEME, resolvedLyricsTheme)
-                    .putBoolean(PREF_AMOLED_DEFAULT_V1, true)
-                    .apply()
+            if (rawLyricsTheme == "LIQUID_GLASS") {
+                prefs.edit().putString(PREF_LYRICS_THEME, resolvedLyricsTheme).apply()
             }
         }
         runCatching { mutableLyricsLanguageId.value = prefs.getString(PREF_LYRICS_LANG, "ORIGINAL") ?: "ORIGINAL" }
@@ -522,18 +454,12 @@ class MusicApplication : Application() {
                 .takeIf { it in VALID_MIX_TRANSITION_PRESETS } ?: "BLEND"
         }
         runCatching {
-            mutableMixTransitionSeconds.value = prefs.getInt(PREF_MIX_TRANSITION_SECONDS, 8).coerceIn(2, 16)
-        }
-        runCatching {
-            val rawUrl = integrationsPrefs.getString(PREF_LISTEN_TOGETHER_SERVER_URL, "").orEmpty().trim()
-            mutableListenTogetherServerUrl.value = if (isValidListenTogetherUrl(rawUrl)) rawUrl else ""
-        }
-        runCatching {
-            val rawUrl = integrationsPrefs.getString(PREF_RECOGNITION_API_URL, "").orEmpty().trim()
-            mutableRecognitionApiUrl.value = if (isValidRecognitionApiUrl(rawUrl)) rawUrl else ""
-        }
-        runCatching {
-            mutableScrobbleEndpointToken.value = integrationsPrefs.getString(PREF_SCROBBLE_ENDPOINT_TOKEN, "").orEmpty().trim()
+            val rawMixSec = prefs.getInt(PREF_MIX_TRANSITION_SECONDS, 8)
+            mutableMixTransitionSeconds.value = if (mutableMixTransitionPreset.value == "NONE") {
+                rawMixSec.coerceIn(0, 12)
+            } else {
+                rawMixSec.coerceIn(2, 12)
+            }
         }
         runCatching {
             val savedSpeed = prefs.getFloat(PREF_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f)
@@ -1013,11 +939,18 @@ class MusicApplication : Application() {
     }
 
     fun setTheme(themeId: String) {
-        mutableThemeId.value = themeId
+        val spec = com.fmmusic.client.ui.findThemeSpec(themeId)
+        val syncedMode = when {
+            spec.isLight -> ThemeModePref.LIGHT.name
+            mutableThemeMode.value == ThemeModePref.PURE_BLACK.name -> ThemeModePref.PURE_BLACK.name
+            else -> ThemeModePref.DARK.name
+        }
+        mutableThemeId.value = spec.id
+        mutableThemeMode.value = syncedMode
         prefs.edit()
-            .putString(PREF_THEME_ID, themeId)
-            .putBoolean(PREF_AMOLED_DEFAULT_V1, true)
-            .putBoolean(PREF_METROLIST_EXPRESSIVE_DEFAULT_V1, true)
+            .putString(PREF_THEME_ID, spec.id)
+            .putString(PREF_THEME_MODE, syncedMode)
+            .putBoolean(PREF_SOFT_THEMES_V1, true)
             .apply()
     }
 
@@ -1166,7 +1099,7 @@ class MusicApplication : Application() {
             val id = obj.optString("id", "").trim().ifBlank { UUID.randomUUID().toString() }
             val bandsArr = obj.optJSONArray("bandLevelsMb") ?: continue
             val bands = List(bandsArr.length()) { idx ->
-                bandsArr.optInt(idx, 0).coerceIn(-1500, 1500)
+                bandsArr.optInt(idx, 0).coerceIn(-1200, 1200)
             }
             val bass = obj.optInt("bassBoost", 0).coerceIn(0, 1000)
             val virt = obj.optInt("virtualizer", 0).coerceIn(0, 1000)
@@ -1214,7 +1147,7 @@ class MusicApplication : Application() {
     ) {
         val cleanName = name.trim()
         if (cleanName.isBlank()) return
-        val cleanBands = bandLevelsMb.map { it.coerceIn(-1500, 1500) }
+        val cleanBands = bandLevelsMb.map { it.coerceIn(-1200, 1200) }
         val cleanBass = bassBoost.coerceIn(0, 1000)
         val cleanVirt = virtualizer.coerceIn(0, 1000)
         val updated = mutableEqSavedProfiles.value.toMutableList()
@@ -1282,7 +1215,12 @@ class MusicApplication : Application() {
     fun setLoudnessNormalizationEnabled(enabled: Boolean) {
         mutableLoudnessNormEnabled.value = enabled
         prefs.edit().putBoolean(PREF_LOUDNESS_NORM_ENABLED, enabled).apply()
-        playbackManager.applyAudioEnhancementPreferences()
+        runCatching {
+            com.fmmusic.client.ui.MusicEqualizerController.setLoudnessNormalization(enabled)
+        }
+        if (::playbackManager.isInitialized) {
+            playbackManager.applyAudioEnhancementPreferences()
+        }
     }
 
     fun setAutoSyncWifiOnly(wifiOnly: Boolean) {
@@ -1398,7 +1336,21 @@ class MusicApplication : Application() {
     fun setCrossfadeSeconds(seconds: Int) {
         val clamped = seconds.coerceIn(0, 12)
         mutableCrossfadeSeconds.value = clamped
-        prefs.edit().putInt(PREF_CROSSFADE_SECONDS, clamped).apply()
+        val editor = prefs.edit().putInt(PREF_CROSSFADE_SECONDS, clamped)
+        if (clamped == 0) {
+            mutableMixTransitionPreset.value = "NONE"
+            mutableMixTransitionSeconds.value = 0
+            editor.putString(PREF_MIX_TRANSITION_PRESET, "NONE")
+                .putInt(PREF_MIX_TRANSITION_SECONDS, 0)
+        } else {
+            if (mutableMixTransitionPreset.value == "NONE") {
+                mutableMixTransitionPreset.value = "BLEND"
+                editor.putString(PREF_MIX_TRANSITION_PRESET, "BLEND")
+            }
+            mutableMixTransitionSeconds.value = clamped
+            editor.putInt(PREF_MIX_TRANSITION_SECONDS, clamped)
+        }
+        editor.apply()
         if (::playbackManager.isInitialized) {
             playbackManager.setCrossfadeSeconds(clamped)
         }
@@ -1412,55 +1364,22 @@ class MusicApplication : Application() {
         if (clean == "NONE") {
             setCrossfadeSeconds(0)
         } else if (mutableCrossfadeSeconds.value == 0) {
-            setCrossfadeSeconds(mutableMixTransitionSeconds.value.coerceIn(0, 12))
+            val targetSec = mutableMixTransitionSeconds.value.takeIf { it in 2..12 } ?: 8
+            setCrossfadeSeconds(targetSec)
         }
     }
 
     fun setMixTransitionSeconds(seconds: Int) {
-        val clamped = seconds.coerceIn(2, 16)
+        if (mutableMixTransitionPreset.value == "NONE") {
+            val clamped = seconds.coerceIn(0, 12)
+            mutableMixTransitionSeconds.value = clamped
+            prefs.edit().putInt(PREF_MIX_TRANSITION_SECONDS, clamped).apply()
+            return
+        }
+        val clamped = seconds.coerceIn(2, 12)
         mutableMixTransitionSeconds.value = clamped
         prefs.edit().putInt(PREF_MIX_TRANSITION_SECONDS, clamped).apply()
-        if (mutableMixTransitionPreset.value != "NONE") {
-            setCrossfadeSeconds(clamped.coerceIn(0, 12))
-        }
-    }
-
-    fun setListenTogetherServerUrl(url: String) {
-        val clean = url.trim().trimEnd('/')
-        if (!isValidListenTogetherUrl(clean)) return
-        mutableListenTogetherServerUrl.value = clean
-        synchronized(prefsLock) {
-            if (clean.isEmpty()) {
-                integrationsPrefs.edit().remove(PREF_LISTEN_TOGETHER_SERVER_URL).apply()
-            } else {
-                integrationsPrefs.edit().putString(PREF_LISTEN_TOGETHER_SERVER_URL, clean).apply()
-            }
-        }
-    }
-
-    fun setRecognitionApiUrl(url: String) {
-        val clean = url.trim().trimEnd('/')
-        if (!isValidRecognitionApiUrl(clean)) return
-        mutableRecognitionApiUrl.value = clean
-        synchronized(prefsLock) {
-            if (clean.isEmpty()) {
-                integrationsPrefs.edit().remove(PREF_RECOGNITION_API_URL).apply()
-            } else {
-                integrationsPrefs.edit().putString(PREF_RECOGNITION_API_URL, clean).apply()
-            }
-        }
-    }
-
-    fun setScrobbleEndpointToken(token: String) {
-        val clean = token.trim()
-        mutableScrobbleEndpointToken.value = clean
-        synchronized(prefsLock) {
-            if (clean.isEmpty()) {
-                integrationsPrefs.edit().remove(PREF_SCROBBLE_ENDPOINT_TOKEN).apply()
-            } else {
-                integrationsPrefs.edit().putString(PREF_SCROBBLE_ENDPOINT_TOKEN, clean).apply()
-            }
-        }
+        setCrossfadeSeconds(clamped)
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -1710,16 +1629,17 @@ class MusicApplication : Application() {
     }
 
     private fun mapBackupThemeId(raw: String): String? {
-        return when (raw.trim().lowercase()) {
-            "metrolist-expressive", "metrolist_expressive", "expressive" -> "METROLIST_EXPRESSIVE"
-            "apple-liquid-glass", "liquid_glass" -> "LIQUID_GLASS"
-            "oled-dynamic", "oled_dynamic" -> "OLED_DYNAMIC"
-            "midnight-tonal", "midnight_tonal", "yt-dark", "yt_dark" -> "MIDNIGHT_TONAL"
-            "deep-obsidian", "deep_obsidian", "ios-glass-dark", "ios_glass_dark" -> "DEEP_OBSIDIAN"
-            "midnight-lime", "midnight_lime" -> "MIDNIGHT_LIME"
-            "aurora-cyan", "aurora_cyan" -> "AURORA_CYAN"
-            "obsidian-rose", "obsidian_rose" -> "OBSIDIAN_ROSE"
-            "amber-vinyl", "amber_vinyl" -> "AMBER_VINYL"
+        val normalized = raw.trim().lowercase()
+        return when (normalized) {
+            "metrolist-expressive", "metrolist_expressive", "expressive",
+            "apple-liquid-glass", "liquid_glass",
+            "midnight-tonal", "midnight_tonal", "yt-dark", "yt_dark",
+            "deep-obsidian", "deep_obsidian", "ios-glass-dark", "ios_glass_dark",
+            "soft-charcoal", "soft_charcoal" -> "SOFT_CHARCOAL"
+            "oled-dynamic", "oled_dynamic", "amoled-soft", "amoled_soft" -> "AMOLED_SOFT"
+            "ios-glass-light", "ios_glass_light",
+            "editorial-cream", "editorial_cream",
+            "soft-cream", "soft_cream" -> "SOFT_CREAM"
             else -> com.fmmusic.client.ui.AppThemes.firstOrNull {
                 it.id.equals(raw.trim(), ignoreCase = true)
             }?.id
@@ -1867,7 +1787,7 @@ class MusicApplication : Application() {
             put("artworkStyle", mutableArtworkStyle.value)
             put("hapticFeedbackEnabled", mutableHapticFeedbackEnabled.value)
             put("hapticsEnabled", mutableHapticFeedbackEnabled.value)
-            put("loudnessNormalization", com.fmmusic.client.ui.MusicEqualizerController.loudnessNormalizationEnabled)
+            put("loudnessNormalization", mutableLoudnessNormEnabled.value)
             put("chartsRegion", mutableChartsRegion.value)
             put("startupTab", mutableStartupTab.value)
             put("showContinueListening", mutableShowContinueListening.value)
@@ -2220,14 +2140,43 @@ class MusicApplication : Application() {
                     }
                 }
             }
-            if (cust.has("crossfadeSeconds")) {
-                setCrossfadeSeconds(cust.optInt("crossfadeSeconds", mutableCrossfadeSeconds.value))
-            }
+            // Restore mix transition metadata directly without clobbering crossfadeSeconds, then apply crossfadeSeconds last.
             if (s.has("mixTransitionPreset")) {
-                setMixTransitionPreset(s.optString("mixTransitionPreset", mutableMixTransitionPreset.value))
+                val cleanPreset = s.optString("mixTransitionPreset", mutableMixTransitionPreset.value)
+                    .trim().uppercase()
+                    .takeIf { it in VALID_MIX_TRANSITION_PRESETS } ?: "BLEND"
+                mutableMixTransitionPreset.value = cleanPreset
+                prefs.edit().putString(PREF_MIX_TRANSITION_PRESET, cleanPreset).apply()
             }
             if (s.has("mixTransitionSeconds")) {
-                setMixTransitionSeconds(s.optInt("mixTransitionSeconds", mutableMixTransitionSeconds.value))
+                val rawSec = s.optInt("mixTransitionSeconds", mutableMixTransitionSeconds.value)
+                val cleanSec = if (mutableMixTransitionPreset.value == "NONE") rawSec.coerceIn(0, 12) else rawSec.coerceIn(2, 12)
+                mutableMixTransitionSeconds.value = cleanSec
+                prefs.edit().putInt(PREF_MIX_TRANSITION_SECONDS, cleanSec).apply()
+            }
+            if (cust.has("crossfadeSeconds")) {
+                val cf = cust.optInt("crossfadeSeconds", mutableCrossfadeSeconds.value).coerceIn(0, 12)
+                val savedPreset = mutableMixTransitionPreset.value
+                mutableCrossfadeSeconds.value = cf
+                prefs.edit().putInt(PREF_CROSSFADE_SECONDS, cf).apply()
+                if (cf == 0) {
+                    mutableMixTransitionPreset.value = "NONE"
+                    mutableMixTransitionSeconds.value = 0
+                    prefs.edit()
+                        .putString(PREF_MIX_TRANSITION_PRESET, "NONE")
+                        .putInt(PREF_MIX_TRANSITION_SECONDS, 0)
+                        .apply()
+                } else if (savedPreset == "NONE") {
+                    mutableMixTransitionPreset.value = "BLEND"
+                    mutableMixTransitionSeconds.value = cf
+                    prefs.edit()
+                        .putString(PREF_MIX_TRANSITION_PRESET, "BLEND")
+                        .putInt(PREF_MIX_TRANSITION_SECONDS, cf)
+                        .apply()
+                }
+                if (::playbackManager.isInitialized) {
+                    playbackManager.setCrossfadeSeconds(cf)
+                }
             }
             val restoredSpeed = when {
                 s.has("tempoSpeed") -> s.optDouble("tempoSpeed", mutableTempoSpeed.value.toDouble())
@@ -2257,7 +2206,6 @@ class MusicApplication : Application() {
             }
             if (cust.has("loudnessNormalization")) {
                 val enabled = cust.optBoolean("loudnessNormalization", true)
-                com.fmmusic.client.ui.MusicEqualizerController.setLoudnessNormalization(enabled)
                 setLoudnessNormalizationEnabled(enabled)
             }
             if (s.has("hapticsEnabled")) {
@@ -2279,7 +2227,7 @@ class MusicApplication : Application() {
             )
             if (s.has("lyricsTheme")) {
                 val lt = s.optString("lyricsTheme", "").trim()
-                if (lt.isNotBlank()) setLyricsTheme(lt)
+                if (lt.isNotBlank()) setLyricsTheme(if (lt == "LIQUID_GLASS") "CHARCOAL" else lt)
             }
             if (s.has("lyricsLanguage")) {
                 val ll = s.optString("lyricsLanguage", "").trim()
@@ -2296,6 +2244,7 @@ class MusicApplication : Application() {
             }
             s.optJSONObject("equalizer")?.let { eq ->
                 eq.optJSONArray("customPresets")?.let { customArr ->
+                    val restored = mutableListOf<com.fmmusic.client.ui.EqPresetSpec>()
                     for (i in 0 until customArr.length()) {
                         val pObj = customArr.optJSONObject(i) ?: continue
                         val pName = pObj.optString("name", "").trim()
@@ -2304,11 +2253,11 @@ class MusicApplication : Application() {
                             val bands = List(bArr.length()) { idx ->
                                 bArr.optDouble(idx, 0.0).toFloat().coerceIn(-12f, 12f)
                             }
-                            com.fmmusic.client.ui.MusicEqualizerController.selectPreset(
-                                com.fmmusic.client.ui.EqPresetSpec(pName, bands)
-                            )
-                            com.fmmusic.client.ui.MusicEqualizerController.saveCustomPreset(pName)
+                            restored.add(com.fmmusic.client.ui.EqPresetSpec(pName, bands))
                         }
+                    }
+                    if (restored.isNotEmpty()) {
+                        com.fmmusic.client.ui.MusicEqualizerController.restoreCustomPresets(restored)
                     }
                 }
                 eq.optJSONArray("bandsDb")?.let { bArr ->
@@ -2510,6 +2459,14 @@ class MusicApplication : Application() {
         return getDownloadDir()
     }
 
+    fun hasLocalDownload(trackId: String): Boolean {
+        val storedUri = savedDownloadUris[trackId]
+        if (!storedUri.isNullOrBlank() && isUriAccessible(storedUri)) {
+            return true
+        }
+        return getLocalTrackFile(trackId) != null
+    }
+
     fun getLocalTrackPlaybackUri(trackId: String): Uri? {
         val storedUri = savedDownloadUris[trackId]
         if (!storedUri.isNullOrBlank() && isUriAccessible(storedUri)) {
@@ -2594,13 +2551,44 @@ class MusicApplication : Application() {
         return cleaned.ifBlank { fallback }
     }
 
+    private fun isOnUnmeteredNetwork(): Boolean {
+        return runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                ?: return true
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        }.getOrDefault(true)
+    }
+
+    private fun blockForWifiOnlyIfNeeded(track: MusicTrack): Boolean {
+        if (!mutableWifiOnlyDownloads.value || isOnUnmeteredNetwork()) return false
+        val msg = "Wi-Fi only downloads enabled. Connect to Wi-Fi or turn it off in Settings."
+        val errInfo = DownloadErrorInfo(track = track, message = msg)
+        mutableFailedDownloads.update { it + (track.id to errInfo) }
+        mutableLastDownloadError.value = errInfo
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runCatching {
+                android.widget.Toast.makeText(this@MusicApplication, msg, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        return true
+    }
+
     fun downloadAllTracks(tracks: List<MusicTrack>) {
         val pending = tracks
             .distinctBy { it.id }
             .filter { !mutableDownloads.value.contains(it.id) && !mutableDownloading.value.contains(it.id) }
         if (pending.isEmpty()) return
+        if (blockForWifiOnlyIfNeeded(pending.first())) return
         appScope.launch {
             for (track in pending) {
+                if (mutableWifiOnlyDownloads.value && !isOnUnmeteredNetwork()) {
+                    blockForWifiOnlyIfNeeded(track)
+                    break
+                }
                 if (!mutableDownloads.value.contains(track.id)) {
                     performDownload(track)
                 }
@@ -2611,6 +2599,7 @@ class MusicApplication : Application() {
     private fun triggerDownload(track: MusicTrack) {
         val trackId = track.id
         if (mutableDownloading.value.contains(trackId)) return
+        if (blockForWifiOnlyIfNeeded(track)) return
         appScope.launch {
             performDownload(track)
         }
@@ -2619,6 +2608,7 @@ class MusicApplication : Application() {
     private suspend fun performDownload(track: MusicTrack) = withContext(Dispatchers.IO) {
         val trackId = track.id
         if (mutableDownloading.value.contains(trackId)) return@withContext
+        if (blockForWifiOnlyIfNeeded(track)) return@withContext
         clearFailedDownload(trackId)
         mutableDownloading.update { it + trackId }
         val stagingFile = File(getStagingDir(), "${trackId}_${System.currentTimeMillis()}.tmp")
@@ -2832,7 +2822,11 @@ class MusicApplication : Application() {
 
                 if (savedLocation == null) {
                     val destDir = getPublicMusicDownloadFolder()
-                    val destFile = File(destDir, fileName)
+                    var destFile = File(destDir, fileName)
+                    if (destFile.exists()) {
+                        val suffix = trackId.replace(Regex("[^A-Za-z0-9_-]"), "").take(6).ifBlank { "dl" }
+                        destFile = File(destDir, "$safeTitle - $safeArtist [$suffix].$resolvedExt")
+                    }
                     val copiedOk = runCatching {
                         stagingFile.inputStream().use { input ->
                             FileOutputStream(destFile).use { output -> input.copyTo(output) }
@@ -2920,10 +2914,6 @@ class MusicApplication : Application() {
         private const val PREF_CROSSFADE_SECONDS = "pref_crossfade_seconds_v1"
         private const val PREF_MIX_TRANSITION_PRESET = "pref_mix_transition_preset_v1"
         private const val PREF_MIX_TRANSITION_SECONDS = "pref_mix_transition_seconds_v1"
-        private const val PREFS_INTEGRATIONS = "fm_integrations_prefs"
-        private const val PREF_LISTEN_TOGETHER_SERVER_URL = "pref_listen_together_server_url_v1"
-        private const val PREF_RECOGNITION_API_URL = "pref_recognition_api_url_v1"
-        private const val PREF_SCROBBLE_ENDPOINT_TOKEN = "pref_scrobble_endpoint_token_v1"
         private val VALID_MIX_TRANSITION_PRESETS = setOf(
             "NONE", "FADE", "BLEND", "DISSOLVE", "MELT",
             "RISE", "SLAM", "SURGE", "WAVE", "AFTERGLOW"
@@ -2953,9 +2943,7 @@ class MusicApplication : Application() {
         private const val PREF_HISTORY = "pref_history_v1"
         private const val PREF_PLAY_COUNTS = "pref_play_counts_v1"
         private const val PREF_CLEAN_SLATE_V47 = "pref_clean_slate_v47"
-        private const val PREF_AMOLED_DEFAULT_V1 = "pref_amoled_default_v1"
-        private const val PREF_IOS_GLASS_DEFAULT_V2 = "pref_ios_glass_default_v2"
-        private const val PREF_METROLIST_EXPRESSIVE_DEFAULT_V1 = "pref_metrolist_expressive_default_v1"
+        private const val PREF_SOFT_THEMES_V1 = "pref_soft_themes_v1"
         private const val PREF_THEME_MODE = "pref_theme_mode_v1"
         private const val PREF_PALETTE_STYLE = "pref_palette_style_v1"
         private const val PREF_PLAYER_TYPE = "pref_player_type_v1"
@@ -2997,41 +2985,6 @@ class MusicApplication : Application() {
         private const val PREF_LOCAL_TREE_URIS = "pref_local_tree_uris_v1"
 
         const val PUBLIC_DOWNLOAD_FOLDER_DISPLAY = "Internal Storage / Music / FM Music"
-
-        fun isValidListenTogetherUrl(raw: String): Boolean {
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty()) return true
-            val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
-            val scheme = uri.scheme?.lowercase() ?: return false
-            val host = uri.host?.lowercase()?.trim() ?: return false
-            if (host.isBlank()) return false
-            if (scheme == "wss") return true
-            if (scheme == "ws") {
-                if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]" || host.endsWith(".local")) {
-                    return true
-                }
-                val parts = host.split('.')
-                if (parts.size == 4) {
-                    val octets = parts.map { it.toIntOrNull() ?: return false }
-                    val a = octets[0]
-                    val b = octets[1]
-                    if (a == 10) return true
-                    if (a == 127) return true
-                    if (a == 192 && b == 168) return true
-                    if (a == 172 && b in 16..31) return true
-                }
-            }
-            return false
-        }
-
-        fun isValidRecognitionApiUrl(raw: String): Boolean {
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty()) return true
-            val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
-            val scheme = uri.scheme?.lowercase() ?: return false
-            val host = uri.host?.lowercase()?.trim() ?: return false
-            return scheme == "https" && host.isNotBlank()
-        }
 
         lateinit var instance: MusicApplication
             private set

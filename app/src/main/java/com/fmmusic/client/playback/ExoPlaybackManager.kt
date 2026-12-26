@@ -116,6 +116,7 @@ class ExoPlaybackManager(context: Context) {
     private var fadeInJob: Job? = null
     private var outgoingFadeJob: Job? = null
     private var outgoingPlayer: ExoPlayer? = null
+    private val cacheWriterLock = Any()
     @Volatile
     private var activeCacheWriter: CacheWriter? = null
     @Volatile
@@ -380,7 +381,8 @@ class ExoPlaybackManager(context: Context) {
                                 forceAlternative = !isTransientIoError || attemptNum >= 2,
                                 initialPositionMs = currentPos,
                                 excludedSources = excludedSnapshot,
-                                isAutoAdvance = lastAdvanceWasAutomatic
+                                isAutoAdvance = lastAdvanceWasAutomatic,
+                                allowForeground = false
                             )
                         }
                     }
@@ -450,7 +452,10 @@ class ExoPlaybackManager(context: Context) {
     }
 
     private fun preservedPositionMsFor(trackId: String): Long {
-        val playerPos = runCatching { player.currentPosition }.getOrDefault(0L)
+        val canReadPlayerPos = !awaitingNewMediaSource &&
+            !isSeeking &&
+            runCatching { player.currentMediaItem?.mediaId == trackId }.getOrDefault(false)
+        val playerPos = if (canReadPlayerPos) runCatching { player.currentPosition }.getOrDefault(0L) else 0L
         val sameTrackLast = if (lastKnownActiveTrackId == trackId) lastKnownActivePositionMs else 0L
         val sameTrackPending = if (pendingNetworkResume?.track?.id == trackId) pendingNetworkResume?.positionMs ?: 0L else 0L
         val sameTrackUi = if (mutableState.value.currentTrack?.id == trackId) {
@@ -532,7 +537,8 @@ class ExoPlaybackManager(context: Context) {
                 isRetry = true,
                 forceAlternative = true,
                 initialPositionMs = resumePositionMs,
-                isAutoAdvance = pending.isAutoAdvance
+                isAutoAdvance = pending.isAutoAdvance,
+                allowForeground = false
             )
         }
     }
@@ -555,6 +561,15 @@ class ExoPlaybackManager(context: Context) {
         } catch (_: Exception) {}
     }
 
+    private fun cancelActiveCacheWriter() {
+        val writer = synchronized(cacheWriterLock) {
+            val cur = activeCacheWriter
+            activeCacheWriter = null
+            cur
+        }
+        writer?.cancel()
+    }
+
     fun playTrack(
         track: MusicTrack,
         queueList: List<MusicTrack>? = null,
@@ -563,7 +578,8 @@ class ExoPlaybackManager(context: Context) {
         initialPositionMs: Long = 0L,
         excludedSources: Set<String> = emptySet(),
         isAutoAdvance: Boolean = false,
-        keepOutgoingCrossfade: Boolean = false
+        keepOutgoingCrossfade: Boolean = false,
+        allowForeground: Boolean = !isAutoAdvance
     ) {
         lastAdvanceWasAutomatic = isAutoAdvance
         val outgoingTrack = mutableState.value.currentTrack
@@ -600,8 +616,7 @@ class ExoPlaybackManager(context: Context) {
             }
         }
         loadTrackJob?.cancel()
-        activeCacheWriter?.cancel()
-        activeCacheWriter = null
+        cancelActiveCacheWriter()
         prefetchJob?.cancel()
         fadeInJob?.cancel()
         if (!isAutoAdvance || !keepOutgoingCrossfade) {
@@ -609,10 +624,9 @@ class ExoPlaybackManager(context: Context) {
         }
         crossfadeAdvancedForTrackId = null
         prefetchedTrackId = null
-        if (!isAutoAdvance || mutableState.value.crossfadeSeconds <= 0) {
+        val shouldFadeIn = isAutoAdvance && mutableState.value.crossfadeSeconds > 0
+        if (!shouldFadeIn) {
             player.volume = currentBaseVolume()
-        } else {
-            startCrossfadeIn()
         }
 
         val incomingQueue = queueList ?: if (mutableState.value.queue.any { it.id == track.id }) {
@@ -651,7 +665,7 @@ class ExoPlaybackManager(context: Context) {
             )
         }
 
-        ensurePlaybackServiceStarted(allowForeground = true)
+        ensurePlaybackServiceStarted(allowForeground = allowForeground)
 
         if (!isRetry) {
             recordPlayJob?.cancel()
@@ -710,6 +724,11 @@ class ExoPlaybackManager(context: Context) {
                 }
                 player.prepare()
                 player.play()
+                if (shouldFadeIn) {
+                    startCrossfadeIn()
+                } else if (fadeInJob?.isActive != true) {
+                    player.volume = currentBaseVolume()
+                }
                 mutableState.update {
                     it.copy(
                         streamSource = if (directLocalStreamUri != null) "Local Device Audio" else "Saved Offline (Music/FM Music)",
@@ -795,7 +814,9 @@ class ExoPlaybackManager(context: Context) {
                 currentLoudnessGain = computeLoudnessGain(streamInfo.loudnessDb)
                 player.skipSilenceEnabled = skipSilenceEnabled
                 applyPlaybackParameters()
-                player.volume = currentBaseVolume()
+                if (fadeInJob?.isActive != true && !shouldFadeIn) {
+                    player.volume = currentBaseVolume()
+                }
                 if (effectiveInitialPositionMs > 0L) {
                     player.setMediaSource(mediaSource, effectiveInitialPositionMs)
                 } else {
@@ -803,6 +824,11 @@ class ExoPlaybackManager(context: Context) {
                 }
                 player.prepare()
                 player.play()
+                if (shouldFadeIn) {
+                    startCrossfadeIn()
+                } else if (fadeInJob?.isActive != true) {
+                    player.volume = currentBaseVolume()
+                }
 
                 mutableState.update {
                     it.copy(
@@ -1124,13 +1150,10 @@ class ExoPlaybackManager(context: Context) {
 
     @Synchronized
     private fun syncLoudnessEnhancer(sessionId: Int) {
-        val targetGainMb = loudnessTargetGainMb(loudnessLevel)
-        val baseNormMb = if (
-            MusicApplication.instance.loudnessNormalizationEnabled.value &&
-            com.fmmusic.client.ui.MusicEqualizerController.loudnessNormalizationEnabled
-        ) 350 else 0
-        val effectiveGainMb = if (targetGainMb <= 0) 0 else (targetGainMb - baseNormMb).coerceAtLeast(0)
-        if (effectiveGainMb <= 0) {
+        val normEnabled = MusicApplication.instance.loudnessNormalizationEnabled.value
+        val levelGainMb = loudnessTargetGainMb(loudnessLevel)
+        val totalGainMb = ((if (normEnabled) 350 else 0) + levelGainMb).coerceIn(0, 1100)
+        if (totalGainMb <= 0) {
             releaseLoudnessEnhancer()
             return
         }
@@ -1141,7 +1164,7 @@ class ExoPlaybackManager(context: Context) {
             releaseLoudnessEnhancer()
             runCatching {
                 val enhancer = LoudnessEnhancer(sessionId).apply {
-                    setTargetGain(effectiveGainMb)
+                    setTargetGain(totalGainMb)
                     enabled = true
                 }
                 loudnessEnhancer = enhancer
@@ -1152,7 +1175,7 @@ class ExoPlaybackManager(context: Context) {
             }
         } else {
             runCatching {
-                loudnessEnhancer?.setTargetGain(effectiveGainMb)
+                loudnessEnhancer?.setTargetGain(totalGainMb)
                 loudnessEnhancer?.enabled = true
             }.onFailure {
                 failedLoudnessSessionIds.add(sessionId)
@@ -1405,20 +1428,25 @@ class ExoPlaybackManager(context: Context) {
     }
 
     private fun ensurePlaybackServiceStarted(allowForeground: Boolean = !lastAdvanceWasAutomatic) {
-        val useForeground = allowForeground || mutableState.value.hasMedia
         val intent = Intent(appContext, PlaybackService::class.java).apply {
-            putExtra(PlaybackService.EXTRA_START_FOREGROUND, useForeground)
+            putExtra(PlaybackService.EXTRA_START_FOREGROUND, allowForeground)
         }
         try {
-            if (useForeground) {
+            if (allowForeground) {
                 ContextCompat.startForegroundService(appContext, intent)
             } else {
                 appContext.startService(intent)
             }
-        } catch (_: Exception) {
-            try {
-                appContext.startService(Intent(appContext, PlaybackService::class.java))
-            } catch (_: Exception) {}
+        } catch (e: Exception) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+                e is android.app.ForegroundServiceStartNotAllowedException
+            ) {
+                android.util.Log.w("ExoPlaybackManager", "Foreground service start denied while backgrounded", e)
+            } else {
+                runCatching {
+                    appContext.startService(Intent(appContext, PlaybackService::class.java))
+                }
+            }
         }
     }
 
@@ -1460,7 +1488,7 @@ class ExoPlaybackManager(context: Context) {
             player.mediaItemCount > 0 &&
             mutableState.value.errorMessage.isNullOrBlank()
         ) {
-            ensurePlaybackServiceStarted(allowForeground = true)
+            ensurePlaybackServiceStarted(allowForeground = allowForeground)
             player.play()
         } else {
             retryCurrentTrack()
@@ -1773,11 +1801,10 @@ class ExoPlaybackManager(context: Context) {
         }
 
         prefetchedTrackId = upcoming.id
-        activeCacheWriter?.cancel()
-        activeCacheWriter = null
+        cancelActiveCacheWriter()
         prefetchJob?.cancel()
         prefetchJob = scope.launch(Dispatchers.IO) {
-            if (MusicApplication.instance.getLocalTrackFile(upcoming.id) != null) return@launch
+            if (MusicApplication.instance.hasLocalDownload(upcoming.id)) return@launch
             val info = MusicApplication.instance.innerTubeService.prefetchStream(
                 videoId = vid,
                 title = upcoming.title,
@@ -1811,7 +1838,15 @@ class ExoPlaybackManager(context: Context) {
                 .setLength(PREFETCH_AUDIO_BYTES)
                 .build()
             val writer = CacheWriter(preCacheDataSource, preSpec, null, null)
-            activeCacheWriter = writer
+            val registered = synchronized(cacheWriterLock) {
+                if (!isActive) {
+                    false
+                } else {
+                    activeCacheWriter = writer
+                    true
+                }
+            }
+            if (!registered) return@launch
             try {
                 writer.cache()
                 if (isActive) {
@@ -1834,8 +1869,10 @@ class ExoPlaybackManager(context: Context) {
                     )
                 }
             } finally {
-                if (activeCacheWriter === writer) {
-                    activeCacheWriter = null
+                synchronized(cacheWriterLock) {
+                    if (activeCacheWriter === writer) {
+                        activeCacheWriter = null
+                    }
                 }
             }
         }
@@ -1995,8 +2032,7 @@ class ExoPlaybackManager(context: Context) {
         loadTrackJob?.cancel()
         suggestionsJob?.cancel()
         recordPlayJob?.cancel()
-        activeCacheWriter?.cancel()
-        activeCacheWriter = null
+        cancelActiveCacheWriter()
         prefetchJob?.cancel()
         fadeInJob?.cancel()
         clearOutgoingCrossfadePlayer()

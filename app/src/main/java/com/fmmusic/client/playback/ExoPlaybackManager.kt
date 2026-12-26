@@ -1488,7 +1488,7 @@ class ExoPlaybackManager(context: Context) {
             player.mediaItemCount > 0 &&
             mutableState.value.errorMessage.isNullOrBlank()
         ) {
-            ensurePlaybackServiceStarted(allowForeground = allowForeground)
+            ensurePlaybackServiceStarted(allowForeground = true)
             player.play()
         } else {
             retryCurrentTrack()

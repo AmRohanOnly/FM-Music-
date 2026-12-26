@@ -425,6 +425,7 @@ data class PlaybackUiState(
     val queue: List<MusicTrack> = emptyList(),
     val queueIndex: Int = -1,
     val sleepTimerMinutesRemaining: Int? = null,
+    val sleepAtEndOfTrack: Boolean = false,
     val streamSource: String? = null,
     val streamBitrate: Int? = null,
     val streamMimeType: String? = null,

@@ -354,17 +354,22 @@ fun LibraryScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = "Library",
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.3).sp,
-                                color = palette.textPrimary
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FmBrandMark(modifier = Modifier.size(24.dp), tint = palette.textPrimary)
+                                Text(
+                                    text = "FM Music",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.textPrimary
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
@@ -372,33 +377,63 @@ fun LibraryScreen(
                                     .springClickable(pressedScale = 0.96f) { onOpenSettingsClick() },
                                 contentAlignment = Alignment.Center
                             ) {
-                                PersonProfileIcon(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
+                                PersonProfileIcon(modifier = Modifier.size(21.dp), tint = palette.textPrimary)
                             }
                         }
+                        Text(
+                            text = "Library",
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.6).sp,
+                            color = palette.textPrimary,
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 12.dp)
+                        )
                     }
 
-                    // Filter Pills (Tracks, Playlists, Artists, Albums, Podcasts)
+                    // Filter Pills (All, Playlists, Albums, Artists, Tracks, Podcasts)
                     item {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(LibraryFilterOptions, key = { "lib_flt_$it" }) { pill ->
-                                val isSelected = selectedFilter == pill
-                                Box(
+                            item(key = "lib_flt_ALL") {
+                                val isSelected = selectedFilter == null
+                                Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
                                         .background(if (isSelected) palette.accent else palette.surfaceCard)
-                                        .border(
-                                            1.dp,
-                                            if (isSelected) palette.accent else palette.borderSubtle,
-                                            RoundedCornerShape(50)
-                                        )
-                                        .clickable {
+                                        .then(if (!isSelected) Modifier.border(1.dp, palette.borderSubtle, RoundedCornerShape(50)) else Modifier)
+                                        .springClickable(pressedScale = 0.96f) { selectedFilter = null }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (isSelected) CheckIcon(modifier = Modifier.size(13.dp), tint = palette.onAccent)
+                                    Text(
+                                        text = "All",
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (isSelected) palette.onAccent else palette.textPrimary
+                                    )
+                                }
+                            }
+                            items(LibraryFilterOptions, key = { "lib_flt_$it" }) { pill ->
+                                val isSelected = selectedFilter == pill
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (isSelected) palette.accent else palette.surfaceCard)
+                                        .then(if (!isSelected) Modifier.border(1.dp, palette.borderSubtle, RoundedCornerShape(50)) else Modifier)
+                                        .springClickable(pressedScale = 0.96f) {
                                             selectedFilter = if (isSelected) null else pill
                                         }
-                                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
+                                    if (isSelected) CheckIcon(modifier = Modifier.size(13.dp), tint = palette.onAccent)
                                     Text(
                                         text = pill,
                                         fontSize = 13.sp,
@@ -513,7 +548,7 @@ fun LibraryScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                     }
 
-                    // 2-Column Smart Auto-Playlist Bento Cards (shown in default & Playlists view)
+                    // Clean stacked collection rows matching Mockup 7
                     if (selectedFilter == null || selectedFilter == "Playlists") {
                         item {
                             val cachedMb = cachedSizeBytes / (1024f * 1024f)
@@ -521,78 +556,58 @@ fun LibraryScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Row(
+                                SmartAutoPlaylistBentoCard(
+                                    kind = SmartCollectionKind.LIKED,
+                                    metaText = "${favoriteTracks.size} songs",
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    onClick = { activeSmartKind = SmartCollectionKind.LIKED }
                                 ) {
-                                    SmartAutoPlaylistBentoCard(
-                                        kind = SmartCollectionKind.LIKED,
-                                        metaText = "${SmartCollectionKind.LIKED.subtitlePrefix} • ${favoriteTracks.size}",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { activeSmartKind = SmartCollectionKind.LIKED }
-                                    ) {
-                                        HeartIcon(modifier = Modifier.size(22.dp), tint = SmartCollectionKind.LIKED.accentTint, isFilled = true)
-                                    }
-
-                                    SmartAutoPlaylistBentoCard(
-                                        kind = SmartCollectionKind.DOWNLOADED,
-                                        metaText = "${SmartCollectionKind.DOWNLOADED.subtitlePrefix} • ${downloadedTracks.size}",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { activeSmartKind = SmartCollectionKind.DOWNLOADED }
-                                    ) {
-                                        DownloadIcon(modifier = Modifier.size(22.dp), tint = SmartCollectionKind.DOWNLOADED.accentTint)
-                                    }
+                                    HeartIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary, isFilled = false)
                                 }
-
-                                Row(
+                                SmartAutoPlaylistBentoCard(
+                                    kind = SmartCollectionKind.LOCAL,
+                                    metaText = "${localTracks.size} songs",
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    onClick = { activeSmartKind = SmartCollectionKind.LOCAL }
                                 ) {
-                                    SmartAutoPlaylistBentoCard(
-                                        kind = SmartCollectionKind.TOP_100,
-                                        metaText = "${SmartCollectionKind.TOP_100.subtitlePrefix} • ${top100Tracks.size}",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { activeSmartKind = SmartCollectionKind.TOP_100 }
-                                    ) {
-                                        ChartIcon(modifier = Modifier.size(22.dp), tint = SmartCollectionKind.TOP_100.accentTint)
-                                    }
-
-                                    SmartAutoPlaylistBentoCard(
-                                        kind = SmartCollectionKind.CACHED,
-                                        metaText = "${SmartCollectionKind.CACHED.subtitlePrefix} • ${"%.1f".format(java.util.Locale.US, cachedMb)} MB",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { activeSmartKind = SmartCollectionKind.CACHED }
-                                    ) {
-                                        CacheSyncIcon(modifier = Modifier.size(22.dp), tint = SmartCollectionKind.CACHED.accentTint)
-                                    }
+                                    FolderIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
                                 }
-
-                                Row(
+                                SmartAutoPlaylistBentoCard(
+                                    kind = SmartCollectionKind.DOWNLOADED,
+                                    metaText = "${downloadedTracks.size} offline songs",
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    onClick = { activeSmartKind = SmartCollectionKind.DOWNLOADED }
                                 ) {
-                                    SmartAutoPlaylistBentoCard(
-                                        kind = SmartCollectionKind.UPLOADED,
-                                        metaText = "${SmartCollectionKind.UPLOADED.subtitlePrefix} • ${uploadedTracks.size}",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { activeSmartKind = SmartCollectionKind.UPLOADED }
-                                    ) {
-                                        CloudUploadIcon(modifier = Modifier.size(22.dp), tint = SmartCollectionKind.UPLOADED.accentTint)
-                                    }
-
-                                    SmartAutoPlaylistBentoCard(
-                                        kind = SmartCollectionKind.LOCAL,
-                                        metaText = "${SmartCollectionKind.LOCAL.subtitlePrefix} • ${localTracks.size}",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { activeSmartKind = SmartCollectionKind.LOCAL }
-                                    ) {
-                                        FolderIcon(modifier = Modifier.size(22.dp), tint = SmartCollectionKind.LOCAL.accentTint)
-                                    }
+                                    DownloadIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+                                }
+                                SmartAutoPlaylistBentoCard(
+                                    kind = SmartCollectionKind.TOP_100,
+                                    metaText = "${top100Tracks.size} top tracks",
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { activeSmartKind = SmartCollectionKind.TOP_100 }
+                                ) {
+                                    ChartIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+                                }
+                                SmartAutoPlaylistBentoCard(
+                                    kind = SmartCollectionKind.CACHED,
+                                    metaText = "${"%.1f".format(java.util.Locale.US, cachedMb)} MB cached",
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { activeSmartKind = SmartCollectionKind.CACHED }
+                                ) {
+                                    CacheSyncIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+                                }
+                                SmartAutoPlaylistBentoCard(
+                                    kind = SmartCollectionKind.UPLOADED,
+                                    metaText = "${uploadedTracks.size} uploaded songs",
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { activeSmartKind = SmartCollectionKind.UPLOADED }
+                                ) {
+                                    CloudUploadIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
                                 }
                             }
-                            Spacer(modifier = Modifier.height(22.dp))
+                            Spacer(modifier = Modifier.height(16.dp))
                         }
 
                         // Custom User Playlists
@@ -867,51 +882,44 @@ private fun SmartAutoPlaylistBentoCard(
     iconContent: @Composable () -> Unit
 ) {
     val palette = LocalAppPalette.current
-    val shape = remember { RoundedCornerShape(14.dp) }
-    Box(
+    Row(
         modifier = modifier
-            .height(112.dp)
-            .clip(shape)
-            .background(palette.surfaceCard)
-            .border(1.dp, palette.borderSubtle, shape)
-            .springClickable(pressedScale = 0.96f, onClick = onClick)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .springClickable(pressedScale = 0.98f, onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .size(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(palette.surfaceCard)
+                .border(1.dp, palette.borderSubtle, RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(kind.accentTint.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                iconContent()
-            }
-
-            Column {
-                Text(
-                    text = kind.title,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = metaText,
-                    fontSize = 12.sp,
-                    color = palette.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = FmTabularNumberStyle
-                )
-            }
+            iconContent()
         }
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = kind.title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = metaText,
+                fontSize = 12.sp,
+                color = palette.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = FmTabularNumberStyle
+            )
+        }
+        ChevronRightIcon(modifier = Modifier.size(18.dp), tint = palette.textMuted)
     }
 }
 

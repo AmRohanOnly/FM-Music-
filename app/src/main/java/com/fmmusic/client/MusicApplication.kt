@@ -186,6 +186,30 @@ class MusicApplication : Application() {
     private val mutableArtworkStyle = MutableStateFlow("CARD")
     val artworkStyle = mutableArtworkStyle.asStateFlow()
 
+    private val mutableArtworkShape = MutableStateFlow("ROUNDED_SQUARE")
+    val artworkShape = mutableArtworkShape.asStateFlow()
+
+    private val mutableFontScaleMode = MutableStateFlow("DEFAULT")
+    val fontScaleMode = mutableFontScaleMode.asStateFlow()
+
+    private val mutableRecentSearches = MutableStateFlow<List<String>>(emptyList())
+    val recentSearches = mutableRecentSearches.asStateFlow()
+
+    private val mutableWifiOnlyDownloads = MutableStateFlow(false)
+    val wifiOnlyDownloads = mutableWifiOnlyDownloads.asStateFlow()
+
+    private val mutableStreamingQuality = MutableStateFlow("HIGH")
+    val streamingQuality = mutableStreamingQuality.asStateFlow()
+
+    private val mutableDownloadQuality = MutableStateFlow("VERY_HIGH")
+    val downloadQuality = mutableDownloadQuality.asStateFlow()
+
+    private val mutableResumeOnLaunch = MutableStateFlow(true)
+    val resumeOnLaunch = mutableResumeOnLaunch.asStateFlow()
+
+    private val mutableKeepScreenAwake = MutableStateFlow(false)
+    val keepScreenAwake = mutableKeepScreenAwake.asStateFlow()
+
     private val mutableHapticFeedbackEnabled = MutableStateFlow(true)
     val hapticFeedbackEnabled = mutableHapticFeedbackEnabled.asStateFlow()
 
@@ -249,17 +273,24 @@ class MusicApplication : Application() {
             prefs.getBoolean(PREF_AMOLED_DEFAULT_V1, false)
         }.getOrDefault(false)
 
+        val migratedIosGlassDefault = runCatching {
+            prefs.getBoolean(PREF_IOS_GLASS_DEFAULT_V2, false)
+        }.getOrDefault(false)
+
         // Load scalar preferences safely per-key so one corrupt value never aborts others
         runCatching {
             val rawSavedTheme = prefs.getString(PREF_THEME_ID, null)
             val resolvedTheme = when {
-                rawSavedTheme.isNullOrBlank() || rawSavedTheme == "YT_DARK" -> "OLED_DYNAMIC"
-                !migratedAmoledDefault && rawSavedTheme == "LIQUID_GLASS" -> "OLED_DYNAMIC"
+                !migratedIosGlassDefault -> "LIQUID_GLASS"
+                rawSavedTheme.isNullOrBlank() || rawSavedTheme == "YT_DARK" -> "LIQUID_GLASS"
                 else -> rawSavedTheme
             }
             mutableThemeId.value = resolvedTheme
-            if (!migratedAmoledDefault) {
-                prefs.edit().putString(PREF_THEME_ID, resolvedTheme).apply()
+            if (!migratedIosGlassDefault) {
+                prefs.edit()
+                    .putString(PREF_THEME_ID, resolvedTheme)
+                    .putBoolean(PREF_IOS_GLASS_DEFAULT_V2, true)
+                    .apply()
             }
         }
         runCatching {
@@ -294,6 +325,25 @@ class MusicApplication : Application() {
         runCatching { mutableChartsRegion.value = prefs.getString(PREF_CHARTS_REGION, "ZZ") ?: "ZZ" }
         runCatching { mutableHandoffPeerUrl.value = prefs.getString(PREF_HANDOFF_PEER_URL, "") ?: "" }
         runCatching { mutableArtworkStyle.value = prefs.getString(PREF_ARTWORK_STYLE, "CARD") ?: "CARD" }
+        runCatching { mutableArtworkShape.value = prefs.getString(PREF_ARTWORK_SHAPE, "ROUNDED_SQUARE") ?: "ROUNDED_SQUARE" }
+        runCatching { mutableFontScaleMode.value = prefs.getString(PREF_FONT_SCALE_MODE, "DEFAULT") ?: "DEFAULT" }
+        runCatching { mutableWifiOnlyDownloads.value = prefs.getBoolean(PREF_WIFI_ONLY_DOWNLOADS, false) }
+        runCatching { mutableStreamingQuality.value = prefs.getString(PREF_STREAMING_QUALITY, "HIGH") ?: "HIGH" }
+        runCatching { mutableDownloadQuality.value = prefs.getString(PREF_DOWNLOAD_QUALITY, "VERY_HIGH") ?: "VERY_HIGH" }
+        runCatching { mutableResumeOnLaunch.value = prefs.getBoolean(PREF_RESUME_ON_LAUNCH, true) }
+        runCatching { mutableKeepScreenAwake.value = prefs.getBoolean(PREF_KEEP_SCREEN_AWAKE, false) }
+        runCatching {
+            val rawRecent = prefs.getString(PREF_RECENT_SEARCHES, null)
+            if (!rawRecent.isNullOrBlank()) {
+                val arr = JSONArray(rawRecent)
+                mutableRecentSearches.value = buildList {
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i, "").trim()
+                        if (s.isNotBlank()) add(s)
+                    }
+                }.take(10)
+            }
+        }
         runCatching { mutableHapticFeedbackEnabled.value = prefs.getBoolean(PREF_HAPTIC_FEEDBACK, true) }
         runCatching { mutableLyricsFontScale.value = prefs.getString(PREF_LYRICS_FONT_SCALE, "LARGE") ?: "LARGE" }
         runCatching { mutableLyricsAlign.value = prefs.getString(PREF_LYRICS_ALIGN, "LEFT") ?: "LEFT" }
@@ -907,6 +957,66 @@ class MusicApplication : Application() {
         val clean = if (style in listOf("CARD", "VINYL", "GLOW")) style else "CARD"
         mutableArtworkStyle.value = clean
         prefs.edit().putString(PREF_ARTWORK_STYLE, clean).apply()
+    }
+
+    fun setArtworkShape(shape: String) {
+        val clean = if (shape in listOf("ROUNDED_SQUARE", "SQUARE", "ROUNDED_RECT", "CIRCLE")) shape else "ROUNDED_SQUARE"
+        mutableArtworkShape.value = clean
+        prefs.edit().putString(PREF_ARTWORK_SHAPE, clean).apply()
+    }
+
+    fun setFontScaleMode(mode: String) {
+        val clean = if (mode in listOf("SMALL", "DEFAULT", "LARGE")) mode else "DEFAULT"
+        mutableFontScaleMode.value = clean
+        prefs.edit().putString(PREF_FONT_SCALE_MODE, clean).apply()
+    }
+
+    fun recordRecentSearch(raw: String) {
+        val clean = raw.trim()
+        if (clean.length < 2) return
+        val next = (listOf(clean) + mutableRecentSearches.value.filterNot { it.equals(clean, ignoreCase = true) }).take(8)
+        mutableRecentSearches.value = next
+        val arr = JSONArray().apply { next.forEach { put(it) } }
+        prefs.edit().putString(PREF_RECENT_SEARCHES, arr.toString()).apply()
+    }
+
+    fun removeRecentSearch(query: String) {
+        val next = mutableRecentSearches.value.filterNot { it.equals(query, ignoreCase = true) }
+        mutableRecentSearches.value = next
+        val arr = JSONArray().apply { next.forEach { put(it) } }
+        prefs.edit().putString(PREF_RECENT_SEARCHES, arr.toString()).apply()
+    }
+
+    fun clearRecentSearches() {
+        mutableRecentSearches.value = emptyList()
+        prefs.edit().remove(PREF_RECENT_SEARCHES).apply()
+    }
+
+    fun setWifiOnlyDownloads(enabled: Boolean) {
+        mutableWifiOnlyDownloads.value = enabled
+        prefs.edit().putBoolean(PREF_WIFI_ONLY_DOWNLOADS, enabled).apply()
+    }
+
+    fun setStreamingQuality(quality: String) {
+        val clean = if (quality in listOf("LOW", "NORMAL", "HIGH", "VERY_HIGH")) quality else "HIGH"
+        mutableStreamingQuality.value = clean
+        prefs.edit().putString(PREF_STREAMING_QUALITY, clean).apply()
+    }
+
+    fun setDownloadQuality(quality: String) {
+        val clean = if (quality in listOf("LOW", "NORMAL", "HIGH", "VERY_HIGH")) quality else "VERY_HIGH"
+        mutableDownloadQuality.value = clean
+        prefs.edit().putString(PREF_DOWNLOAD_QUALITY, clean).apply()
+    }
+
+    fun setResumeOnLaunch(enabled: Boolean) {
+        mutableResumeOnLaunch.value = enabled
+        prefs.edit().putBoolean(PREF_RESUME_ON_LAUNCH, enabled).apply()
+    }
+
+    fun setKeepScreenAwake(enabled: Boolean) {
+        mutableKeepScreenAwake.value = enabled
+        prefs.edit().putBoolean(PREF_KEEP_SCREEN_AWAKE, enabled).apply()
     }
 
     fun setHapticFeedbackEnabled(enabled: Boolean) {
@@ -2102,6 +2212,15 @@ class MusicApplication : Application() {
         private const val PREF_PLAY_COUNTS = "pref_play_counts_v1"
         private const val PREF_CLEAN_SLATE_V47 = "pref_clean_slate_v47"
         private const val PREF_AMOLED_DEFAULT_V1 = "pref_amoled_default_v1"
+        private const val PREF_IOS_GLASS_DEFAULT_V2 = "pref_ios_glass_default_v2"
+        private const val PREF_ARTWORK_SHAPE = "pref_artwork_shape_v1"
+        private const val PREF_FONT_SCALE_MODE = "pref_font_scale_mode_v1"
+        private const val PREF_RECENT_SEARCHES = "pref_recent_searches_v1"
+        private const val PREF_WIFI_ONLY_DOWNLOADS = "pref_wifi_only_downloads_v1"
+        private const val PREF_STREAMING_QUALITY = "pref_streaming_quality_v1"
+        private const val PREF_DOWNLOAD_QUALITY = "pref_download_quality_v1"
+        private const val PREF_RESUME_ON_LAUNCH = "pref_resume_on_launch_v1"
+        private const val PREF_KEEP_SCREEN_AWAKE = "pref_keep_screen_awake_v1"
         private const val PREF_SPONSORBLOCK_ENABLED = "pref_sponsorblock_enabled_v1"
         private const val PREF_SKIP_SILENCE_ENABLED = "pref_skip_silence_enabled_v1"
         private const val PREF_LOUDNESS_NORM_ENABLED = "pref_loudness_norm_enabled_v1"

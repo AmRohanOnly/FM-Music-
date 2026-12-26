@@ -1318,3 +1318,106 @@ fun FastForwardDotsIcon(
         )
     }
 }
+
+/**
+ * Geometric tilted "FM" brand monogram matching the FM Music design sheets.
+ */
+@Composable
+fun FmBrandMark(
+    modifier: Modifier = Modifier.size(28.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        // Stylized bold F
+        val fPath = Path().apply {
+            moveTo(w * 0.08f, h * 0.22f)
+            lineTo(w * 0.44f, h * 0.22f)
+            lineTo(w * 0.41f, h * 0.36f)
+            lineTo(w * 0.20f, h * 0.36f)
+            lineTo(w * 0.18f, h * 0.46f)
+            lineTo(w * 0.37f, h * 0.46f)
+            lineTo(w * 0.34f, h * 0.59f)
+            lineTo(w * 0.15f, h * 0.59f)
+            lineTo(w * 0.11f, h * 0.80f)
+            lineTo(w * 0.00f, h * 0.80f)
+            close()
+        }
+        drawPath(fPath, color = tint, style = Fill)
+
+        // Stylized bold M interlocking next to F
+        val mPath = Path().apply {
+            moveTo(w * 0.38f, h * 0.80f)
+            lineTo(w * 0.48f, h * 0.22f)
+            lineTo(w * 0.62f, h * 0.22f)
+            lineTo(w * 0.67f, h * 0.54f)
+            lineTo(w * 0.82f, h * 0.22f)
+            lineTo(w * 0.96f, h * 0.22f)
+            lineTo(w * 0.88f, h * 0.80f)
+            lineTo(w * 0.76f, h * 0.80f)
+            lineTo(w * 0.81f, h * 0.44f)
+            lineTo(w * 0.67f, h * 0.72f)
+            lineTo(w * 0.59f, h * 0.72f)
+            lineTo(w * 0.54f, h * 0.44f)
+            lineTo(w * 0.49f, h * 0.80f)
+            close()
+        }
+        drawPath(mPath, color = tint, style = Fill)
+    }
+}
+
+@Composable
+fun DragHandleIcon(
+    modifier: Modifier = Modifier.size(18.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val r = size.minDimension * 0.095f
+        val x1 = size.width * 0.34f
+        val x2 = size.width * 0.66f
+        listOf(0.24f, 0.50f, 0.76f).forEach { y ->
+            drawCircle(color = tint, radius = r, center = Offset(x1, size.height * y))
+            drawCircle(color = tint, radius = r, center = Offset(x2, size.height * y))
+        }
+    }
+}
+
+@Composable
+fun TrashIcon(
+    modifier: Modifier = Modifier.size(20.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = w * 0.085f
+        drawLine(color = tint, start = Offset(w * 0.20f, h * 0.26f), end = Offset(w * 0.80f, h * 0.26f), strokeWidth = sw, cap = StrokeCap.Round)
+        drawLine(color = tint, start = Offset(w * 0.40f, h * 0.16f), end = Offset(w * 0.60f, h * 0.16f), strokeWidth = sw, cap = StrokeCap.Round)
+        val body = Path().apply {
+            moveTo(w * 0.28f, h * 0.26f)
+            lineTo(w * 0.32f, h * 0.82f)
+            lineTo(w * 0.68f, h * 0.82f)
+            lineTo(w * 0.72f, h * 0.26f)
+        }
+        drawPath(body, color = tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(color = tint, start = Offset(w * 0.44f, h * 0.42f), end = Offset(w * 0.44f, h * 0.68f), strokeWidth = sw * 0.85f, cap = StrokeCap.Round)
+        drawLine(color = tint, start = Offset(w * 0.56f, h * 0.42f), end = Offset(w * 0.56f, h * 0.68f), strokeWidth = sw * 0.85f, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+fun EqualizerBarsIcon(
+    modifier: Modifier = Modifier.size(18.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val barW = w * 0.16f
+        val r = CornerRadius(barW / 2f, barW / 2f)
+        drawRoundRect(color = tint, topLeft = Offset(w * 0.16f, h * 0.48f), size = Size(barW, h * 0.36f), cornerRadius = r)
+        drawRoundRect(color = tint, topLeft = Offset(w * 0.42f, h * 0.20f), size = Size(barW, h * 0.64f), cornerRadius = r)
+        drawRoundRect(color = tint, topLeft = Offset(w * 0.68f, h * 0.36f), size = Size(barW, h * 0.48f), cornerRadius = r)
+    }
+}

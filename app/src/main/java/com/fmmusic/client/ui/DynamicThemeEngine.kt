@@ -3,8 +3,10 @@ package com.fmmusic.client.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.Virtualizer
 import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -88,9 +90,10 @@ data class AppThemeSpec(
     val borderSubtle: Color,
     val textPrimary: Color,
     val textSecondary: Color,
-    val textMuted: Color
+    val textMuted: Color,
+    val isLight: Boolean = false
 ) {
-    val isLiquidGlass: Boolean get() = false
+    val isLiquidGlass: Boolean get() = id == "LIQUID_GLASS" || id == "IOS_GLASS_LIGHT"
 }
 
 data class AccentPreset(
@@ -128,6 +131,7 @@ data class AppResolvedPalette(
     val textSecondary: Color get() = theme.textSecondary
     val textMuted: Color get() = theme.textMuted
     val isLiquidGlass: Boolean get() = theme.isLiquidGlass
+    val isLight: Boolean get() = theme.isLight
 }
 
 val FmSnappySpringFloat = spring<Float>(dampingRatio = 0.8f, stiffness = 400f)
@@ -137,6 +141,48 @@ val FmTabularNumberStyle = TextStyle(fontFeatureSettings = "tnum")
 val DefaultIdleAccent = Color(0xFFF5F5F7)
 
 val AppThemes: List<AppThemeSpec> = listOf(
+    AppThemeSpec(
+        id = "LIQUID_GLASS",
+        name = "iOS Glass (Dark)",
+        subtitle = "Translucent frosted glass controls over full-bleed artwork (Default)",
+        background = Color(0xFF000000),
+        surfaceLow = Color(0xB80E1012),
+        surfaceCard = Color(0x1CFFFFFF),
+        surfaceElevated = Color(0x2EFFFFFF),
+        borderSubtle = Color(0x36FFFFFF),
+        textPrimary = Color(0xFFFFFFFF),
+        textSecondary = Color(0xC2FFFFFF),
+        textMuted = Color(0x88FFFFFF),
+        isLight = false
+    ),
+    AppThemeSpec(
+        id = "IOS_GLASS_LIGHT",
+        name = "iOS Glass (Light)",
+        subtitle = "Luminous frosted white glass over crisp off-white canvas",
+        background = Color(0xFFF6F7F8),
+        surfaceLow = Color(0xDCF7F8FA),
+        surfaceCard = Color(0xC6FFFFFF),
+        surfaceElevated = Color(0xE8FFFFFF),
+        borderSubtle = Color(0x24000000),
+        textPrimary = Color(0xFF141619),
+        textSecondary = Color(0xFF555B63),
+        textMuted = Color(0xFF7D8590),
+        isLight = true
+    ),
+    AppThemeSpec(
+        id = "EDITORIAL_CREAM",
+        name = "Editorial Cream",
+        subtitle = "Warm paper canvas with sage-lime accents inspired by studio decks",
+        background = Color(0xFFF7F6F1),
+        surfaceLow = Color(0xFFF0EFE8),
+        surfaceCard = Color(0xFFEEEDE6),
+        surfaceElevated = Color(0xFFE4E3DA),
+        borderSubtle = Color(0x16000000),
+        textPrimary = Color(0xFF1D1F18),
+        textSecondary = Color(0xFF5D6055),
+        textMuted = Color(0xFF838679),
+        isLight = true
+    ),
     AppThemeSpec(
         id = "OLED_DYNAMIC",
         name = "True AMOLED",
@@ -148,7 +194,8 @@ val AppThemes: List<AppThemeSpec> = listOf(
         borderSubtle = Color(0x12FFFFFF),
         textPrimary = Color(0xFFF5F5F7),
         textSecondary = Color(0xFFA1A1AA),
-        textMuted = Color(0xFF71717A)
+        textMuted = Color(0xFF71717A),
+        isLight = false
     ),
     AppThemeSpec(
         id = "MIDNIGHT_TONAL",
@@ -161,20 +208,8 @@ val AppThemes: List<AppThemeSpec> = listOf(
         borderSubtle = Color(0x12FFFFFF),
         textPrimary = Color(0xFFF5F5F7),
         textSecondary = Color(0xFFA1A1AA),
-        textMuted = Color(0xFF71717A)
-    ),
-    AppThemeSpec(
-        id = "LIQUID_GLASS",
-        name = "Pitch Black",
-        subtitle = "Flat AMOLED #000000 with crisp minimal tonal hierarchy",
-        background = Color(0xFF000000),
-        surfaceLow = Color(0xFF0D0D0E),
-        surfaceCard = Color(0xFF171719),
-        surfaceElevated = Color(0xFF202024),
-        borderSubtle = Color(0x12FFFFFF),
-        textPrimary = Color(0xFFF5F5F7),
-        textSecondary = Color(0xFFA1A1AA),
-        textMuted = Color(0xFF71717A)
+        textMuted = Color(0xFF71717A),
+        isLight = false
     ),
     AppThemeSpec(
         id = "DEEP_OBSIDIAN",
@@ -187,73 +222,37 @@ val AppThemes: List<AppThemeSpec> = listOf(
         borderSubtle = Color(0x12FFFFFF),
         textPrimary = Color(0xFFF5F5F7),
         textSecondary = Color(0xFFA1A1AA),
-        textMuted = Color(0xFF71717A)
-    ),
-    AppThemeSpec(
-        id = "MIDNIGHT_LIME",
-        name = "Muted Moss",
-        subtitle = "Neutral charcoal surfaces with soft sage-green warmth",
-        background = Color(0xFF0B0C0B),
-        surfaceLow = Color(0xFF111311),
-        surfaceCard = Color(0xFF171A17),
-        surfaceElevated = Color(0xFF202420),
-        borderSubtle = Color(0x12FFFFFF),
-        textPrimary = Color(0xFFF4F5F4),
-        textSecondary = Color(0xFFA4ACA4),
-        textMuted = Color(0xFF727A72)
-    ),
-    AppThemeSpec(
-        id = "AURORA_CYAN",
-        name = "Cool Graphite",
-        subtitle = "Deep slate charcoal with understated cool tint",
-        background = Color(0xFF0A0C0F),
-        surfaceLow = Color(0xFF101317),
-        surfaceCard = Color(0xFF161A20),
-        surfaceElevated = Color(0xFF1F242C),
-        borderSubtle = Color(0x12FFFFFF),
-        textPrimary = Color(0xFFF3F6FA),
-        textSecondary = Color(0xFF9EA8B5),
-        textMuted = Color(0xFF6C7684)
-    ),
-    AppThemeSpec(
-        id = "OBSIDIAN_ROSE",
-        name = "Warm Ash",
-        subtitle = "Neutral dark charcoal with subtle muted plum undertone",
-        background = Color(0xFF0E0B0D),
-        surfaceLow = Color(0xFF141013),
-        surfaceCard = Color(0xFF1B1619),
-        surfaceElevated = Color(0xFF241E22),
-        borderSubtle = Color(0x12FFFFFF),
-        textPrimary = Color(0xFFF7F3F5),
-        textSecondary = Color(0xFFB3A4AC),
-        textMuted = Color(0xFF7D7077)
-    ),
-    AppThemeSpec(
-        id = "AMBER_VINYL",
-        name = "Espresso Dark",
-        subtitle = "Warm charcoal surfaces with subtle sand-umber tone",
-        background = Color(0xFF0E0C0A),
-        surfaceLow = Color(0xFF14110E),
-        surfaceCard = Color(0xFF1B1714),
-        surfaceElevated = Color(0xFF24201C),
-        borderSubtle = Color(0x12FFFFFF),
-        textPrimary = Color(0xFFF7F4F0),
-        textSecondary = Color(0xFFB5ABA0),
-        textMuted = Color(0xFF80766B)
+        textMuted = Color(0xFF71717A),
+        isLight = false
     )
 )
 
 val AccentPresets: List<AccentPreset> = listOf(
+    AccentPreset("Lime Sage", "#D4E86B", Color(0xFFD4E86B)),
+    AccentPreset("Forest Mint", "#3A6B52", Color(0xFF3A6B52)),
+    AccentPreset("Soft Sage", "#C0EBD2", Color(0xFFC0EBD2)),
+    AccentPreset("Warm Ochre", "#D4A344", Color(0xFFD4A344)),
+    AccentPreset("Olive Ink", "#4F5A36", Color(0xFF4F5A36)),
     AccentPreset("Platinum", "#F5F5F7", Color(0xFFF5F5F7)),
-    AccentPreset("Stone Silver", "#D4D4D8", Color(0xFFD4D4D8)),
-    AccentPreset("Muted Sage", "#A7C4B5", Color(0xFFA7C4B5)),
-    AccentPreset("Dusty Blue", "#9DB4CC", Color(0xFF9DB4CC)),
-    AccentPreset("Soft Clay", "#C9ADA7", Color(0xFFC9ADA7)),
-    AccentPreset("Warm Sand", "#D6C2A3", Color(0xFFD6C2A3)),
-    AccentPreset("Muted Rose", "#D1A3AE", Color(0xFFD1A3AE)),
-    AccentPreset("Slate Olive", "#B5BEA3", Color(0xFFB5BEA3)),
-    AccentPreset("Soft Terracotta", "#CC9A87", Color(0xFFCC9A87))
+    AccentPreset("Dusty Slate", "#9AA3B2", Color(0xFF9AA3B2))
 )
+
+fun resolveArtworkCornerRadius(shapeMode: String, defaultDp: Dp): Dp {
+    return when (shapeMode) {
+        "SQUARE" -> 4.dp
+        "ROUNDED_RECT" -> (defaultDp * 0.65f).coerceAtLeast(6.dp)
+        "CIRCLE" -> 300.dp
+        else -> defaultDp
+    }
+}
+
+fun resolveAppFontScaleFactor(mode: String): Float {
+    return when (mode) {
+        "SMALL" -> 0.93f
+        "LARGE" -> 1.10f
+        else -> 1.0f
+    }
+}
 
 fun parseHexColor(hex: String, fallback: Color = DefaultIdleAccent): Color {
     return runCatching {
@@ -287,6 +286,8 @@ private val DefaultResolvedPalette = AppResolvedPalette(
 val LocalAppPalette = compositionLocalOf { DefaultResolvedPalette }
 
 val LocalDynamicPalette = compositionLocalOf { DefaultResolvedPalette }
+
+val LocalArtworkShapeMode = compositionLocalOf { "ROUNDED_SQUARE" }
 
 data class CachedArtworkEntry(
     val imageBitmap: ImageBitmap,
@@ -616,31 +617,75 @@ fun DynamicThemeProvider(
     }
 
     val staticPalette = remember(themeSpec, manualAccent) {
-        val manualOnAccent = if (manualAccent.luminance() > 0.34f) Color(0xFF0D0D0E) else Color.White
+        val defaultLightAccent = when (themeSpec.id) {
+            "EDITORIAL_CREAM" -> Color(0xFFD4E86B)
+            "IOS_GLASS_LIGHT" -> Color(0xFFC0EBD2)
+            else -> manualAccent
+        }
+        val effectiveStaticAccent = when {
+            themeSpec.isLight && manualAccentHex.equals("#F5F5F7", ignoreCase = true) -> defaultLightAccent
+            themeSpec.id == "LIQUID_GLASS" && manualAccentHex.equals("#F5F5F7", ignoreCase = true) -> Color(0xFF336851)
+            else -> manualAccent
+        }
+        val manualOnAccent = if (effectiveStaticAccent.luminance() > 0.36f) Color(0xFF141812) else Color.White
         AppResolvedPalette(
             theme = themeSpec,
-            accent = manualAccent,
+            accent = effectiveStaticAccent,
             onAccent = manualOnAccent,
-            accentContainer = manualAccent.copy(alpha = 0.14f),
-            miniPlayerBg = themeSpec.surfaceCard,
-            ambientTop = themeSpec.surfaceLow,
+            accentContainer = if (themeSpec.isLight) effectiveStaticAccent.copy(alpha = 0.32f) else effectiveStaticAccent.copy(alpha = 0.24f),
+            miniPlayerBg = when {
+                themeSpec.id == "IOS_GLASS_LIGHT" -> Color(0xCCFFFFFF)
+                themeSpec.id == "LIQUID_GLASS" -> Color(0xA6141818)
+                else -> themeSpec.surfaceCard
+            },
+            ambientTop = if (themeSpec.isLight) themeSpec.surfaceLow else themeSpec.surfaceLow,
             ambientMid = themeSpec.background,
             isDynamicActive = false
         )
     }
 
     val useExtracted = dynamicColorEnabled && extracted.isExtracted
-    val targetAccent = if (useExtracted) extracted.accent else manualAccent
+    val defaultThemeAccent = when {
+        themeSpec.id == "EDITORIAL_CREAM" && manualAccentHex.equals("#F5F5F7", ignoreCase = true) -> Color(0xFFD4E86B)
+        themeSpec.id == "IOS_GLASS_LIGHT" && manualAccentHex.equals("#F5F5F7", ignoreCase = true) -> Color(0xFFC0EBD2)
+        themeSpec.id == "LIQUID_GLASS" && manualAccentHex.equals("#F5F5F7", ignoreCase = true) -> Color(0xFF336851)
+        else -> manualAccent
+    }
+    val targetAccent = if (useExtracted) {
+        if (themeSpec.isLight) {
+            lerp(extracted.accent, Color(0xFF2F5E46), 0.18f)
+        } else {
+            extracted.accent
+        }
+    } else {
+        defaultThemeAccent
+    }
     val resolved = remember(themeSpec, targetAccent, useExtracted, extracted) {
-        val targetOnAccent = if (targetAccent.luminance() > 0.34f) Color(0xFF0D0D0E) else Color.White
-        val targetMiniBg = if (useExtracted) extracted.containerTint else themeSpec.surfaceCard
-        val targetAmbientTop = if (useExtracted) extracted.ambientTop else themeSpec.surfaceLow
-        val targetAmbientMid = if (useExtracted) extracted.ambientMid else themeSpec.background
+        val targetOnAccent = if (targetAccent.luminance() > 0.36f) Color(0xFF141812) else Color.White
+        val targetMiniBg = when {
+            themeSpec.id == "IOS_GLASS_LIGHT" && useExtracted -> lerp(Color(0xD2FFFFFF), extracted.accent, 0.14f)
+            themeSpec.id == "IOS_GLASS_LIGHT" -> Color(0xCCFFFFFF)
+            themeSpec.id == "LIQUID_GLASS" && useExtracted -> lerp(Color(0xAE121616), extracted.ambientTop, 0.45f)
+            themeSpec.id == "LIQUID_GLASS" -> Color(0xA6141818)
+            useExtracted && themeSpec.isLight -> lerp(themeSpec.surfaceCard, extracted.accent, 0.14f)
+            useExtracted -> extracted.containerTint
+            else -> themeSpec.surfaceCard
+        }
+        val targetAmbientTop = when {
+            useExtracted && themeSpec.isLight -> lerp(themeSpec.background, extracted.accent, 0.16f)
+            useExtracted -> extracted.ambientTop
+            else -> themeSpec.surfaceLow
+        }
+        val targetAmbientMid = when {
+            useExtracted && themeSpec.isLight -> lerp(themeSpec.background, extracted.accent, 0.06f)
+            useExtracted -> extracted.ambientMid
+            else -> themeSpec.background
+        }
         AppResolvedPalette(
             theme = themeSpec,
             accent = targetAccent,
             onAccent = targetOnAccent,
-            accentContainer = targetAccent.copy(alpha = 0.14f),
+            accentContainer = if (themeSpec.isLight) targetAccent.copy(alpha = 0.28f) else targetAccent.copy(alpha = 0.22f),
             miniPlayerBg = targetMiniBg,
             ambientTop = targetAmbientTop,
             ambientMid = targetAmbientMid,
@@ -656,18 +701,58 @@ fun DynamicThemeProvider(
     }
 }
 
-fun Modifier.liquidGlassSurface(
+private val DarkGlassSheen = Brush.verticalGradient(
+    colors = listOf(Color(0x28FFFFFF), Color(0x06FFFFFF), Color(0x14FFFFFF))
+)
+private val LightGlassSheen = Brush.verticalGradient(
+    colors = listOf(Color(0x90FFFFFF), Color(0x36FFFFFF), Color(0x52FFFFFF))
+)
+private val DarkGlassRimBorder = Brush.linearGradient(
+    colors = listOf(Color(0x8AFFFFFF), Color(0x1FFFFFFF), Color(0x4EFFFFFF))
+)
+private val DarkGlassRimBorderSoft = Brush.linearGradient(
+    colors = listOf(Color(0x5AFFFFFF), Color(0x14FFFFFF), Color(0x30FFFFFF))
+)
+private val LightGlassRimBorder = Brush.linearGradient(
+    colors = listOf(Color(0xEEFFFFFF), Color(0x2E000000), Color(0x90FFFFFF))
+)
+
+fun Modifier.iosGlassSurface(
     shape: Shape,
     palette: AppResolvedPalette,
     elevated: Boolean = false
 ): Modifier {
-    // Clean flat tonal Material 3 surface (no frosted-glass blur, sheen, or heavy borders)
-    val fillColor = if (elevated) palette.surfaceElevated else palette.surfaceCard
-    return this
-        .clip(shape)
-        .background(fillColor, shape = shape)
-        .border(width = 1.dp, color = palette.borderSubtle, shape = shape)
+    return if (palette.isLiquidGlass) {
+        if (palette.isLight) {
+            val baseFill = if (elevated) Color(0xD4FFFFFF) else Color(0xB4FFFFFF)
+            this
+                .clip(shape)
+                .background(baseFill, shape = shape)
+                .background(LightGlassSheen, shape = shape)
+                .border(width = 1.dp, brush = LightGlassRimBorder, shape = shape)
+        } else {
+            val baseFill = if (elevated) Color(0xA6131618) else Color(0x7A101214)
+            val rim = if (elevated) DarkGlassRimBorder else DarkGlassRimBorderSoft
+            this
+                .clip(shape)
+                .background(baseFill, shape = shape)
+                .background(DarkGlassSheen, shape = shape)
+                .border(width = 1.dp, brush = rim, shape = shape)
+        }
+    } else {
+        val fillColor = if (elevated) palette.surfaceElevated else palette.surfaceCard
+        this
+            .clip(shape)
+            .background(fillColor, shape = shape)
+            .border(width = 1.dp, color = palette.borderSubtle, shape = shape)
+    }
 }
+
+fun Modifier.liquidGlassSurface(
+    shape: Shape,
+    palette: AppResolvedPalette,
+    elevated: Boolean = false
+): Modifier = iosGlassSurface(shape = shape, palette = palette, elevated = elevated)
 
 @Immutable
 data class LyricsThemeSpec(
@@ -811,7 +896,10 @@ fun TrackArtworkImage(
     showBorder: Boolean = true,
     preferredMaxDimPx: Int = 200
 ) {
-    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val palette = LocalAppPalette.current
+    val shapeMode = LocalArtworkShapeMode.current
+    val resolvedRadius = if (cornerRadius >= 200.dp) cornerRadius else resolveArtworkCornerRadius(shapeMode, cornerRadius)
+    val shape = remember(resolvedRadius) { RoundedCornerShape(resolvedRadius) }
     var bitmap by remember(url, preferredMaxDimPx) {
         mutableStateOf(ArtworkPaletteCache.getCached(url, minDimPx = preferredMaxDimPx)?.imageBitmap)
     }
@@ -832,13 +920,13 @@ fun TrackArtworkImage(
             .clip(shape)
             .then(
                 if (loaded == null) {
-                    Modifier.background(StaticArtworkPlaceholderBg)
+                    Modifier.background(if (palette.isLight) palette.surfaceElevated else StaticArtworkPlaceholderBg)
                 } else {
                     Modifier
                 }
             )
             .then(
-                if (showBorder) Modifier.border(1.dp, StaticArtworkBorder, shape) else Modifier
+                if (showBorder) Modifier.border(1.dp, palette.borderSubtle, shape) else Modifier
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -889,23 +977,33 @@ object MusicEqualizerController {
         private set
     var loudnessNormalizationEnabled by mutableStateOf(true)
         private set
+    var bassBoostLevel by mutableStateOf(0f)
+        private set
+    var virtualizerLevel by mutableStateOf(0f)
+        private set
 
     private const val PREF_EQ_ENABLED = "eq_enabled_v1"
     private const val PREF_EQ_PRESET = "eq_preset_v1"
     private const val PREF_EQ_BANDS = "eq_bands_v1"
     private const val PREF_CUSTOM_EQ_PRESETS = "eq_custom_presets_v1"
     private const val PREF_LOUDNESS_NORM = "loudness_norm_v1"
+    private const val PREF_BASS_BOOST = "eq_bass_boost_v1"
+    private const val PREF_VIRTUALIZER = "eq_virtualizer_v1"
 
     private val eqScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var appContext: Context? = null
     private var equalizer: Equalizer? = null
+    private var bassBoost: BassBoost? = null
+    private var virtualizer: Virtualizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var attachedLoudnessSessionId: Int = -1
     private var attachedSessionId: Int = -1
+    private var attachedSpatialSessionId: Int = -1
     private var latestAudioSessionId: Int = -1
     private val failedSessionIds = mutableSetOf<Int>()
     private val failedLoudnessSessionIds = mutableSetOf<Int>()
+    private val failedSpatialSessionIds = mutableSetOf<Int>()
 
     private fun isFlatCurve(): Boolean =
         bandGainsDb.all { kotlin.math.abs(it) < 0.05f }
@@ -918,6 +1016,8 @@ object MusicEqualizerController {
         isEnabled = prefs.getBoolean(PREF_EQ_ENABLED, true)
         selectedPresetName = prefs.getString(PREF_EQ_PRESET, "Flat") ?: "Flat"
         loudnessNormalizationEnabled = prefs.getBoolean(PREF_LOUDNESS_NORM, true)
+        bassBoostLevel = prefs.getFloat(PREF_BASS_BOOST, 0f).coerceIn(0f, 1f)
+        virtualizerLevel = prefs.getFloat(PREF_VIRTUALIZER, 0f).coerceIn(0f, 1f)
         val rawBands = prefs.getString(PREF_EQ_BANDS, null)
         if (!rawBands.isNullOrBlank()) {
             val parts = rawBands.split(",")
@@ -964,7 +1064,91 @@ object MusicEqualizerController {
             .putString(PREF_EQ_BANDS, bandGainsDb.joinToString(",") { "%.2f".format(java.util.Locale.US, it) })
             .putString(PREF_CUSTOM_EQ_PRESETS, customArr.toString())
             .putBoolean(PREF_LOUDNESS_NORM, loudnessNormalizationEnabled)
+            .putFloat(PREF_BASS_BOOST, bassBoostLevel)
+            .putFloat(PREF_VIRTUALIZER, virtualizerLevel)
             .apply()
+    }
+
+    fun setBassBoost(level: Float) {
+        val clamped = level.coerceIn(0f, 1f)
+        bassBoostLevel = clamped
+        if (clamped > 0.01f && !isEnabled) isEnabled = true
+        persistSettings()
+        val sessionId = latestAudioSessionId
+        eqScope.launch { syncSpatialEffectsInternal(sessionId) }
+    }
+
+    fun setVirtualizer(level: Float) {
+        val clamped = level.coerceIn(0f, 1f)
+        virtualizerLevel = clamped
+        if (clamped > 0.01f && !isEnabled) isEnabled = true
+        persistSettings()
+        val sessionId = latestAudioSessionId
+        eqScope.launch { syncSpatialEffectsInternal(sessionId) }
+    }
+
+    fun resetAll() {
+        selectedPresetName = "Flat"
+        for (i in 0 until bandGainsDb.size) {
+            bandGainsDb[i] = 0f
+        }
+        bassBoostLevel = 0f
+        virtualizerLevel = 0f
+        persistSettings()
+        val sessionId = latestAudioSessionId
+        eqScope.launch {
+            releaseHardwareEqualizer()
+            syncSpatialEffectsInternal(sessionId)
+        }
+    }
+
+    @Synchronized
+    private fun syncSpatialEffectsInternal(audioSessionId: Int) {
+        val activeBass = isEnabled && bassBoostLevel > 0.01f
+        val activeVirt = isEnabled && virtualizerLevel > 0.01f
+        if ((!activeBass && !activeVirt) || audioSessionId <= 0 || failedSpatialSessionIds.contains(audioSessionId)) {
+            if (!activeBass) {
+                runCatching { bassBoost?.enabled = false; bassBoost?.release() }
+                bassBoost = null
+            }
+            if (!activeVirt) {
+                runCatching { virtualizer?.enabled = false; virtualizer?.release() }
+                virtualizer = null
+            }
+            if (!activeBass && !activeVirt) attachedSpatialSessionId = -1
+            return
+        }
+        if (attachedSpatialSessionId != audioSessionId) {
+            runCatching { bassBoost?.enabled = false; bassBoost?.release() }
+            runCatching { virtualizer?.enabled = false; virtualizer?.release() }
+            bassBoost = null
+            virtualizer = null
+            attachedSpatialSessionId = audioSessionId
+        }
+        if (activeBass) {
+            runCatching {
+                val bb = bassBoost ?: BassBoost(0, audioSessionId).also { bassBoost = it }
+                if (bb.strengthSupported) {
+                    bb.setStrength((bassBoostLevel * 1000f).toInt().coerceIn(0, 1000).toShort())
+                }
+                bb.enabled = true
+            }.onFailure {
+                failedSpatialSessionIds.add(audioSessionId)
+                bassBoost = null
+            }
+        }
+        if (activeVirt) {
+            runCatching {
+                val vt = virtualizer ?: Virtualizer(0, audioSessionId).also { virtualizer = it }
+                if (vt.strengthSupported) {
+                    vt.setStrength((virtualizerLevel * 1000f).toInt().coerceIn(0, 1000).toShort())
+                }
+                vt.enabled = true
+            }.onFailure {
+                failedSpatialSessionIds.add(audioSessionId)
+                virtualizer = null
+            }
+        }
     }
 
     fun saveCustomPreset(rawName: String): Boolean {
@@ -996,6 +1180,7 @@ object MusicEqualizerController {
         }
         eqScope.launch {
             syncLoudnessInternal(audioSessionId)
+            syncSpatialEffectsInternal(audioSessionId)
         }
     }
 
@@ -1040,6 +1225,7 @@ object MusicEqualizerController {
                     applyGainsSynchronized(gainsSnapshot)
                 }
             }
+            syncSpatialEffectsInternal(sessionId)
         }
     }
 
@@ -1065,6 +1251,7 @@ object MusicEqualizerController {
                     applyGainsSynchronized(gainsSnapshot)
                 }
             }
+            syncSpatialEffectsInternal(sessionId)
         }
     }
 
@@ -1089,6 +1276,7 @@ object MusicEqualizerController {
                     applyGainsSynchronized(gainsSnapshot)
                 }
             }
+            syncSpatialEffectsInternal(sessionId)
         }
     }
 
@@ -1097,6 +1285,7 @@ object MusicEqualizerController {
         eqScope.launch {
             releaseHardwareEqualizer()
             releaseLoudnessEnhancer()
+            syncSpatialEffectsInternal(-1)
         }
     }
 

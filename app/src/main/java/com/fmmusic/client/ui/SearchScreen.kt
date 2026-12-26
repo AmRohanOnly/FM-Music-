@@ -69,6 +69,7 @@ fun SearchScreen(
     favorites: Set<String>,
     activeTrackId: String?,
     suggestions: List<String> = emptyList(),
+    recentSearches: List<String> = emptyList(),
     topArtistChips: List<String> = emptyList(),
     showTopArtistChips: Boolean = true,
     spotifySuggestions: List<MusicTrack> = emptyList(),
@@ -81,6 +82,7 @@ fun SearchScreen(
     onSearchModeChange: (SearchMode) -> Unit = {},
     onSubmitSearch: (String) -> Unit,
     onSelectSuggestion: (String) -> Unit = { onSubmitSearch(it) },
+    onRemoveRecentSearch: (String) -> Unit = {},
     onClearQuery: () -> Unit,
     onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
     onToggleFavorite: (MusicTrack) -> Unit,
@@ -360,6 +362,119 @@ fun SearchScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomContentPadding + 24.dp)
         ) {
+            if (query.isBlank() && recentSearches.isNotEmpty()) {
+                item(key = "srch_recent_hdr") {
+                    Text(
+                        text = "Recent searches",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                }
+                items(recentSearches.take(5), key = { "rec_q_$it" }) { recent ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                keyboardController?.hide()
+                                onQueryChange(recent)
+                                onSubmitSearch(recent)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        HistoryIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = recent,
+                            fontSize = 14.sp,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable { onRemoveRecentSearch(recent) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CloseIcon(modifier = Modifier.size(12.dp), tint = palette.textMuted)
+                        }
+                    }
+                }
+                item(key = "srch_recent_sp") { Spacer(modifier = Modifier.height(10.dp)) }
+            }
+
+            if (query.isBlank()) {
+                item(key = "srch_browse_genres") {
+                    val genres = remember {
+                        listOf(
+                            "Indie" to Color(0xFF5D6644),
+                            "Ambient" to Color(0xFFD4A344),
+                            "Punjabi" to Color(0xFF8C5C48),
+                            "Hindi Hits" to Color(0xFF476359),
+                            "Electronic" to Color(0xFF4B5563),
+                            "Chill" to Color(0xFF6B705C)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Browse by genre",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary
+                        )
+                        genres.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                pair.forEach { (genre, tone) ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(74.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(palette.surfaceCard)
+                                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                                            .springClickable(pressedScale = 0.96f) {
+                                                keyboardController?.hide()
+                                                onQueryChange(genre)
+                                                onSubmitSearch(genre)
+                                            }
+                                            .padding(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(tone.copy(alpha = if (palette.isLight) 0.55f else 0.72f))
+                                        )
+                                        Text(
+                                            text = genre,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary,
+                                            modifier = Modifier.align(Alignment.BottomStart)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (query.isBlank() && isGenuineSpotifySuggestions && spotifySuggestions.isNotEmpty()) {
                 item(key = "srch_spotify_shelf") {
                     Column(

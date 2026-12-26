@@ -64,7 +64,9 @@ import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -88,6 +90,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -141,7 +144,11 @@ import com.fmmusic.client.ui.UpNextQueueSheet
 import com.fmmusic.client.ui.findThemeSpec
 import com.fmmusic.client.ui.FmSnappySpringFloat
 import com.fmmusic.client.ui.FmSnappySpringIntOffset
+import com.fmmusic.client.ui.LocalArtworkShapeMode
+import com.fmmusic.client.ui.NextIcon
+import com.fmmusic.client.ui.iosGlassSurface
 import com.fmmusic.client.ui.liquidGlassSurface
+import com.fmmusic.client.ui.resolveAppFontScaleFactor
 import com.fmmusic.client.ui.parseHexColor
 import com.fmmusic.client.ui.springClickable
 import kotlinx.coroutines.Dispatchers
@@ -193,6 +200,8 @@ class MainActivity : ComponentActivity() {
             val themeId by app.currentThemeId.collectAsState()
             val accentHex by app.currentAccentHex.collectAsState()
             val dynamicColorEnabled by app.dynamicColorEnabled.collectAsState()
+            val artworkShape by app.artworkShape.collectAsState()
+            val fontScaleMode by app.fontScaleMode.collectAsState()
             val activeArtworkUrl by remember {
                 playbackManager.state
                     .map { it.currentTrack?.resolvedThumbnailUrl }
@@ -231,27 +240,58 @@ class MainActivity : ComponentActivity() {
                 val themeSpec = remember(themeId) { findThemeSpec(themeId) }
                 val staticAccent = remember(accentHex) { parseHexColor(accentHex, DefaultIdleAccent) }
                 val colorScheme = remember(themeSpec, staticAccent) {
-                    darkColorScheme(
-                        background = themeSpec.background,
-                        surface = themeSpec.surfaceCard,
-                        surfaceContainer = themeSpec.surfaceCard,
-                        surfaceContainerLow = themeSpec.surfaceLow,
-                        surfaceContainerHigh = themeSpec.surfaceElevated,
-                        surfaceContainerHighest = themeSpec.surfaceElevated,
-                        surfaceContainerLowest = themeSpec.background,
-                        surfaceVariant = themeSpec.surfaceCard,
-                        surfaceTint = Color.Transparent,
-                        primary = staticAccent,
-                        onPrimary = if (staticAccent.luminance() > 0.34f) Color(0xFF0A0A0C) else Color.White,
-                        primaryContainer = themeSpec.surfaceElevated,
-                        onPrimaryContainer = themeSpec.textPrimary,
-                        secondary = staticAccent,
-                        secondaryContainer = themeSpec.surfaceElevated,
-                        onBackground = themeSpec.textPrimary,
-                        onSurface = themeSpec.textPrimary,
-                        onSurfaceVariant = themeSpec.textSecondary,
-                        outline = themeSpec.borderSubtle
-                    )
+                    val primaryCol = when {
+                        themeSpec.id == "EDITORIAL_CREAM" && accentHex.equals("#F5F5F7", ignoreCase = true) -> Color(0xFFD4E86B)
+                        themeSpec.id == "IOS_GLASS_LIGHT" && accentHex.equals("#F5F5F7", ignoreCase = true) -> Color(0xFFC0EBD2)
+                        themeSpec.id == "LIQUID_GLASS" && accentHex.equals("#F5F5F7", ignoreCase = true) -> Color(0xFF336851)
+                        else -> staticAccent
+                    }
+                    val onPrimaryCol = if (primaryCol.luminance() > 0.36f) Color(0xFF141812) else Color.White
+                    if (themeSpec.isLight) {
+                        lightColorScheme(
+                            background = themeSpec.background,
+                            surface = themeSpec.surfaceCard,
+                            surfaceContainer = themeSpec.surfaceCard,
+                            surfaceContainerLow = themeSpec.surfaceLow,
+                            surfaceContainerHigh = themeSpec.surfaceElevated,
+                            surfaceContainerHighest = themeSpec.surfaceElevated,
+                            surfaceContainerLowest = themeSpec.background,
+                            surfaceVariant = themeSpec.surfaceCard,
+                            surfaceTint = Color.Transparent,
+                            primary = primaryCol,
+                            onPrimary = onPrimaryCol,
+                            primaryContainer = primaryCol.copy(alpha = 0.28f),
+                            onPrimaryContainer = themeSpec.textPrimary,
+                            secondary = primaryCol,
+                            secondaryContainer = themeSpec.surfaceElevated,
+                            onBackground = themeSpec.textPrimary,
+                            onSurface = themeSpec.textPrimary,
+                            onSurfaceVariant = themeSpec.textSecondary,
+                            outline = themeSpec.borderSubtle
+                        )
+                    } else {
+                        darkColorScheme(
+                            background = themeSpec.background,
+                            surface = themeSpec.surfaceCard,
+                            surfaceContainer = themeSpec.surfaceCard,
+                            surfaceContainerLow = themeSpec.surfaceLow,
+                            surfaceContainerHigh = themeSpec.surfaceElevated,
+                            surfaceContainerHighest = themeSpec.surfaceElevated,
+                            surfaceContainerLowest = themeSpec.background,
+                            surfaceVariant = themeSpec.surfaceCard,
+                            surfaceTint = Color.Transparent,
+                            primary = primaryCol,
+                            onPrimary = onPrimaryCol,
+                            primaryContainer = themeSpec.surfaceElevated,
+                            onPrimaryContainer = themeSpec.textPrimary,
+                            secondary = primaryCol,
+                            secondaryContainer = themeSpec.surfaceElevated,
+                            onBackground = themeSpec.textPrimary,
+                            onSurface = themeSpec.textPrimary,
+                            onSurfaceVariant = themeSpec.textSecondary,
+                            outline = themeSpec.borderSubtle
+                        )
+                    }
                 }
 
                 val appTypography = remember {
@@ -264,6 +304,16 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                val baseDensity = LocalDensity.current
+                val scaledDensity = remember(baseDensity, fontScaleMode) {
+                    val mult = resolveAppFontScaleFactor(fontScaleMode)
+                    Density(density = baseDensity.density, fontScale = baseDensity.fontScale * mult)
+                }
+
+                CompositionLocalProvider(
+                    LocalArtworkShapeMode provides artworkShape,
+                    LocalDensity provides scaledDensity
+                ) {
                 MaterialTheme(
                     colorScheme = colorScheme,
                     typography = appTypography
@@ -287,6 +337,7 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
+                }
                 }
             }
         }
@@ -991,6 +1042,7 @@ private fun ModernMusicAppRoot(
                         }
                         HomeScreen(
                             catalogTracks = homeDiscoveryTracks,
+                            localTracks = localTracks,
                             isLoadingHome = isLoadingHomeDiscovery,
                             favoriteTracks = favoriteTracksList,
                             listeningHistory = listeningHistory,
@@ -1043,6 +1095,10 @@ private fun ModernMusicAppRoot(
                             onOpenCommunity = onOpenCommunityCb,
                             onOpenProfile = onOpenProfileCb,
                             onOpenImportPlaylist = onOpenImportPlaylistCb,
+                            onOpenLocalLibrary = {
+                                openLocalTrigger++
+                                navigateToTab(NavigationTab.LIBRARY)
+                            },
                             onFocusSearch = onFocusSearchCb,
                             onRunMoodSearch = onRunMoodSearchCb
                         )
@@ -1069,6 +1125,7 @@ private fun ModernMusicAppRoot(
                                 limit = searchTopArtistsCount
                             )
                         }
+                        val recentSearchesList by app.recentSearches.collectAsState()
                         SearchScreen(
                             query = searchQuery,
                             searchMode = searchMode,
@@ -1078,6 +1135,7 @@ private fun ModernMusicAppRoot(
                             favorites = favorites,
                             activeTrackId = if (currentTab == NavigationTab.SEARCH) activeTrackId else null,
                             suggestions = if (searchQuery.trim() == suppressSuggestionsForQuery) emptyList() else searchSuggestions,
+                            recentSearches = recentSearchesList,
                             topArtistChips = topSearchArtists,
                             showTopArtistChips = showSearchTopArtists,
                             spotifySuggestions = spotifySuggestions,
@@ -1094,13 +1152,16 @@ private fun ModernMusicAppRoot(
                             onSubmitSearch = {
                                 suppressSuggestionsForQuery = it.trim()
                                 searchSuggestions = emptyList()
+                                app.recordRecentSearch(it)
                                 onQueryChangeCb(it)
                             },
                             onSelectSuggestion = {
                                 suppressSuggestionsForQuery = it.trim()
                                 searchSuggestions = emptyList()
+                                app.recordRecentSearch(it)
                                 onQueryChangeCb(it)
                             },
+                            onRemoveRecentSearch = { app.removeRecentSearch(it) },
                             onClearQuery = {
                                 suppressSuggestionsForQuery = null
                                 searchSuggestions = emptyList()
@@ -1589,10 +1650,18 @@ private fun ModernMusicAppRoot(
         val sleepTimerMinutes by remember(playbackManager) {
             playbackManager.state.map { it.sleepTimerMinutesRemaining }.distinctUntilChanged()
         }.collectAsState(initial = playbackManager.state.value.sleepTimerMinutesRemaining)
+        val sleepAtEnd by remember(playbackManager) {
+            playbackManager.state.map { it.sleepAtEndOfTrack }.distinctUntilChanged()
+        }.collectAsState(initial = playbackManager.state.value.sleepAtEndOfTrack)
         SleepTimerDialog(
             currentMinutes = sleepTimerMinutes,
+            sleepAtEndOfTrack = sleepAtEnd,
             onSetTimer = { mins ->
                 playbackManager.setSleepTimer(mins)
+                showSleepTimerDialog = false
+            },
+            onSetEndOfTrack = {
+                playbackManager.setSleepAtEndOfTrack(true)
                 showSleepTimerDialog = false
             },
             onCancelTimer = {
@@ -1675,85 +1744,97 @@ private fun FloatingMiniPlayerCard(
     val expandThresholdPx = remember(density) { with(density) { 56.dp.toPx() } }
     var thresholdHapticFired by remember { mutableStateOf(false) }
 
-    // Clean docked mini-player right above the native bottom navigation bar
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(palette.miniPlayerBg)
-            .graphicsLayer {
-                val dx = dragOffsetX.value
-                translationX = dx
-                val ratio = (kotlin.math.abs(dx) / (skipThresholdPx * 3f)).coerceIn(0f, 0.25f)
-                alpha = 1f - ratio
+    // Floating iOS Glass capsule mini-player (Mockup 8) when Glass theme is active,
+    // or clean docked bar (Mockup 6) on Editorial / AMOLED themes.
+    val isGlass = palette.isLiquidGlass
+    val glassShape = remember { RoundedCornerShape(30.dp) }
+    val miniModifier = Modifier
+        .fillMaxWidth()
+        .then(
+            if (isGlass) {
+                Modifier
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .iosGlassSurface(glassShape, palette, elevated = true)
+            } else {
+                Modifier.background(palette.miniPlayerBg)
             }
-            .draggable(
-                orientation = Orientation.Horizontal,
-                state = rememberDraggableState { delta ->
-                    scope.launch {
-                        val nextX = (dragOffsetX.value + delta).coerceIn(-skipThresholdPx * 1.55f, skipThresholdPx * 1.55f)
-                        dragOffsetX.snapTo(nextX)
-                        val crossed = kotlin.math.abs(nextX) >= skipThresholdPx
-                        if (crossed && !thresholdHapticFired) {
-                            thresholdHapticFired = true
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        } else if (!crossed) {
-                            thresholdHapticFired = false
-                        }
-                    }
-                },
-                onDragStopped = { velocity ->
-                    thresholdHapticFired = false
-                    val dx = dragOffsetX.value
-                    when {
-                        dx <= -skipThresholdPx || velocity <= -1100f -> {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            playbackManager.next()
-                        }
-                        dx >= skipThresholdPx || velocity >= 1100f -> {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            playbackManager.prev()
-                        }
-                    }
-                    scope.launch {
-                        dragOffsetX.animateTo(
-                            targetValue = 0f,
-                            animationSpec = FmSnappySpringFloat
-                        )
-                    }
-                }
-            )
-            .draggable(
-                orientation = Orientation.Vertical,
-                state = rememberDraggableState { delta ->
-                    dragOffsetY = (dragOffsetY + delta).coerceAtMost(0f)
-                },
-                onDragStopped = { velocity ->
-                    if (dragOffsetY <= -expandThresholdPx || velocity <= -900f) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onExpand()
-                    }
-                    dragOffsetY = 0f
-                }
-            )
-            .clickable(onClick = onExpand)
-    ) {
-        // Thin 2dp linear progress indicator along top edge (zero layout invalidation)
-        MiniPlayerProgressBar(
-            trackKey = track.id,
-            playbackManager = playbackManager,
-            fallbackDurationMs = state.durationMs.coerceAtLeast(track.durationSeconds * 1000L).coerceAtLeast(1000L)
         )
+        .graphicsLayer {
+            val dx = dragOffsetX.value
+            translationX = dx
+            val ratio = (kotlin.math.abs(dx) / (skipThresholdPx * 3f)).coerceIn(0f, 0.25f)
+            alpha = 1f - ratio
+        }
+        .draggable(
+            orientation = Orientation.Horizontal,
+            state = rememberDraggableState { delta ->
+                scope.launch {
+                    val nextX = (dragOffsetX.value + delta).coerceIn(-skipThresholdPx * 1.55f, skipThresholdPx * 1.55f)
+                    dragOffsetX.snapTo(nextX)
+                    val crossed = kotlin.math.abs(nextX) >= skipThresholdPx
+                    if (crossed && !thresholdHapticFired) {
+                        thresholdHapticFired = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    } else if (!crossed) {
+                        thresholdHapticFired = false
+                    }
+                }
+            },
+            onDragStopped = { velocity ->
+                thresholdHapticFired = false
+                val dx = dragOffsetX.value
+                when {
+                    dx <= -skipThresholdPx || velocity <= -1100f -> {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        playbackManager.next()
+                    }
+                    dx >= skipThresholdPx || velocity >= 1100f -> {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        playbackManager.prev()
+                    }
+                }
+                scope.launch {
+                    dragOffsetX.animateTo(
+                        targetValue = 0f,
+                        animationSpec = FmSnappySpringFloat
+                    )
+                }
+            }
+        )
+        .draggable(
+            orientation = Orientation.Vertical,
+            state = rememberDraggableState { delta ->
+                dragOffsetY = (dragOffsetY + delta).coerceAtMost(0f)
+            },
+            onDragStopped = { velocity ->
+                if (dragOffsetY <= -expandThresholdPx || velocity <= -900f) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onExpand()
+                }
+                dragOffsetY = 0f
+            }
+        )
+        .clickable(onClick = onExpand)
+
+    Column(modifier = miniModifier) {
+        if (!isGlass) {
+            MiniPlayerProgressBar(
+                trackKey = track.id,
+                playbackManager = playbackManager,
+                fallbackDurationMs = state.durationMs.coerceAtLeast(track.durationSeconds * 1000L).coerceAtLeast(1000L)
+            )
+        }
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = if (isGlass) 12.dp else 16.dp, vertical = if (isGlass) 8.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             TrackArtworkImage(
                 url = track.resolvedThumbnailUrl,
                 contentDescription = track.title,
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(if (isGlass) 42.dp else 44.dp),
                 cornerRadius = 10.dp,
                 showBorder = false
             )
@@ -1778,52 +1859,88 @@ private fun FloatingMiniPlayerCard(
 
             Spacer(modifier = Modifier.width(4.dp))
 
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .springClickable(pressedScale = 0.96f, onClick = onToggleFavorite),
-                contentAlignment = Alignment.Center
-            ) {
-                HeartIcon(
-                    modifier = Modifier.size(19.dp),
-                    tint = if (isFavorite) palette.accent else palette.textSecondary,
-                    isFilled = isFavorite
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .springClickable(pressedScale = 0.96f, onClick = onOpenQueue),
-                contentAlignment = Alignment.Center
-            ) {
-                QueueMusicIcon(modifier = Modifier.size(19.dp), tint = palette.textSecondary)
-            }
-
-            Spacer(modifier = Modifier.width(2.dp))
-
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(palette.accent)
-                    .springClickable(pressedScale = 0.96f, onClick = onTogglePlay),
-                contentAlignment = Alignment.Center
-            ) {
-                if (state.isBuffering) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        color = palette.onAccent,
-                        strokeWidth = 2.dp
+            if (isGlass) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .springClickable(pressedScale = 0.94f, onClick = onTogglePlay),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (state.isBuffering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = palette.textPrimary,
+                            strokeWidth = 2.dp
+                        )
+                    } else if (state.isPlaying) {
+                        PauseIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+                    } else {
+                        PlayIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .springClickable(pressedScale = 0.94f) { playbackManager.next() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    NextIcon(modifier = Modifier.size(20.dp), tint = palette.textPrimary)
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .springClickable(pressedScale = 0.96f, onClick = onToggleFavorite),
+                    contentAlignment = Alignment.Center
+                ) {
+                    HeartIcon(
+                        modifier = Modifier.size(19.dp),
+                        tint = if (isFavorite) palette.accent else palette.textSecondary,
+                        isFilled = isFavorite
                     )
-                } else if (state.isPlaying) {
-                    PauseIcon(modifier = Modifier.size(18.dp), tint = palette.onAccent)
-                } else {
-                    PlayIcon(modifier = Modifier.size(18.dp), tint = palette.onAccent)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .springClickable(pressedScale = 0.96f, onClick = onOpenQueue),
+                    contentAlignment = Alignment.Center
+                ) {
+                    QueueMusicIcon(modifier = Modifier.size(19.dp), tint = palette.textSecondary)
+                }
+                Spacer(modifier = Modifier.width(2.dp))
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(palette.accent)
+                        .springClickable(pressedScale = 0.96f, onClick = onTogglePlay),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (state.isBuffering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = palette.onAccent,
+                            strokeWidth = 2.dp
+                        )
+                    } else if (state.isPlaying) {
+                        PauseIcon(modifier = Modifier.size(18.dp), tint = palette.onAccent)
+                    } else {
+                        PlayIcon(modifier = Modifier.size(18.dp), tint = palette.onAccent)
+                    }
                 }
             }
+        }
+
+        if (isGlass) {
+            MiniPlayerProgressBar(
+                trackKey = track.id,
+                playbackManager = playbackManager,
+                fallbackDurationMs = state.durationMs.coerceAtLeast(track.durationSeconds * 1000L).coerceAtLeast(1000L)
+            )
         }
     }
 }
@@ -1864,6 +1981,74 @@ private fun MaterialBottomNavBar(
     onSelectTab: (NavigationTab) -> Unit
 ) {
     val palette = LocalAppPalette.current
+    if (palette.isLiquidGlass) {
+        val dockShape = remember { RoundedCornerShape(34.dp) }
+        val activePillShape = remember { RoundedCornerShape(28.dp) }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .iosGlassSurface(dockShape, palette, elevated = true)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                NavigationTab.entries.forEach { tab ->
+                    val selected = tab == currentTab
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 1.05f else 1f,
+                        animationSpec = FmSnappySpringFloat,
+                        label = "tabScaleGlass"
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(activePillShape)
+                            .background(
+                                color = if (selected) palette.accentContainer else Color.Transparent,
+                                shape = activePillShape
+                            )
+                            .springClickable(pressedScale = 0.96f) { onSelectTab(tab) }
+                            .padding(vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        val iconTint = if (selected) palette.textPrimary else palette.textSecondary
+                        Box(modifier = Modifier.graphicsLayer { scaleX = iconScale; scaleY = iconScale }) {
+                            when (tab) {
+                                NavigationTab.HOME -> HomeIcon(
+                                    modifier = Modifier.size(21.dp),
+                                    tint = iconTint,
+                                    isFilled = selected
+                                )
+                                NavigationTab.SEARCH -> SearchIcon(
+                                    modifier = Modifier.size(21.dp),
+                                    tint = iconTint
+                                )
+                                NavigationTab.LIBRARY -> LibraryIcon(
+                                    modifier = Modifier.size(21.dp),
+                                    tint = iconTint,
+                                    isFilled = selected
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = tab.label,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = iconTint
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()

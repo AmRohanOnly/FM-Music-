@@ -105,6 +105,7 @@ private val MoodTileShape = RoundedCornerShape(12.dp)
 @Composable
 fun HomeScreen(
     catalogTracks: List<MusicTrack>,
+    localTracks: List<MusicTrack> = emptyList(),
     isLoadingHome: Boolean = false,
     favoriteTracks: List<MusicTrack>,
     listeningHistory: List<MusicTrack>,
@@ -151,11 +152,13 @@ fun HomeScreen(
     onOpenCommunity: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenImportPlaylist: () -> Unit = {},
+    onOpenLocalLibrary: () -> Unit = {},
     onFocusSearch: () -> Unit = {},
     onRunMoodSearch: (String) -> Unit
 ) {
     val palette = LocalAppPalette.current
     val scope = rememberCoroutineScope()
+    var homeScopeMode by remember { mutableStateOf("FOR_YOU") }
 
     val latestHistory by rememberUpdatedState(listeningHistory)
     var pinnedHistory by remember { mutableStateOf(listeningHistory) }
@@ -257,14 +260,261 @@ fun HomeScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomContentPadding + 88.dp)
         ) {
-            // 1. Minimalist Material You Top App Bar
+            // 1. Branded Top Bar + "Listen" Hero + "For you | On device" Toggle (Mockup 8)
             item(key = "home_header", contentType = "header") {
                 HomeTopHeaderBar(
                     updateAvailable = updateAvailable,
+                    onFocusSearch = onFocusSearch,
                     onOpenHistory = onOpenHistory,
                     onOpenCommunity = onOpenCommunity,
                     onOpenProfile = onOpenProfile
                 )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Listen",
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.8).sp,
+                        color = palette.textPrimary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("FOR_YOU" to "For you", "ON_DEVICE" to "On device").forEach { (id, label) ->
+                            val selected = homeScopeMode == id
+                            Row(
+                                modifier = Modifier
+                                    .clip(PillShape)
+                                    .background(if (selected) palette.accent else palette.surfaceCard)
+                                    .then(
+                                        if (!selected) Modifier.border(1.dp, palette.borderSubtle, PillShape) else Modifier
+                                    )
+                                    .springClickable(pressedScale = 0.96f) { homeScopeMode = id }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (selected && id == "FOR_YOU") {
+                                    CheckIcon(modifier = Modifier.size(13.dp), tint = palette.onAccent)
+                                }
+                                Text(
+                                    text = label,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) palette.onAccent else palette.textPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (homeScopeMode == "ON_DEVICE") {
+                if (localTracks.isEmpty()) {
+                    item(key = "home_local_empty") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .liquidGlassSurface(RoundedCornerShape(18.dp), palette)
+                                .padding(20.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = "No device tracks scanned yet",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = "Open On device in Library to scan Music, Downloads, or custom folders.",
+                                    fontSize = 13.sp,
+                                    color = palette.textSecondary
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(PillShape)
+                                        .background(palette.accent)
+                                        .springClickable(pressedScale = 0.96f, onClick = onOpenLocalLibrary)
+                                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                                ) {
+                                    Text(
+                                        text = "Manage folders",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.onAccent
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    item(key = "home_local_hdr") {
+                        HomeSectionHeader(
+                            title = "On device (${localTracks.size})",
+                            subtitle = "Saved & local audio files",
+                            onAction = onOpenLocalLibrary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    items(localTracks.take(40), key = { "hl_${it.id}" }) { track ->
+                        CompactTrendingRow(
+                            track = track,
+                            isActive = activeTrackId == track.id,
+                            onClick = { onPlayTrack(track, localTracks) },
+                            onMoreClick = { onOpenTrackOptions(track) }
+                        )
+                    }
+                }
+            } else {
+                // Featured tall cards shelf + Recent tracks rows matching Mockup 8
+                if (combinedPool.isNotEmpty()) {
+                    item(key = "home_featured_hero") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(bottom = 20.dp)
+                        ) {
+                            items(combinedPool.take(10), key = { "hero_${it.id}" }) { track ->
+                                val isActive = activeTrackId == track.id
+                                Box(
+                                    modifier = Modifier
+                                        .width(156.dp)
+                                        .height(194.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(palette.surfaceCard)
+                                        .border(
+                                            1.dp,
+                                            if (isActive) palette.accent else palette.borderSubtle,
+                                            RoundedCornerShape(18.dp)
+                                        )
+                                        .springClickable(pressedScale = 0.97f) {
+                                            onPlayTrack(track, combinedPool)
+                                        }
+                                ) {
+                                    TrackArtworkImage(
+                                        url = track.resolvedThumbnailUrl,
+                                        contentDescription = track.title,
+                                        modifier = Modifier.fillMaxSize(),
+                                        cornerRadius = 18.dp,
+                                        showBorder = false,
+                                        preferredMaxDimPx = 420
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(SpeedDialScrimBrush)
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 11.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.Bottom,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                            Text(
+                                                text = track.title,
+                                                color = Color.White,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = track.artist,
+                                                color = Color.White.copy(alpha = 0.80f),
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xA6FFFFFF)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            PlayIcon(
+                                                modifier = Modifier.size(13.dp),
+                                                tint = Color(0xFF141619)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val recentList = if (pinnedHistory.isNotEmpty()) pinnedHistory.take(4) else combinedPool.take(4)
+                    if (recentList.isNotEmpty()) {
+                        item(key = "home_recent_tracks_hdr") {
+                            HomeSectionHeader(
+                                title = "Recent tracks",
+                                subtitle = null,
+                                onAction = onOpenHistory
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+                        items(recentList, key = { "hr_${it.id}" }) { track ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onPlayTrack(track, recentList) }
+                                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TrackArtworkImage(
+                                    url = track.resolvedThumbnailUrl,
+                                    contentDescription = track.title,
+                                    modifier = Modifier.size(46.dp),
+                                    cornerRadius = 11.dp
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = track.title,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (activeTrackId == track.id) palette.accent else palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = track.artist,
+                                        fontSize = 12.sp,
+                                        color = palette.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = track.durationFormatted,
+                                    fontSize = 12.sp,
+                                    color = palette.textMuted,
+                                    style = FmTabularNumberStyle,
+                                    modifier = Modifier.padding(end = 4.dp)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onOpenTrackOptions(track) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    MoreVertIcon(modifier = Modifier.size(16.dp), tint = palette.textMuted)
+                                }
+                            }
+                        }
+                        item(key = "home_recent_sp") { Spacer(modifier = Modifier.height(16.dp)) }
+                    }
+                }
             }
 
             if (!notificationsAllowed) {
@@ -1174,6 +1424,7 @@ fun HomeScreen(
 @Composable
 private fun HomeTopHeaderBar(
     updateAvailable: Boolean,
+    onFocusSearch: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenCommunity: () -> Unit,
     onOpenProfile: () -> Unit
@@ -1182,31 +1433,34 @@ private fun HomeTopHeaderBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
-            text = "FM Music",
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.3).sp,
-            color = palette.textPrimary
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FmBrandMark(modifier = Modifier.size(26.dp), tint = palette.textPrimary)
+            Text(
+                text = "FM Music",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.2).sp,
+                color = palette.textPrimary
+            )
+        }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            HeaderCircleIconButton(onClick = onOpenHistory) {
-                HistoryIcon(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
-            }
-            HeaderCircleIconButton(onClick = onOpenCommunity) {
-                CommunityIcon(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
+            HeaderCircleIconButton(onClick = onFocusSearch) {
+                SearchIcon(modifier = Modifier.size(21.dp), tint = palette.textPrimary)
             }
             Box {
                 HeaderCircleIconButton(onClick = onOpenProfile) {
-                    PersonProfileIcon(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
+                    PersonProfileIcon(modifier = Modifier.size(21.dp), tint = palette.textPrimary)
                 }
                 if (updateAvailable) {
                     Box(

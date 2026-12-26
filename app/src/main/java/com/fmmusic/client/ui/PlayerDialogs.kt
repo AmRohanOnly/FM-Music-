@@ -1,6 +1,8 @@
 package com.fmmusic.client.ui
 
 import android.net.Uri
+import android.os.Environment
+import android.os.StatFs
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,9 +14,19 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -1173,36 +1185,161 @@ fun ProfileSettingsSheet(
                             }
 
                             item {
-                                SettingsSectionCard(title = "Surface Theme") {
-                                    AppThemes.forEach { themeSpec ->
-                                        val selected = themeSpec.id == currentThemeId
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(if (selected) palette.accentContainer else palette.surfaceElevated)
-                                                .border(
-                                                    1.dp,
-                                                    if (selected) palette.accent else palette.borderSubtle,
-                                                    RoundedCornerShape(12.dp)
+                                SettingsSectionCard(title = "Theme") {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        items(AppThemes, key = { "thm_prev_${it.id}" }) { themeSpec ->
+                                            val selected = themeSpec.id == currentThemeId
+                                            val previewAccent = when (themeSpec.id) {
+                                                "EDITORIAL_CREAM" -> Color(0xFFD4E86B)
+                                                "IOS_GLASS_LIGHT" -> Color(0xFFC0EBD2)
+                                                "LIQUID_GLASS" -> Color(0xFF336851)
+                                                else -> palette.accent
+                                            }
+                                            Column(
+                                                modifier = Modifier
+                                                    .width(104.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(if (selected) palette.accentContainer else palette.surfaceElevated)
+                                                    .border(
+                                                        width = if (selected) 2.dp else 1.dp,
+                                                        color = if (selected) palette.accent else palette.borderSubtle,
+                                                        shape = RoundedCornerShape(14.dp)
+                                                    )
+                                                    .springClickable(pressedScale = 0.96f) { app.setTheme(themeSpec.id) }
+                                                    .padding(8.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(62.dp)
+                                                        .clip(RoundedCornerShape(9.dp))
+                                                        .background(themeSpec.background)
+                                                        .border(1.dp, if (themeSpec.isLight) Color(0x18000000) else Color(0x24FFFFFF), RoundedCornerShape(9.dp))
+                                                        .padding(6.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(22.dp)
+                                                            .align(Alignment.TopStart)
+                                                            .clip(RoundedCornerShape(5.dp))
+                                                            .background(themeSpec.surfaceElevated)
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(34.dp)
+                                                            .height(5.dp)
+                                                            .align(Alignment.CenterStart)
+                                                            .clip(CircleShape)
+                                                            .background(themeSpec.textPrimary.copy(alpha = 0.65f))
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(14.dp)
+                                                            .align(Alignment.BottomEnd)
+                                                            .clip(CircleShape)
+                                                            .background(previewAccent)
+                                                    )
+                                                }
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    if (selected) CheckIcon(modifier = Modifier.size(11.dp), tint = palette.accent)
+                                                    Text(
+                                                        text = themeSpec.name.substringBefore(" ("),
+                                                        fontSize = 11.sp,
+                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                        color = palette.textPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (themeSpec.id == "LIQUID_GLASS") "Glass Dark"
+                                                    else if (themeSpec.id == "IOS_GLASS_LIGHT") "Glass Light"
+                                                    else if (themeSpec.isLight) "Light"
+                                                    else "Dark",
+                                                    fontSize = 9.sp,
+                                                    color = palette.textMuted,
+                                                    maxLines = 1
                                                 )
-                                                .clickable { app.setTheme(themeSpec.id) }
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            item {
+                                val artworkShape by app.artworkShape.collectAsState()
+                                val fontScaleMode by app.fontScaleMode.collectAsState()
+                                SettingsSectionCard(title = "Artwork shape & font size") {
+                                    Text("Artwork shape", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        listOf(
+                                            "ROUNDED_SQUARE" to ("Rounded" to 10.dp),
+                                            "SQUARE" to ("Square" to 2.dp),
+                                            "ROUNDED_RECT" to ("Soft" to 6.dp),
+                                            "CIRCLE" to ("Circle" to 50.dp)
+                                        ).forEach { (id, pair) ->
+                                            val (label, rad) = pair
+                                            val selected = artworkShape == id
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(if (selected) palette.accentContainer else palette.surfaceElevated)
+                                                    .border(1.dp, if (selected) palette.accent else palette.borderSubtle, RoundedCornerShape(12.dp))
+                                                    .springClickable(pressedScale = 0.96f) { app.setArtworkShape(id) }
+                                                    .padding(vertical = 8.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(28.dp)
+                                                        .clip(RoundedCornerShape(rad))
+                                                        .background(if (selected) palette.accent else palette.textMuted.copy(alpha = 0.45f))
+                                                )
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = palette.textPrimary,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Text("Font size", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        listOf("SMALL" to "Small", "DEFAULT" to "Default", "LARGE" to "Large").forEach { (id, label) ->
+                                            val selected = fontScaleMode == id
                                             Box(
                                                 modifier = Modifier
-                                                    .size(20.dp)
-                                                    .clip(CircleShape)
-                                                    .background(themeSpec.background)
-                                                    .border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape)
-                                            )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(themeSpec.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                                                Text(themeSpec.subtitle, fontSize = 11.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(if (selected) palette.accent else palette.surfaceElevated)
+                                                    .border(1.dp, if (selected) palette.accent else palette.borderSubtle, RoundedCornerShape(50))
+                                                    .springClickable(pressedScale = 0.96f) { app.setFontScaleMode(id) }
+                                                    .padding(vertical = 8.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (selected) palette.onAccent else palette.textPrimary
+                                                )
                                             }
-                                            if (selected) CheckIcon(modifier = Modifier.size(16.dp), tint = palette.accent)
                                         }
                                     }
                                 }
@@ -1742,6 +1879,92 @@ fun ProfileSettingsSheet(
                         }
 
                         SettingsPage.LIBRARY_DOWNLOADS -> {
+                            item {
+                                val storageStats = remember(displayCacheBytes, downloadCount) {
+                                    runCatching {
+                                        val stat = StatFs(Environment.getDataDirectory().path)
+                                        val total = stat.totalBytes.coerceAtLeast(1L)
+                                        val free = stat.availableBytes.coerceIn(0L, total)
+                                        val cacheB = displayCacheBytes.coerceAtLeast(0L)
+                                        val usedB = (total - free).coerceAtLeast(cacheB)
+                                        Triple(usedB, cacheB, total)
+                                    }.getOrElse { Triple(displayCacheBytes, displayCacheBytes, 1L) }
+                                }
+                                val (usedBytes, cacheBytes, totalBytes) = storageStats
+                                val usedGb = usedBytes / (1024f * 1024f * 1024f)
+                                val totalGb = totalBytes / (1024f * 1024f * 1024f)
+                                val cacheMb = cacheBytes / (1024f * 1024f)
+                                val availGb = (totalBytes - usedBytes).coerceAtLeast(0L) / (1024f * 1024f * 1024f)
+                                val usedFrac = (usedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0.02f, 1f)
+                                val cacheFrac = (cacheBytes.toFloat() / totalBytes.toFloat()).coerceIn(0.01f, usedFrac)
+                                val wifiOnlyDl by app.wifiOnlyDownloads.collectAsState()
+
+                                SettingsSectionCard(title = "Storage") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Bottom
+                                    ) {
+                                        Text(
+                                            text = "${"%.1f".format(java.util.Locale.US, usedGb)} GB of ${"%.1f".format(java.util.Locale.US, totalGb)} GB used",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = palette.textPrimary,
+                                            style = FmTabularNumberStyle
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(10.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.surfaceElevated)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(usedFrac)
+                                                .height(10.dp)
+                                                .clip(CircleShape)
+                                                .background(palette.textMuted.copy(alpha = 0.55f))
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(cacheFrac.coerceAtLeast(0.04f))
+                                                .height(10.dp)
+                                                .clip(CircleShape)
+                                                .background(palette.accent)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Offline tracks: $downloadCount", fontSize = 12.sp, color = palette.textSecondary, style = FmTabularNumberStyle)
+                                        Text("Cache: ${"%.1f".format(java.util.Locale.US, cacheMb)} MB", fontSize = 12.sp, color = palette.textSecondary, style = FmTabularNumberStyle)
+                                    }
+                                    Text(
+                                        text = "Available on device: ${"%.1f".format(java.util.Locale.US, availGb)} GB",
+                                        fontSize = 12.sp,
+                                        color = palette.textMuted,
+                                        style = FmTabularNumberStyle
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Wi-Fi only downloads", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                            Text("Download offline tracks only on Wi-Fi", fontSize = 11.sp, color = palette.textSecondary)
+                                        }
+                                        Switch(
+                                            checked = wifiOnlyDl,
+                                            onCheckedChange = { app.setWifiOnlyDownloads(it) },
+                                            colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
+                                        )
+                                    }
+                                }
+                            }
                             if (failedDownloads.isNotEmpty()) {
                                 item {
                                     Surface(
@@ -2633,15 +2856,39 @@ fun UpNextQueueSheet(
                         color = palette.textPrimary
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (state.queue.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palette.accent)
+                                    .springClickable(pressedScale = 0.96f) {
+                                        onPlayQueueIndex(0)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                PlayIcon(modifier = Modifier.size(13.dp), tint = palette.onAccent)
+                                Text(
+                                    text = "Play all",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.onAccent
+                                )
+                            }
+                        }
                         if (state.queue.size > 1) {
-                            Box(
+                            Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
                                     .background(palette.surfaceCard)
                                     .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
-                                    .clickable(onClick = onClearUpcoming)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .springClickable(pressedScale = 0.96f, onClick = onClearUpcoming)
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
+                                TrashIcon(modifier = Modifier.size(13.dp), tint = palette.textSecondary)
                                 Text(
                                     text = "Clear",
                                     fontSize = 12.sp,
@@ -2649,25 +2896,6 @@ fun UpNextQueueSheet(
                                     color = palette.textSecondary
                                 )
                             }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (state.autoplayEnabled) palette.accentContainer else palette.surfaceCard)
-                                .border(
-                                    1.dp,
-                                    if (state.autoplayEnabled) palette.accent.copy(alpha = 0.5f) else palette.borderSubtle,
-                                    RoundedCornerShape(50)
-                                )
-                                .clickable(onClick = onToggleAutoplay)
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = if (state.autoplayEnabled) "Autoplay On" else "Autoplay Off",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (state.autoplayEnabled) palette.accent else palette.textSecondary
-                            )
                         }
                     }
                 }
@@ -2713,13 +2941,25 @@ fun UpNextQueueSheet(
                         .background(if (isCurrent) palette.accentContainer else palette.surfaceCard)
                         .border(
                             1.dp,
-                            if (isCurrent) palette.accent.copy(alpha = 0.5f) else palette.borderSubtle,
+                            if (isCurrent) palette.accent.copy(alpha = 0.45f) else palette.borderSubtle,
                             RoundedCornerShape(14.dp)
                         )
                         .clickable { onPlayQueueIndex(idx) }
-                        .padding(10.dp),
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (isCurrent) {
+                        EqualizerBarsIcon(
+                            modifier = Modifier.size(16.dp),
+                            tint = palette.accent
+                        )
+                    } else {
+                        DragHandleIcon(
+                            modifier = Modifier.size(16.dp),
+                            tint = palette.textMuted
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
                     TrackArtworkImage(
                         url = track.resolvedThumbnailUrl,
                         contentDescription = track.title,
@@ -2732,18 +2972,25 @@ fun UpNextQueueSheet(
                             text = track.title,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isCurrent) palette.accent else palette.textPrimary,
+                            color = if (isCurrent) palette.textPrimary else palette.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${track.artist} • ${track.durationFormatted}",
+                            text = track.artist,
                             fontSize = 12.sp,
                             color = palette.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    Text(
+                        text = track.durationFormatted,
+                        fontSize = 12.sp,
+                        color = palette.textMuted,
+                        style = FmTabularNumberStyle,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
                     if (!isCurrent) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -2861,86 +3108,105 @@ private fun EqualizerControlsContent(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        // Top Equalizer Switch Card (Mockup 1)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = palette.surfaceCard,
+            border = BorderStroke(1.dp, palette.borderSubtle),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            if (showHeading) {
-                Text(
-                    text = "Equalizer",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.textPrimary
-                )
-            } else {
-                Text(
-                    text = if (MusicEqualizerController.isAttachedToHardware) {
-                        "Hardware EQ attached"
-                    } else if (!eqOn) {
-                        "Bypassed"
-                    } else if (isFlat) {
-                        "Flat • 0 dB"
-                    } else {
-                        "Active • ${MusicEqualizerController.selectedPresetName}"
-                    },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.textSecondary
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (showHeading) "Equalizer" else "Equalizer (${MusicEqualizerController.selectedPresetName})",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary
+                    )
+                    Text(
+                        text = if (!eqOn) "Bypassed" else if (isFlat) "Flat • 0 dB" else "Active • ${MusicEqualizerController.selectedPresetName}",
+                        fontSize = 11.sp,
+                        color = palette.textSecondary
+                    )
+                }
+                Switch(
+                    checked = eqOn,
+                    onCheckedChange = { MusicEqualizerController.setEqEnabled(it) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = palette.onAccent,
+                        checkedTrackColor = palette.accent
+                    )
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!isFlat || MusicEqualizerController.selectedPresetName != "Flat") {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(palette.surfaceCard)
-                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
-                            .clickable {
-                                EqualizerPresets.firstOrNull()?.let { MusicEqualizerController.selectPreset(it) }
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = "Flat",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.textSecondary
-                        )
-                    }
-                }
-                Box(
+        }
+
+        // Preset Pills Row with checkmark on selected (Mockup 1)
+        val builtInNames = remember { EqualizerPresets.map { it.name }.toSet() }
+        val allPresets = EqualizerPresets + MusicEqualizerController.customPresets
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(allPresets, key = { idx, preset -> "eq_${idx}_${preset.name}" }) { _, preset ->
+                val selected = MusicEqualizerController.selectedPresetName == preset.name
+                val isCustom = !builtInNames.contains(preset.name)
+                Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(palette.surfaceCard)
+                        .background(if (selected) palette.accent else palette.surfaceCard)
+                        .border(
+                            1.dp,
+                            if (selected) palette.accent else palette.borderSubtle,
+                            RoundedCornerShape(50)
+                        )
+                        .springClickable(pressedScale = 0.96f) { MusicEqualizerController.selectPreset(preset) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (selected) CheckIcon(modifier = Modifier.size(13.dp), tint = palette.onAccent)
+                    Text(
+                        text = preset.name,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (selected) palette.onAccent else palette.textPrimary
+                    )
+                    if (isCustom) {
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .clickable { MusicEqualizerController.deleteCustomPreset(preset.name) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("×", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (selected) palette.onAccent else palette.textMuted)
+                        }
+                    }
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.surfaceElevated)
                         .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
-                        .clickable { showSavePresetRow = !showSavePresetRow }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .springClickable(pressedScale = 0.96f) { showSavePresetRow = !showSavePresetRow }
+                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (showSavePresetRow) "Cancel" else "+ Save Preset",
-                        fontSize = 11.sp,
+                        text = if (showSavePresetRow) "Cancel" else "+ Save",
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.accent
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (eqOn) palette.accent else palette.surfaceCard)
-                        .border(1.dp, if (eqOn) palette.accent else palette.borderSubtle, RoundedCornerShape(50))
-                        .clickable { MusicEqualizerController.setEqEnabled(!eqOn) }
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = if (eqOn) "On" else "Off",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (eqOn) palette.onAccent else palette.textSecondary
-                    )
-                }
             }
         }
+
         if (showSavePresetRow) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2974,97 +3240,174 @@ private fun EqualizerControlsContent(
                 }
             }
         }
-        val builtInNames = remember { EqualizerPresets.map { it.name }.toSet() }
-        val allPresets = EqualizerPresets + MusicEqualizerController.customPresets
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(allPresets, key = { idx, preset -> "eq_${idx}_${preset.name}" }) { _, preset ->
-                val selected = MusicEqualizerController.selectedPresetName == preset.name
-                val isCustom = !builtInNames.contains(preset.name)
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (selected) palette.accent else palette.surfaceCard)
-                        .border(
-                            1.dp,
-                            if (selected) palette.accent else palette.borderSubtle,
-                            RoundedCornerShape(50)
-                        )
-                        .clickable { MusicEqualizerController.selectPreset(preset) }
-                        .padding(
-                            start = 14.dp,
-                            end = if (isCustom) 8.dp else 14.dp,
-                            top = if (isCustom) 6.dp else 8.dp,
-                            bottom = if (isCustom) 6.dp else 8.dp
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = preset.name,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (selected) palette.onAccent else palette.textPrimary
-                    )
-                    if (isCustom) {
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    MusicEqualizerController.deleteCustomPreset(preset.name)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "×",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selected) palette.onAccent else palette.textMuted
-                            )
-                        }
-                    }
-                }
-            }
-        }
 
+        // Vertical 5-Band Slider Card (+12 dB / 0 dB / -12 dB — Mockup 1)
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = palette.surfaceCard,
             border = BorderStroke(1.dp, palette.borderSubtle),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .height(176.dp)
+                        .padding(end = 8.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text("+12 dB", fontSize = 10.sp, color = palette.textMuted, style = FmTabularNumberStyle)
+                    Text("0 dB", fontSize = 10.sp, color = palette.textMuted, style = FmTabularNumberStyle)
+                    Text("-12 dB", fontSize = 10.sp, color = palette.textMuted, style = FmTabularNumberStyle)
+                }
+
                 MusicEqualizerController.bandLabels.forEachIndexed { idx, label ->
                     val gain = MusicEqualizerController.bandGainsDb[idx]
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    val norm = ((gain + 12f) / 24f).coerceIn(0f, 1f)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(34.dp)
+                                .height(170.dp)
+                                .pointerInput(idx) {
+                                    detectTapGestures { offset ->
+                                        val frac = (1f - (offset.y / size.height.coerceAtLeast(1))).coerceIn(0f, 1f)
+                                        MusicEqualizerController.setBandGainDb(idx, frac * 24f - 12f)
+                                    }
+                                }
+                                .draggable(
+                                    orientation = Orientation.Vertical,
+                                    state = rememberDraggableState { delta ->
+                                        val cur = MusicEqualizerController.bandGainsDb[idx]
+                                        val next = (cur - (delta / 170f) * 24f).coerceIn(-12f, 12f)
+                                        MusicEqualizerController.setBandGainDb(idx, next)
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(
+                                modifier = Modifier
+                                    .width(24.dp)
+                                    .height(164.dp)
+                            ) {
+                                val cx = size.width / 2f
+                                val thumbY = size.height * (1f - norm)
+                                val trackW = 5.dp.toPx()
+                                drawLine(
+                                    color = palette.textMuted.copy(alpha = 0.28f),
+                                    start = Offset(cx, 0f),
+                                    end = Offset(cx, size.height),
+                                    strokeWidth = trackW,
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = palette.accent,
+                                    start = Offset(cx, size.height),
+                                    end = Offset(cx, thumbY),
+                                    strokeWidth = trackW,
+                                    cap = StrokeCap.Round
+                                )
+                                drawCircle(
+                                    color = if (palette.isLight) Color(0xFF3E4518) else palette.textPrimary,
+                                    radius = 7.dp.toPx(),
+                                    center = Offset(cx, thumbY)
+                                )
+                            }
+                        }
                         Text(
                             text = label,
-                            fontSize = 12.sp,
-                            color = palette.textSecondary,
-                            modifier = Modifier.width(46.dp)
-                        )
-                        Slider(
-                            value = gain,
-                            onValueChange = { MusicEqualizerController.setBandGainDb(idx, it) },
-                            valueRange = -12f..12f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = palette.accent,
-                                activeTrackColor = palette.accent,
-                                inactiveTrackColor = palette.surfaceElevated
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "${if (gain >= 0) "+" else ""}${gain.toInt()}dB",
                             fontSize = 11.sp,
-                            color = palette.accent,
-                            modifier = Modifier
-                                .width(44.dp)
-                                .clickable { MusicEqualizerController.setBandGainDb(idx, 0f) }
+                            color = palette.textSecondary,
+                            style = FmTabularNumberStyle,
+                            maxLines = 1
                         )
                     }
                 }
             }
+        }
+
+        // Bass boost card (Mockup 1)
+        val bassBoostLevel = MusicEqualizerController.bassBoostLevel
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = palette.surfaceCard,
+            border = BorderStroke(1.dp, palette.borderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Bass boost", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                    Text("+${(bassBoostLevel * 10).toInt()} dB", fontSize = 12.sp, color = palette.textSecondary, style = FmTabularNumberStyle)
+                }
+                Slider(
+                    value = bassBoostLevel,
+                    onValueChange = { MusicEqualizerController.setBassBoost(it) },
+                    colors = SliderDefaults.colors(
+                        thumbColor = palette.accent,
+                        activeTrackColor = palette.accent,
+                        inactiveTrackColor = palette.surfaceElevated
+                    )
+                )
+            }
+        }
+
+        // Virtualizer card (Mockup 1)
+        val virtualizerLevel = MusicEqualizerController.virtualizerLevel
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = palette.surfaceCard,
+            border = BorderStroke(1.dp, palette.borderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Virtualizer", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                    Text("+${(virtualizerLevel * 10).toInt()} dB", fontSize = 12.sp, color = palette.textSecondary, style = FmTabularNumberStyle)
+                }
+                Slider(
+                    value = virtualizerLevel,
+                    onValueChange = { MusicEqualizerController.setVirtualizer(it) },
+                    colors = SliderDefaults.colors(
+                        thumbColor = palette.accent,
+                        activeTrackColor = palette.accent,
+                        inactiveTrackColor = palette.surfaceElevated
+                    )
+                )
+            }
+        }
+
+        // Full-width Reset button (Mockup 1)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(50))
+                .background(palette.surfaceElevated)
+                .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
+                .springClickable(pressedScale = 0.97f) { MusicEqualizerController.resetAll() }
+                .padding(vertical = 13.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Reset",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary
+            )
         }
     }
 }
@@ -4171,13 +4514,32 @@ fun AddToPlaylistDialog(
 @Composable
 fun SleepTimerDialog(
     currentMinutes: Int?,
+    sleepAtEndOfTrack: Boolean = false,
     onSetTimer: (Int) -> Unit,
+    onSetEndOfTrack: () -> Unit = {},
     onCancelTimer: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = LocalAppPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val options = listOf(10, 20, 30, 45, 60)
+    // Selection ids: 0 = Off, 15/30/45/60 = minutes, -1 = End of track (Mockups 4 & 5)
+    var selectedChoice by remember(currentMinutes, sleepAtEndOfTrack) {
+        mutableStateOf(
+            when {
+                sleepAtEndOfTrack -> -1
+                currentMinutes != null -> currentMinutes
+                else -> 0
+            }
+        )
+    }
+    val options = listOf(
+        0 to "Off",
+        15 to "15 min",
+        30 to "30 min",
+        45 to "45 min",
+        60 to "1 hour",
+        -1 to "End of track"
+    )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -4188,74 +4550,92 @@ fun SleepTimerDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Sleep Timer",
-                        color = palette.textPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (currentMinutes != null) {
-                        Text(
-                            text = "Active: $currentMinutes min remaining",
-                            color = palette.accent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            style = FmTabularNumberStyle
-                        )
-                    } else {
-                        Text(
-                            text = "Pause playback automatically",
-                            color = palette.textSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-                if (currentMinutes != null) {
-                    TextButton(onClick = onCancelTimer) {
-                        Text("Turn off", color = palette.accent, fontWeight = FontWeight.SemiBold)
-                    }
-                }
+            Text(
+                text = "Sleep timer",
+                color = palette.textPrimary,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold
+            )
+            if (currentMinutes != null || sleepAtEndOfTrack) {
+                Text(
+                    text = if (sleepAtEndOfTrack) "Active: Stops after current track" else "Active: $currentMinutes min remaining",
+                    color = palette.accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = FmTabularNumberStyle
+                )
             }
-            Spacer(modifier = Modifier.height(4.dp))
-            options.forEach { mins ->
-                val selected = currentMinutes == mins
+            Spacer(modifier = Modifier.height(6.dp))
+            options.forEach { (id, label) ->
+                val selected = selectedChoice == id
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) palette.accentContainer else palette.surfaceCard)
-                        .border(
-                            width = 1.dp,
-                            color = if (selected) palette.accent.copy(alpha = 0.45f) else palette.borderSubtle,
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        .springClickable(pressedScale = 0.96f) { onSetTimer(mins) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .clickable { selectedChoice = id }
+                        .padding(horizontal = 6.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = 2.dp,
+                                color = if (selected) palette.accent else palette.textMuted,
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent)
+                            )
+                        }
+                    }
                     Text(
-                        text = "$mins minutes",
-                        color = if (selected) palette.accent else palette.textPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        text = label,
+                        color = palette.textPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         style = FmTabularNumberStyle
                     )
-                    if (selected) {
-                        CheckIcon(modifier = Modifier.size(18.dp), tint = palette.accent)
-                    }
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(50))
+                    .background(palette.accent)
+                    .springClickable(pressedScale = 0.96f) {
+                        when (selectedChoice) {
+                            0 -> onCancelTimer()
+                            -1 -> onSetEndOfTrack()
+                            else -> onSetTimer(selectedChoice)
+                        }
+                    }
+                    .padding(vertical = 14.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TimerIcon(modifier = Modifier.size(18.dp), tint = palette.onAccent)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (selectedChoice == 0) "Turn off timer" else "Set timer",
+                    color = palette.onAccent,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }

@@ -21,6 +21,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -86,9 +87,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -206,19 +212,297 @@ fun NowPlayingExpandedSheet(
                     }
                 }
             ),
-        color = Color.Black,
+        color = palette.background,
         contentColor = palette.textPrimary
     ) {
+        val isIosGlass = palette.isLiquidGlass
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(bgBrush)
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .then(if (!isIosGlass) Modifier.background(bgBrush) else Modifier.background(palette.background))
         ) {
+            // In iOS Liquid Glass mode (Default — Mockup 8), render full-bleed album artwork behind the player
+            if (isIosGlass && mediaMode == NowPlayingMediaMode.AUDIO) {
+                Crossfade(
+                    targetState = track.resolvedThumbnailUrl,
+                    animationSpec = tween(260),
+                    label = "fullBleedArtwork"
+                ) { thumbUrl ->
+                    TrackArtworkImage(
+                        url = thumbUrl,
+                        contentDescription = track.title,
+                        modifier = Modifier.fillMaxSize(),
+                        cornerRadius = 0.dp,
+                        showBorder = false,
+                        preferredMaxDimPx = 960
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to (if (palette.isLight) Color(0x55FFFFFF) else Color(0x66000000)),
+                                0.35f to Color.Transparent,
+                                0.72f to (if (palette.isLight) Color(0x40FFFFFF) else Color(0x55000000)),
+                                1.0f to (if (palette.isLight) Color(0x88FFFFFF) else Color(0xB8000000))
+                            )
+                        )
+                )
+            }
+
+            if (isIosGlass && mediaMode == NowPlayingMediaMode.AUDIO) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // Minimal top controls over full-bleed artwork (Mockup 8)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .springClickable(pressedScale = 0.94f, onClick = onDismiss),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ChevronDownIcon(modifier = Modifier.size(24.dp), tint = palette.textPrimary)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .springClickable(pressedScale = 0.94f) { onOpenOverflowMenu(track) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MoreVertIcon(modifier = Modifier.size(22.dp), tint = palette.textPrimary)
+                        }
+                    }
+
+                    // Curved floating iOS Liquid Glass player card anchored at the bottom (Mockup 8)
+                    val glassCardShape = RoundedCornerShape(32.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .iosGlassSurface(glassCardShape, palette, elevated = true)
+                            .padding(horizontal = 20.dp, vertical = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (!state.errorMessage.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0x40FF5C73))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = state.errorMessage,
+                                    color = palette.textPrimary,
+                                    fontSize = 12.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(palette.accent)
+                                        .clickable(onClick = onRetryTrack)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Retry", color = palette.onAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = track.title,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = track.artist,
+                                    fontSize = 15.sp,
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = if (onOpenArtist != null && track.artist.isNotBlank()) {
+                                        Modifier.clickable { onOpenArtist(track.artist) }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .iosGlassSurface(CircleShape, palette, elevated = false)
+                                    .springClickable(pressedScale = 0.94f, onClick = onToggleFavorite),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                HeartIcon(
+                                    modifier = Modifier.size(21.dp),
+                                    tint = if (isFavorite) palette.accent else palette.textPrimary,
+                                    isFilled = isFavorite
+                                )
+                            }
+                        }
+
+                        NowPlayingSeekBarSection(
+                            trackKey = track.id,
+                            stateDurationMs = state.durationMs,
+                            trackDurationSeconds = track.durationSeconds,
+                            useWavyStyle = false,
+                            onSeek = onSeek
+                        )
+
+                        // Hero Glass Transport Row: Shuffle | Prev | Glass Squircle Play/Pause | Next | Repeat
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .iosGlassSurface(CircleShape, palette, elevated = false)
+                                    .springClickable(pressedScale = 0.94f, onClick = onToggleShuffle),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ShuffleIcon(
+                                    modifier = Modifier.size(20.dp),
+                                    tint = if (state.isShuffled) palette.accent else palette.textPrimary
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .springClickable(pressedScale = 0.94f) {
+                                        if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onPrev()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                PrevIcon(modifier = Modifier.size(28.dp), tint = palette.textPrimary)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(78.dp)
+                                    .height(64.dp)
+                                    .iosGlassSurface(RoundedCornerShape(24.dp), palette, elevated = true)
+                                    .springClickable(pressedScale = 0.94f) {
+                                        if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onTogglePlay()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (state.isBuffering) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(24.dp),
+                                        color = palette.textPrimary,
+                                        strokeWidth = 2.5.dp
+                                    )
+                                } else if (state.isPlaying) {
+                                    PauseIcon(modifier = Modifier.size(30.dp), tint = palette.textPrimary)
+                                } else {
+                                    PlayIcon(modifier = Modifier.size(30.dp), tint = palette.textPrimary)
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .springClickable(pressedScale = 0.94f) {
+                                        if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onNext()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                NextIcon(modifier = Modifier.size(28.dp), tint = palette.textPrimary)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .iosGlassSurface(CircleShape, palette, elevated = false)
+                                    .springClickable(pressedScale = 0.94f, onClick = onCycleRepeat),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                RepeatIcon(
+                                    modifier = Modifier.size(20.dp),
+                                    tint = if (state.repeatMode != RepeatMode.OFF) palette.accent else palette.textPrimary,
+                                    isOne = state.repeatMode == RepeatMode.ONE
+                                )
+                            }
+                        }
+
+                        // Compact utility row inside glass card (Timer | EQ | Visuals | Lyrics | Queue | Share)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            UtilityControlIconButton(
+                                active = state.sleepTimerMinutesRemaining != null || state.sleepAtEndOfTrack,
+                                onClick = onOpenSleepTimer
+                            ) { tint ->
+                                TimerIcon(modifier = Modifier.size(19.dp), tint = tint)
+                            }
+                            UtilityControlIconButton(
+                                active = MusicEqualizerController.selectedPresetName != "Flat",
+                                onClick = onOpenEqualizer
+                            ) { tint ->
+                                EqualizerIcon(modifier = Modifier.size(19.dp), tint = tint)
+                            }
+                            UtilityControlIconButton(
+                                active = showSyncedLyrics,
+                                onClick = { showSyncedLyrics = true }
+                            ) { tint ->
+                                LyricsIcon(modifier = Modifier.size(19.dp), tint = tint)
+                            }
+                            UtilityControlIconButton(
+                                active = false,
+                                onClick = onOpenQueue
+                            ) { tint ->
+                                QueueMusicIcon(modifier = Modifier.size(19.dp), tint = tint)
+                            }
+                            UtilityControlIconButton(
+                                active = false,
+                                onClick = { onShareTrack(track) }
+                            ) { tint ->
+                                ShareIcon(modifier = Modifier.size(18.dp), tint = tint)
+                            }
+                        }
+                    }
+                }
+            } else {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
                     .padding(horizontal = 24.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -740,6 +1024,7 @@ fun NowPlayingExpandedSheet(
                     }
                 }
             }
+            }
 
             AnimatedVisibility(
                 visible = showSyncedLyrics,
@@ -771,6 +1056,7 @@ private fun NowPlayingSeekBarSection(
     trackKey: String,
     stateDurationMs: Long,
     trackDurationSeconds: Long,
+    useWavyStyle: Boolean = true,
     onSeek: (Long) -> Unit
 ) {
     val palette = LocalDynamicPalette.current
@@ -784,25 +1070,108 @@ private fun NowPlayingSeekBarSection(
         .coerceAtLeast(1000L)
     val liveFraction = (livePosMs.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
     val sliderFraction = if (isScrubbing) scrubFraction else liveFraction
+    val trackActiveColor = if (palette.isLiquidGlass && !palette.isLight) Color.White else palette.accent
+    val trackInactiveColor = if (palette.isLight) Color(0x28000000) else Color(0x36FFFFFF)
 
-    Slider(
-        value = sliderFraction.coerceIn(0f, 1f),
-        onValueChange = { fraction ->
-            isScrubbing = true
-            scrubFraction = fraction
-        },
-        onValueChangeFinished = {
-            val targetMs = (scrubFraction * effectiveDurationMs.toFloat()).toLong()
-            onSeek(targetMs)
-            isScrubbing = false
-        },
-        colors = SliderDefaults.colors(
-            thumbColor = palette.accent,
-            activeTrackColor = palette.accent,
-            inactiveTrackColor = Color(0x33FFFFFF)
-        ),
-        modifier = Modifier.fillMaxWidth()
-    )
+    if (useWavyStyle && !palette.isLiquidGlass) {
+        val wavePhase by rememberInfiniteTransition(label = "wavySeek").animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * kotlin.math.PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2800, easing = LinearEasing),
+                repeatMode = androidx.compose.animation.core.RepeatMode.Restart
+            ),
+            label = "wavyPhase"
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .pointerInput(trackKey, effectiveDurationMs) {
+                    detectTapGestures { offset ->
+                        val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        onSeek((frac * effectiveDurationMs).toLong())
+                    }
+                }
+                .draggable(
+                    orientation = Orientation.Horizontal,
+                    state = rememberDraggableState { delta ->
+                        isScrubbing = true
+                        val nextFrac = (scrubFraction + delta / 900f).coerceIn(0f, 1f)
+                        scrubFraction = nextFrac
+                    },
+                    onDragStarted = {
+                        isScrubbing = true
+                        scrubFraction = liveFraction
+                    },
+                    onDragStopped = {
+                        onSeek((scrubFraction * effectiveDurationMs).toLong())
+                        isScrubbing = false
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(22.dp)
+            ) {
+                val midY = size.height / 2f
+                val w = size.width
+                val thumbX = (w * sliderFraction).coerceIn(0f, w)
+                val amp = 4.dp.toPx()
+                val wavelength = 36.dp.toPx()
+
+                // Inactive wavy/flat background track
+                val bgPath = Path()
+                var x = thumbX
+                bgPath.moveTo(x, midY)
+                while (x <= w) {
+                    val y = midY + kotlin.math.sin((x / wavelength) * 2.0 * kotlin.math.PI).toFloat() * (amp * 0.45f)
+                    bgPath.lineTo(x, y)
+                    x += 4f
+                }
+                drawPath(bgPath, color = trackInactiveColor, style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+                // Active animated wavy progress track
+                val fgPath = Path()
+                x = 0f
+                fgPath.moveTo(0f, midY)
+                while (x <= thumbX) {
+                    val y = midY + kotlin.math.sin((x / wavelength) * 2.0 * kotlin.math.PI - wavePhase).toFloat() * amp
+                    fgPath.lineTo(x, y)
+                    x += 4f
+                }
+                drawPath(fgPath, color = palette.accent, style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+                // Clean crisp pill/dot thumb
+                drawCircle(
+                    color = palette.textPrimary,
+                    radius = 7.dp.toPx(),
+                    center = Offset(thumbX, midY)
+                )
+            }
+        }
+    } else {
+        Slider(
+            value = sliderFraction.coerceIn(0f, 1f),
+            onValueChange = { fraction ->
+                isScrubbing = true
+                scrubFraction = fraction
+            },
+            onValueChangeFinished = {
+                val targetMs = (scrubFraction * effectiveDurationMs.toFloat()).toLong()
+                onSeek(targetMs)
+                isScrubbing = false
+            },
+            colors = SliderDefaults.colors(
+                thumbColor = trackActiveColor,
+                activeTrackColor = trackActiveColor,
+                inactiveTrackColor = trackInactiveColor
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()

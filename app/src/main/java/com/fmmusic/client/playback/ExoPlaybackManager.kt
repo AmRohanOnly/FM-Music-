@@ -1534,11 +1534,11 @@ class ExoPlaybackManager(context: Context) {
     fun setSleepTimer(minutes: Int?) {
         sleepTimerJob?.cancel()
         if (minutes == null || minutes <= 0) {
-            mutableState.update { it.copy(sleepTimerMinutesRemaining = null) }
+            mutableState.update { it.copy(sleepTimerMinutesRemaining = null, sleepAtEndOfTrack = false) }
             return
         }
 
-        mutableState.update { it.copy(sleepTimerMinutesRemaining = minutes) }
+        mutableState.update { it.copy(sleepTimerMinutesRemaining = minutes, sleepAtEndOfTrack = false) }
         sleepTimerJob = scope.launch {
             var remaining = minutes
             while (remaining > 0 && isActive) {
@@ -1548,8 +1548,18 @@ class ExoPlaybackManager(context: Context) {
             }
             if (isActive) {
                 player.pause()
-                mutableState.update { it.copy(sleepTimerMinutesRemaining = null) }
+                mutableState.update { it.copy(sleepTimerMinutesRemaining = null, sleepAtEndOfTrack = false) }
             }
+        }
+    }
+
+    fun setSleepAtEndOfTrack(enabled: Boolean) {
+        sleepTimerJob?.cancel()
+        mutableState.update {
+            it.copy(
+                sleepTimerMinutesRemaining = null,
+                sleepAtEndOfTrack = enabled
+            )
         }
     }
 
@@ -1722,6 +1732,20 @@ class ExoPlaybackManager(context: Context) {
 
     private fun handleTrackEnded() {
         val stateVal = mutableState.value
+        if (stateVal.sleepAtEndOfTrack) {
+            player.pause()
+            player.seekTo(0L)
+            mutableProgressState.value = 0L to mutableState.value.durationMs
+            mutableState.update {
+                it.copy(
+                    isPlaying = false,
+                    currentPositionMs = 0L,
+                    sleepAtEndOfTrack = false,
+                    sleepTimerMinutesRemaining = null
+                )
+            }
+            return
+        }
         when (stateVal.repeatMode) {
             RepeatMode.ONE -> {
                 seekTo(0L)

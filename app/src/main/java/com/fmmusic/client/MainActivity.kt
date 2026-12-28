@@ -669,6 +669,7 @@ private fun ModernMusicAppRoot(
     var songDetailsTrack by remember { mutableStateOf<MusicTrack?>(null) }
     var showTempoPitchDialog by remember { mutableStateOf(false) }
     var isRefreshingHome by remember { mutableStateOf(false) }
+    val homeRefreshScope = rememberCoroutineScope()
     var browseTarget by remember { mutableStateOf<BrowseSheetTarget?>(null) }
     var showSoundCapsuleSheet by remember { mutableStateOf(false) }
     var showWrappedSheet by remember { mutableStateOf(false) }
@@ -1207,7 +1208,7 @@ private fun ModernMusicAppRoot(
                             onRefresh = {
                                 if (!isRefreshingHome) {
                                     isRefreshingHome = true
-                                    scope.launch {
+                                    homeRefreshScope.launch {
                                         val refreshed = runCatching { app.innerTubeService.fetchHomeDiscoveryTracks() }
                                             .getOrDefault(emptyList())
                                         if (refreshed.isNotEmpty()) {
@@ -1343,21 +1344,7 @@ private fun ModernMusicAppRoot(
                                 }
                             },
                             floatingTopBar = floatingTopBar,
-                            onOpenWrapped = { showWrappedSheet = true },
-                            isRefreshing = isRefreshingHome,
-                            onRefresh = {
-                                if (!isRefreshingHome) {
-                                    isRefreshingHome = true
-                                    scope.launch {
-                                        val refreshed = runCatching { app.innerTubeService.fetchHomeDiscoveryTracks() }
-                                            .getOrDefault(emptyList())
-                                        if (refreshed.isNotEmpty()) {
-                                            homeDiscoveryTracks = refreshed
-                                        }
-                                        isRefreshingHome = false
-                                    }
-                                }
-                            }
+                            onOpenWrapped = { showWrappedSheet = true }
                         )
                     }
                 }

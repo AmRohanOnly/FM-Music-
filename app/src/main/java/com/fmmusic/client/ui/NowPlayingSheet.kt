@@ -1658,7 +1658,7 @@ private fun FullScreenSyncedLyricsOverlay(
                 }
 
                 // Floating "Auto scroll" pill shown when the user manually scrolls away from the active line
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = !autoScrollEnabled && lines.isNotEmpty() && !isLoadingLyrics,
                     enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.86f, animationSpec = tween(180)),
                     exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.86f, animationSpec = tween(140)),

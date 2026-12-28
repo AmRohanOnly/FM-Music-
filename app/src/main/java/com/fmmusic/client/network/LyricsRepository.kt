@@ -147,6 +147,31 @@ object LyricsRepository {
         }
     }
 
+    suspend fun prefetchLyrics(
+        track: MusicTrack,
+        totalDurationMs: Long = track.durationSeconds * 1000L
+    ) {
+        if (track.id.isBlank() || track.title.isBlank()) return
+        val rawTitle = track.title.trim()
+        val rawArtist = track.artist.trim()
+        val cleanTitle = cleanTrackTitle(rawTitle).ifBlank { rawTitle }
+        val cleanArtist = cleanArtistName(rawArtist)
+        val rawCacheKey = "${track.id}:${cleanTitle.lowercase()}:${cleanArtist.lowercase()}"
+        val localizedCacheKey = "$rawCacheKey:${LyricsLanguageMode.ORIGINAL.id}"
+        if (cache[rawCacheKey] != null || cache[localizedCacheKey] != null) return
+        try {
+            fetchLyrics(
+                track = track,
+                totalDurationMs = totalDurationMs,
+                languageMode = LyricsLanguageMode.ORIGINAL,
+                forceRefresh = false
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
     suspend fun fetchLyrics(
         track: MusicTrack,
         totalDurationMs: Long,

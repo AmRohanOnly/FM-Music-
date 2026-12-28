@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,13 +47,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -88,7 +96,11 @@ fun SearchScreen(
     onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
     onToggleFavorite: (MusicTrack) -> Unit,
     onOpenTrackOptions: (MusicTrack) -> Unit,
-    floatingTopBar: Boolean = true
+    floatingTopBar: Boolean = true,
+    recentSearchedTracks: List<MusicTrack> = emptyList(),
+    onClearRecentSearches: (() -> Unit)? = null,
+    onClearRecentSearchTracks: (() -> Unit)? = null,
+    onRecordRecentSearchTrack: ((MusicTrack) -> Unit)? = null
 ) {
     val palette = LocalAppPalette.current
     val haptics = LocalAppHaptics.current
@@ -96,6 +108,15 @@ fun SearchScreen(
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
     var isSearchFocused by remember { mutableStateOf(false) }
+    var textFieldValue by remember {
+        mutableStateOf(TextFieldValue(text = query, selection = TextRange(query.length)))
+    }
+
+    LaunchedEffect(query) {
+        if (textFieldValue.text != query) {
+            textFieldValue = TextFieldValue(text = query, selection = TextRange(query.length))
+        }
+    }
 
     LaunchedEffect(isTabVisible) {
         if (!isTabVisible) {
@@ -109,6 +130,9 @@ fun SearchScreen(
         }
     }
     val showSearchModeToggle = isTabVisible && (isSearchFocused || query.isNotBlank())
+    val visibleRecents = remember(recentSearches) {
+        recentSearches.filter { isValidSearchQuery(it) }.take(5)
+    }
 
     Column(
         modifier = Modifier
@@ -171,8 +195,13 @@ fun SearchScreen(
                             )
                         }
                         BasicTextField(
-                            value = query,
-                            onValueChange = onQueryChange,
+                            value = textFieldValue,
+                            onValueChange = { updated ->
+                                textFieldValue = updated
+                                if (updated.text != query) {
+                                    onQueryChange(updated.text)
+                                }
+                            },
                             singleLine = true,
                             textStyle = TextStyle(color = palette.textPrimary, fontSize = 14.sp),
                             cursorBrush = SolidColor(palette.accent),
@@ -180,7 +209,10 @@ fun SearchScreen(
                             keyboardActions = KeyboardActions(
                                 onSearch = {
                                     keyboardController?.hide()
-                                    onSubmitSearch(query)
+                                    val trimmed = query.trim()
+                                    if (isValidSearchQuery(trimmed)) {
+                                        onSubmitSearch(trimmed)
+                                    }
                                 }
                             ),
                             modifier = Modifier
@@ -315,7 +347,9 @@ fun SearchScreen(
                                 haptics.perform(HapticEvent.PRESS)
                                 keyboardController?.hide()
                                 onQueryChange(chip)
-                                onSubmitSearch(chip)
+                                if (isValidSearchQuery(chip)) {
+                                    onSubmitSearch(chip)
+                                }
                             }
                             .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
@@ -374,7 +408,9 @@ fun SearchScreen(
                                             haptics.perform(HapticEvent.PRESS)
                                             keyboardController?.hide()
                                             onQueryChange(suggestion)
-                                            onSelectSuggestion(suggestion)
+                                            if (isValidSearchQuery(suggestion)) {
+                                                onSelectSuggestion(suggestion)
+                                            }
                                         }
                                         .padding(horizontal = 14.dp, vertical = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -405,18 +441,124 @@ fun SearchScreen(
                 }
             }
 
-            if (query.isBlank() && recentSearches.isNotEmpty()) {
+            if (query.isBlank() && recentSearchedTracks.isNotEmpty()) {
+                item(key = "srch_recent_tracks_hdr") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "From recent searches",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onClearRecentSearchTracks != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.surfaceCard)
+                                    .border(1.dp, palette.borderSubtle, CircleShape)
+                                    .clickable {
+                                        haptics.perform(HapticEvent.PRESS)
+                                        onClearRecentSearchTracks()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CloseIcon(modifier = Modifier.size(11.dp), tint = palette.textMuted)
+                            }
+                        }
+                    }
+                }
+                item(key = "srch_recent_tracks_row") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(top = 4.dp, bottom = 14.dp)
+                    ) {
+                        items(recentSearchedTracks, key = { "srch_rt_${it.id}" }) { track ->
+                            val isActive = track.id == activeTrackId
+                            Column(
+                                modifier = Modifier
+                                    .width(120.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .springClickable(pressedScale = 0.96f, haptic = false) {
+                                        haptics.perform(HapticEvent.PRESS)
+                                        onPlayTrack(track, recentSearchedTracks)
+                                    }
+                            ) {
+                                TrackArtworkImage(
+                                    url = track.resolvedThumbnailUrl,
+                                    contentDescription = track.title,
+                                    modifier = Modifier.size(120.dp),
+                                    cornerRadius = 12.dp
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = track.title,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isActive) palette.accent else palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = track.artist,
+                                    fontSize = 11.sp,
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (query.isBlank() && visibleRecents.isNotEmpty()) {
                 item(key = "srch_recent_hdr") {
-                    Text(
-                        text = "Recent searches",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Recent searches",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onClearRecentSearches != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.surfaceCard)
+                                    .border(1.dp, palette.borderSubtle, CircleShape)
+                                    .clickable {
+                                        haptics.perform(HapticEvent.PRESS)
+                                        onClearRecentSearches()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CloseIcon(modifier = Modifier.size(11.dp), tint = palette.textMuted)
+                            }
+                        }
+                    }
                 }
                 item(key = "srch_recent_group") {
-                    val visibleRecents = recentSearches.take(5)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -434,7 +576,9 @@ fun SearchScreen(
                                             haptics.perform(HapticEvent.PRESS)
                                             keyboardController?.hide()
                                             onQueryChange(recent)
-                                            onSubmitSearch(recent)
+                                            if (isValidSearchQuery(recent)) {
+                                                onSubmitSearch(recent)
+                                            }
                                         }
                                         .padding(horizontal = 16.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -449,6 +593,28 @@ fun SearchScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                haptics.perform(HapticEvent.PRESS)
+                                                textFieldValue = TextFieldValue(
+                                                    text = recent,
+                                                    selection = TextRange(recent.length)
+                                                )
+                                                onQueryChange(recent)
+                                                runCatching { focusRequester.requestFocus() }
+                                                keyboardController?.show()
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        ArrowUpLeftIcon(
+                                            modifier = Modifier.size(14.dp),
+                                            tint = palette.textSecondary
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(2.dp))
                                     Box(
                                         modifier = Modifier
                                             .size(28.dp)
@@ -520,7 +686,9 @@ fun SearchScreen(
                                                 haptics.perform(HapticEvent.PRESS)
                                                 keyboardController?.hide()
                                                 onQueryChange(genre)
-                                                onSubmitSearch(genre)
+                                                if (isValidSearchQuery(genre)) {
+                                                    onSubmitSearch(genre)
+                                                }
                                             }
                                             .padding(12.dp)
                                     ) {
@@ -696,6 +864,7 @@ fun SearchScreen(
                         .fillMaxWidth()
                         .clickable {
                             haptics.perform(HapticEvent.PRESS)
+                            onRecordRecentSearchTrack?.invoke(track)
                             onPlayTrack(track, listOf(track))
                         }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -758,5 +927,39 @@ fun SearchScreen(
                 }
             }
         }
+    }
+}
+
+private fun isValidSearchQuery(raw: String): Boolean {
+    val trimmed = raw.trim()
+    return trimmed.length >= 2 && trimmed.any { it.isLetterOrDigit() }
+}
+
+@Composable
+private fun ArrowUpLeftIcon(
+    modifier: Modifier = Modifier.size(16.dp),
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = w * 0.11f
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.74f, h * 0.74f),
+            end = Offset(w * 0.28f, h * 0.28f),
+            strokeWidth = strokeW,
+            cap = StrokeCap.Round
+        )
+        val head = Path().apply {
+            moveTo(w * 0.28f, h * 0.60f)
+            lineTo(w * 0.28f, h * 0.28f)
+            lineTo(w * 0.60f, h * 0.28f)
+        }
+        drawPath(
+            head,
+            color = tint,
+            style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
     }
 }

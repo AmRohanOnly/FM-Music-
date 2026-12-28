@@ -116,6 +116,7 @@ import com.fmmusic.client.model.computeSoundCapsuleSummary
 import com.fmmusic.client.model.isTrackBlocked
 import com.fmmusic.client.ui.ArtistAlbumBrowseSheet
 import com.fmmusic.client.ui.BrowseSheetTarget
+import com.fmmusic.client.ui.ConnectedTrackMoreSheet
 import com.fmmusic.client.ui.ArtworkPaletteCache
 import com.fmmusic.client.ui.CloseIcon
 import com.fmmusic.client.ui.SoundCapsuleSheet
@@ -664,6 +665,10 @@ private fun ModernMusicAppRoot(
     var playlistToRename by remember { mutableStateOf<UserPlaylist?>(null) }
     var addToPlaylistTrack by remember { mutableStateOf<MusicTrack?>(null) }
     var optionsSheetTrack by remember { mutableStateOf<MusicTrack?>(null) }
+    var moreSheetTrack by remember { mutableStateOf<MusicTrack?>(null) }
+    var songDetailsTrack by remember { mutableStateOf<MusicTrack?>(null) }
+    var showTempoPitchDialog by remember { mutableStateOf(false) }
+    var isRefreshingHome by remember { mutableStateOf(false) }
     var browseTarget by remember { mutableStateOf<BrowseSheetTarget?>(null) }
     var showSoundCapsuleSheet by remember { mutableStateOf(false) }
     var showWrappedSheet by remember { mutableStateOf(false) }
@@ -736,6 +741,9 @@ private fun ModernMusicAppRoot(
             showSleepTimerDialog -> showSleepTimerDialog = false
             showEqualizerSheet -> showEqualizerSheet = false
             showQueueSheet -> showQueueSheet = false
+            showTempoPitchDialog -> showTempoPitchDialog = false
+            songDetailsTrack != null -> songDetailsTrack = null
+            moreSheetTrack != null -> moreSheetTrack = null
             optionsSheetTrack != null -> optionsSheetTrack = null
             browseTarget != null -> browseTarget = null
             showHandoffSheet -> showHandoffSheet = false
@@ -1194,7 +1202,21 @@ private fun ModernMusicAppRoot(
                             onFocusSearch = onFocusSearchCb,
                             onRunMoodSearch = onRunMoodSearchCb,
                             floatingTopBar = floatingTopBar,
-                            onOpenWrapped = { showWrappedSheet = true }
+                            onOpenWrapped = { showWrappedSheet = true },
+                            isRefreshing = isRefreshingHome,
+                            onRefresh = {
+                                if (!isRefreshingHome) {
+                                    isRefreshingHome = true
+                                    scope.launch {
+                                        val refreshed = runCatching { app.innerTubeService.fetchHomeDiscoveryTracks() }
+                                            .getOrDefault(emptyList())
+                                        if (refreshed.isNotEmpty()) {
+                                            homeDiscoveryTracks = refreshed
+                                        }
+                                        isRefreshingHome = false
+                                    }
+                                }
+                            }
                         )
                     }
                 }
@@ -1220,6 +1242,7 @@ private fun ModernMusicAppRoot(
                             )
                         }
                         val recentSearchesList by app.recentSearches.collectAsState()
+                        val recentSearchedTracksList by app.recentSearchedTracks.collectAsState()
                         SearchScreen(
                             query = searchQuery,
                             searchMode = searchMode,
@@ -1230,6 +1253,7 @@ private fun ModernMusicAppRoot(
                             activeTrackId = if (currentTab == NavigationTab.SEARCH) activeTrackId else null,
                             suggestions = if (searchQuery.trim() == suppressSuggestionsForQuery) emptyList() else searchSuggestions,
                             recentSearches = recentSearchesList,
+                            recentSearchedTracks = recentSearchedTracksList,
                             topArtistChips = topSearchArtists,
                             showTopArtistChips = showSearchTopArtists,
                             spotifySuggestions = spotifySuggestions,
@@ -1256,6 +1280,9 @@ private fun ModernMusicAppRoot(
                                 onQueryChangeCb(it)
                             },
                             onRemoveRecentSearch = { app.removeRecentSearch(it) },
+                            onClearRecentSearches = { app.clearRecentSearches() },
+                            onClearRecentSearchTracks = { app.clearRecentSearchTracks() },
+                            onRecordRecentSearchTrack = { app.recordRecentSearchTrack(it) },
                             onClearQuery = {
                                 suppressSuggestionsForQuery = null
                                 searchSuggestions = emptyList()
@@ -1316,7 +1343,21 @@ private fun ModernMusicAppRoot(
                                 }
                             },
                             floatingTopBar = floatingTopBar,
-                            onOpenWrapped = { showWrappedSheet = true }
+                            onOpenWrapped = { showWrappedSheet = true },
+                            isRefreshing = isRefreshingHome,
+                            onRefresh = {
+                                if (!isRefreshingHome) {
+                                    isRefreshingHome = true
+                                    scope.launch {
+                                        val refreshed = runCatching { app.innerTubeService.fetchHomeDiscoveryTracks() }
+                                            .getOrDefault(emptyList())
+                                        if (refreshed.isNotEmpty()) {
+                                            homeDiscoveryTracks = refreshed
+                                        }
+                                        isRefreshingHome = false
+                                    }
+                                }
+                            }
                         )
                     }
                 }
@@ -1467,7 +1508,7 @@ private fun ModernMusicAppRoot(
             onOpenSleepTimer = { showSleepTimerDialog = true },
             onToggleFavorite = onToggleCurFavoriteCb,
             onShareTrack = onShareTrackCb,
-            onOpenOverflowMenu = onOpenTrackOptions,
+            onOpenOverflowMenu = { trk -> moreSheetTrack = trk },
             onOpenArtist = { artist -> browseTarget = BrowseSheetTarget.Artist(artist) },
             onRetryTrack = playbackManager::retryCurrentTrack,
             playerType = playerType,
@@ -1563,6 +1604,184 @@ private fun ModernMusicAppRoot(
 
     if (showEqualizerSheet) {
         EqualizerSheet(onDismiss = { showEqualizerSheet = false })
+    }
+
+    moreSheetTrack?.let { selectedTrack ->
+        val dislikedIds by app.dislikedTrackIds.collectAsState()
+        val liveVolume by remember(playbackManager) {
+            playbackManager.state.map { it.volume }.distinctUntilChanged()
+        }.collectAsState(initial = playbackManager.state.value.volume)
+        ConnectedTrackMoreSheet(
+            track = selectedTrack,
+            isDownloaded = downloads.contains(selectedTrack.id),
+            isDisliked = dislikedIds.contains(selectedTrack.id),
+            volumeFraction = liveVolume,
+            onVolumeChange = playbackManager::setVolume,
+            onStartRadio = {
+                moreSheetTrack = null
+                playbackManager.startRadio(selectedTrack) { count ->
+                    bottomPillMessage = if (count > 0) {
+                        "Radio started • $count related tracks"
+                    } else {
+                        "No related tracks found"
+                    }
+                }
+            },
+            onAddToPlaylist = {
+                moreSheetTrack = null
+                addToPlaylistTrack = selectedTrack
+            },
+            onShare = {
+                moreSheetTrack = null
+                shareTrackIntent(context, selectedTrack)
+            },
+            onViewArtist = {
+                moreSheetTrack = null
+                if (selectedTrack.artist.isNotBlank()) {
+                    browseTarget = BrowseSheetTarget.Artist(selectedTrack.artist)
+                }
+            },
+            onViewAlbum = {
+                moreSheetTrack = null
+                if (selectedTrack.album.isNotBlank()) {
+                    browseTarget = BrowseSheetTarget.Album(selectedTrack.album, selectedTrack.artist)
+                } else {
+                    bottomPillMessage = "Album info unavailable"
+                }
+            },
+            onSongDetails = {
+                moreSheetTrack = null
+                songDetailsTrack = selectedTrack
+            },
+            onDownload = {
+                when {
+                    downloading.contains(selectedTrack.id) -> {
+                        bottomPillMessage = "Already downloading \"${selectedTrack.title}\"..."
+                    }
+                    downloads.contains(selectedTrack.id) -> {
+                        app.toggleDownload(selectedTrack)
+                        bottomPillMessage = "Removed from downloads"
+                    }
+                    else -> {
+                        app.toggleDownload(selectedTrack)
+                        bottomPillMessage = "Saving offline..."
+                    }
+                }
+            },
+            onToggleDislike = {
+                val nowDisliked = app.toggleDislikeTrack(selectedTrack.id)
+                playbackManager.pruneBlockedSuggestions()
+                bottomPillMessage = if (nowDisliked) {
+                    "Disliked \"${selectedTrack.title}\""
+                } else {
+                    "Removed dislike"
+                }
+            },
+            onBlockArtist = {
+                moreSheetTrack = null
+                if (selectedTrack.artist.isNotBlank()) {
+                    app.blockArtist(selectedTrack.artist)
+                    playbackManager.pruneBlockedSuggestions()
+                    bottomPillMessage = "Won't recommend ${selectedTrack.artist} anymore"
+                }
+            },
+            onOpenEqualizer = {
+                moreSheetTrack = null
+                showEqualizerSheet = true
+            },
+            onOpenTempoPitch = {
+                moreSheetTrack = null
+                showTempoPitchDialog = true
+            },
+            onOpenSleepTimer = {
+                moreSheetTrack = null
+                showSleepTimerDialog = true
+            },
+            onDismiss = { moreSheetTrack = null }
+        )
+    }
+
+    songDetailsTrack?.let { detailTrack ->
+        val p = LocalAppPalette.current
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { songDetailsTrack = null },
+            containerColor = p.surfaceCard,
+            titleContentColor = p.textPrimary,
+            textContentColor = p.textSecondary,
+            title = { Text("Song details", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Title: ${detailTrack.title}", color = p.textPrimary, style = MaterialTheme.typography.bodyMedium)
+                    Text("Artist: ${detailTrack.artist.ifBlank { "Unknown" }}", style = MaterialTheme.typography.bodySmall)
+                    if (detailTrack.album.isNotBlank()) {
+                        Text("Album: ${detailTrack.album}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (detailTrack.durationFormatted.isNotBlank()) {
+                        Text("Duration: ${detailTrack.durationFormatted}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text(
+                        if (downloads.contains(detailTrack.id)) "Offline: Downloaded" else "Offline: Streaming",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { songDetailsTrack = null }) {
+                    Text("Close", color = p.accent)
+                }
+            }
+        )
+    }
+
+    if (showTempoPitchDialog) {
+        val p = LocalAppPalette.current
+        val curSpeed by app.tempoSpeed.collectAsState()
+        val curPitch by app.pitchSemitones.collectAsState()
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showTempoPitchDialog = false },
+            containerColor = p.surfaceCard,
+            titleContentColor = p.textPrimary,
+            textContentColor = p.textSecondary,
+            title = { Text("Tempo & pitch", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Speed: ${"%.2f".format(curSpeed)}×", color = p.textPrimary, style = MaterialTheme.typography.bodyMedium)
+                    androidx.compose.material3.Slider(
+                        value = curSpeed,
+                        onValueChange = { app.setTempoAndPitch(it, curPitch) },
+                        valueRange = 0.5f..2.0f
+                    )
+                    Text("Pitch: ${if (curPitch > 0f) "+" else ""}${"%.0f".format(curPitch)} st", color = p.textPrimary, style = MaterialTheme.typography.bodyMedium)
+                    androidx.compose.material3.Slider(
+                        value = curPitch,
+                        onValueChange = { app.setTempoAndPitch(curSpeed, it) },
+                        valueRange = -12f..12f
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            Triple("Normal", 1.0f, 0f),
+                            Triple("Nightcore", 1.25f, 3f),
+                            Triple("Slowed", 0.85f, -2f)
+                        ).forEach { (label, s, pt) ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(p.surfaceElevated)
+                                    .clickable { app.setTempoAndPitch(s, pt) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(label, color = p.textPrimary, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showTempoPitchDialog = false }) {
+                    Text("Done", color = p.accent)
+                }
+            }
+        )
     }
 
     optionsSheetTrack?.let { selectedTrack ->

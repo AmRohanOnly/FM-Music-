@@ -31,10 +31,12 @@ import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.PlaybackUiState
 import com.fmmusic.client.model.RadioTunerMode
 import com.fmmusic.client.model.RepeatMode
+import com.fmmusic.client.network.LyricsRepository
 import com.fmmusic.client.network.PlayerStreamInfo
 import com.fmmusic.client.network.SponsorBlockRepository
 import com.fmmusic.client.network.SponsorSkipSegment
 import com.fmmusic.client.network.StreamDiagnosticsLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -113,6 +115,7 @@ class ExoPlaybackManager(context: Context) {
     private var suggestionsJob: Job? = null
     private var recordPlayJob: Job? = null
     private var prefetchJob: Job? = null
+    private var lyricsPrefetchJob: Job? = null
     private var fadeInJob: Job? = null
     private var outgoingFadeJob: Job? = null
     private var outgoingPlayer: ExoPlayer? = null
@@ -618,6 +621,9 @@ class ExoPlaybackManager(context: Context) {
         loadTrackJob?.cancel()
         cancelActiveCacheWriter()
         prefetchJob?.cancel()
+        if (prefetchedTrackId != track.id) {
+            lyricsPrefetchJob?.cancel()
+        }
         fadeInJob?.cancel()
         if (!isAutoAdvance || !keepOutgoingCrossfade) {
             clearOutgoingCrossfadePlayer()
@@ -1794,6 +1800,16 @@ class ExoPlaybackManager(context: Context) {
         val upcoming = nextCandidateTrack(mutableState.value) ?: return
         if (prefetchedTrackId == upcoming.id) return
 
+        lyricsPrefetchJob?.cancel()
+        lyricsPrefetchJob = scope.launch(Dispatchers.IO) {
+            try {
+                LyricsRepository.prefetchLyrics(upcoming, upcoming.durationSeconds * 1000L)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+
         val vid = upcoming.youtubeId.ifBlank { upcoming.id }.trim()
         if (vid.isBlank() || MusicApplication.instance.innerTubeService.hasValidCachedStream(vid)) {
             prefetchedTrackId = upcoming.id
@@ -2034,6 +2050,7 @@ class ExoPlaybackManager(context: Context) {
         recordPlayJob?.cancel()
         cancelActiveCacheWriter()
         prefetchJob?.cancel()
+        lyricsPrefetchJob?.cancel()
         fadeInJob?.cancel()
         clearOutgoingCrossfadePlayer()
         stopProgressTracker()

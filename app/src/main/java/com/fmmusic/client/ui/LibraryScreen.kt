@@ -354,7 +354,7 @@ fun LibraryScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             top = if (floatingTopBar) 66.dp else 0.dp,
-                            bottom = bottomContentPadding + 96.dp
+                            bottom = bottomContentPadding + 104.dp
                         )
                     ) {
                     // Header
@@ -455,24 +455,33 @@ fun LibraryScreen(
                         ) {
                             Row(
                                 modifier = Modifier
+                                    .height(36.dp)
                                     .clip(RoundedCornerShape(50))
-                                    .clickable {
+                                    .background(palette.surfaceCard)
+                                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
+                                    .springClickable(pressedScale = 0.96f, haptic = false) {
                                         haptics.perform(HapticEvent.SEGMENT_TICK)
                                         val allOrders = LibrarySortOrder.entries
                                         val nextIdx = (sortOrder.ordinal + 1) % allOrders.size
                                         sortOrder = allOrders[nextIdx]
                                     }
-                                    .padding(vertical = 6.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
                                     text = sortOrder.label,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = palette.textPrimary
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                SortArrowIcon(modifier = Modifier.size(16.dp), tint = palette.accent)
+                                ChevronDownIcon(
+                                    modifier = Modifier.size(13.dp),
+                                    tint = palette.textSecondary
+                                )
                             }
 
                             Row(
@@ -481,13 +490,17 @@ fun LibraryScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(34.dp)
+                                        .size(36.dp)
                                         .clip(CircleShape)
                                         .background(
                                             if (showInlineSearch) palette.accentContainer else palette.surfaceCard
                                         )
-                                        .border(1.dp, palette.borderSubtle, CircleShape)
-                                        .clickable {
+                                        .border(
+                                            1.dp,
+                                            if (showInlineSearch) palette.accent.copy(alpha = 0.45f) else palette.borderSubtle,
+                                            CircleShape
+                                        )
+                                        .springClickable(pressedScale = 0.94f, haptic = false) {
                                             haptics.perform(HapticEvent.PRESS)
                                             showInlineSearch = !showInlineSearch
                                             if (!showInlineSearch) inlineQuery = ""
@@ -502,11 +515,11 @@ fun LibraryScreen(
 
                                 Box(
                                     modifier = Modifier
-                                        .size(34.dp)
+                                        .size(36.dp)
                                         .clip(CircleShape)
                                         .background(palette.surfaceCard)
                                         .border(1.dp, palette.borderSubtle, CircleShape)
-                                        .clickable {
+                                        .springClickable(pressedScale = 0.94f, haptic = false) {
                                             haptics.perform(HapticEvent.PRESS)
                                             isGridView = !isGridView
                                         },
@@ -911,51 +924,65 @@ fun LibraryScreen(
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = bottomContentPadding + 14.dp),
+                    .padding(end = 16.dp, bottom = bottomContentPadding + 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(palette.surfaceElevated)
-                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(16.dp))
-                        .springClickable(pressedScale = 0.96f, haptic = false) {
-                            haptics.perform(HapticEvent.PRESS)
-                            onImportPlaylistClick()
-                        }
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = palette.surfaceElevated,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    shadowElevation = if (palette.isLight) 4.dp else 6.dp
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(50))
+                            .springClickable(pressedScale = 0.96f, haptic = false) {
+                                haptics.perform(HapticEvent.PRESS)
+                                onImportPlaylistClick()
+                            }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         CloudUploadIcon(modifier = Modifier.size(16.dp), tint = palette.textPrimary)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Import",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = palette.textPrimary
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(palette.accent)
-                        .springClickable(pressedScale = 0.96f, haptic = false) {
-                            haptics.perform(HapticEvent.PRESS)
-                            onCreatePlaylistClick()
-                        }
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = palette.accent,
+                    shadowElevation = if (palette.isLight) 4.dp else 6.dp
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(50))
+                            .springClickable(pressedScale = 0.96f, haptic = false) {
+                                haptics.perform(HapticEvent.PRESS)
+                                onCreatePlaylistClick()
+                            }
+                            .padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         PlusIcon(modifier = Modifier.size(16.dp), tint = palette.onAccent)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "New playlist",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = palette.onAccent
+                            color = palette.onAccent,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }

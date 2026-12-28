@@ -262,6 +262,9 @@ class MusicApplication : Application() {
     private val mutableBlockedTrackIds = MutableStateFlow<Set<String>>(emptySet())
     val blockedTrackIds = mutableBlockedTrackIds.asStateFlow()
 
+    private val mutableDislikedTrackIds = MutableStateFlow<Set<String>>(emptySet())
+    val dislikedTrackIds = mutableDislikedTrackIds.asStateFlow()
+
     private val mutableBlockedArtists = MutableStateFlow<Set<String>>(emptySet())
     val blockedArtists = mutableBlockedArtists.asStateFlow()
 
@@ -282,6 +285,9 @@ class MusicApplication : Application() {
 
     private val mutableRecentSearches = MutableStateFlow<List<String>>(emptyList())
     val recentSearches = mutableRecentSearches.asStateFlow()
+
+    private val mutableRecentSearchedTracks = MutableStateFlow<List<MusicTrack>>(emptyList())
+    val recentSearchedTracks = mutableRecentSearchedTracks.asStateFlow()
 
     private val mutableWifiOnlyDownloads = MutableStateFlow(false)
     val wifiOnlyDownloads = mutableWifiOnlyDownloads.asStateFlow()
@@ -492,12 +498,32 @@ class MusicApplication : Application() {
             val rawRecent = prefs.getString(PREF_RECENT_SEARCHES, null)
             if (!rawRecent.isNullOrBlank()) {
                 val arr = JSONArray(rawRecent)
+                val seen = mutableSetOf<String>()
                 mutableRecentSearches.value = buildList {
                     for (i in 0 until arr.length()) {
                         val s = arr.optString(i, "").trim()
-                        if (s.isNotBlank()) add(s)
+                        if (s.length >= 2 && s.any { it.isLetterOrDigit() } && seen.add(s.lowercase())) {
+                            add(s)
+                        }
                     }
                 }.take(10)
+            }
+        }
+        runCatching {
+            val rawRecentTracks = prefs.getString(PREF_RECENT_SEARCHED_TRACKS, null)
+            if (!rawRecentTracks.isNullOrBlank()) {
+                val arr = JSONArray(rawRecentTracks)
+                val seenIds = mutableSetOf<String>()
+                val list = mutableListOf<MusicTrack>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val track = parseTrackFromJson(obj, defaultIsFavorite = false)
+                    if (track.id.isNotBlank() && seenIds.add(track.id)) {
+                        list.add(track)
+                    }
+                    if (list.size >= 15) break
+                }
+                mutableRecentSearchedTracks.value = list
             }
         }
         runCatching { mutableHapticFeedbackEnabled.value = prefs.getBoolean(PREF_HAPTIC_FEEDBACK, true) }
@@ -534,6 +560,17 @@ class MusicApplication : Application() {
                     arr.optString(i).trim().takeIf { it.isNotBlank() }?.let(out::add)
                 }
                 mutableBlockedTrackIds.value = out
+            }
+        }
+        runCatching {
+            val raw = prefs.getString(PREF_DISLIKED_TRACK_IDS, null)
+            if (!raw.isNullOrBlank()) {
+                val arr = JSONArray(raw)
+                val out = linkedSetOf<String>()
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).trim().takeIf { it.isNotBlank() }?.let(out::add)
+                }
+                mutableDislikedTrackIds.value = out
             }
         }
         runCatching {
@@ -1300,7 +1337,34 @@ class MusicApplication : Application() {
         persistStringSetPref(PREF_BLOCKED_ARTISTS, emptySet())
     }
 
+    fun toggleDislikeTrack(trackId: String): Boolean {
+        val clean = trackId.trim()
+        if (clean.isBlank()) return false
+        var nowDisliked = false
+        mutableDislikedTrackIds.update { current ->
+            if (clean in current) {
+                nowDisliked = false
+                current - clean
+            } else {
+                nowDisliked = true
+                current + clean
+            }
+        }
+        persistStringSetPref(PREF_DISLIKED_TRACK_IDS, mutableDislikedTrackIds.value)
+        return nowDisliked
+    }
+
+    fun isTrackDisliked(trackId: String): Boolean {
+        val clean = trackId.trim()
+        if (clean.isBlank()) return false
+        return clean in mutableDislikedTrackIds.value
+    }
+
     fun isTrackBlocked(track: MusicTrack): Boolean {
+        val disliked = mutableDislikedTrackIds.value
+        if (track.id in disliked || (track.youtubeId.isNotBlank() && track.youtubeId in disliked)) {
+            return true
+        }
         return com.fmmusic.client.model.isTrackBlocked(
             track = track,
             blockedTrackIds = mutableBlockedTrackIds.value,
@@ -1424,11 +1488,45 @@ class MusicApplication : Application() {
 
     fun recordRecentSearch(raw: String) {
         val clean = raw.trim()
-        if (clean.length < 2) return
+        if (clean.length < 2 || !clean.any { it.isLetterOrDigit() }) return
         val next = (listOf(clean) + mutableRecentSearches.value.filterNot { it.equals(clean, ignoreCase = true) }).take(8)
         mutableRecentSearches.value = next
         val arr = JSONArray().apply { next.forEach { put(it) } }
         prefs.edit().putString(PREF_RECENT_SEARCHES, arr.toString()).apply()
+    }
+
+    fun recordRecentSearchTrack(track: MusicTrack) {
+        if (track.id.isBlank()) return
+        mutableRecentSearchedTracks.update { current ->
+            (listOf(track) + current.filterNot { it.id == track.id }).take(15)
+        }
+        persistRecentSearchedTracks()
+    }
+
+    fun clearRecentSearchTracks() {
+        mutableRecentSearchedTracks.value = emptyList()
+        appScope.launch(Dispatchers.IO) {
+            prefsMutex.withLock {
+                synchronized(prefsLock) {
+                    prefs.edit().remove(PREF_RECENT_SEARCHED_TRACKS).apply()
+                }
+            }
+        }
+    }
+
+    private fun persistRecentSearchedTracks() {
+        appScope.launch(Dispatchers.IO) {
+            prefsMutex.withLock {
+                runCatching {
+                    val snapshot = mutableRecentSearchedTracks.value
+                    val arr = JSONArray()
+                    snapshot.forEach { t -> arr.put(trackToJson(t)) }
+                    synchronized(prefsLock) {
+                        prefs.edit().putString(PREF_RECENT_SEARCHED_TRACKS, arr.toString()).apply()
+                    }
+                }
+            }
+        }
     }
 
     fun removeRecentSearch(query: String) {
@@ -2967,6 +3065,7 @@ class MusicApplication : Application() {
         private const val PREF_ARTWORK_SHAPE = "pref_artwork_shape_v1"
         private const val PREF_FONT_SCALE_MODE = "pref_font_scale_mode_v1"
         private const val PREF_RECENT_SEARCHES = "pref_recent_searches_v1"
+        private const val PREF_RECENT_SEARCHED_TRACKS = "pref_recent_searched_tracks_v1"
         private const val PREF_WIFI_ONLY_DOWNLOADS = "pref_wifi_only_downloads_v1"
         private const val PREF_STREAMING_QUALITY = "pref_streaming_quality_v1"
         private const val PREF_DOWNLOAD_QUALITY = "pref_download_quality_v1"
@@ -2978,6 +3077,7 @@ class MusicApplication : Application() {
         private const val PREF_AUTOSYNC_WIFI_ONLY = "pref_autosync_wifi_only_v1"
         private const val PREF_FOLLOWED_ARTISTS = "pref_followed_artists_v1"
         private const val PREF_BLOCKED_TRACK_IDS = "pref_blocked_track_ids_v1"
+        private const val PREF_DISLIKED_TRACK_IDS = "pref_disliked_track_ids_v1"
         private const val PREF_BLOCKED_ARTISTS = "pref_blocked_artists_v1"
         private const val PREF_DOWNLOAD_URIS = "pref_download_uris_v1"
         private const val PREF_DOWNLOADED_TRACKS = "pref_downloaded_tracks_v1"

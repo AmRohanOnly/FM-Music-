@@ -38,9 +38,12 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +62,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -115,7 +119,7 @@ private val SpeedDialTileShape = RoundedCornerShape(12.dp)
 private val SquareCardShape = RoundedCornerShape(14.dp)
 private val MoodTileShape = RoundedCornerShape(12.dp)
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     catalogTracks: List<MusicTrack>,
@@ -170,13 +174,20 @@ fun HomeScreen(
     onFocusSearch: () -> Unit = {},
     onRunMoodSearch: (String) -> Unit,
     floatingTopBar: Boolean = true,
-    onOpenWrapped: (() -> Unit)? = null
+    onOpenWrapped: (() -> Unit)? = null,
+    onRefresh: (() -> Unit)? = null,
+    isRefreshing: Boolean = false
 ) {
     val palette = LocalAppPalette.current
     val haptics = LocalAppHaptics.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val pullRefreshState = rememberPullToRefreshState()
     var homeScopeMode by remember { mutableStateOf("FOR_YOU") }
     var rollGeneration by remember { mutableIntStateOf(0) }
+    val favoriteTrackIds = remember(favoriteTracks) {
+        favoriteTracks.mapTo(HashSet(favoriteTracks.size.coerceAtLeast(4))) { it.id }
+    }
 
     val latestHistory by rememberUpdatedState(listeningHistory)
     var pinnedHistory by remember { mutableStateOf(listeningHistory) }
@@ -273,14 +284,15 @@ fun HomeScreen(
             .fillMaxSize()
             .background(palette.background)
     ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                top = if (floatingTopBar) 66.dp else 0.dp,
-                bottom = bottomContentPadding + 88.dp
-            )
-        ) {
+        val homeFeedContent: @Composable () -> Unit = {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = if (floatingTopBar) 66.dp else 0.dp,
+                    bottom = bottomContentPadding + 88.dp
+                )
+            ) {
             // 1. Branded Top Bar + "Listen" Hero + "For you | On device" Toggle
             item(key = "home_header", contentType = "header") {
                 if (!floatingTopBar) {
@@ -401,7 +413,7 @@ fun HomeScreen(
                         HomeSectionHeader(
                             title = "On device (${localTracks.size})",
                             subtitle = "Saved & local audio files",
-                            onAction = onOpenLocalLibrary
+                            onSeeAll = onOpenLocalLibrary
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                     }
@@ -503,7 +515,7 @@ fun HomeScreen(
                             HomeSectionHeader(
                                 title = "Recent tracks",
                                 subtitle = null,
-                                onAction = onOpenHistory
+                                onSeeAll = onOpenHistory
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                         }
@@ -774,7 +786,8 @@ fun HomeScreen(
                     HomeSectionHeader(
                         title = "Speed dial",
                         subtitle = if (pinnedHistory.isNotEmpty()) "Recently played" else "Trending now",
-                        onAction = {
+                        eyebrow = "Your rotation",
+                        onSeeAll = {
                             val nextPage = (speedDialPagerState.currentPage + 1) % speedDialPages.size.coerceAtLeast(1)
                             scope.launch { speedDialPagerState.animateScrollToPage(nextPage) }
                         }
@@ -807,6 +820,8 @@ fun HomeScreen(
                                                     SpeedDialArtworkTile(
                                                         track = slot.track,
                                                         isCurrentTrack = activeTrackId == slot.track.id,
+                                                        isFavorite = slot.track.isFavorite || slot.track.id in favoriteTrackIds,
+                                                        isDownloaded = slot.track.isDownloaded,
                                                         tileIndex = idx,
                                                         rollGeneration = rollGeneration,
                                                         modifier = Modifier
@@ -1112,7 +1127,7 @@ fun HomeScreen(
                     HomeSectionHeader(
                         title = "Continue listening",
                         subtitle = "Pick up right where you paused",
-                        onAction = {
+                        onSeeAll = {
                             visibleContinueListening.firstOrNull()?.let { onResumeTrack(it) }
                         }
                     )
@@ -1194,7 +1209,8 @@ fun HomeScreen(
                     HomeSectionHeader(
                         title = "Daily Mixes",
                         subtitle = "Made for your listening taste",
-                        onAction = {
+                        eyebrow = "Fresh for you",
+                        onSeeAll = {
                             dailyMixes.firstOrNull()?.tracks?.firstOrNull()?.let { first ->
                                 onPlayTrack(first, dailyMixes.first().tracks)
                             }
@@ -1288,7 +1304,7 @@ fun HomeScreen(
                     HomeSectionHeader(
                         title = "On repeat",
                         subtitle = "Your most replayed tracks",
-                        onAction = { visibleOnRepeat.firstOrNull()?.let { onPlayTrack(it, visibleOnRepeat) } }
+                        onSeeAll = { visibleOnRepeat.firstOrNull()?.let { onPlayTrack(it, visibleOnRepeat) } }
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     LazyRow(
@@ -1314,7 +1330,7 @@ fun HomeScreen(
                     HomeSectionHeader(
                         title = "Forgotten favorites",
                         subtitle = "Liked & older picks to revisit",
-                        onAction = { onShuffleMix(visibleForgotten) }
+                        onSeeAll = { onShuffleMix(visibleForgotten) }
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     LazyRow(
@@ -1341,7 +1357,8 @@ fun HomeScreen(
                     HomeSectionHeader(
                         title = if (selectedMood != null) "$selectedMood Picks" else "Quick Picks",
                         subtitle = "Swipe for more live tracks",
-                        onAction = {
+                        eyebrow = "Curated mix",
+                        onSeeAll = {
                             val nextPage = (quickPicksPagerState.currentPage + 1) % quickPickPages.size.coerceAtLeast(1)
                             scope.launch { quickPicksPagerState.animateScrollToPage(nextPage) }
                         }
@@ -1412,7 +1429,7 @@ fun HomeScreen(
                     HomeSectionHeader(
                         title = "Charts & Trending",
                         subtitle = if (isLoadingCharts) "Loading live top charts..." else "Top songs by region",
-                        onAction = {
+                        onSeeAll = {
                             val next = (trendingPagerState.currentPage + 1) % popularEpisodesAndTrending.size.coerceAtLeast(1)
                             scope.launch { trendingPagerState.animateScrollToPage(next) }
                         }
@@ -1520,7 +1537,8 @@ fun HomeScreen(
                 HomeSectionHeader(
                     title = "Moods & genres",
                     subtitle = "Browse by mood",
-                    onAction = { onShuffleMix(combinedPool) }
+                    eyebrow = "Explore moods",
+                    onSeeAll = { onShuffleMix(combinedPool) }
                 )
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -1543,6 +1561,57 @@ fun HomeScreen(
             }
             }
             }
+            }
+        }
+
+        if (onRefresh != null) {
+            val travelPx = with(density) { 52.dp.toPx() }
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = {
+                    haptics.perform(HapticEvent.CONFIRM)
+                    onRefresh()
+                },
+                state = pullRefreshState,
+                modifier = Modifier.fillMaxSize(),
+                indicator = {
+                    val rawFraction = pullRefreshState.distanceFraction.coerceIn(0f, 1.35f)
+                    if (isRefreshing || rawFraction > 0.02f) {
+                        val effectiveFraction = if (isRefreshing) maxOf(rawFraction, 1f) else rawFraction
+                        val alpha = effectiveFraction.coerceIn(0f, 1f)
+                        val scale = 0.72f + 0.28f * alpha
+                        val topOffset = if (floatingTopBar) 68.dp else 14.dp
+                        Surface(
+                            shape = CircleShape,
+                            color = palette.surfaceElevated,
+                            border = BorderStroke(1.dp, palette.borderSubtle),
+                            shadowElevation = if (palette.isLight) 4.dp else 6.dp,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = topOffset)
+                                .graphicsLayer {
+                                    translationY = (effectiveFraction - 1f) * travelPx * 0.45f
+                                    this.alpha = alpha
+                                    scaleX = scale
+                                    scaleY = scale
+                                }
+                                .size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                ScallopedBufferingSpinner(
+                                    color = palette.accent,
+                                    size = 22.dp,
+                                    lobes = 8
+                                )
+                            }
+                        }
+                    }
+                }
+            ) {
+                homeFeedContent()
+            }
+        } else {
+            homeFeedContent()
         }
 
         // 8. Native Material 3 Shuffle FAB anchored bottom-right above mini-player
@@ -1775,9 +1844,11 @@ private fun HeaderCircleIconButton(
 private fun HomeSectionHeader(
     title: String,
     subtitle: String? = null,
-    onAction: () -> Unit
+    eyebrow: String? = null,
+    onSeeAll: (() -> Unit)? = null
 ) {
     val palette = LocalAppPalette.current
+    val haptics = LocalAppHaptics.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1785,7 +1856,19 @@ private fun HomeSectionHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).padding(end = if (onSeeAll != null) 12.dp else 0.dp)) {
+            if (!eyebrow.isNullOrBlank()) {
+                Text(
+                    text = eyebrow.uppercase(java.util.Locale.US),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.1.sp,
+                    color = palette.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(bottom = 2.dp)
+                )
+            }
             Text(
                 text = title,
                 fontSize = 20.sp,
@@ -1804,17 +1887,24 @@ private fun HomeSectionHeader(
                 )
             }
         }
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .springClickable(pressedScale = 0.96f, onClick = onAction),
-            contentAlignment = Alignment.Center
-        ) {
-            ChevronRightIcon(
-                modifier = Modifier.size(18.dp),
-                tint = palette.textSecondary
-            )
+        if (onSeeAll != null) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(palette.surfaceElevated)
+                    .border(1.dp, palette.borderSubtle, CircleShape)
+                    .springClickable(pressedScale = 0.94f, haptic = false) {
+                        haptics.perform(HapticEvent.PRESS)
+                        onSeeAll()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                ChevronRightIcon(
+                    modifier = Modifier.size(16.dp),
+                    tint = palette.textPrimary
+                )
+            }
         }
     }
 }
@@ -1833,7 +1923,9 @@ private fun SpeedDialArtworkTile(
     rollGeneration: Int = 0,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
-    onMoreClick: () -> Unit
+    onMoreClick: () -> Unit,
+    isFavorite: Boolean = track.isFavorite,
+    isDownloaded: Boolean = track.isDownloaded
 ) {
     val palette = LocalAppPalette.current
     val shape = SpeedDialTileShape
@@ -1916,18 +2008,61 @@ private fun SpeedDialArtworkTile(
             )
         }
 
-        Text(
-            text = track.title,
-            color = Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            lineHeight = 14.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+        Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(horizontal = 9.dp, vertical = 8.dp)
-        )
+                .fillMaxWidth()
+                .padding(horizontal = 9.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = track.title,
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 14.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (isFavorite || isDownloaded) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isFavorite) {
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x99000000)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            HeartIcon(
+                                modifier = Modifier.size(9.dp),
+                                isFilled = true,
+                                tint = palette.accent
+                            )
+                        }
+                    }
+                    if (isDownloaded) {
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x99000000)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CheckIcon(
+                                modifier = Modifier.size(9.dp),
+                                tint = palette.accent
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -1854,6 +1854,12 @@ class MusicApplication : Application() {
         val historyArr = JSONArray()
         mutableHistory.value.forEach { historyArr.put(trackToJson(it)) }
 
+        val dislikedArr = JSONArray()
+        mutableDislikedTrackIds.value.forEach { dislikedArr.put(it) }
+
+        val recentSearchedArr = JSONArray()
+        mutableRecentSearchedTracks.value.take(15).forEach { recentSearchedArr.put(trackToJson(it)) }
+
         val countsObj = JSONObject()
         mutablePlayCounts.value.forEach { (k, v) -> countsObj.put(k, v) }
 
@@ -1947,6 +1953,8 @@ class MusicApplication : Application() {
             put("likedTracks", likedArr)
             put("playlists", playlistsArr)
             put("listeningHistory", historyArr)
+            put("dislikedTrackIds", dislikedArr)
+            put("recentSearchedTracks", recentSearchedArr)
             put("playCounts", countsObj)
             put("resumePositions", resumeObj)
             put("settings", settingsObj)
@@ -1993,6 +2001,8 @@ class MusicApplication : Application() {
             root.has("playlists") ||
             root.has("downloadedTracks") ||
             root.has("listeningHistory") ||
+            root.has("dislikedTrackIds") ||
+            root.has("recentSearchedTracks") ||
             root.has("resumePositions") ||
             root.has("settings") ||
             root.has("eqSavedProfiles")
@@ -2043,6 +2053,29 @@ class MusicApplication : Application() {
                     if (t.id.isNotBlank()) add(t)
                 }
             }
+        }
+
+        val parsedDislikedIds: Set<String>? = root.optJSONArray("dislikedTrackIds")?.let { arr ->
+            val out = linkedSetOf<String>()
+            for (i in 0 until arr.length()) {
+                val id = (arr.opt(i) as? String)?.trim().orEmpty()
+                if (id.isNotBlank()) out.add(id)
+            }
+            if (arr.length() > 0 && out.isEmpty()) null else out
+        }
+
+        val parsedRecentSearchedTracks: List<MusicTrack>? = root.optJSONArray("recentSearchedTracks")?.let { arr ->
+            val seenIds = mutableSetOf<String>()
+            val out = mutableListOf<MusicTrack>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val t = parseTrackFromJson(obj, defaultIsFavorite = false)
+                if (t.id.isNotBlank() && seenIds.add(t.id)) {
+                    out.add(t)
+                }
+                if (out.size >= 15) break
+            }
+            if (arr.length() > 0 && out.isEmpty()) null else out
         }
 
         val parsedCounts: Map<String, Int>? = root.optJSONObject("playCounts")?.let { cObj ->
@@ -2155,6 +2188,26 @@ class MusicApplication : Application() {
         }
         if (historyChanged) {
             saveHistoryAndPlayCounts()
+        }
+
+        if (parsedDislikedIds != null) {
+            mutableDislikedTrackIds.value = if (replaceExisting) {
+                parsedDislikedIds
+            } else {
+                mutableDislikedTrackIds.value + parsedDislikedIds
+            }
+            persistStringSetPref(PREF_DISLIKED_TRACK_IDS, mutableDislikedTrackIds.value)
+        }
+
+        if (parsedRecentSearchedTracks != null) {
+            mutableRecentSearchedTracks.value = if (replaceExisting) {
+                parsedRecentSearchedTracks.distinctBy { it.id }.take(15)
+            } else {
+                (mutableRecentSearchedTracks.value + parsedRecentSearchedTracks)
+                    .distinctBy { it.id }
+                    .take(15)
+            }
+            persistRecentSearchedTracks()
         }
 
         // Restore Continue Listening / resume positions (supports both Web object-map and Android array)

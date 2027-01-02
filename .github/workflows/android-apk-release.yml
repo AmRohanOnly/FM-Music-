@@ -76,10 +76,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -244,7 +244,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload Android Release Assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fm-music-android-v${{ needs.meta.outputs.version_name }}
           path: dist-apk/*
@@ -257,10 +257,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
@@ -324,7 +324,7 @@ jobs:
           Get-ChildItem dist-win\*.exe, dist-win\*.sha256 | Select-Object Name, Length
 
       - name: Upload Windows Release Assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fm-music-windows-v${{ needs.meta.outputs.version_name }}
           path: |
@@ -339,10 +339,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
@@ -376,7 +376,7 @@ jobs:
           ls -lh
 
       - name: Upload macOS Release Assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fm-music-macos-v${{ needs.meta.outputs.version_name }}
           path: dist-mac/*
@@ -390,7 +390,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install XcodeGen
         env:
@@ -444,7 +444,7 @@ jobs:
           ls -lh
 
       - name: Upload iOS Release Assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fm-music-ios-v${{ needs.meta.outputs.version_name }}
           path: dist-ios/*
@@ -457,7 +457,7 @@ jobs:
 
     steps:
       - name: Download All Platform Release Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-bundle
           merge-multiple: true

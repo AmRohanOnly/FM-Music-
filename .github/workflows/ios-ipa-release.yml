@@ -18,7 +18,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Resolve Version Name
         id: meta
@@ -86,7 +86,7 @@ jobs:
           ls -lh
 
       - name: Upload iOS Build Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fm-music-ios-v${{ steps.meta.outputs.version_name }}
           path: dist-ios/*

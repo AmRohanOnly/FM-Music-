@@ -30,6 +30,7 @@ import {
   PlayerCustomization,
   ResumeProgressEntry,
   THEMES,
+  ThemeId,
   UserPlaylist,
   applyGlassCustomizationToDocument,
   applyThemeToDocument,
@@ -54,6 +55,7 @@ import {
   loadPlayerCustomization,
   loadPlaylists,
   loadStoredTheme,
+  mapLegacyThemeId,
   mergePlaylists,
   mergeUniqueTracks,
   normalizeCustomization,
@@ -68,9 +70,7 @@ import {
 } from './services/libraryStore';
 import {
   applyDynamicPaletteToDocument,
-  applyThemeToDocument as applySoftThemeToDocument,
   extractArtworkPalette,
-  loadStoredTheme as loadSoftStoredTheme,
 } from './services/dynamicColorExtractor';
 import {
   AppUpdateCheckResult,
@@ -710,11 +710,10 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [showDiagnostics]);
 
-  // Apply base theme & soft customization variables
+  // Apply base Soft Theme & customization variables
   useEffect(() => {
     applyThemeToDocument(themeId);
     applyGlassCustomizationToDocument(customization);
-    applySoftThemeToDocument(loadSoftStoredTheme());
   }, [
     themeId,
     accentConfig,
@@ -1437,9 +1436,10 @@ export function App() {
     }
   }, []);
 
-  const handleSelectTheme = useCallback((id: BaseThemeId) => {
-    setThemeId(id);
-    saveStoredTheme(id);
+  const handleSelectTheme = useCallback((id: ThemeId) => {
+    const safeId = mapLegacyThemeId(id);
+    setThemeId(safeId);
+    saveStoredTheme(safeId);
   }, []);
 
   const handlePlayTrack = useCallback((track: Track, queue?: Track[]) => {
@@ -1634,19 +1634,17 @@ export function App() {
 
   return (
     <div className="relative fm-app-shell w-screen overflow-hidden flex flex-col bg-[var(--fm-bg)] text-[var(--fm-text)] select-none">
-      {/* Calm Artwork Top Tint (Liquid Glass) or Legacy Theme Orbs */}
-      {themeId === 'apple-liquid-glass' ? (
-        playerState.currentTrack && dynamicAccentHex ? (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none fixed inset-x-0 top-0 h-[40vh] z-0 transition-opacity duration-500"
-            style={{
-              background:
-                'linear-gradient(180deg, rgba(var(--fm-accent-rgb), 0.14) 0%, rgba(var(--fm-accent-rgb), 0.03) 50%, transparent 100%)',
-            }}
-          />
-        ) : null
-      ) : customization.ambientOrbsEnabled && themeId !== 'oled-dynamic' ? (
+      {/* Subtle Soft Theme Top Artwork Tint */}
+      {playerState.currentTrack && dynamicAccentHex ? (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-x-0 top-0 h-[36vh] z-0 transition-opacity duration-500"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(var(--fm-accent-rgb), 0.10) 0%, rgba(var(--fm-accent-rgb), 0.02) 55%, transparent 100%)',
+          }}
+        />
+      ) : customization.ambientOrbsEnabled && themeId !== 'AMOLED_SOFT' ? (
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 overflow-hidden z-0"
@@ -1899,36 +1897,14 @@ export function App() {
       </main>
       </div>
 
-      {/* Subtle bottom fade behind floating Liquid Glass mini-player */}
-      {themeId === 'apple-liquid-glass' && playerState.currentTrack && !(showNowPlaying && playerState.currentTrack) && (
-        <div
-          aria-hidden="true"
-          className={`fm-bottom-fade pointer-events-none fixed right-0 bottom-0 h-28 z-[15] left-0 transition-[left] duration-200 ${
-            isSidebarPinned ? 'md:left-[232px]' : ''
-          }`}
-        />
-      )}
-
-      {/* Bottom Dock: Floating Liquid Glass Mini-Player + Stadium Pill Navigation */}
+      {/* Bottom Dock: Soft Tonal Mini-Player + Mobile Navigation */}
       <div
-        className={
-          themeId === 'apple-liquid-glass'
-            ? `pointer-events-none fixed inset-x-0 bottom-0 z-20 px-3 md:px-6 pb-3 fm-safe-bottom flex flex-col items-center gap-2 transition-[padding] duration-200 ${
-                isSidebarPinned && !(showNowPlaying && playerState.currentTrack) ? 'md:pl-[256px]' : ''
-              }`
-            : `relative z-20 shrink-0 bg-[var(--fm-bg)] fm-safe-bottom transition-[padding] duration-200 ${
-                isSidebarPinned && !(showNowPlaying && playerState.currentTrack) ? 'md:pl-[232px]' : ''
-              }`
-        }
+        className={`relative z-20 shrink-0 bg-[var(--fm-bg)] fm-safe-bottom transition-[padding] duration-200 ${
+          isSidebarPinned && !(showNowPlaying && playerState.currentTrack) ? 'md:pl-[232px]' : ''
+        }`}
       >
         {playerState.currentTrack && (
-          <div
-            className={
-              themeId === 'apple-liquid-glass'
-                ? 'pointer-events-auto w-full max-w-[540px]'
-                : 'px-3 md:px-6 pb-1.5'
-            }
-          >
+          <div className="px-3 md:px-6 pb-1.5">
             <div
               onTouchStart={(e) => {
                 if (e.touches.length !== 1) return;
@@ -1987,15 +1963,9 @@ export function App() {
                   setShowNowPlaying(true);
                 }
               }}
-              className={`rounded-[22px] shadow-lg overflow-hidden cursor-pointer transition ${
-                themeId === 'apple-liquid-glass'
-                  ? 'fm-liquid-capsule'
-                  : 'glass-surface border border-[var(--fm-glass-border)]'
-              }`}
+              className="rounded-[22px] shadow-lg overflow-hidden cursor-pointer transition border border-[var(--fm-glass-border)]"
               style={{
-                ...(themeId === 'apple-liquid-glass'
-                  ? undefined
-                  : { backgroundColor: 'var(--fm-player-bg)' }),
+                backgroundColor: 'var(--fm-player-bg)',
                 transform: miniDragX !== 0 ? `translate3d(${miniDragX}px, 0, 0)` : undefined,
                 transition: miniDragX !== 0 ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
@@ -2110,14 +2080,8 @@ export function App() {
           </div>
         )}
 
-        {/* Material 3 / iOS 26 Liquid Glass Stadium Navigation Pill (mobile only; desktop uses auto-hiding left sidebar) */}
-        <nav
-          className={
-            themeId === 'apple-liquid-glass'
-              ? 'md:hidden pointer-events-auto w-full max-w-[440px] rounded-full fm-liquid-capsule p-1.5 flex items-center justify-between gap-1'
-              : 'md:hidden border-t border-[var(--fm-glass-border)] bg-[var(--fm-header-bg)] backdrop-blur-xl px-4 py-2 flex items-center justify-around'
-          }
-        >
+        {/* Soft Navigation Bar (mobile only; desktop uses auto-hiding left sidebar) */}
+        <nav className="md:hidden border-t border-[var(--fm-glass-border)] bg-[var(--fm-header-bg)] backdrop-blur-xl px-4 py-2 flex items-center justify-around">
           {(
             [
               { id: 'home', label: 'Home', Icon: Home },
@@ -2126,28 +2090,6 @@ export function App() {
             ] as const
           ).map(({ id, label, Icon }) => {
             const selected = currentTab === id;
-            if (themeId === 'apple-liquid-glass') {
-              return (
-                <button
-                  key={id}
-                  onClick={() => setCurrentTab(id)}
-                  className={`flex-1 py-1.5 px-3 rounded-full flex flex-col items-center justify-center gap-0.5 transition cursor-pointer ${
-                    selected
-                      ? 'fm-liquid-pill-active text-white'
-                      : 'text-white/65 hover:text-white hover:bg-white/[0.06]'
-                  }`}
-                >
-                  <Icon className={`w-5 h-5 ${selected ? 'stroke-[2.25]' : ''}`} />
-                  <span
-                    className={`text-[11px] leading-tight ${
-                      selected ? 'font-semibold text-white' : 'font-medium'
-                    }`}
-                  >
-                    {label}
-                  </span>
-                </button>
-              );
-            }
             return (
               <button
                 key={id}
@@ -2413,8 +2355,8 @@ export function App() {
               handleUpdateCustomization({ dynamicColorEnabled: enabled })
             }
             onSelectTheme={handleSelectTheme}
-            onSelectAccent={(presetId) => {
-              const nextAcc: AccentConfig = { mode: 'preset', presetId };
+            onSelectAccent={(presetId, hex) => {
+              const nextAcc: AccentConfig = { mode: 'custom', presetId, customHex: hex };
               setAccentConfig(nextAcc);
               setStoredAccent(nextAcc);
               handleUpdateCustomization({ dynamicColorEnabled: false });
@@ -2563,9 +2505,10 @@ export function App() {
               setContinueListening(listContinueListening());
 
               if (backup.settings) {
-                if (backup.settings.theme && THEMES.some((t) => t.id === backup.settings.theme)) {
-                  setThemeId(backup.settings.theme);
-                  saveStoredTheme(backup.settings.theme);
+                if (backup.settings.theme) {
+                  const mapped = mapLegacyThemeId(backup.settings.theme);
+                  setThemeId(mapped);
+                  saveStoredTheme(mapped);
                 }
                 if (backup.settings.accent) {
                   const rawAcc = backup.settings.accent;

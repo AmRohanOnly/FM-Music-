@@ -42,12 +42,12 @@ import { InAppPlayerState } from '../services/inAppPlayerManager';
 import {
   AccentConfig,
   BaseThemeId,
-  CURATED_ACCENTS,
   RadioTunerMode,
   SoundCapsuleSummary,
   THEMES,
   formatStorageBytes,
 } from '../services/libraryStore';
+import { ACCENT_PRESETS } from '../services/dynamicColorExtractor';
 import { EqualizerConfig } from '../services/webAudioEqualizer';
 import { AppUpdateCheckResult, canUseNativeWindowsUpdater, formatApkSize, WindowsUpdateInstallProgress } from '../services/appUpdateService';
 import { EqualizerPanel } from './EqualizerPanel';
@@ -1456,6 +1456,56 @@ export function ThemeStudioModal({
   onSelectAccent: (presetId: string, hex: string) => void;
   onClose: () => void;
 }) {
+  const softDarkThemes = THEMES.filter((t) => t.category === 'soft-dark');
+  const softLightThemes = THEMES.filter((t) => t.category === 'soft-light');
+
+  const renderThemeGroup = (label: string, list: typeof THEMES) => (
+    <div className="space-y-2">
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--fm-text-muted)]">
+        {label} ({list.length})
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {list.map((t) => {
+          const selected = t.id === currentThemeId;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => onSelectTheme(t.id)}
+              aria-pressed={selected}
+              className={`w-full flex items-center justify-between gap-2 rounded-[14px] px-3 py-2.5 border text-left transition-colors cursor-pointer ${
+                selected
+                  ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)]'
+                  : 'bg-[var(--fm-surface-card)] border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)]'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="flex items-center -space-x-1 shrink-0">
+                    {t.previewSwatches.map((hex, i) => (
+                      <span
+                        key={i}
+                        className="w-3 h-3 rounded-full ring-1 ring-black/20 dark:ring-white/25"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </span>
+                  <span className="text-sm font-semibold text-[var(--fm-text)] truncate">
+                    {t.name}
+                  </span>
+                </div>
+                <div className="text-[11px] text-[var(--fm-text-muted)] truncate mt-0.5">
+                  {t.subtitle}
+                </div>
+              </div>
+              {selected && <Check className="w-4 h-4 text-[var(--fm-accent)] shrink-0" />}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
   return (
     <ModalBackdrop title="Theme & Color Engine" onClose={onClose}>
       <div className="space-y-4">
@@ -1474,42 +1524,21 @@ export function ThemeStudioModal({
           />
         </label>
 
-        <div>
-          <div className="text-xs font-semibold text-[var(--fm-text-muted)] mb-2">
-            Surface style
-          </div>
-          <div className="space-y-2 max-h-[250px] overflow-y-auto pr-1">
-            {THEMES.map((t) => {
-              const selected = t.id === currentThemeId;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => onSelectTheme(t.id)}
-                  className={`w-full flex items-center justify-between rounded-[14px] px-3.5 py-2.5 border text-left transition-colors cursor-pointer ${
-                    selected
-                      ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)]'
-                      : 'bg-[var(--fm-surface-card)] border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)]'
-                  }`}
-                >
-                  <div>
-                    <div className="text-sm font-semibold text-[var(--fm-text)]">{t.name}</div>
-                    <div className="text-[11px] text-[var(--fm-text-muted)]">{t.subtitle}</div>
-                  </div>
-                  {selected && <Check className="w-4 h-4 text-[var(--fm-accent)] shrink-0" />}
-                </button>
-              );
-            })}
-          </div>
+        <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
+          {renderThemeGroup('Soft Dark', softDarkThemes)}
+          {renderThemeGroup('Soft Light', softLightThemes)}
         </div>
 
         <div>
           <div className="text-xs font-semibold text-[var(--fm-text-muted)] mb-2">
-            Manual accent
+            Soft accent tones
           </div>
           <div className="flex flex-wrap gap-2.5">
-            {CURATED_ACCENTS.map((acc) => {
-              const selected = accentConfig.presetId === acc.id;
+            {ACCENT_PRESETS.map((acc) => {
+              const selected =
+                !dynamicColorEnabled &&
+                (accentConfig.presetId === acc.id ||
+                  (accentConfig.customHex || '').toUpperCase() === acc.hex.toUpperCase());
               return (
                 <button
                   key={acc.id}
@@ -1517,8 +1546,11 @@ export function ThemeStudioModal({
                   onClick={() => onSelectAccent(acc.id, acc.hex)}
                   title={acc.name}
                   aria-label={`Select ${acc.name} accent`}
+                  aria-pressed={selected}
                   className={`w-9 h-9 rounded-full border-2 transition-[border-color,transform] cursor-pointer ${
-                    selected ? 'border-[var(--fm-text)] ring-2 ring-[var(--fm-accent)]' : 'border-[var(--fm-glass-border)]'
+                    selected
+                      ? 'border-[var(--fm-text)] ring-2 ring-[var(--fm-accent)]'
+                      : 'border-[var(--fm-glass-border)]'
                   }`}
                   style={{ backgroundColor: acc.hex }}
                 />

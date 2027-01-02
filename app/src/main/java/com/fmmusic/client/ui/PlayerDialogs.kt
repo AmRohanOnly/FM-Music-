@@ -3856,7 +3856,8 @@ fun UpNextQueueSheet(
                 val isDragging = draggingIndex == idx
                 val itemKey = queueKeys.getOrElse(idx) { "q_${idx}_${track.id}" }
                 val currentIdx by rememberUpdatedState(idx)
-                Row(
+                SwipeSongRow(
+                    enabled = !isCurrent && draggingIndex == null,
                     modifier = Modifier
                         .fillMaxWidth()
                         .zIndex(if (isDragging) 1f else 0f)
@@ -3865,155 +3866,164 @@ fun UpNextQueueSheet(
                             scaleX = if (isDragging) 1.02f else 1f
                             scaleY = if (isDragging) 1.02f else 1f
                             shadowElevation = if (isDragging) 14f else 0f
-                        }
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            when {
-                                isDragging -> palette.surfaceElevated
-                                isCurrent -> palette.accentContainer
-                                else -> palette.surfaceCard
-                            }
-                        )
-                        .border(
-                            1.dp,
-                            when {
-                                isDragging -> palette.accent.copy(alpha = 0.72f)
-                                isCurrent -> palette.accent.copy(alpha = 0.45f)
-                                else -> palette.borderSubtle
-                            },
-                            RoundedCornerShape(14.dp)
-                        )
-                        .clickable { onPlayQueueIndex(idx) }
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        },
+                    onSwipeLeft = { onRemoveQueueIndex(idx) },
+                    leftLabel = "Remove",
+                    isDestructiveLeft = true,
+                    onSwipeRight = null
                 ) {
-                    if (isCurrent) {
-                        EqualizerBarsIcon(
-                            modifier = Modifier.size(16.dp),
-                            tint = palette.accent
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .pointerInput(itemKey, itemStepPx) {
-                                    detectVerticalDragGestures(
-                                        onDragStart = {
-                                            draggingIndex = currentIdx
-                                            dragOffsetY = 0f
-                                            haptics.perform(HapticEvent.DRAG_START)
-                                        },
-                                        onDragEnd = {
-                                            draggingIndex = null
-                                            dragOffsetY = 0f
-                                        },
-                                        onDragCancel = {
-                                            draggingIndex = null
-                                            dragOffsetY = 0f
-                                        },
-                                        onVerticalDrag = { change, dragAmount ->
-                                            val activeDragIdx = draggingIndex ?: return@detectVerticalDragGestures
-                                            change.consume()
-                                            dragOffsetY += dragAmount
-                                            if (dragOffsetY > itemStepPx && activeDragIdx < currentQueueLastIndex) {
-                                                val targetIdx = activeDragIdx + 1
-                                                currentOnMoveQueueItem(activeDragIdx, targetIdx)
-                                                draggingIndex = targetIdx
-                                                dragOffsetY -= itemStepPx
-                                                haptics.perform(HapticEvent.DRAG_SNAP)
-                                            } else if (dragOffsetY < -itemStepPx && activeDragIdx > 0) {
-                                                val targetIdx = activeDragIdx - 1
-                                                currentOnMoveQueueItem(activeDragIdx, targetIdx)
-                                                draggingIndex = targetIdx
-                                                dragOffsetY += itemStepPx
-                                                haptics.perform(HapticEvent.DRAG_SNAP)
-                                            }
-                                        }
-                                    )
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            DragHandleIcon(
-                                modifier = Modifier.size(16.dp),
-                                tint = if (isDragging) palette.accent else palette.textMuted
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                when {
+                                    isDragging -> palette.surfaceElevated
+                                    isCurrent -> palette.accentContainer
+                                    else -> palette.surfaceCard
+                                }
                             )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    TrackArtworkImage(
-                        url = track.resolvedThumbnailUrl,
-                        contentDescription = track.title,
-                        modifier = Modifier.size(44.dp),
-                        cornerRadius = 10.dp
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isCurrent) palette.textPrimary else palette.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = track.artist,
-                            fontSize = 12.sp,
-                            color = palette.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = track.durationFormatted,
-                        fontSize = 12.sp,
-                        color = palette.textMuted,
-                        style = FmTabularNumberStyle,
-                        modifier = Modifier.padding(horizontal = 6.dp)
-                    )
-                    if (!isCurrent) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (idx > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .clickable { onMoveQueueItem(idx, idx - 1) },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    ChevronDownIcon(
-                                        modifier = Modifier
-                                            .size(13.dp)
-                                            .rotate(180f),
-                                        tint = palette.textMuted
-                                    )
-                                }
-                            }
-                            if (idx < state.queue.lastIndex) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .clickable { onMoveQueueItem(idx, idx + 1) },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    ChevronDownIcon(
-                                        modifier = Modifier.size(13.dp),
-                                        tint = palette.textMuted
-                                    )
-                                }
-                            }
+                            .border(
+                                1.dp,
+                                when {
+                                    isDragging -> palette.accent.copy(alpha = 0.72f)
+                                    isCurrent -> palette.accent.copy(alpha = 0.45f)
+                                    else -> palette.borderSubtle
+                                },
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable { onPlayQueueIndex(idx) }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isCurrent) {
+                            EqualizerBarsIcon(
+                                modifier = Modifier.size(16.dp),
+                                tint = palette.accent
+                            )
+                        } else {
                             Box(
                                 modifier = Modifier
                                     .size(28.dp)
-                                    .clip(CircleShape)
-                                    .clickable { onRemoveQueueIndex(idx) },
+                                    .pointerInput(itemKey, itemStepPx) {
+                                        detectVerticalDragGestures(
+                                            onDragStart = {
+                                                draggingIndex = currentIdx
+                                                dragOffsetY = 0f
+                                                haptics.perform(HapticEvent.DRAG_START)
+                                            },
+                                            onDragEnd = {
+                                                draggingIndex = null
+                                                dragOffsetY = 0f
+                                            },
+                                            onDragCancel = {
+                                                draggingIndex = null
+                                                dragOffsetY = 0f
+                                            },
+                                            onVerticalDrag = { change, dragAmount ->
+                                                val activeDragIdx = draggingIndex ?: return@detectVerticalDragGestures
+                                                change.consume()
+                                                dragOffsetY += dragAmount
+                                                if (dragOffsetY > itemStepPx && activeDragIdx < currentQueueLastIndex) {
+                                                    val targetIdx = activeDragIdx + 1
+                                                    currentOnMoveQueueItem(activeDragIdx, targetIdx)
+                                                    draggingIndex = targetIdx
+                                                    dragOffsetY -= itemStepPx
+                                                    haptics.perform(HapticEvent.DRAG_SNAP)
+                                                } else if (dragOffsetY < -itemStepPx && activeDragIdx > 0) {
+                                                    val targetIdx = activeDragIdx - 1
+                                                    currentOnMoveQueueItem(activeDragIdx, targetIdx)
+                                                    draggingIndex = targetIdx
+                                                    dragOffsetY += itemStepPx
+                                                    haptics.perform(HapticEvent.DRAG_SNAP)
+                                                }
+                                            }
+                                        )
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
-                                CloseIcon(modifier = Modifier.size(13.dp), tint = palette.textMuted)
+                                DragHandleIcon(
+                                    modifier = Modifier.size(16.dp),
+                                    tint = if (isDragging) palette.accent else palette.textMuted
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        TrackArtworkImage(
+                            url = track.resolvedThumbnailUrl,
+                            contentDescription = track.title,
+                            modifier = Modifier.size(44.dp),
+                            cornerRadius = 10.dp
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isCurrent) palette.textPrimary else palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = track.artist,
+                                fontSize = 12.sp,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = track.durationFormatted,
+                            fontSize = 12.sp,
+                            color = palette.textMuted,
+                            style = FmTabularNumberStyle,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
+                        if (!isCurrent) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (idx > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onMoveQueueItem(idx, idx - 1) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        ChevronDownIcon(
+                                            modifier = Modifier
+                                                .size(13.dp)
+                                                .rotate(180f),
+                                            tint = palette.textMuted
+                                        )
+                                    }
+                                }
+                                if (idx < state.queue.lastIndex) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onMoveQueueItem(idx, idx + 1) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        ChevronDownIcon(
+                                            modifier = Modifier.size(13.dp),
+                                            tint = palette.textMuted
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onRemoveQueueIndex(idx) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CloseIcon(modifier = Modifier.size(13.dp), tint = palette.textMuted)
+                                }
                             }
                         }
                     }

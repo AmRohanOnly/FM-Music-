@@ -148,7 +148,6 @@ import com.fmmusic.client.ui.SleepTimerDialog
 import com.fmmusic.client.ui.SubtleFilmGrainOverlay
 import com.fmmusic.client.ui.ThemeCustomizationDialog
 import com.fmmusic.client.ui.TrackArtworkImage
-import com.fmmusic.client.ui.TrackOptionsSheet
 import com.fmmusic.client.ui.UpNextQueueSheet
 import com.fmmusic.client.ui.WrappedStatsModalSheet
 import com.fmmusic.client.ui.shareLyricsBitmapIntent
@@ -1792,29 +1791,18 @@ private fun ModernMusicAppRoot(
     }
 
     optionsSheetTrack?.let { selectedTrack ->
-        val sleepTimerMinutes by remember(playbackManager) {
-            playbackManager.state.map { it.sleepTimerMinutesRemaining }.distinctUntilChanged()
-        }.collectAsState(initial = playbackManager.state.value.sleepTimerMinutesRemaining)
-        val isSelArtistFollowed = remember(selectedTrack.artist, followedArtists) {
-            app.isArtistFollowed(selectedTrack.artist)
-        }
-        TrackOptionsSheet(
+        val dislikedIds by app.dislikedTrackIds.collectAsState()
+        val liveVolume by remember(playbackManager) {
+            playbackManager.state.map { it.volume }.distinctUntilChanged()
+        }.collectAsState(initial = playbackManager.state.value.volume)
+        ConnectedTrackMoreSheet(
             track = selectedTrack,
-            isFavorite = favorites.contains(selectedTrack.id),
             isDownloaded = downloads.contains(selectedTrack.id),
-            isDownloading = downloading.contains(selectedTrack.id),
-            sleepTimerMinutesRemaining = sleepTimerMinutes,
-            isArtistFollowed = isSelArtistFollowed,
-            onPlayNow = { playbackManager.playTrack(selectedTrack, listOf(selectedTrack)) },
-            onPlayNext = {
-                playbackManager.playNext(selectedTrack)
-                bottomPillMessage = "Playing \"${selectedTrack.title}\" next"
-            },
-            onAddToQueue = {
-                playbackManager.enqueueTrack(selectedTrack)
-                bottomPillMessage = "Added \"${selectedTrack.title}\" to queue"
-            },
+            isDisliked = dislikedIds.contains(selectedTrack.id),
+            volumeFraction = liveVolume,
+            onVolumeChange = playbackManager::setVolume,
             onStartRadio = {
+                optionsSheetTrack = null
                 playbackManager.startRadio(selectedTrack) { count ->
                     bottomPillMessage = if (count > 0) {
                         "Radio started • $count related tracks"
@@ -1823,44 +1811,87 @@ private fun ModernMusicAppRoot(
                     }
                 }
             },
-            onOpenQueue = { showQueueSheet = true },
-            onOpenSleepTimer = { showSleepTimerDialog = true },
-            onToggleFavorite = { app.toggleFavorite(selectedTrack) },
-            onToggleDownload = {
+            onAddToPlaylist = {
+                optionsSheetTrack = null
+                addToPlaylistTrack = selectedTrack
+            },
+            onShare = {
+                optionsSheetTrack = null
+                shareTrackIntent(context, selectedTrack)
+            },
+            onViewArtist = {
+                optionsSheetTrack = null
+                if (selectedTrack.artist.isNotBlank()) {
+                    browseTarget = BrowseSheetTarget.Artist(selectedTrack.artist)
+                }
+            },
+            onViewAlbum = {
+                optionsSheetTrack = null
+                if (selectedTrack.album.isNotBlank()) {
+                    browseTarget = BrowseSheetTarget.Album(selectedTrack.album, selectedTrack.artist)
+                } else {
+                    bottomPillMessage = "Album info unavailable"
+                }
+            },
+            onSongDetails = {
+                optionsSheetTrack = null
+                songDetailsTrack = selectedTrack
+            },
+            onDownload = {
                 when {
                     downloading.contains(selectedTrack.id) -> {
                         bottomPillMessage = "Already downloading \"${selectedTrack.title}\"..."
                     }
                     downloads.contains(selectedTrack.id) -> {
                         app.toggleDownload(selectedTrack)
-                        bottomPillMessage = "Removed from Music/FM Music"
+                        bottomPillMessage = "Removed from downloads"
                     }
                     else -> {
                         app.toggleDownload(selectedTrack)
-                        bottomPillMessage = "Saving to Internal Storage / Music / FM Music"
+                        bottomPillMessage = "Saving offline..."
                     }
                 }
             },
-            onAddToPlaylist = { addToPlaylistTrack = selectedTrack },
-            onOpenArtist = { artist -> browseTarget = BrowseSheetTarget.Artist(artist) },
-            onOpenAlbum = { album, artist -> browseTarget = BrowseSheetTarget.Album(album, artist) },
-            onToggleFollowArtist = { artist ->
-                val nowFollowing = app.toggleFollowArtist(artist)
-                bottomPillMessage = if (nowFollowing) "Following $artist" else "Unfollowed $artist"
-            },
-            onNotInterested = {
-                app.blockTrack(selectedTrack.id)
+            onToggleDislike = {
+                val nowDisliked = app.toggleDislikeTrack(selectedTrack.id)
                 playbackManager.pruneBlockedSuggestions()
-                bottomPillMessage = "Hidden \"${selectedTrack.title}\" from recommendations"
+                bottomPillMessage = if (nowDisliked) {
+                    "Disliked \"${selectedTrack.title}\""
+                } else {
+                    "Removed dislike"
+                }
             },
-            onBlockArtist = { artist ->
-                app.blockArtist(artist)
-                playbackManager.pruneBlockedSuggestions()
-                bottomPillMessage = "Won't recommend $artist anymore"
+            onBlockArtist = {
+                optionsSheetTrack = null
+                if (selectedTrack.artist.isNotBlank()) {
+                    app.blockArtist(selectedTrack.artist)
+                    playbackManager.pruneBlockedSuggestions()
+                    bottomPillMessage = "Won't recommend ${selectedTrack.artist} anymore"
+                }
             },
-            onSendToDesktop = { showHandoffSheet = true },
-            onShare = { shareTrackIntent(context, selectedTrack) },
-            onDismiss = { optionsSheetTrack = null }
+            onOpenEqualizer = {
+                optionsSheetTrack = null
+                showEqualizerSheet = true
+            },
+            onOpenTempoPitch = {
+                optionsSheetTrack = null
+                showTempoPitchDialog = true
+            },
+            onOpenSleepTimer = {
+                optionsSheetTrack = null
+                showSleepTimerDialog = true
+            },
+            onDismiss = { optionsSheetTrack = null },
+            onPlayNext = {
+                optionsSheetTrack = null
+                playbackManager.playNext(selectedTrack)
+                bottomPillMessage = "Playing \"${selectedTrack.title}\" next"
+            },
+            onAddToQueue = {
+                optionsSheetTrack = null
+                playbackManager.enqueueTrack(selectedTrack)
+                bottomPillMessage = "Added \"${selectedTrack.title}\" to queue"
+            }
         )
     }
 

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  Ban,
   Check,
   ChevronDown,
   Copy,
@@ -13,6 +15,7 @@ import {
   MoreVertical,
   Music,
   Pause,
+  Pencil,
   Play,
   Radio,
   Repeat,
@@ -23,6 +26,7 @@ import {
   SkipBack,
   SkipForward,
   Sliders,
+  ThumbsDown,
   Video,
   Volume1,
   Volume2,
@@ -36,8 +40,17 @@ import {
   LyricsAlignMode,
   LyricsFontScale,
   PlayerCustomization,
+  blockArtist,
+  clearCustomLyrics,
+  getBlockedArtists,
+  getCustomLyrics,
+  isTrackDisliked,
+  saveCustomLyrics,
+  toggleDislikeTrack,
+  unblockArtist,
 } from '../services/libraryStore';
 import { fetchTrackLyrics, LyricsLanguageMode, LyricsResult } from '../services/lyricsService';
+import { DesktopLyricsEditor, formatLrcTimestamp } from './DesktopLyricsEditor';
 import { TrackArtwork } from './TrackArtwork';
 
 type LyricsThemeId = 'liquid-glass' | 'ambient-glow' | 'karaoke' | 'amoled' | 'editorial';
@@ -92,6 +105,92 @@ function formatTimeSec(totalSeconds: number): string {
   const mins = Math.floor(s / 60);
   const secs = s % 60;
   return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+function parseCustomLrc(rawLrc: string): LyricsResult {
+  const lines = rawLrc.replace(/\r\n/g, '\n').split('\n');
+  let offsetMs = 0;
+  for (const raw of lines) {
+    const offMatch = raw.trim().match(/^\[offset:\s*(-?\d+)\s*\]$/i);
+    if (offMatch) {
+      offsetMs = parseInt(offMatch[1], 10) || 0;
+    }
+  }
+
+  const syncedLines: Array<{ time: number; text: string }> = [];
+  const plainLines: string[] = [];
+  const metaRe = /^\[(ti|ar|al|au|by|offset|length|re|ve|id|la|tool):.*\]$/i;
+  const tagRe = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed || metaRe.test(trimmed)) continue;
+    const matches = Array.from(trimmed.matchAll(tagRe));
+    if (matches.length > 0) {
+      const content = trimmed.replace(tagRe, '').trim();
+      for (const m of matches) {
+        const mins = parseInt(m[1], 10);
+        const secs = parseInt(m[2], 10);
+        if (!Number.isFinite(mins) || !Number.isFinite(secs) || secs >= 60) continue;
+        let fracMs = 0;
+        if (m[3]) {
+          if (m[3].length === 1) fracMs = parseInt(m[3], 10) * 100;
+          else if (m[3].length === 2) fracMs = parseInt(m[3], 10) * 10;
+          else fracMs = parseInt(m[3].slice(0, 3), 10);
+        }
+        const timeSec = Math.max(0, (mins * 60_000 + secs * 1000 + fracMs + offsetMs) / 1000);
+        if (content) {
+          syncedLines.push({ time: timeSec, text: content });
+        }
+      }
+    } else if (!/^\[[a-z][a-z0-9\s\-/'&()]{0,36}\]$/i.test(trimmed)) {
+      plainLines.push(trimmed);
+    }
+  }
+
+  syncedLines.sort((a, b) => a.time - b.time);
+  return {
+    found: syncedLines.length > 0 || plainLines.length > 0,
+    provider: 'Custom (Edited)',
+    syncedLines,
+    plainLines,
+  };
+}
+
+function serializeLinesToLrc(lines: SyncedDisplayLine[], isSynced: boolean): string {
+  if (lines.length === 0) return '';
+  if (isSynced) {
+    return lines
+      .map((l) => `${formatLrcTimestamp(l.timeSec * 1000)} ${l.text}`)
+      .join('\n');
+  }
+  return lines.map((l) => l.text).join('\n');
+}
+
+function ScallopedBufferingSpinner() {
+  return (
+    <svg
+      viewBox="0 0 32 32"
+      className="w-6 h-6 animate-spin motion-reduce:animate-none"
+      aria-hidden="true"
+    >
+      <path
+        fill="currentColor"
+        opacity="0.28"
+        d="M16 2.2c1.25 0 2.08 1.24 2.75 2.07.67.83 1.98.66 2.98 1.15s1.47 1.72 1.72 2.76c.25 1.04 1.48 1.54 2.13 2.38.65.84.5 2.15.27 3.2-.23 1.05.6 2.07.82 3.12.22 1.05-.5 2.15-1.15 2.99-.65.84-.36 2.11-.95 2.99-.59.88-1.8 1.38-2.63 2.04-.83.66-1.16 1.94-2.16 2.43-1 .49-2.22.02-3.28.02s-2.28.47-3.28-.02c-1-.49-1.33-1.77-2.16-2.43-.83-.66-2.04-1.16-2.63-2.04-.59-.88-.3-2.15-.95-2.99-.65-.84-1.37-1.94-1.15-2.99.22-1.05 1.05-2.07.82-3.12-.23-1.05-.38-2.36.27-3.2.65-.84 1.88-1.34 2.13-2.38.25-1.04.72-2.27 1.72-2.76 1-.49 2.31-.32 2.98-1.15.67-.83 1.5-2.07 2.75-2.07Z"
+      />
+      <circle
+        cx="16"
+        cy="16"
+        r="9.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeDasharray="17 44"
+      />
+    </svg>
+  );
 }
 
 function buildFallbackSyncedLines(track: Track, totalDurationSec: number): SyncedDisplayLine[] {
@@ -225,6 +324,16 @@ export function NowPlayingModal({
   const [lyricsTitleInput, setLyricsTitleInput] = useState('');
   const [lyricsArtistInput, setLyricsArtistInput] = useState('');
   const [copiedLyrics, setCopiedLyrics] = useState(false);
+  const [autoScrollEnabled, setAutoScrollEnabled] = useState(true);
+  const [showLyricsEditor, setShowLyricsEditor] = useState(false);
+  const [customLyricsRev, setCustomLyricsRev] = useState(0);
+  const [showTrackMenu, setShowTrackMenu] = useState(false);
+  const [isDisliked, setIsDisliked] = useState(() => (track ? isTrackDisliked(track.id) : false));
+  const [isArtistBlockedState, setIsArtistBlockedState] = useState(() => {
+    if (!track?.artist) return false;
+    const norm = track.artist.trim().toLowerCase();
+    return getBlockedArtists().some((a) => a === norm || norm.includes(a));
+  });
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubSec, setScrubSec] = useState(0);
   const [dragY, setDragY] = useState(0);
@@ -232,6 +341,9 @@ export function NowPlayingModal({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
   const lyricsScrollRef = useRef<HTMLDivElement | null>(null);
+  const trackMenuRef = useRef<HTMLDivElement | null>(null);
+  const programmaticScrollTimerRef = useRef<number | null>(null);
+  const isProgrammaticScrollRef = useRef(false);
   const pointerScrubRef = useRef(false);
   const copiedTimerRef = useRef<number | null>(null);
   const prevTrackIdRef = useRef<string | undefined>(track?.id);
@@ -329,6 +441,11 @@ export function NowPlayingModal({
     const onKey = (e: KeyboardEvent) => {
       if (!isTopmostDialog(dialogRef.current)) return;
       if (e.key === 'Escape') {
+        if (showTrackMenu) {
+          e.preventDefault();
+          setShowTrackMenu(false);
+          return;
+        }
         e.preventDefault();
         onDismiss();
         return;
@@ -358,12 +475,44 @@ export function NowPlayingModal({
         prevFocused.focus({ preventScroll: true });
       }
     };
-  }, [onDismiss]);
+  }, [onDismiss, showTrackMenu]);
+
+  useEffect(() => {
+    const syncTaste = () => {
+      if (!track) {
+        setIsDisliked(false);
+        setIsArtistBlockedState(false);
+        return;
+      }
+      setIsDisliked(isTrackDisliked(track.id));
+      const norm = String(track.artist || '').trim().toLowerCase();
+      setIsArtistBlockedState(
+        Boolean(norm) && getBlockedArtists().some((a) => a === norm || norm.includes(a))
+      );
+    };
+    syncTaste();
+    window.addEventListener('fm:taste-changed', syncTaste);
+    return () => window.removeEventListener('fm:taste-changed', syncTaste);
+  }, [track?.id, track?.artist]);
+
+  useEffect(() => {
+    if (!showTrackMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (trackMenuRef.current && !trackMenuRef.current.contains(e.target as Node)) {
+        setShowTrackMenu(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [showTrackMenu]);
 
   useEffect(() => {
     return () => {
       if (copiedTimerRef.current !== null) {
         window.clearTimeout(copiedTimerRef.current);
+      }
+      if (programmaticScrollTimerRef.current !== null) {
+        window.clearTimeout(programmaticScrollTimerRef.current);
       }
     };
   }, []);
@@ -460,12 +609,21 @@ export function NowPlayingModal({
     setLyricsData(null);
     setCopiedLyrics(false);
     setManualLyricsQuery(null);
+    setAutoScrollEnabled(true);
+    setShowLyricsEditor(false);
+    setShowTrackMenu(false);
     setLyricsTitleInput(track?.title || '');
     setLyricsArtistInput(track?.artist || '');
   }, [track?.id]);
 
   useEffect(() => {
     if (!track || !showSyncedLyrics) return;
+    const customLrc = getCustomLyrics(track.id);
+    if (customLrc) {
+      setLyricsLoading(false);
+      setLyricsData(parseCustomLrc(customLrc));
+      return;
+    }
     let cancelled = false;
     setLyricsLoading(true);
     const activeOverride = manualLyricsQuery?.trackId === track.id ? manualLyricsQuery : null;
@@ -487,7 +645,7 @@ export function NowPlayingModal({
     return () => {
       cancelled = true;
     };
-  }, [track?.id, lyricsLang, showSyncedLyrics, lyricsRefreshTick, manualLyricsQuery]);
+  }, [track?.id, lyricsLang, showSyncedLyrics, lyricsRefreshTick, manualLyricsQuery, customLyricsRev]);
 
   const isTrueSynced = Boolean(lyricsData?.found && lyricsData.syncedLines.length > 0);
 
@@ -523,14 +681,42 @@ export function NowPlayingModal({
     return idx;
   }, [liveProgress.currentTime, lyricsOffsetMs, syncedLines]);
 
-  useEffect(() => {
+  const scrollToActiveLine = () => {
     if (activeLineIdx >= 0 && activeLineRef.current && lyricsScrollRef.current) {
       const container = lyricsScrollRef.current;
       const el = activeLineRef.current;
       const targetTop = Math.max(0, el.offsetTop - container.clientHeight / 2 + el.clientHeight / 2);
+      isProgrammaticScrollRef.current = true;
+      if (programmaticScrollTimerRef.current !== null) {
+        window.clearTimeout(programmaticScrollTimerRef.current);
+      }
       container.scrollTo({ top: targetTop, behavior: 'smooth' });
+      programmaticScrollTimerRef.current = window.setTimeout(() => {
+        isProgrammaticScrollRef.current = false;
+      }, 500);
     }
-  }, [activeLineIdx, showSyncedLyrics]);
+  };
+
+  useEffect(() => {
+    if (!autoScrollEnabled) return;
+    scrollToActiveLine();
+  }, [activeLineIdx, showSyncedLyrics, autoScrollEnabled]);
+
+  const handleLyricsUserScroll = () => {
+    if (isProgrammaticScrollRef.current) return;
+    const container = lyricsScrollRef.current;
+    const el = activeLineRef.current;
+    if (!container || !el) return;
+    const targetTop = Math.max(0, el.offsetTop - container.clientHeight / 2 + el.clientHeight / 2);
+    if (Math.abs(container.scrollTop - targetTop) > 48) {
+      setAutoScrollEnabled(false);
+    }
+  };
+
+  const handleResumeAutoScroll = () => {
+    setAutoScrollEnabled(true);
+    requestAnimationFrame(() => scrollToActiveLine());
+  };
 
   if (!track) return null;
 
@@ -597,6 +783,16 @@ export function NowPlayingModal({
             ) : null}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowLyricsEditor(true)}
+              title="Edit lyrics (LRC)"
+              aria-label="Edit lyrics"
+              className="h-7 px-2.5 rounded-full flex items-center gap-1 border text-[11px] font-medium bg-white/10 text-white/80 border-white/15 hover:bg-white/20 hover:text-white transition-colors cursor-pointer"
+            >
+              <Pencil className="w-3 h-3" />
+              <span>Edit</span>
+            </button>
             {syncedLines.length > 0 && (
               <button
                 type="button"
@@ -808,23 +1004,45 @@ export function NowPlayingModal({
         )}
       </div>
 
-      {/* Scrollable Synced Lines */}
+      {/* Scrollable Synced Lines + Floating Auto Scroll Pill */}
+      <div className="relative flex-1 min-h-0 flex flex-col">
       <div
         ref={lyricsScrollRef}
         data-lyrics-scroll="true"
+        onScroll={handleLyricsUserScroll}
+        onWheel={() => {
+          if (activeLineIdx >= 0) isProgrammaticScrollRef.current = false;
+        }}
+        onTouchMove={() => {
+          if (activeLineIdx >= 0) isProgrammaticScrollRef.current = false;
+        }}
         className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-1.5 pr-1"
       >
-        {syncedLines.length === 0 && (
+        {lyricsLoading && syncedLines.length === 0 && (
+          <div
+            role="status"
+            aria-label="Loading lyrics"
+            className="h-full min-h-[200px] flex flex-col items-center justify-center gap-3.5 px-6 py-4"
+          >
+            {['w-3/5', 'w-4/5', 'w-2/3', 'w-5/6', 'w-1/2', 'w-3/4', 'w-2/5'].map((wCls, i) => (
+              <div
+                key={i}
+                className={`${wCls} h-4 rounded-full bg-white/12 animate-pulse motion-reduce:animate-none`}
+                style={{ animationDelay: `${i * 90}ms` }}
+              />
+            ))}
+            <span className="text-[11px] font-medium text-white/50 mt-1">
+              Searching synced lyrics...
+            </span>
+          </div>
+        )}
+        {!lyricsLoading && syncedLines.length === 0 && (
           <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center px-4">
-            <div className="text-sm font-semibold text-white">
-              {lyricsLoading ? 'Searching lyrics' : 'Lyrics unavailable'}
-            </div>
+            <div className="text-sm font-semibold text-white">Lyrics unavailable</div>
             <div className="text-xs text-white/55 mt-1">
-              {lyricsLoading
-                ? 'Fetching synced lines'
-                : 'Open options above to search manually, refetch, or switch language'}
+              Open options above to search manually, refetch, or switch language
             </div>
-            {!lyricsLoading && !showLyricsOptions && (
+            {!showLyricsOptions && (
               <button
                 type="button"
                 onClick={() => setShowLyricsOptions(true)}
@@ -972,6 +1190,18 @@ export function NowPlayingModal({
           );
         })}
       </div>
+      {!autoScrollEnabled && syncedLines.length > 0 && (
+        <button
+          type="button"
+          onClick={handleResumeAutoScroll}
+          aria-label="Resume auto scroll to active lyric line"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 px-3.5 py-1.5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] text-xs font-semibold shadow-lg flex items-center gap-1.5 hover:brightness-105 active:scale-95 transition-[transform,filter] cursor-pointer"
+        >
+          <ArrowDown className="w-3.5 h-3.5" />
+          <span>Auto scroll</span>
+        </button>
+      )}
+      </div>
     </div>
   );
 
@@ -1090,15 +1320,98 @@ export function NowPlayingModal({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onOpenOverflowMenu(track)}
-            aria-label="Track options"
-            style={{ WebkitAppRegion: 'no-drag' } as any}
-            className="w-9 h-9 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 transition-colors cursor-pointer shrink-0"
-          >
-            <MoreVertical className="w-4 h-4" />
-          </button>
+          <div ref={trackMenuRef} className="relative shrink-0" style={{ WebkitAppRegion: 'no-drag' } as any}>
+            <button
+              type="button"
+              onClick={() => setShowTrackMenu((v) => !v)}
+              aria-label="Track options"
+              aria-haspopup="menu"
+              aria-expanded={showTrackMenu}
+              className="w-9 h-9 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white hover:bg-white/20 transition-colors cursor-pointer"
+            >
+              <MoreVertical className="w-4 h-4" />
+            </button>
+
+            {showTrackMenu && (
+              <div
+                role="menu"
+                className="absolute right-0 top-11 z-40 w-56 rounded-2xl bg-[#16161A]/95 border border-white/15 backdrop-blur-xl shadow-2xl p-1.5 space-y-0.5 text-left"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const nextDisliked = toggleDislikeTrack(track.id);
+                    setIsDisliked(nextDisliked);
+                    setShowTrackMenu(false);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/10 flex items-center gap-2.5 cursor-pointer transition-colors"
+                >
+                  <ThumbsDown
+                    className={`w-4 h-4 shrink-0 ${
+                      isDisliked ? 'text-rose-400 fill-current' : 'text-white/75'
+                    }`}
+                  />
+                  <span>{isDisliked ? 'Remove dislike' : 'Dislike song'}</span>
+                </button>
+                {track.artist && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      if (isArtistBlockedState) {
+                        unblockArtist(track.artist);
+                        setIsArtistBlockedState(false);
+                      } else {
+                        blockArtist(track.artist);
+                        setIsArtistBlockedState(true);
+                      }
+                      setShowTrackMenu(false);
+                    }}
+                    className="w-full px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/10 flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Ban
+                      className={`w-4 h-4 shrink-0 ${
+                        isArtistBlockedState ? 'text-rose-400' : 'text-white/75'
+                      }`}
+                    />
+                    <span className="truncate">
+                      {isArtistBlockedState
+                        ? `Unblock ${track.artist}`
+                        : `Block ${track.artist}`}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setShowTrackMenu(false);
+                    setMediaMode('audio');
+                    setShowSyncedLyrics(true);
+                    setShowLyricsEditor(true);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/10 flex items-center gap-2.5 cursor-pointer transition-colors"
+                >
+                  <Pencil className="w-4 h-4 shrink-0 text-[var(--fm-np-accent)]" />
+                  <span>Edit lyrics</span>
+                </button>
+                <div className="my-1 border-t border-white/10" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setShowTrackMenu(false);
+                    onOpenOverflowMenu(track);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-xs font-medium text-white/85 hover:bg-white/10 flex items-center gap-2.5 cursor-pointer transition-colors"
+                >
+                  <MoreHorizontal className="w-4 h-4 shrink-0 text-white/70" />
+                  <span>More track options</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* 2. Responsive Stage */}
@@ -1332,7 +1645,7 @@ export function NowPlayingModal({
                 className="w-[84px] h-14 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] shadow-xl flex items-center justify-center hover:brightness-105 active:scale-95 transition-[transform,filter] cursor-pointer"
               >
                 {state.isBuffering || recoveryState.isReconnecting ? (
-                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <ScallopedBufferingSpinner />
                 ) : state.isPlaying ? (
                   <Pause className="w-6 h-6 fill-current" />
                 ) : (
@@ -1482,6 +1795,35 @@ export function NowPlayingModal({
           )}
         </div>
       </div>
+
+      {showLyricsEditor && (
+        <DesktopLyricsEditor
+          trackTitle={track.title}
+          trackArtist={track.artist}
+          initialLrc={getCustomLyrics(track.id) ?? serializeLinesToLrc(syncedLines, isTrueSynced)}
+          currentPositionMs={Math.round(Math.max(0, liveProgress.currentTime) * 1000)}
+          hasCustomSaved={Boolean(getCustomLyrics(track.id))}
+          onSave={(lrc) => {
+            saveCustomLyrics(track.id, lrc);
+            const saved = getCustomLyrics(track.id);
+            if (saved) {
+              setLyricsData(parseCustomLrc(saved));
+            } else {
+              setCustomLyricsRev((n) => n + 1);
+            }
+            setShowSyncedLyrics(true);
+            setShowLyricsEditor(false);
+          }}
+          onRevert={() => {
+            clearCustomLyrics(track.id);
+            setLyricsData(null);
+            setCustomLyricsRev((n) => n + 1);
+            setLyricsRefreshTick((n) => n + 1);
+            setShowLyricsEditor(false);
+          }}
+          onClose={() => setShowLyricsEditor(false)}
+        />
+      )}
     </div>
   );
 }

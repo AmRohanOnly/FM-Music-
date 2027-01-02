@@ -6,24 +6,26 @@ import {
   clampEqDb,
 } from './webAudioEqualizer';
 
+import {
+  BaseThemeId as SoftBaseThemeId,
+  SoftThemeCategory,
+  SoftThemeDefinition,
+  THEMES as SOFT_THEMES,
+  ACCENT_PRESETS,
+  applyThemeToDocument as softApplyThemeToDocument,
+  loadStoredTheme as softLoadStoredTheme,
+  mapLegacyThemeId as softMapLegacyThemeId,
+  saveStoredTheme as softSaveStoredTheme,
+} from './dynamicColorExtractor';
+
 /* ==========================================================================
-   Milestone 2 Theming Types & Interface Contracts
+   Soft Themes Types & Interface Contracts (9 Soft Themes — Android Parity)
    ========================================================================== */
 
-export type BaseThemeId =
-  | 'apple-liquid-glass'
-  | 'oled-dynamic'
-  | 'yt-dark'
-  | 'ios-glass-dark'
-  | 'ios-glass-light'
-  | 'modern-light'
-  | 'midnight-lime'
-  | 'aurora-cyan'
-  | 'obsidian-rose'
-  | 'amber-vinyl';
+export type BaseThemeId = SoftBaseThemeId;
 
-// Backward compatibility alias for existing code
-export type ThemeId = BaseThemeId;
+// Backward compatibility alias (includes read-only legacy bridge values for AppearancePage.tsx)
+export type ThemeId = BaseThemeId | 'modern-light' | 'oled-dynamic';
 
 export type AccentMode = 'preset' | 'custom' | 'dynamic';
 
@@ -43,16 +45,9 @@ export interface CuratedAccent {
   orb2: string;
 }
 
-export interface ThemeConfig {
-  id: BaseThemeId;
-  name: string;
-  category: 'dark' | 'light' | 'glass-dark' | 'glass-light';
+export interface ThemeConfig extends SoftThemeDefinition {
+  category: SoftThemeCategory;
   colors: Record<string, string>;
-  // Additional metadata & backward compatibility properties
-  subtitle: string;
-  isLight: boolean;
-  previewSwatches: [string, string, string];
-  vars: Record<string, string>;
 }
 
 /* ==========================================================================
@@ -236,415 +231,13 @@ export function getAccessibleFgColor(hex: string): string {
 }
 
 /* ==========================================================================
-   Base Theme Definitions
+   Base Theme Definitions (Delegated to 9 Soft Themes)
    ========================================================================== */
 
-const oledDynamicVars: Record<string, string> = {
-  '--fm-bg': '#000000',
-  '--fm-bg-elevated': '#161618',
-  '--fm-surface-card': '#111113',
-  '--fm-surface-hover': '#222226',
-  '--fm-header-bg': 'rgba(0, 0, 0, 0.92)',
-  '--fm-player-bg': '#141416',
-  '--fm-text': '#F5F5F7',
-  '--fm-text-muted': '#A1A1AA',
-  '--fm-accent': '#F5F5F7',
-  '--fm-accent-fg': '#0A0A0C',
-  '--fm-accent-rgb': '245, 245, 247',
-  '--fm-accent-subtle': 'rgba(255, 255, 255, 0.14)',
-  '--fm-accent-border': 'rgba(255, 255, 255, 0.34)',
-  '--fm-ambient-top': '#0E0E10',
-  '--fm-ambient-mid': '#050506',
-  '--fm-glass': '#121214',
-  '--fm-glass-strong': '#18181B',
-  '--fm-glass-border': 'rgba(255, 255, 255, 0.10)',
-  '--fm-glass-highlight': 'rgba(255, 255, 255, 0.16)',
-  '--fm-glass-blur': '20px',
-  '--fm-glass-sat': '140%',
-  '--fm-glass-sheen': '0.5',
-  '--fm-orb-1': 'rgba(255, 255, 255, 0.0)',
-  '--fm-orb-2': 'rgba(255, 255, 255, 0.0)',
-  '--fm-orb-opacity': '0',
-  '--fm-input-bg': '#141416',
-  '--fm-chip-bg': '#141416',
-  '--fm-chip-text': '#F5F5F7',
-  '--fm-chip-border': 'rgba(255, 255, 255, 0.10)',
-};
-
-const ytDarkVars: Record<string, string> = {
-  '--fm-bg': '#030303',
-  '--fm-bg-elevated': '#212121',
-  '--fm-surface-card': '#181818',
-  '--fm-surface-hover': '#282828',
-  '--fm-header-bg': 'rgba(3, 3, 3, 0.95)',
-  '--fm-player-bg': '#212121',
-  '--fm-text': '#FFFFFF',
-  '--fm-text-muted': '#AAAAAA',
-  '--fm-accent': '#FF0000',
-  '--fm-accent-fg': '#FFFFFF',
-  '--fm-accent-rgb': '255, 0, 0',
-  '--fm-accent-subtle': 'rgba(255, 0, 0, 0.15)',
-  '--fm-accent-border': 'rgba(255, 0, 0, 0.40)',
-  '--fm-glass': '#212121',
-  '--fm-glass-strong': '#1F1F1F',
-  '--fm-glass-border': 'rgba(255, 255, 255, 0.10)',
-  '--fm-glass-highlight': 'rgba(255, 255, 255, 0.12)',
-  '--fm-glass-blur': '14px',
-  '--fm-glass-sat': '100%',
-  '--fm-glass-sheen': '0.5',
-  '--fm-orb-1': 'rgba(255, 0, 0, 0.08)',
-  '--fm-orb-2': 'rgba(255, 60, 60, 0.05)',
-  '--fm-orb-opacity': '0.35',
-  '--fm-input-bg': '#1E1E1E',
-  '--fm-chip-bg': '#212121',
-  '--fm-chip-text': '#FFFFFF',
-  '--fm-chip-border': 'rgba(255, 255, 255, 0.12)',
-};
-
-const iosGlassDarkVars: Record<string, string> = {
-  '--fm-bg': '#0A0B10',
-  '--fm-bg-elevated': 'rgba(26, 27, 36, 0.72)',
-  '--fm-surface-card': 'rgba(255, 255, 255, 0.055)',
-  '--fm-surface-hover': 'rgba(255, 255, 255, 0.11)',
-  '--fm-header-bg': 'rgba(10, 11, 16, 0.65)',
-  '--fm-player-bg': 'rgba(22, 23, 32, 0.82)',
-  '--fm-text': '#FFFFFF',
-  '--fm-text-muted': '#94A3B8',
-  '--fm-accent': '#007AFF',
-  '--fm-accent-fg': '#FFFFFF',
-  '--fm-accent-rgb': '0, 122, 255',
-  '--fm-accent-subtle': 'rgba(0, 122, 255, 0.18)',
-  '--fm-accent-border': 'rgba(0, 122, 255, 0.38)',
-  '--fm-glass': 'rgba(255, 255, 255, 0.065)',
-  '--fm-glass-strong': 'rgba(22, 23, 32, 0.80)',
-  '--fm-glass-border': 'rgba(255, 255, 255, 0.15)',
-  '--fm-glass-highlight': 'rgba(255, 255, 255, 0.25)',
-  '--fm-glass-blur': '26px',
-  '--fm-glass-sat': '190%',
-  '--fm-glass-sheen': '1',
-  '--fm-orb-1': 'rgba(0, 122, 255, 0.20)',
-  '--fm-orb-2': 'rgba(168, 85, 247, 0.16)',
-  '--fm-orb-opacity': '1',
-  '--fm-input-bg': 'rgba(255, 255, 255, 0.07)',
-  '--fm-chip-bg': 'rgba(255, 255, 255, 0.08)',
-  '--fm-chip-text': '#FFFFFF',
-  '--fm-chip-border': 'rgba(255, 255, 255, 0.14)',
-};
-
-const iosGlassLightVars: Record<string, string> = {
-  '--fm-bg': '#EBF0F7',
-  '--fm-bg-elevated': 'rgba(255, 255, 255, 0.78)',
-  '--fm-surface-card': 'rgba(255, 255, 255, 0.65)',
-  '--fm-surface-hover': 'rgba(255, 255, 255, 0.90)',
-  '--fm-header-bg': 'rgba(235, 240, 247, 0.70)',
-  '--fm-player-bg': 'rgba(255, 255, 255, 0.85)',
-  '--fm-text': '#0F172A',
-  '--fm-text-muted': '#475569',
-  '--fm-accent': '#007AFF',
-  '--fm-accent-fg': '#FFFFFF',
-  '--fm-accent-rgb': '0, 122, 255',
-  '--fm-accent-subtle': 'rgba(0, 122, 255, 0.15)',
-  '--fm-accent-border': 'rgba(0, 122, 255, 0.35)',
-  '--fm-glass': 'rgba(255, 255, 255, 0.58)',
-  '--fm-glass-strong': 'rgba(255, 255, 255, 0.86)',
-  '--fm-glass-border': 'rgba(15, 23, 42, 0.10)',
-  '--fm-glass-highlight': 'rgba(255, 255, 255, 0.92)',
-  '--fm-glass-blur': '24px',
-  '--fm-glass-sat': '185%',
-  '--fm-glass-sheen': '1',
-  '--fm-orb-1': 'rgba(0, 122, 255, 0.18)',
-  '--fm-orb-2': 'rgba(56, 189, 248, 0.20)',
-  '--fm-orb-opacity': '1',
-  '--fm-input-bg': 'rgba(255, 255, 255, 0.72)',
-  '--fm-chip-bg': 'rgba(255, 255, 255, 0.70)',
-  '--fm-chip-text': '#0F172A',
-  '--fm-chip-border': 'rgba(15, 23, 42, 0.10)',
-};
-
-const modernLightVars: Record<string, string> = {
-  '--fm-bg': '#FFFFFF',
-  '--fm-bg-elevated': '#F8FAFC',
-  '--fm-surface-card': '#FFFFFF',
-  '--fm-surface-hover': '#F1F5F9',
-  '--fm-header-bg': 'rgba(255, 255, 255, 0.95)',
-  '--fm-player-bg': '#F8FAFC',
-  '--fm-text': '#0F172A',
-  '--fm-text-muted': '#64748B',
-  '--fm-accent': '#FF0000',
-  '--fm-accent-fg': '#FFFFFF',
-  '--fm-accent-rgb': '255, 0, 0',
-  '--fm-accent-subtle': 'rgba(255, 0, 0, 0.12)',
-  '--fm-accent-border': 'rgba(255, 0, 0, 0.35)',
-  '--fm-glass': '#F8FAFC',
-  '--fm-glass-strong': '#FFFFFF',
-  '--fm-glass-border': 'rgba(15, 23, 42, 0.08)',
-  '--fm-glass-highlight': 'rgba(255, 255, 255, 1)',
-  '--fm-glass-blur': '12px',
-  '--fm-glass-sat': '100%',
-  '--fm-glass-sheen': '0.5',
-  '--fm-orb-1': 'rgba(255, 0, 0, 0.06)',
-  '--fm-orb-2': 'rgba(255, 60, 60, 0.04)',
-  '--fm-orb-opacity': '0.2',
-  '--fm-input-bg': '#F1F5F9',
-  '--fm-chip-bg': '#F1F5F9',
-  '--fm-chip-text': '#0F172A',
-  '--fm-chip-border': 'rgba(15, 23, 42, 0.08)',
-};
-
-const midnightLimeVars: Record<string, string> = {
-  '--fm-bg': '#09090E',
-  '--fm-bg-elevated': 'rgba(22, 23, 32, 0.72)',
-  '--fm-surface-card': 'rgba(255, 255, 255, 0.06)',
-  '--fm-surface-hover': 'rgba(255, 255, 255, 0.10)',
-  '--fm-header-bg': 'rgba(9, 9, 14, 0.75)',
-  '--fm-player-bg': 'rgba(20, 21, 30, 0.85)',
-  '--fm-text': '#FFFFFF',
-  '--fm-text-muted': '#B4B6C7',
-  '--fm-accent': '#B9F36A',
-  '--fm-accent-fg': '#0C1207',
-  '--fm-accent-rgb': '185, 243, 106',
-  '--fm-accent-subtle': 'rgba(185, 243, 106, 0.16)',
-  '--fm-accent-border': 'rgba(185, 243, 106, 0.38)',
-  '--fm-glass': 'rgba(255, 255, 255, 0.065)',
-  '--fm-glass-strong': 'rgba(20, 21, 30, 0.78)',
-  '--fm-glass-border': 'rgba(255, 255, 255, 0.14)',
-  '--fm-glass-highlight': 'rgba(255, 255, 255, 0.24)',
-  '--fm-glass-blur': '24px',
-  '--fm-glass-sat': '185%',
-  '--fm-glass-sheen': '1',
-  '--fm-orb-1': 'rgba(185, 243, 106, 0.16)',
-  '--fm-orb-2': 'rgba(94, 129, 244, 0.15)',
-  '--fm-orb-opacity': '1',
-  '--fm-input-bg': 'rgba(255, 255, 255, 0.06)',
-  '--fm-chip-bg': 'rgba(255, 255, 255, 0.08)',
-  '--fm-chip-text': '#FFFFFF',
-  '--fm-chip-border': 'rgba(255, 255, 255, 0.12)',
-};
-
-const auroraCyanVars: Record<string, string> = {
-  '--fm-bg': '#07101F',
-  '--fm-bg-elevated': 'rgba(14, 29, 52, 0.74)',
-  '--fm-surface-card': 'rgba(186, 230, 253, 0.06)',
-  '--fm-surface-hover': 'rgba(186, 230, 253, 0.12)',
-  '--fm-header-bg': 'rgba(7, 16, 31, 0.75)',
-  '--fm-player-bg': 'rgba(10, 22, 42, 0.85)',
-  '--fm-text': '#F8FAFC',
-  '--fm-text-muted': '#A6BDD8',
-  '--fm-accent': '#38BDF8',
-  '--fm-accent-fg': '#041423',
-  '--fm-accent-rgb': '56, 189, 248',
-  '--fm-accent-subtle': 'rgba(56, 189, 248, 0.16)',
-  '--fm-accent-border': 'rgba(56, 189, 248, 0.38)',
-  '--fm-glass': 'rgba(186, 230, 253, 0.08)',
-  '--fm-glass-strong': 'rgba(10, 22, 42, 0.80)',
-  '--fm-glass-border': 'rgba(186, 230, 253, 0.16)',
-  '--fm-glass-highlight': 'rgba(224, 242, 254, 0.28)',
-  '--fm-glass-blur': '24px',
-  '--fm-glass-sat': '185%',
-  '--fm-glass-sheen': '1',
-  '--fm-orb-1': 'rgba(56, 189, 248, 0.20)',
-  '--fm-orb-2': 'rgba(45, 212, 191, 0.15)',
-  '--fm-orb-opacity': '1',
-  '--fm-input-bg': 'rgba(186, 230, 253, 0.07)',
-  '--fm-chip-bg': 'rgba(186, 230, 253, 0.08)',
-  '--fm-chip-text': '#F8FAFC',
-  '--fm-chip-border': 'rgba(186, 230, 253, 0.14)',
-};
-
-const obsidianRoseVars: Record<string, string> = {
-  '--fm-bg': '#110A11',
-  '--fm-bg-elevated': 'rgba(34, 19, 32, 0.74)',
-  '--fm-surface-card': 'rgba(255, 228, 235, 0.06)',
-  '--fm-surface-hover': 'rgba(255, 228, 235, 0.12)',
-  '--fm-header-bg': 'rgba(17, 10, 17, 0.75)',
-  '--fm-player-bg': 'rgba(28, 15, 26, 0.85)',
-  '--fm-text': '#FFF8FA',
-  '--fm-text-muted': '#CEB6C2',
-  '--fm-accent': '#FB7185',
-  '--fm-accent-fg': '#1C060B',
-  '--fm-accent-rgb': '251, 113, 133',
-  '--fm-accent-subtle': 'rgba(251, 113, 133, 0.18)',
-  '--fm-accent-border': 'rgba(251, 113, 133, 0.38)',
-  '--fm-glass': 'rgba(255, 228, 235, 0.07)',
-  '--fm-glass-strong': 'rgba(28, 15, 26, 0.82)',
-  '--fm-glass-border': 'rgba(255, 220, 230, 0.15)',
-  '--fm-glass-highlight': 'rgba(255, 230, 238, 0.25)',
-  '--fm-glass-blur': '24px',
-  '--fm-glass-sat': '185%',
-  '--fm-glass-sheen': '1',
-  '--fm-orb-1': 'rgba(251, 113, 133, 0.20)',
-  '--fm-orb-2': 'rgba(244, 114, 182, 0.13)',
-  '--fm-orb-opacity': '1',
-  '--fm-input-bg': 'rgba(255, 228, 235, 0.07)',
-  '--fm-chip-bg': 'rgba(255, 228, 235, 0.08)',
-  '--fm-chip-text': '#FFF8FA',
-  '--fm-chip-border': 'rgba(255, 220, 230, 0.14)',
-};
-
-const appleLiquidGlassVars: Record<string, string> = {
-  '--fm-bg': '#000000',
-  '--fm-bg-elevated': 'rgba(24, 24, 27, 0.62)',
-  '--fm-surface-card': 'rgba(255, 255, 255, 0.055)',
-  '--fm-surface-hover': 'rgba(255, 255, 255, 0.11)',
-  '--fm-header-bg': 'rgba(10, 10, 12, 0.56)',
-  '--fm-player-bg': 'rgba(18, 18, 22, 0.62)',
-  '--fm-text': '#FFFFFF',
-  '--fm-text-muted': '#A1A1AA',
-  '--fm-accent': '#F5F5F7',
-  '--fm-accent-fg': '#0A0A0C',
-  '--fm-accent-rgb': '245, 245, 247',
-  '--fm-accent-subtle': 'rgba(255, 255, 255, 0.15)',
-  '--fm-accent-border': 'rgba(255, 255, 255, 0.44)',
-  '--fm-ambient-top': '#0B0B0D',
-  '--fm-ambient-mid': '#040405',
-  '--fm-glass': 'rgba(255, 255, 255, 0.065)',
-  '--fm-glass-strong': 'rgba(22, 22, 26, 0.68)',
-  '--fm-glass-border': 'rgba(255, 255, 255, 0.22)',
-  '--fm-glass-highlight': 'rgba(255, 255, 255, 0.54)',
-  '--fm-glass-blur': '42px',
-  '--fm-glass-sat': '195%',
-  '--fm-glass-sheen': '1.3',
-  '--fm-orb-1': 'rgba(255, 255, 255, 0.0)',
-  '--fm-orb-2': 'rgba(255, 255, 255, 0.0)',
-  '--fm-orb-opacity': '0',
-  '--fm-input-bg': 'rgba(255, 255, 255, 0.065)',
-  '--fm-chip-bg': 'rgba(255, 255, 255, 0.075)',
-  '--fm-chip-text': '#FFFFFF',
-  '--fm-chip-border': 'rgba(255, 255, 255, 0.20)',
-};
-
-const amberVinylVars: Record<string, string> = {
-  '--fm-bg': '#110E0A',
-  '--fm-bg-elevated': 'rgba(34, 27, 19, 0.75)',
-  '--fm-surface-card': 'rgba(255, 243, 214, 0.06)',
-  '--fm-surface-hover': 'rgba(255, 243, 214, 0.12)',
-  '--fm-header-bg': 'rgba(17, 14, 10, 0.75)',
-  '--fm-player-bg': 'rgba(26, 21, 15, 0.85)',
-  '--fm-text': '#FFFBF2',
-  '--fm-text-muted': '#CFC2AE',
-  '--fm-accent': '#FBBF24',
-  '--fm-accent-fg': '#1A1203',
-  '--fm-accent-rgb': '251, 191, 36',
-  '--fm-accent-subtle': 'rgba(251, 191, 36, 0.18)',
-  '--fm-accent-border': 'rgba(251, 191, 36, 0.38)',
-  '--fm-glass': 'rgba(255, 243, 214, 0.07)',
-  '--fm-glass-strong': 'rgba(26, 21, 15, 0.82)',
-  '--fm-glass-border': 'rgba(255, 236, 194, 0.15)',
-  '--fm-glass-highlight': 'rgba(255, 244, 214, 0.24)',
-  '--fm-glass-blur': '24px',
-  '--fm-glass-sat': '185%',
-  '--fm-glass-sheen': '1',
-  '--fm-orb-1': 'rgba(251, 191, 36, 0.18)',
-  '--fm-orb-2': 'rgba(249, 115, 22, 0.14)',
-  '--fm-orb-opacity': '1',
-  '--fm-input-bg': 'rgba(255, 243, 214, 0.07)',
-  '--fm-chip-bg': 'rgba(255, 243, 214, 0.08)',
-  '--fm-chip-text': '#FFFBF2',
-  '--fm-chip-border': 'rgba(255, 236, 194, 0.14)',
-};
-
-export const THEMES: ThemeConfig[] = [
-  {
-    id: 'apple-liquid-glass',
-    name: 'Apple Liquid Glass',
-    subtitle: 'True neutral optical glass with crisp specular edge highlights and artwork depth',
-    category: 'glass-dark',
-    isLight: false,
-    previewSwatches: ['#000000', '#18181B', '#F5F5F7'],
-    colors: appleLiquidGlassVars,
-    vars: appleLiquidGlassVars,
-  },
-  {
-    id: 'oled-dynamic',
-    name: 'True OLED Material You',
-    subtitle: 'Pitch-black #000000 canvas with neutral platinum and album accents',
-    category: 'dark',
-    isLight: false,
-    previewSwatches: ['#000000', '#141416', '#F5F5F7'],
-    colors: oledDynamicVars,
-    vars: oledDynamicVars,
-  },
-  {
-    id: 'yt-dark',
-    name: 'YouTube Music Dark',
-    subtitle: 'Authentic deep black and opaque card surfaces with YouTube red',
-    category: 'dark',
-    isLight: false,
-    previewSwatches: ['#030303', '#212121', '#FF0000'],
-    colors: ytDarkVars,
-    vars: ytDarkVars,
-  },
-  {
-    id: 'ios-glass-dark',
-    name: 'iOS Glass Dark',
-    subtitle: 'Deep obsidian with high-translucency frosted glass and glowing orbs',
-    category: 'glass-dark',
-    isLight: false,
-    previewSwatches: ['#0A0B10', '#1A1B24', '#007AFF'],
-    colors: iosGlassDarkVars,
-    vars: iosGlassDarkVars,
-  },
-  {
-    id: 'ios-glass-light',
-    name: 'iOS Glass Light',
-    subtitle: 'Apple Music translucent frosted glass over soft daylight background',
-    category: 'glass-light',
-    isLight: true,
-    previewSwatches: ['#EBF0F7', '#FFFFFF', '#007AFF'],
-    colors: iosGlassLightVars,
-    vars: iosGlassLightVars,
-  },
-  {
-    id: 'modern-light',
-    name: 'Modern Daylight',
-    subtitle: 'Clean, high-contrast, distraction-free daylight mode',
-    category: 'light',
-    isLight: true,
-    previewSwatches: ['#FFFFFF', '#F8FAFC', '#FF0000'],
-    colors: modernLightVars,
-    vars: modernLightVars,
-  },
-  {
-    id: 'midnight-lime',
-    name: 'Midnight Lime',
-    subtitle: 'Deep obsidian glass with electric lime accent',
-    category: 'dark',
-    isLight: false,
-    previewSwatches: ['#0B0B10', '#1E2420', '#B9F36A'],
-    colors: midnightLimeVars,
-    vars: midnightLimeVars,
-  },
-  {
-    id: 'aurora-cyan',
-    name: 'Aurora Glass',
-    subtitle: 'Deep twilight slate glass with glacier cyan',
-    category: 'dark',
-    isLight: false,
-    previewSwatches: ['#07101F', '#10223A', '#38BDF8'],
-    colors: auroraCyanVars,
-    vars: auroraCyanVars,
-  },
-  {
-    id: 'obsidian-rose',
-    name: 'Velvet Rose',
-    subtitle: 'Smoked plum glass with warm rose-coral highlights',
-    category: 'dark',
-    isLight: false,
-    previewSwatches: ['#120B12', '#261522', '#FB7185'],
-    colors: obsidianRoseVars,
-    vars: obsidianRoseVars,
-  },
-  {
-    id: 'amber-vinyl',
-    name: 'Amber Vinyl',
-    subtitle: 'Warm espresso studio glass with golden amber tone',
-    category: 'dark',
-    isLight: false,
-    previewSwatches: ['#120F0B', '#251E15', '#FBBF24'],
-    colors: amberVinylVars,
-    vars: amberVinylVars,
-  },
-];
+export const THEMES: ThemeConfig[] = SOFT_THEMES.map((t) => ({
+  ...t,
+  colors: t.vars,
+}));
 
 /* ==========================================================================
    Storage Keys
@@ -761,26 +354,15 @@ function safeSetStorageItem(key: string, value: string): boolean {
   }
 }
 
+export function mapLegacyThemeId(raw: string | null | undefined): BaseThemeId {
+  return softMapLegacyThemeId(raw);
+}
+
+export const normalizeThemeId = mapLegacyThemeId;
+
 function normalizeLegacyThemeId(raw: string | null | undefined): BaseThemeId | null {
   if (!raw || typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (trimmed === 'ios-frost') return 'ios-glass-light';
-  if (trimmed === 'clean-light') return 'modern-light';
-  const androidMap: Record<string, BaseThemeId> = {
-    LIQUID_GLASS: 'apple-liquid-glass',
-    OLED_DYNAMIC: 'oled-dynamic',
-    YT_DARK: 'yt-dark',
-    IOS_GLASS_DARK: 'ios-glass-dark',
-    IOS_GLASS_LIGHT: 'ios-glass-light',
-    MODERN_LIGHT: 'modern-light',
-    MIDNIGHT_LIME: 'midnight-lime',
-    AURORA_CYAN: 'aurora-cyan',
-    OBSIDIAN_ROSE: 'obsidian-rose',
-    AMBER_VINYL: 'amber-vinyl',
-  };
-  if (androidMap[trimmed]) return androidMap[trimmed];
-  if (THEMES.some((t) => t.id === trimmed)) return trimmed as BaseThemeId;
-  return null;
+  return softMapLegacyThemeId(raw);
 }
 
 let hasRunStorageMigrations = false;
@@ -792,29 +374,16 @@ export function runStorageMigrations(): void {
   hasRunStorageMigrations = true;
   try {
     const rawTheme = localStorage.getItem(STORAGE_KEYS.THEME);
-    if (!localStorage.getItem(STORAGE_KEYS.OLED_MIGRATED)) {
-      localStorage.setItem(STORAGE_KEYS.OLED_MIGRATED, '1');
-      if (!rawTheme || rawTheme === 'yt-dark') {
-        localStorage.setItem(STORAGE_KEYS.THEME, 'oled-dynamic');
+    if (rawTheme) {
+      const migrated = softMapLegacyThemeId(rawTheme);
+      if (migrated !== rawTheme) {
+        localStorage.setItem(STORAGE_KEYS.THEME, migrated);
       }
+      softSaveStoredTheme(migrated);
     }
-    if (!localStorage.getItem(STORAGE_KEYS.AMOLED_DEFAULT_MIGRATED)) {
-      localStorage.setItem(STORAGE_KEYS.AMOLED_DEFAULT_MIGRATED, '1');
-      const cur = localStorage.getItem(STORAGE_KEYS.THEME);
-      if (!cur || cur === 'apple-liquid-glass' || cur === 'LIQUID_GLASS' || cur === 'yt-dark') {
-        localStorage.setItem(STORAGE_KEYS.THEME, 'oled-dynamic');
-      }
-      const curLyricsTheme = localStorage.getItem('fm_lyrics_theme_v1');
-      if (!curLyricsTheme || curLyricsTheme === 'liquid-glass') {
-        localStorage.setItem('fm_lyrics_theme_v1', 'amoled');
-      }
-    }
-    const currentTheme = localStorage.getItem(STORAGE_KEYS.THEME);
-    if (currentTheme === 'ios-frost' || currentTheme === 'clean-light') {
-      const normalized = normalizeLegacyThemeId(currentTheme);
-      if (normalized) {
-        localStorage.setItem(STORAGE_KEYS.THEME, normalized);
-      }
+    const curLyricsTheme = localStorage.getItem('fm_lyrics_theme_v1');
+    if (!curLyricsTheme || curLyricsTheme === 'liquid-glass') {
+      localStorage.setItem('fm_lyrics_theme_v1', 'amoled');
     }
     if (localStorage.getItem(STORAGE_KEYS.SCHEMA_VERSION) !== CURRENT_STORAGE_SCHEMA_VERSION) {
       localStorage.setItem(STORAGE_KEYS.SCHEMA_VERSION, CURRENT_STORAGE_SCHEMA_VERSION);
@@ -825,37 +394,26 @@ export function runStorageMigrations(): void {
 runStorageMigrations();
 
 /* ==========================================================================
-   Theme & Accent Persistence & Application Logic
+   Theme & Accent Persistence & Application Logic (Delegated to Soft Themes)
    ========================================================================== */
 
 const DEFAULT_ACCENT_CONFIG: AccentConfig = {
   mode: 'dynamic',
-  presetId: 'platinum',
+  presetId: 'sage',
 };
 
 export function getStoredTheme(): BaseThemeId {
   try {
     runStorageMigrations();
-    const val = localStorage.getItem(STORAGE_KEYS.THEME) as string | null;
-    if (!localStorage.getItem(STORAGE_KEYS.OLED_MIGRATED)) {
-      localStorage.setItem(STORAGE_KEYS.OLED_MIGRATED, '1');
-      if (!val || val === 'yt-dark') {
-        safeSetStorageItem(STORAGE_KEYS.THEME, 'oled-dynamic');
-        return 'oled-dynamic';
-      }
-    }
-    const normalized = normalizeLegacyThemeId(val);
-    if (normalized) return normalized;
+    return softLoadStoredTheme();
   } catch {}
-  return 'oled-dynamic';
+  return 'SOFT_CHARCOAL';
 }
 
-export function setStoredTheme(themeId: BaseThemeId): void {
-  try {
-    localStorage.setItem(STORAGE_KEYS.OLED_MIGRATED, '1');
-    localStorage.setItem(STORAGE_KEYS.AMOLED_DEFAULT_MIGRATED, '1');
-  } catch {}
-  safeSetStorageItem(STORAGE_KEYS.THEME, themeId);
+export function setStoredTheme(themeId: ThemeId | string): void {
+  const safeId = softMapLegacyThemeId(themeId);
+  softSaveStoredTheme(safeId);
+  safeSetStorageItem(STORAGE_KEYS.THEME, safeId);
 }
 
 export const loadStoredTheme = getStoredTheme;
@@ -871,9 +429,11 @@ export function getStoredAccent(): AccentConfig {
           ? parsed.mode
           : 'dynamic';
         const resolvedPreset =
-          typeof parsed.presetId === 'string' && CURATED_ACCENTS.some((a) => a.id === parsed.presetId)
+          typeof parsed.presetId === 'string' &&
+          (ACCENT_PRESETS.some((a) => a.id === parsed.presetId) ||
+            CURATED_ACCENTS.some((a) => a.id === parsed.presetId))
             ? parsed.presetId
-            : 'platinum';
+            : 'sage';
         const customHex =
           typeof parsed.customHex === 'string' && hexToRgb(parsed.customHex)
             ? parsed.customHex
@@ -893,7 +453,9 @@ export function setStoredAccent(accent: AccentConfig): void {
   safeSetStorageItem(STORAGE_KEYS.ACCENT, JSON.stringify(accent));
   if (typeof document !== 'undefined') {
     if (accent.mode === 'preset' && accent.presetId) {
-      const found = CURATED_ACCENTS.find((a) => a.id === accent.presetId);
+      const found =
+        ACCENT_PRESETS.find((a) => a.id === accent.presetId) ||
+        CURATED_ACCENTS.find((a) => a.id === accent.presetId);
       if (found) applyAccentToDocument(found.hex);
     } else if (accent.mode === 'custom' && accent.customHex) {
       applyAccentToDocument(accent.customHex);
@@ -904,7 +466,7 @@ export function setStoredAccent(accent: AccentConfig): void {
 export function applyAccentToDocument(hex: string): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  const rgb = hexToRgb(hex) || { r: 255, g: 0, b: 0 };
+  const rgb = hexToRgb(hex) || { r: 184, g: 201, b: 169 };
   const fg = getAccessibleFgColor(hex);
 
   root.style.setProperty('--fm-accent', hex);
@@ -916,48 +478,28 @@ export function applyAccentToDocument(hex: string): void {
 }
 
 export function applyThemeToDocument(
-  themeId: BaseThemeId,
+  themeId: ThemeId | string,
   accentHexOverride?: string
 ): ThemeConfig {
-  let normalizedId: BaseThemeId = normalizeLegacyThemeId(themeId) || THEMES[0].id;
-  const theme = THEMES.find((t) => t.id === normalizedId) || THEMES[0];
+  const safeId = softMapLegacyThemeId(themeId);
+  let resolvedAccent = accentHexOverride;
 
-  if (typeof document !== 'undefined') {
-    const root = document.documentElement;
-    root.setAttribute('data-theme', theme.id);
-
-    // Apply 24 tokens from base theme
-    Object.entries(theme.vars).forEach(([key, value]) => {
-      root.style.setProperty(key, value);
-    });
-
-    // Determine and apply active accent
-    if (accentHexOverride) {
-      applyAccentToDocument(accentHexOverride);
-    } else {
-      const storedAccent = getStoredAccent();
-      if (storedAccent.mode === 'custom' && storedAccent.customHex) {
-        applyAccentToDocument(storedAccent.customHex);
-      } else if (storedAccent.mode === 'preset' && storedAccent.presetId) {
-        const found = CURATED_ACCENTS.find((a) => a.id === storedAccent.presetId);
-        if (found) {
-          applyAccentToDocument(found.hex);
-        } else {
-          applyAccentToDocument(theme.vars['--fm-accent']);
-        }
+  if (!resolvedAccent) {
+    const storedAccent = getStoredAccent();
+    if (storedAccent.mode === 'custom' && storedAccent.customHex) {
+      resolvedAccent = storedAccent.customHex;
+    } else if (storedAccent.mode === 'preset' && storedAccent.presetId) {
+      const found =
+        ACCENT_PRESETS.find((a) => a.id === storedAccent.presetId) ||
+        CURATED_ACCENTS.find((a) => a.id === storedAccent.presetId);
+      if (found) {
+        resolvedAccent = found.hex;
       }
-    }
-
-    if (theme.isLight) {
-      root.classList.remove('dark');
-      root.classList.add('light');
-    } else {
-      root.classList.remove('light');
-      root.classList.add('dark');
     }
   }
 
-  return theme;
+  const applied = softApplyThemeToDocument(safeId, resolvedAccent);
+  return { ...applied, colors: applied.vars };
 }
 
 /* ==========================================================================
@@ -1415,7 +957,7 @@ export function buildBackupPayload(params: {
   likedTracks: Track[];
   playlists: UserPlaylist[];
   downloadedTracks: Track[];
-  theme: BaseThemeId;
+  theme: ThemeId;
   accent?: AccentConfig;
   customization?: PlayerCustomization;
   listeningHistory?: Track[];
@@ -1435,7 +977,7 @@ export function buildBackupPayload(params: {
     resumePositions: params.resumePositions ?? loadResumePositions(),
     searchHistory: params.searchHistory ?? loadSearchHistory(),
     settings: {
-      theme: params.theme,
+      theme: softMapLegacyThemeId(params.theme),
       accent: params.accent || getStoredAccent(),
       customization: params.customization,
     },
@@ -1505,7 +1047,7 @@ export function parseBackupJson(rawText: string): FmMusicBackup {
     : [];
 
   const theme: BaseThemeId =
-    normalizeLegacyThemeId(parsed?.settings?.theme) || 'oled-dynamic';
+    normalizeLegacyThemeId(parsed?.settings?.theme) || 'SOFT_CHARCOAL';
 
   let accent: AccentConfig | undefined = undefined;
   if (parsed?.settings?.accent && typeof parsed.settings.accent === 'object') {
@@ -2346,4 +1888,89 @@ export function getTopListenedArtists(
     .sort((a, b) => b.score - a.score)
     .slice(0, safeLimit)
     .map((entry) => entry.label);
+}
+
+/* ==========================================================================
+   Disliked Tracks & Custom LRC Lyrics Storage (Android Parity)
+   ========================================================================== */
+
+const DISLIKED_TRACKS_KEY = 'fm_disliked_track_ids_v1';
+const CUSTOM_LYRICS_KEY = 'fm_custom_lyrics_v1';
+
+export function loadDislikedTrackIds(): string[] {
+  if (typeof localStorage === 'undefined') return [];
+  return readStringArrayKey(DISLIKED_TRACKS_KEY);
+}
+
+export function isTrackDisliked(trackId: string): boolean {
+  const clean = trackId.trim();
+  if (!clean) return false;
+  return loadDislikedTrackIds().includes(clean);
+}
+
+export function toggleDislikeTrack(trackId: string): boolean {
+  const clean = trackId.trim();
+  if (!clean) return false;
+  const current = loadDislikedTrackIds();
+  const exists = current.includes(clean);
+  const next = exists ? current.filter((id) => id !== clean) : [clean, ...current];
+  if (typeof localStorage !== 'undefined') {
+    writeStringArrayKey(DISLIKED_TRACKS_KEY, next);
+    emitTasteChanged();
+  }
+  return !exists;
+}
+
+function readCustomLyricsMap(): Record<string, string> {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(CUSTOM_LYRICS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'string' && v.trim().length > 0) {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeCustomLyricsMap(map: Record<string, string>): void {
+  if (typeof localStorage === 'undefined') return;
+  safeSetStorageItem(CUSTOM_LYRICS_KEY, JSON.stringify(map));
+}
+
+export function getCustomLyrics(trackId: string): string | null {
+  const clean = trackId.trim();
+  if (!clean) return null;
+  const map = readCustomLyricsMap();
+  return typeof map[clean] === 'string' ? map[clean] : null;
+}
+
+export function saveCustomLyrics(trackId: string, lrc: string): void {
+  const clean = trackId.trim();
+  if (!clean) return;
+  const map = readCustomLyricsMap();
+  const normalized = String(lrc ?? '').replace(/\r\n/g, '\n').trim();
+  if (!normalized) {
+    delete map[clean];
+  } else {
+    map[clean] = normalized;
+  }
+  writeCustomLyricsMap(map);
+}
+
+export function clearCustomLyrics(trackId: string): void {
+  const clean = trackId.trim();
+  if (!clean) return;
+  const map = readCustomLyricsMap();
+  if (clean in map) {
+    delete map[clean];
+    writeCustomLyricsMap(map);
+  }
 }

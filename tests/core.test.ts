@@ -706,8 +706,15 @@ describe('libraryStore, lyricsService, and inAppPlayerManager', () => {
     storage.clear();
     const store = await import('../src/services/libraryStore');
     store.runStorageMigrations();
-    store.setStoredTheme('apple-liquid-glass');
-    assert.equal(store.getStoredTheme(), 'apple-liquid-glass');
+    store.setStoredTheme('SOFT_CHARCOAL');
+    assert.equal(store.getStoredTheme(), 'SOFT_CHARCOAL');
+
+    // Legacy theme IDs migrate cleanly to Soft Themes
+    assert.equal(store.mapLegacyThemeId('apple-liquid-glass'), 'SOFT_CHARCOAL');
+    assert.equal(store.mapLegacyThemeId('ios-glass-light'), 'SOFT_MIST');
+    assert.equal(store.mapLegacyThemeId('oled-dynamic'), 'AMOLED_SOFT');
+    assert.equal(store.THEMES.length, 9);
+    assert.equal(store.THEMES.some((t) => (t.id as string) === 'apple-liquid-glass'), false);
 
     const trackA = {
       id: 't-a',
@@ -746,7 +753,7 @@ describe('libraryStore, lyricsService, and inAppPlayerManager', () => {
         },
       ],
       downloadedTracks: [],
-      theme: 'apple-liquid-glass',
+      theme: 'SOFT_CHARCOAL',
       listeningHistory: [trackA],
       playCounts: { 't-a': 3 },
     });
@@ -932,10 +939,33 @@ describe('libraryStore, lyricsService, and inAppPlayerManager', () => {
     }
   });
 
-  it('defaults to AMOLED (oled-dynamic) theme and parses LyricsPlus synced lines in fetchLyricsBundle', async () => {
+  it('defaults to SOFT_CHARCOAL theme and parses LyricsPlus synced lines in fetchLyricsBundle', async () => {
     storage.clear();
-    const { getStoredTheme } = await import('../src/services/libraryStore');
-    assert.equal(getStoredTheme(), 'oled-dynamic');
+    const {
+      getStoredTheme,
+      loadDislikedTrackIds,
+      toggleDislikeTrack,
+      isTrackDisliked,
+      getCustomLyrics,
+      saveCustomLyrics,
+      clearCustomLyrics,
+    } = await import('../src/services/libraryStore');
+    assert.equal(getStoredTheme(), 'SOFT_CHARCOAL');
+
+    // Dislike & custom lyrics storage roundtrip
+    assert.deepEqual(loadDislikedTrackIds(), []);
+    assert.equal(isTrackDisliked('trk-1'), false);
+    assert.equal(toggleDislikeTrack('trk-1'), true);
+    assert.equal(isTrackDisliked('trk-1'), true);
+    assert.deepEqual(loadDislikedTrackIds(), ['trk-1']);
+    assert.equal(toggleDislikeTrack('trk-1'), false);
+    assert.equal(isTrackDisliked('trk-1'), false);
+
+    assert.equal(getCustomLyrics('trk-1'), null);
+    saveCustomLyrics('trk-1', '[00:05.00] Hello world');
+    assert.equal(getCustomLyrics('trk-1'), '[00:05.00] Hello world');
+    clearCustomLyrics('trk-1');
+    assert.equal(getCustomLyrics('trk-1'), null);
 
     const { fetchLyricsBundle } = await import('../src/services/musicBackendCore');
     const originalFetch = globalThis.fetch;

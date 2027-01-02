@@ -168,7 +168,9 @@ fun ConnectedTrackMoreSheet(
     onOpenEqualizer: () -> Unit,
     onOpenTempoPitch: () -> Unit,
     onOpenSleepTimer: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onPlayNext: (() -> Unit)? = null,
+    onAddToQueue: (() -> Unit)? = null
 ) {
     val palette = LocalAppPalette.current
     val componentShapes = LocalComponentShapes.current
@@ -182,63 +184,101 @@ fun ConnectedTrackMoreSheet(
         albumSubtitle,
         track.durationFormatted,
         palette.textMuted,
+        onPlayNext,
+        onAddToQueue,
         onViewArtist,
         onViewAlbum,
         onSongDetails
     ) {
-        listOf(
-            ExpressiveMenuItem(
-                title = "View artist",
-                subtitle = artistSubtitle,
-                icon = {
-                    PersonProfileIcon(
-                        modifier = Modifier.size(20.dp),
-                        tint = LocalContentColor.current
+        buildList {
+            if (onPlayNext != null) {
+                add(
+                    ExpressiveMenuItem(
+                        title = "Play next",
+                        subtitle = "Insert after current track",
+                        icon = {
+                            NextIcon(
+                                modifier = Modifier.size(20.dp),
+                                tint = LocalContentColor.current
+                            )
+                        },
+                        onClick = onPlayNext
                     )
-                },
-                trailing = {
-                    ChevronRightIcon(
-                        modifier = Modifier.size(16.dp),
-                        tint = palette.textMuted
+                )
+            }
+            if (onAddToQueue != null) {
+                add(
+                    ExpressiveMenuItem(
+                        title = "Add to queue",
+                        subtitle = "Append to Up Next",
+                        icon = {
+                            QueueMusicIcon(
+                                modifier = Modifier.size(20.dp),
+                                tint = LocalContentColor.current
+                            )
+                        },
+                        onClick = onAddToQueue
                     )
-                },
-                onClick = onViewArtist
-            ),
-            ExpressiveMenuItem(
-                title = "View album",
-                subtitle = albumSubtitle,
-                icon = {
-                    PinDiscIcon(
-                        modifier = Modifier.size(19.dp),
-                        tint = LocalContentColor.current
-                    )
-                },
-                trailing = {
-                    ChevronRightIcon(
-                        modifier = Modifier.size(16.dp),
-                        tint = palette.textMuted
-                    )
-                },
-                onClick = onViewAlbum
-            ),
-            ExpressiveMenuItem(
-                title = "Song details",
-                subtitle = track.durationFormatted,
-                icon = {
-                    TrackInfoIcon(
-                        modifier = Modifier.size(20.dp),
-                        tint = LocalContentColor.current
-                    )
-                },
-                trailing = {
-                    ChevronRightIcon(
-                        modifier = Modifier.size(16.dp),
-                        tint = palette.textMuted
-                    )
-                },
-                onClick = onSongDetails
+                )
+            }
+            add(
+                ExpressiveMenuItem(
+                    title = "View artist",
+                    subtitle = artistSubtitle,
+                    icon = {
+                        PersonProfileIcon(
+                            modifier = Modifier.size(20.dp),
+                            tint = LocalContentColor.current
+                        )
+                    },
+                    trailing = {
+                        ChevronRightIcon(
+                            modifier = Modifier.size(16.dp),
+                            tint = palette.textMuted
+                        )
+                    },
+                    onClick = onViewArtist
+                )
             )
-        )
+            add(
+                ExpressiveMenuItem(
+                    title = "View album",
+                    subtitle = albumSubtitle,
+                    icon = {
+                        PinDiscIcon(
+                            modifier = Modifier.size(19.dp),
+                            tint = LocalContentColor.current
+                        )
+                    },
+                    trailing = {
+                        ChevronRightIcon(
+                            modifier = Modifier.size(16.dp),
+                            tint = palette.textMuted
+                        )
+                    },
+                    onClick = onViewAlbum
+                )
+            )
+            add(
+                ExpressiveMenuItem(
+                    title = "Song details",
+                    subtitle = track.durationFormatted,
+                    icon = {
+                        TrackInfoIcon(
+                            modifier = Modifier.size(20.dp),
+                            tint = LocalContentColor.current
+                        )
+                    },
+                    trailing = {
+                        ChevronRightIcon(
+                            modifier = Modifier.size(16.dp),
+                            tint = palette.textMuted
+                        )
+                    },
+                    onClick = onSongDetails
+                )
+            )
+        }
     }
 
     val libraryItems = remember(

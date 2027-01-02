@@ -32,6 +32,68 @@ interface WorkerEnv {
   PAGES_ORIGIN?: string;
   SPOTIFY_CLIENT_ID?: string;
   SPOTIFY_CLIENT_SECRET?: string;
+  SPONSOR_BANNER_JSON?: string;
+}
+
+type SponsorBannerResponse =
+  | { enabled: false }
+  | {
+      enabled: true;
+      title: string;
+      subtitle?: string;
+      imageUrl?: string;
+      ctaLabel?: string;
+      targetUrl: string;
+    };
+
+function isValidHttpsUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('https://')) return false;
+  try {
+    return new URL(trimmed).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function parseSponsorBannerConfig(raw?: string): SponsorBannerResponse {
+  if (typeof raw !== 'string') return { enabled: false };
+  const trimmed = raw.trim();
+  if (!trimmed) return { enabled: false };
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { enabled: false };
+    }
+    if (parsed.enabled !== true) {
+      return { enabled: false };
+    }
+    const title = typeof parsed.title === 'string' ? parsed.title.trim() : '';
+    const targetUrl = typeof parsed.targetUrl === 'string' ? parsed.targetUrl.trim() : '';
+    if (!title || !isValidHttpsUrl(targetUrl)) {
+      return { enabled: false };
+    }
+    const subtitle =
+      typeof parsed.subtitle === 'string' && parsed.subtitle.trim()
+        ? parsed.subtitle.trim()
+        : undefined;
+    const imageUrl = isValidHttpsUrl(parsed.imageUrl) ? parsed.imageUrl.trim() : undefined;
+    const ctaLabel =
+      typeof parsed.ctaLabel === 'string' && parsed.ctaLabel.trim()
+        ? parsed.ctaLabel.trim()
+        : undefined;
+    return {
+      enabled: true,
+      title,
+      subtitle,
+      imageUrl,
+      ctaLabel,
+      targetUrl,
+    };
+  } catch {
+    return { enabled: false };
+  }
 }
 
 const CORS_HEADERS: Record<string, string> = {
@@ -533,6 +595,11 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
   if (path === '/api/releases/catalog') {
     const catalog = await fetchReleaseCatalog(defaultRepo, appVersion);
     return jsonResponse(catalog);
+  }
+
+  if (path === '/api/sponsor-banner' && request.method === 'GET') {
+    const payload = parseSponsorBannerConfig(env.SPONSOR_BANNER_JSON);
+    return jsonResponse(payload, 200, { 'Cache-Control': 'public, max-age=300' });
   }
 
   if (path === '/api/download-apk') {

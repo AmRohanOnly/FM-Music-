@@ -68,7 +68,9 @@ import {
 } from './services/libraryStore';
 import {
   applyDynamicPaletteToDocument,
+  applyThemeToDocument as applySoftThemeToDocument,
   extractArtworkPalette,
+  loadStoredTheme as loadSoftStoredTheme,
 } from './services/dynamicColorExtractor';
 import {
   AppUpdateCheckResult,
@@ -86,6 +88,7 @@ import { DiscoveredLocalFolder, LibraryView } from './components/LibraryView';
 import { SearchView } from './components/SearchView';
 import { DesktopNavSidebar } from './components/DesktopNavSidebar';
 import { DesktopTopHeader } from './components/DesktopTopHeader';
+import { DirectSponsorBanner } from './components/DirectSponsorBanner';
 import type { SearchMode } from './components/SearchModeToggle';
 import type { SpotifyMode, TrackWithSource } from './components/SpotifySuggestionsSection';
 import {
@@ -707,10 +710,11 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [showDiagnostics]);
 
-  // Apply base theme & glass customization variables
+  // Apply base theme & soft customization variables
   useEffect(() => {
     applyThemeToDocument(themeId);
     applyGlassCustomizationToDocument(customization);
+    applySoftThemeToDocument(loadSoftStoredTheme());
   }, [
     themeId,
     accentConfig,
@@ -1753,8 +1757,10 @@ export function App() {
           />
         )}
 
-      <main className={`relative flex-1 min-h-0 overflow-hidden ${!isElectron ? 'fm-safe-top md:pt-0' : ''}`}>
-        {currentTab === 'home' && (
+      <main className={`relative flex-1 min-h-0 flex flex-col overflow-hidden ${!isElectron ? 'fm-safe-top md:pt-0' : ''}`}>
+        {!(showNowPlaying && playerState.currentTrack) && <DirectSponsorBanner />}
+        <div className="relative flex-1 min-h-0 overflow-hidden">
+          {currentTab === 'home' && (
           <HomeView
             catalogTracks={homeDiscoveryTracks}
             isLoadingHome={isLoadingHomeDiscovery}
@@ -1889,6 +1895,7 @@ export function App() {
             onClearHistory={handleClearHistory}
           />
         )}
+        </div>
       </main>
       </div>
 

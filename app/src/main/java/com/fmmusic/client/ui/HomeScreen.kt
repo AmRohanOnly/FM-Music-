@@ -176,7 +176,9 @@ fun HomeScreen(
     floatingTopBar: Boolean = true,
     onOpenWrapped: (() -> Unit)? = null,
     onRefresh: (() -> Unit)? = null,
-    isRefreshing: Boolean = false
+    isRefreshing: Boolean = false,
+    swipeSongGesture: Boolean = true,
+    onPlayNext: ((MusicTrack) -> Unit)? = null
 ) {
     val palette = LocalAppPalette.current
     val haptics = LocalAppHaptics.current
@@ -422,7 +424,10 @@ fun HomeScreen(
                             track = track,
                             isActive = activeTrackId == track.id,
                             onClick = { onPlayTrack(track, localTracks) },
-                            onMoreClick = { onOpenTrackOptions(track) }
+                            onMoreClick = { onOpenTrackOptions(track) },
+                            swipeEnabled = swipeSongGesture,
+                            onPlayNext = { onPlayNext?.invoke(track) ?: onEnqueueTrack(track) },
+                            onEnqueue = { onEnqueueTrack(track) }
                         )
                     }
                 }
@@ -1389,7 +1394,10 @@ fun HomeScreen(
                                         track = track,
                                         isActive = activeTrackId == track.id,
                                         onClick = { onPlayTrack(track, quickPicks) },
-                                        onMoreClick = { onOpenTrackOptions(track) }
+                                        onMoreClick = { onOpenTrackOptions(track) },
+                                        swipeEnabled = swipeSongGesture,
+                                        onPlayNext = { onPlayNext?.invoke(track) ?: onEnqueueTrack(track) },
+                                        onEnqueue = { onEnqueueTrack(track) }
                                     )
                                 }
                             }
@@ -1497,7 +1505,10 @@ fun HomeScreen(
                                         track = track,
                                         isActive = activeTrackId == track.id,
                                         onClick = { onPlayTrack(track, listOf(track)) },
-                                        onMoreClick = { onOpenTrackOptions(track) }
+                                        onMoreClick = { onOpenTrackOptions(track) },
+                                        swipeEnabled = swipeSongGesture,
+                                        onPlayNext = { onPlayNext?.invoke(track) ?: onEnqueueTrack(track) },
+                                        onEnqueue = { onEnqueueTrack(track) }
                                     )
                                 }
                             }
@@ -2224,51 +2235,60 @@ private fun CompactTrendingRow(
     track: MusicTrack,
     isActive: Boolean,
     onClick: () -> Unit,
-    onMoreClick: () -> Unit
+    onMoreClick: () -> Unit,
+    swipeEnabled: Boolean = true,
+    onPlayNext: (() -> Unit)? = null,
+    onEnqueue: (() -> Unit)? = null
 ) {
     val palette = LocalAppPalette.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    SwipeSongRow(
+        enabled = swipeEnabled && (onPlayNext != null || onEnqueue != null),
+        onSwipeRight = onPlayNext,
+        onSwipeLeft = onEnqueue
     ) {
-        TrackArtworkImage(
-            url = track.resolvedThumbnailUrl,
-            contentDescription = track.title,
-            modifier = Modifier.size(56.dp),
-            cornerRadius = 12.dp
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isActive) palette.accent else palette.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            val tag = if (track.isPodcast) "Episode" else track.vibe
-            Text(
-                text = "${track.artist} • $tag • ${track.durationFormatted}",
-                fontSize = 12.sp,
-                color = palette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = FmTabularNumberStyle
-            )
-        }
-        Box(
+        Row(
             modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onMoreClick),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            MoreVertIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)
+            TrackArtworkImage(
+                url = track.resolvedThumbnailUrl,
+                contentDescription = track.title,
+                modifier = Modifier.size(56.dp),
+                cornerRadius = 12.dp
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isActive) palette.accent else palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                val tag = if (track.isPodcast) "Episode" else track.vibe
+                Text(
+                    text = "${track.artist} • $tag • ${track.durationFormatted}",
+                    fontSize = 12.sp,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = FmTabularNumberStyle
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onMoreClick),
+                contentAlignment = Alignment.Center
+            ) {
+                MoreVertIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)
+            }
         }
     }
 }

@@ -3,7 +3,319 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
-  /* Apple Liquid Glass Theme */
+  /* ========================================================================
+     Soft Dark Themes (4) — Android v1.0.115 Parity
+     ======================================================================== */
+  [data-theme='SOFT_CHARCOAL'] {
+    --fm-bg: #141416;
+    --fm-bg-elevated: #242429;
+    --fm-surface-card: #1D1D21;
+    --fm-surface-hover: #2A2A30;
+    --fm-header-bg: rgba(20, 20, 22, 0.94);
+    --fm-sidebar-bg: rgba(22, 22, 26, 0.98);
+    --fm-sidebar-border: rgba(255, 255, 255, 0.08);
+    --fm-player-bg: #1D1D21;
+    --fm-text: #EDEDE8;
+    --fm-text-muted: #A1A19C;
+    --fm-accent: #B8C9A9;
+    --fm-accent-fg: #141911;
+    --fm-accent-rgb: 184, 201, 169;
+    --fm-accent-subtle: rgba(184, 201, 169, 0.16);
+    --fm-accent-border: rgba(184, 201, 169, 0.40);
+    --fm-ambient-top: #1D1D21;
+    --fm-ambient-mid: #141416;
+    --fm-glass: #1D1D21;
+    --fm-glass-strong: #242429;
+    --fm-glass-border: rgba(255, 255, 255, 0.08);
+    --fm-glass-highlight: rgba(255, 255, 255, 0.09);
+    --fm-glass-blur: 12px;
+    --fm-glass-sat: 105%;
+    --fm-glass-sheen: 0.3;
+    --fm-orb-1: rgba(255, 255, 255, 0.0);
+    --fm-orb-2: rgba(255, 255, 255, 0.0);
+    --fm-orb-opacity: 0;
+    --fm-input-bg: #1B1B1F;
+    --fm-chip-bg: #1D1D21;
+    --fm-chip-text: #EDEDE8;
+    --fm-chip-border: rgba(255, 255, 255, 0.08);
+  }
+
+  [data-theme='SOFT_COCOA'] {
+    --fm-bg: #181413;
+    --fm-bg-elevated: #2B2421;
+    --fm-surface-card: #231D1B;
+    --fm-surface-hover: #332B28;
+    --fm-header-bg: rgba(24, 20, 19, 0.94);
+    --fm-sidebar-bg: rgba(27, 22, 21, 0.98);
+    --fm-sidebar-border: rgba(240, 224, 210, 0.09);
+    --fm-player-bg: #231D1B;
+    --fm-text: #F0E8E2;
+    --fm-text-muted: #AE9E94;
+    --fm-accent: #D4B499;
+    --fm-accent-fg: #1C150F;
+    --fm-accent-rgb: 212, 180, 153;
+    --fm-accent-subtle: rgba(212, 180, 153, 0.16);
+    --fm-accent-border: rgba(212, 180, 153, 0.40);
+    --fm-ambient-top: #231D1B;
+    --fm-ambient-mid: #181413;
+    --fm-glass: #231D1B;
+    --fm-glass-strong: #2B2421;
+    --fm-glass-border: rgba(240, 224, 210, 0.09);
+    --fm-glass-highlight: rgba(240, 224, 210, 0.10);
+    --fm-glass-blur: 12px;
+    --fm-glass-sat: 105%;
+    --fm-glass-sheen: 0.3;
+    --fm-orb-1: rgba(255, 255, 255, 0.0);
+    --fm-orb-2: rgba(255, 255, 255, 0.0);
+    --fm-orb-opacity: 0;
+    --fm-input-bg: #201A18;
+    --fm-chip-bg: #231D1B;
+    --fm-chip-text: #F0E8E2;
+    --fm-chip-border: rgba(240, 224, 210, 0.09);
+  }
+
+  [data-theme='SOFT_SLATE'] {
+    --fm-bg: #12151A;
+    --fm-bg-elevated: #222833;
+    --fm-surface-card: #1B2028;
+    --fm-surface-hover: #2A313E;
+    --fm-header-bg: rgba(18, 21, 26, 0.94);
+    --fm-sidebar-bg: rgba(20, 24, 30, 0.98);
+    --fm-sidebar-border: rgba(210, 225, 245, 0.09);
+    --fm-player-bg: #1B2028;
+    --fm-text: #E9EEF4;
+    --fm-text-muted: #96A3B3;
+    --fm-accent: #A3BDD4;
+    --fm-accent-fg: #0F1820;
+    --fm-accent-rgb: 163, 189, 212;
+    --fm-accent-subtle: rgba(163, 189, 212, 0.16);
+    --fm-accent-border: rgba(163, 189, 212, 0.40);
+    --fm-ambient-top: #1B2028;
+    --fm-ambient-mid: #12151A;
+    --fm-glass: #1B2028;
+    --fm-glass-strong: #222833;
+    --fm-glass-border: rgba(210, 225, 245, 0.09);
+    --fm-glass-highlight: rgba(210, 225, 245, 0.10);
+    --fm-glass-blur: 12px;
+    --fm-glass-sat: 105%;
+    --fm-glass-sheen: 0.3;
+    --fm-orb-1: rgba(255, 255, 255, 0.0);
+    --fm-orb-2: rgba(255, 255, 255, 0.0);
+    --fm-orb-opacity: 0;
+    --fm-input-bg: #181D24;
+    --fm-chip-bg: #1B2028;
+    --fm-chip-text: #E9EEF4;
+    --fm-chip-border: rgba(210, 225, 245, 0.09);
+  }
+
+  [data-theme='AMOLED_SOFT'] {
+    --fm-bg: #000000;
+    --fm-bg-elevated: #18181B;
+    --fm-surface-card: #111113;
+    --fm-surface-hover: #222226;
+    --fm-header-bg: rgba(0, 0, 0, 0.94);
+    --fm-sidebar-bg: rgba(9, 9, 11, 0.98);
+    --fm-sidebar-border: rgba(255, 255, 255, 0.09);
+    --fm-player-bg: #111113;
+    --fm-text: #F2F2F4;
+    --fm-text-muted: #9E9EA6;
+    --fm-accent: #C8C8CE;
+    --fm-accent-fg: #111113;
+    --fm-accent-rgb: 200, 200, 206;
+    --fm-accent-subtle: rgba(200, 200, 206, 0.16);
+    --fm-accent-border: rgba(200, 200, 206, 0.40);
+    --fm-ambient-top: #111113;
+    --fm-ambient-mid: #000000;
+    --fm-glass: #111113;
+    --fm-glass-strong: #18181B;
+    --fm-glass-border: rgba(255, 255, 255, 0.09);
+    --fm-glass-highlight: rgba(255, 255, 255, 0.10);
+    --fm-glass-blur: 12px;
+    --fm-glass-sat: 105%;
+    --fm-glass-sheen: 0.3;
+    --fm-orb-1: rgba(255, 255, 255, 0.0);
+    --fm-orb-2: rgba(255, 255, 255, 0.0);
+    --fm-orb-opacity: 0;
+    --fm-input-bg: #111113;
+    --fm-chip-bg: #111113;
+    --fm-chip-text: #F2F2F4;
+    --fm-chip-border: rgba(255, 255, 255, 0.09);
+  }
+
+  /* ========================================================================
+     Soft Light Themes (5) — Android v1.0.115 Parity
+     ======================================================================== */
+  [data-theme='SOFT_CREAM'] {
+    --fm-bg: #F6F4EE;
+    --fm-bg-elevated: #FFFFFF;
+    --fm-surface-card: #ECE8DF;
+    --fm-surface-hover: #E3DED3;
+    --fm-header-bg: rgba(246, 244, 238, 0.94);
+    --fm-sidebar-bg: rgba(242, 239, 231, 0.98);
+    --fm-sidebar-border: rgba(38, 36, 32, 0.10);
+    --fm-player-bg: #ECE8DF;
+    --fm-text: #262420;
+    --fm-text-muted: #625E55;
+    --fm-accent: #5D734F;
+    --fm-accent-fg: #FFFFFF;
+    --fm-accent-rgb: 93, 115, 79;
+    --fm-accent-subtle: rgba(93, 115, 79, 0.14);
+    --fm-accent-border: rgba(93, 115, 79, 0.36);
+    --fm-ambient-top: #ECE8DF;
+    --fm-ambient-mid: #F6F4EE;
+    --fm-glass: #ECE8DF;
+    --fm-glass-strong: #FFFFFF;
+    --fm-glass-border: rgba(38, 36, 32, 0.10);
+    --fm-glass-highlight: rgba(255, 255, 255, 0.65);
+    --fm-glass-blur: 12px;
+    --fm-glass-sat: 105%;
+    --fm-glass-sheen: 0.3;
+    --fm-orb-1: rgba(255, 255, 255, 0.0);
+    --fm-orb-2: rgba(255, 255, 255, 0.0);
+    --fm-orb-opacity: 0;
+    --fm-input-bg: #ECE8DF;
+    --fm-chip-bg: #ECE8DF;
+    --fm-chip-text: #262420;
+    --fm-chip-border: rgba(38, 36, 32, 0.10);
+  }
+
+  [data-theme='SOFT_SAGE'] {
+    --fm-bg: #EFF3EE;
+    --fm-bg-elevated: #FAFDF9;
+    --fm-surface-card: #E3EAE1;
+    --fm-surface-hover: #D8E2D5;
+    --fm-header-bg: rgba(239, 243, 238, 0.94);
+    --fm-sidebar-bg: rgba(233, 239, 231, 0.98);
+    --fm-sidebar-border: rgba(28, 37, 31, 0.10);
+    --fm-player-bg: #E3EAE1;
+    --fm-text: #1C251F;
+    --fm-text-muted: #536358;
+    --fm-accent: #3E6B52;
+    --fm-accent-fg: #FFFFFF;
+    --fm-accent-rgb: 62, 107, 82;
+    --fm-accent-subtle: rgba(62, 107, 82, 0.14);
+    --fm-accent-border: rgba(62, 107, 82, 0.36);
+    --fm-ambient-top: #E3EAE1;
+    --fm-ambient-mid: #EFF3EE;
+    --fm-glass: #E3EAE1;
+    --fm-glass-strong: #FAFDF9;
+    --fm-glass-border: rgba(28, 37, 31, 0.10);
+    --fm-glass-highlight: rgba(255, 255, 255, 0.65);
+    --fm-glass-blur: 12px;
+    --fm-glass-sat: 105%;
+    --fm-glass-sheen: 0.3;
+    --fm-orb-1: rgba(255, 255, 255, 0.0);
+    --fm-orb-2: rgba(255, 255, 255, 0.0);
+    --fm-orb-opacity: 0;
+    --fm-input-bg: #E3EAE1;
+    --fm-chip-bg: #E3EAE1;
+    --fm-chip-text: #1C251F;
+    --fm-chip-border: rgba(28, 37, 31, 0.10);
+  }
+
+  [data-theme='SOFT_LAVENDER'] {
+    --fm-bg: #F3F0F7;
+    --fm-bg-elevated: #FCFAFF;
+    --fm-surface-card: #E8E3F0;
+    --fm-surface-hover: #DDD6E8;
+    --fm-header-bg: rgba(243, 240, 247, 0.94);
+    --fm-sidebar-bg: rgba(238, 234, 244, 0.98);
+    --fm-sidebar-border: rgba(35, 30, 46, 0.10);
+    --fm-player-bg: #E8E3F0;
+    --fm-text: #231E2E;
+    --fm-text-muted: #5E566E;
+    --fm-accent: #6B5491;
+    --fm-accent-fg: #FFFFFF;
+    --fm-accent-rgb: 107, 84, 145;
+    --fm-accent-subtle: rgba(107, 84, 145, 0.14);
+    --fm-accent-border: rgba(107, 84, 145, 0.36);
+    --fm-ambient-top: #E8E3F0;
+    --fm-ambient-mid: #F3F0F7;
+    --fm-glass: #E8E3F0;
+    --fm-glass-strong: #FCFAFF;
+    --fm-glass-border: rgba(35, 30, 46, 0.10);
+    --fm-glass-highlight: rgba(255, 255, 255, 0.65);
+    --fm-glass-blur: 12px;
+    --fm-glass-sat: 105%;
+    --fm-glass-sheen: 0.3;
+    --fm-orb-1: rgba(255, 255, 255, 0.0);
+    --fm-orb-2: rgba(255, 255, 255, 0.0);
+    --fm-orb-opacity: 0;
+    --fm-input-bg: #E8E3F0;
+    --fm-chip-bg: #E8E3F0;
+    --fm-chip-text: #231E2E;
+    --fm-chip-border: rgba(35, 30, 46, 0.10);
+  }
+
+  [data-theme='SOFT_ROSE'] {
+    --fm-bg: #F8F0F0;
+    --fm-bg-elevated: #FFFAFA;
+    --fm-surface-card: #EFE4E4;
+    --fm-surface-hover: #E6D8D8;
+    --fm-header-bg: rgba(248, 240, 240, 0.94);
+    --fm-sidebar-bg: rgba(244, 234, 234, 0.98);
+    --fm-sidebar-border: rgba(43, 31, 33, 0.10);
+    --fm-player-bg: #EFE4E4;
+    --fm-text: #2B1F21;
+    --fm-text-muted: #6B5659;
+    --fm-accent: #8F515B;
+    --fm-accent-fg: #FFFFFF;
+    --fm-accent-rgb: 143, 81, 91;
+    --fm-accent-subtle: rgba(143, 81, 91, 0.14);
+    --fm-accent-border: rgba(143, 81, 91, 0.36);
+    --fm-ambient-top: #EFE4E4;
+    --fm-ambient-mid: #F8F0F0;
+    --fm-glass: #EFE4E4;
+    --fm-glass-strong: #FFFAFA;
+    --fm-glass-border: rgba(43, 31, 33, 0.10);
+    --fm-glass-highlight: rgba(255, 255, 255, 0.65);
+    --fm-glass-blur: 12px;
+    --fm-glass-sat: 105%;
+    --fm-glass-sheen: 0.3;
+    --fm-orb-1: rgba(255, 255, 255, 0.0);
+    --fm-orb-2: rgba(255, 255, 255, 0.0);
+    --fm-orb-opacity: 0;
+    --fm-input-bg: #EFE4E4;
+    --fm-chip-bg: #EFE4E4;
+    --fm-chip-text: #2B1F21;
+    --fm-chip-border: rgba(43, 31, 33, 0.10);
+  }
+
+  [data-theme='SOFT_MIST'] {
+    --fm-bg: #EEF3F7;
+    --fm-bg-elevated: #F9FCFF;
+    --fm-surface-card: #E2EAF1;
+    --fm-surface-hover: #D6E1EB;
+    --fm-header-bg: rgba(238, 243, 247, 0.94);
+    --fm-sidebar-bg: rgba(232, 239, 245, 0.98);
+    --fm-sidebar-border: rgba(27, 36, 44, 0.10);
+    --fm-player-bg: #E2EAF1;
+    --fm-text: #1B242C;
+    --fm-text-muted: #526270;
+    --fm-accent: #446684;
+    --fm-accent-fg: #FFFFFF;
+    --fm-accent-rgb: 68, 102, 132;
+    --fm-accent-subtle: rgba(68, 102, 132, 0.14);
+    --fm-accent-border: rgba(68, 102, 132, 0.36);
+    --fm-ambient-top: #E2EAF1;
+    --fm-ambient-mid: #EEF3F7;
+    --fm-glass: #E2EAF1;
+    --fm-glass-strong: #F9FCFF;
+    --fm-glass-border: rgba(27, 36, 44, 0.10);
+    --fm-glass-highlight: rgba(255, 255, 255, 0.65);
+    --fm-glass-blur: 12px;
+    --fm-glass-sat: 105%;
+    --fm-glass-sheen: 0.3;
+    --fm-orb-1: rgba(255, 255, 255, 0.0);
+    --fm-orb-2: rgba(255, 255, 255, 0.0);
+    --fm-orb-opacity: 0;
+    --fm-input-bg: #E2EAF1;
+    --fm-chip-bg: #E2EAF1;
+    --fm-chip-text: #1B242C;
+    --fm-chip-border: rgba(27, 36, 44, 0.10);
+  }
+
+  /* Apple Liquid Glass Theme (legacy fallback) */
   [data-theme='apple-liquid-glass'] {
     --fm-bg: #000000;
     --fm-bg-elevated: rgba(24, 24, 27, 0.62);

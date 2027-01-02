@@ -20,6 +20,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.ui.geometry.CornerRadius
@@ -69,16 +70,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -2601,6 +2606,7 @@ fun ProfileSettingsSheet(
                                 val usedFrac = (usedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0.02f, 1f)
                                 val cacheFrac = (cacheBytes.toFloat() / totalBytes.toFloat()).coerceIn(0.01f, usedFrac)
                                 val wifiOnlyDl by app.wifiOnlyDownloads.collectAsState()
+                                val smartWifiCache by app.smartWifiCacheEnabled.collectAsState()
 
                                 SettingsSectionCard(title = "Storage") {
                                     Row(
@@ -2663,6 +2669,21 @@ fun ProfileSettingsSheet(
                                         Switch(
                                             checked = wifiOnlyDl,
                                             onCheckedChange = { app.setWifiOnlyDownloads(it) },
+                                            colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Smart Wi-Fi Pre-Cache", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                            Text("Keep Top 20 & liked songs ready offline on Wi-Fi", fontSize = 11.sp, color = palette.textSecondary)
+                                        }
+                                        Switch(
+                                            checked = smartWifiCache,
+                                            onCheckedChange = { app.setSmartWifiCacheEnabled(it) },
                                             colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
                                         )
                                     }
@@ -3705,7 +3726,22 @@ fun UpNextQueueSheet(
     onDismiss: () -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val haptics = LocalAppHaptics.current
+    val density = LocalDensity.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val itemStepPx = with(density) { 64.dp.toPx() }
+    var draggingIndex by remember { mutableStateOf<Int?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val currentQueueLastIndex by rememberUpdatedState(state.queue.lastIndex)
+    val currentOnMoveQueueItem by rememberUpdatedState(onMoveQueueItem)
+    val queueKeys = remember(state.queue) {
+        val seen = mutableMapOf<String, Int>()
+        state.queue.map { track ->
+            val occ = seen[track.id] ?: 0
+            seen[track.id] = occ + 1
+            "q_${track.id}_$occ"
+        }
+    }
     val queueTrackIds = remember(state.queue) {
         state.queue.mapTo(mutableSetOf()) { it.id }
     }
@@ -3813,18 +3849,38 @@ fun UpNextQueueSheet(
 
             itemsIndexed(
                 items = state.queue,
-                key = { idx, track -> "q_${idx}_${track.id}" },
+                key = { idx, track -> queueKeys.getOrElse(idx) { "q_${idx}_${track.id}" } },
                 contentType = { _, _ -> "queue_track" }
             ) { idx, track ->
                 val isCurrent = idx == state.queueIndex
+                val isDragging = draggingIndex == idx
+                val itemKey = queueKeys.getOrElse(idx) { "q_${idx}_${track.id}" }
+                val currentIdx by rememberUpdatedState(idx)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .zIndex(if (isDragging) 1f else 0f)
+                        .graphicsLayer {
+                            translationY = if (isDragging) dragOffsetY else 0f
+                            scaleX = if (isDragging) 1.02f else 1f
+                            scaleY = if (isDragging) 1.02f else 1f
+                            shadowElevation = if (isDragging) 14f else 0f
+                        }
                         .clip(RoundedCornerShape(14.dp))
-                        .background(if (isCurrent) palette.accentContainer else palette.surfaceCard)
+                        .background(
+                            when {
+                                isDragging -> palette.surfaceElevated
+                                isCurrent -> palette.accentContainer
+                                else -> palette.surfaceCard
+                            }
+                        )
                         .border(
                             1.dp,
-                            if (isCurrent) palette.accent.copy(alpha = 0.45f) else palette.borderSubtle,
+                            when {
+                                isDragging -> palette.accent.copy(alpha = 0.72f)
+                                isCurrent -> palette.accent.copy(alpha = 0.45f)
+                                else -> palette.borderSubtle
+                            },
                             RoundedCornerShape(14.dp)
                         )
                         .clickable { onPlayQueueIndex(idx) }
@@ -3837,10 +3893,51 @@ fun UpNextQueueSheet(
                             tint = palette.accent
                         )
                     } else {
-                        DragHandleIcon(
-                            modifier = Modifier.size(16.dp),
-                            tint = palette.textMuted
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .pointerInput(itemKey, itemStepPx) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            draggingIndex = currentIdx
+                                            dragOffsetY = 0f
+                                            haptics.perform(HapticEvent.DRAG_START)
+                                        },
+                                        onDragEnd = {
+                                            draggingIndex = null
+                                            dragOffsetY = 0f
+                                        },
+                                        onDragCancel = {
+                                            draggingIndex = null
+                                            dragOffsetY = 0f
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            val activeDragIdx = draggingIndex ?: return@detectVerticalDragGestures
+                                            change.consume()
+                                            dragOffsetY += dragAmount
+                                            if (dragOffsetY > itemStepPx && activeDragIdx < currentQueueLastIndex) {
+                                                val targetIdx = activeDragIdx + 1
+                                                currentOnMoveQueueItem(activeDragIdx, targetIdx)
+                                                draggingIndex = targetIdx
+                                                dragOffsetY -= itemStepPx
+                                                haptics.perform(HapticEvent.DRAG_SNAP)
+                                            } else if (dragOffsetY < -itemStepPx && activeDragIdx > 0) {
+                                                val targetIdx = activeDragIdx - 1
+                                                currentOnMoveQueueItem(activeDragIdx, targetIdx)
+                                                draggingIndex = targetIdx
+                                                dragOffsetY += itemStepPx
+                                                haptics.perform(HapticEvent.DRAG_SNAP)
+                                            }
+                                        }
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            DragHandleIcon(
+                                modifier = Modifier.size(16.dp),
+                                tint = if (isDragging) palette.accent else palette.textMuted
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     TrackArtworkImage(

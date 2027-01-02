@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.Virtualizer
+import android.net.Uri
+import android.os.Build
 import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -650,9 +652,16 @@ object ArtworkPaletteCache {
             }
         }
         if (urlString.startsWith("content://") || urlString.startsWith("file://")) {
+            if (urlString.startsWith("content://") && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val thumbnail = runCatching {
+                    val resolver = com.fmmusic.client.MusicApplication.instance.contentResolver
+                    resolver.loadThumbnail(Uri.parse(urlString), android.util.Size(256, 256), null)
+                }.getOrNull()
+                if (thumbnail != null) return thumbnail
+            }
             return runCatching {
                 val resolver = com.fmmusic.client.MusicApplication.instance.contentResolver
-                val uri = android.net.Uri.parse(urlString)
+                val uri = Uri.parse(urlString)
                 val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 resolver.openInputStream(uri)?.use { input ->
                     BitmapFactory.decodeStream(input, null, boundsOpts)

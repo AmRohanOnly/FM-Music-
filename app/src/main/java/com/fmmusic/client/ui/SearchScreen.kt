@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fmmusic.client.MusicApplication
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.SearchMode
 
@@ -100,10 +102,15 @@ fun SearchScreen(
     recentSearchedTracks: List<MusicTrack> = emptyList(),
     onClearRecentSearches: (() -> Unit)? = null,
     onClearRecentSearchTracks: (() -> Unit)? = null,
-    onRecordRecentSearchTrack: ((MusicTrack) -> Unit)? = null
+    onRecordRecentSearchTrack: ((MusicTrack) -> Unit)? = null,
+    swipeSongGesture: Boolean = true,
+    onPlayNext: ((MusicTrack) -> Unit)? = null,
+    onEnqueueTrack: ((MusicTrack) -> Unit)? = null
 ) {
     val palette = LocalAppPalette.current
     val haptics = LocalAppHaptics.current
+    val context = LocalContext.current
+    val appSafe = context.applicationContext as? MusicApplication
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
@@ -859,70 +866,87 @@ fun SearchScreen(
             items(results, key = { "srch_${it.id}" }, contentType = { "track_row" }) { track ->
                 val isLiked = favorites.contains(track.id)
                 val isActive = track.id == activeTrackId
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            haptics.perform(HapticEvent.PRESS)
-                            onRecordRecentSearchTrack?.invoke(track)
-                            onPlayTrack(track, listOf(track))
+                SwipeSongRow(
+                    enabled = swipeSongGesture,
+                    onSwipeRight = {
+                        when {
+                            onPlayNext != null -> onPlayNext(track)
+                            onEnqueueTrack != null -> onEnqueueTrack(track)
+                            else -> appSafe?.playbackManager?.playNext(track)
                         }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    },
+                    onSwipeLeft = {
+                        when {
+                            onEnqueueTrack != null -> onEnqueueTrack(track)
+                            else -> appSafe?.playbackManager?.enqueueTrack(track)
+                        }
+                    }
                 ) {
-                    TrackArtworkImage(
-                        url = track.resolvedThumbnailUrl,
-                        contentDescription = track.title,
-                        modifier = Modifier.size(56.dp),
-                        cornerRadius = 12.dp
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isActive) palette.accent else palette.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "${track.artist} • ${track.durationFormatted}",
-                            fontSize = 12.sp,
-                            color = palette.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = FmTabularNumberStyle
-                        )
-                    }
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
+                            .fillMaxWidth()
                             .clickable {
                                 haptics.perform(HapticEvent.PRESS)
-                                onToggleFavorite(track)
-                            },
-                        contentAlignment = Alignment.Center
+                                onRecordRecentSearchTrack?.invoke(track)
+                                onPlayTrack(track, listOf(track))
+                            }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        HeartIcon(
-                            modifier = Modifier.size(18.dp),
-                            tint = if (isLiked) palette.accent else palette.textMuted,
-                            isFilled = isLiked
+                        TrackArtworkImage(
+                            url = track.resolvedThumbnailUrl,
+                            contentDescription = track.title,
+                            modifier = Modifier.size(56.dp),
+                            cornerRadius = 12.dp
                         )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                haptics.perform(HapticEvent.PRESS)
-                                onOpenTrackOptions(track)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        MoreVertIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isActive) palette.accent else palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${track.artist} • ${track.durationFormatted}",
+                                fontSize = 12.sp,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = FmTabularNumberStyle
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptics.perform(HapticEvent.PRESS)
+                                    onToggleFavorite(track)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            HeartIcon(
+                                modifier = Modifier.size(18.dp),
+                                tint = if (isLiked) palette.accent else palette.textMuted,
+                                isFilled = isLiked
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptics.perform(HapticEvent.PRESS)
+                                    onOpenTrackOptions(track)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MoreVertIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)
+                        }
                     }
                 }
             }

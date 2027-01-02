@@ -46,6 +46,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Immutable
 import androidx.media3.common.util.UnstableApi
@@ -292,6 +293,10 @@ class MusicApplication : Application() {
     private val mutableWifiOnlyDownloads = MutableStateFlow(false)
     val wifiOnlyDownloads = mutableWifiOnlyDownloads.asStateFlow()
 
+    private val mutableSmartWifiCacheEnabled = MutableStateFlow(false)
+    val smartWifiCacheEnabled = mutableSmartWifiCacheEnabled.asStateFlow()
+    private val smartWifiPreCacheRunning = AtomicBoolean(false)
+
     private val mutableStreamingQuality = MutableStateFlow("HIGH")
     val streamingQuality = mutableStreamingQuality.asStateFlow()
 
@@ -311,7 +316,7 @@ class MusicApplication : Application() {
     private val mutableLyricsFontScale = MutableStateFlow("LARGE")
     val lyricsFontScale = mutableLyricsFontScale.asStateFlow()
 
-    private val mutableLyricsAlign = MutableStateFlow("LEFT")
+    private val mutableLyricsAlign = MutableStateFlow("CENTER")
     val lyricsAlign = mutableLyricsAlign.asStateFlow()
 
     private val mutableStartupTab = MutableStateFlow("HOME")
@@ -490,6 +495,7 @@ class MusicApplication : Application() {
         runCatching { mutableArtworkShape.value = prefs.getString(PREF_ARTWORK_SHAPE, "ROUNDED_SQUARE") ?: "ROUNDED_SQUARE" }
         runCatching { mutableFontScaleMode.value = prefs.getString(PREF_FONT_SCALE_MODE, "DEFAULT") ?: "DEFAULT" }
         runCatching { mutableWifiOnlyDownloads.value = prefs.getBoolean(PREF_WIFI_ONLY_DOWNLOADS, false) }
+        runCatching { mutableSmartWifiCacheEnabled.value = prefs.getBoolean(PREF_SMART_WIFI_CACHE, false) }
         runCatching { mutableStreamingQuality.value = prefs.getString(PREF_STREAMING_QUALITY, "HIGH") ?: "HIGH" }
         runCatching { mutableDownloadQuality.value = prefs.getString(PREF_DOWNLOAD_QUALITY, "VERY_HIGH") ?: "VERY_HIGH" }
         runCatching { mutableResumeOnLaunch.value = prefs.getBoolean(PREF_RESUME_ON_LAUNCH, true) }
@@ -528,7 +534,7 @@ class MusicApplication : Application() {
         }
         runCatching { mutableHapticFeedbackEnabled.value = prefs.getBoolean(PREF_HAPTIC_FEEDBACK, true) }
         runCatching { mutableLyricsFontScale.value = prefs.getString(PREF_LYRICS_FONT_SCALE, "LARGE") ?: "LARGE" }
-        runCatching { mutableLyricsAlign.value = prefs.getString(PREF_LYRICS_ALIGN, "LEFT") ?: "LEFT" }
+        runCatching { mutableLyricsAlign.value = prefs.getString(PREF_LYRICS_ALIGN, "CENTER") ?: "CENTER" }
         runCatching { mutableStartupTab.value = prefs.getString(PREF_STARTUP_TAB, "HOME") ?: "HOME" }
         runCatching { mutableShowContinueListening.value = prefs.getBoolean(PREF_SHOW_CONTINUE_LISTENING, true) }
         runCatching { mutableShowPersonalMixes.value = prefs.getBoolean(PREF_SHOW_PERSONAL_MIXES, true) }
@@ -1546,6 +1552,34 @@ class MusicApplication : Application() {
         prefs.edit().putBoolean(PREF_WIFI_ONLY_DOWNLOADS, enabled).apply()
     }
 
+    fun setSmartWifiCacheEnabled(enabled: Boolean) {
+        mutableSmartWifiCacheEnabled.value = enabled
+        prefs.edit().putBoolean(PREF_SMART_WIFI_CACHE, enabled).apply()
+        if (enabled) {
+            runSmartWifiPreCacheIfEligible()
+        }
+    }
+
+    fun runSmartWifiPreCacheIfEligible() {
+        if (!mutableSmartWifiCacheEnabled.value) return
+        if (!smartWifiPreCacheRunning.compareAndSet(false, true)) return
+        appScope.launch(Dispatchers.IO) {
+            try {
+                if (!mutableSmartWifiCacheEnabled.value || !isOnUnmeteredNetwork()) return@launch
+                val targets = (favoriteTracks.value.values + listeningHistory.value)
+                    .distinctBy { it.id }
+                    .filter { it.id.isNotBlank() && !hasLocalDownload(it.id) }
+                    .take(20)
+                if (targets.isNotEmpty()) {
+                    downloadAllTracks(targets)
+                }
+            } catch (_: Exception) {
+            } finally {
+                smartWifiPreCacheRunning.set(false)
+            }
+        }
+    }
+
     fun setStreamingQuality(quality: String) {
         val clean = if (quality in listOf("LOW", "NORMAL", "HIGH", "VERY_HIGH")) quality else "HIGH"
         mutableStreamingQuality.value = clean
@@ -1584,7 +1618,7 @@ class MusicApplication : Application() {
     }
 
     fun setLyricsAlign(align: String) {
-        val clean = if (align in listOf("LEFT", "CENTER")) align else "LEFT"
+        val clean = if (align in listOf("LEFT", "CENTER")) align else "CENTER"
         mutableLyricsAlign.value = clean
         prefs.edit().putString(PREF_LYRICS_ALIGN, clean).apply()
     }
@@ -1868,6 +1902,7 @@ class MusicApplication : Application() {
             put("slimBottomNav", mutableSlimBottomNav.value)
             put("floatingTopBar", mutableFloatingTopBar.value)
             put("swipeSongGesture", mutableSwipeSongGesture.value)
+            put("smartWifiCacheEnabled", mutableSmartWifiCacheEnabled.value)
             put("playerActionsAtBottom", mutablePlayerActionsAtBottom.value)
             put("densityScale", mutableDensityScale.value)
             put("appFont", mutableAppFont.value)
@@ -2205,6 +2240,9 @@ class MusicApplication : Application() {
             }
             if (s.has("swipeSongGesture")) {
                 setSwipeSongGesture(s.optBoolean("swipeSongGesture", mutableSwipeSongGesture.value))
+            }
+            if (s.has("smartWifiCacheEnabled")) {
+                setSmartWifiCacheEnabled(s.optBoolean("smartWifiCacheEnabled", mutableSmartWifiCacheEnabled.value))
             }
             if (s.has("playerActionsAtBottom")) {
                 setPlayerActionsAtBottom(s.optBoolean("playerActionsAtBottom", mutablePlayerActionsAtBottom.value))
@@ -3067,6 +3105,7 @@ class MusicApplication : Application() {
         private const val PREF_RECENT_SEARCHES = "pref_recent_searches_v1"
         private const val PREF_RECENT_SEARCHED_TRACKS = "pref_recent_searched_tracks_v1"
         private const val PREF_WIFI_ONLY_DOWNLOADS = "pref_wifi_only_downloads_v1"
+        private const val PREF_SMART_WIFI_CACHE = "pref_smart_wifi_cache_v1"
         private const val PREF_STREAMING_QUALITY = "pref_streaming_quality_v1"
         private const val PREF_DOWNLOAD_QUALITY = "pref_download_quality_v1"
         private const val PREF_RESUME_ON_LAUNCH = "pref_resume_on_launch_v1"

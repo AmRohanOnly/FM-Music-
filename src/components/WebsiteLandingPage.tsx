@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Calendar,
   Check,
   ChevronRight,
   Compass,
@@ -16,6 +17,7 @@ import {
   ShieldCheck,
   Sliders,
   Smartphone,
+  Tag,
   Terminal,
   Wifi,
 } from 'lucide-react';
@@ -98,6 +100,131 @@ const FALLBACK_CATALOG: ReleaseCatalogPayload = {
   },
 };
 
+interface ReleaseHighlight {
+  title: string;
+  detail: string;
+}
+
+const FALLBACK_RELEASE_HIGHLIGHTS: readonly ReleaseHighlight[] = [
+  {
+    title: 'Soft Themes',
+    detail: 'Refined Soft Charcoal and muted translucent surfaces tuned for comfortable long listening sessions.',
+  },
+  {
+    title: 'Connected Track Menu',
+    detail: 'Streamlined overflow menu linking queue controls, instant radio, artist and album navigation, and library actions.',
+  },
+  {
+    title: 'Shimmer Lyrics & Auto scroll',
+    detail: 'Smooth shimmer line highlighting paired with responsive `Auto scroll` that follows playback timing.',
+  },
+  {
+    title: 'Scalloped Buffering Spinner',
+    detail: 'Subtle scalloped loading indicator for cleaner feedback while resolving streams and seeking.',
+  },
+  {
+    title: 'Lyrics Editor',
+    detail: 'Paste, edit, fine-tune timestamps, and save custom synced lyrics right inside the player.',
+  },
+  {
+    title: 'Transition Editor',
+    detail: 'Customize crossfade behavior and smooth song-to-song transitions to match your listening flow.',
+  },
+  {
+    title: 'Home Screen Widgets',
+    detail: 'Glanceable Android home screen widgets featuring album art and instant playback controls.',
+  },
+  {
+    title: 'Full JSON Backup',
+    detail: 'Export and restore playlists, likes, listening history, EQ profiles, and settings as one portable file.',
+  },
+];
+
+function stripInlineMarkdown(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/(^|\s)\*([^*]+)\*(?=\s|$|[.,;:!?])/g, '$1$2')
+    .replace(/^#+\s+/, '')
+    .trim();
+}
+
+function parseReleaseHighlights(rawBody: string): ReleaseHighlight[] {
+  if (!rawBody || !rawBody.trim()) return [];
+  const lines = rawBody.split(/\r?\n/);
+  const bulletCandidates: string[] = [];
+  const proseCandidates: string[] = [];
+  const seen = new Set<string>();
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (/^(?:---+|\*\*\*+|<!--|```|\|)/.test(line)) continue;
+    if (/^#{1,6}\s*(downloads?|assets?|checksums?|sha-?256|full changelog|install(?:ation)?|verification)\b/i.test(line)) {
+      continue;
+    }
+    if (/^#{1,6}\s/.test(line)) continue;
+    if (/^(sha-?256|checksum|full changelog:|https?:\/\/\S+$)/i.test(line)) continue;
+    if (/\.(apk|exe|dmg|ipa|zip)\b.*(mb|kb|bytes|sha)/i.test(line)) continue;
+
+    const bulletMatch = line.match(/^(?:[-*•+]|\d+\.)\s+(.+)$/);
+    if (bulletMatch) {
+      const cleaned = stripInlineMarkdown(bulletMatch[1]);
+      if (cleaned.length >= 6 && !/^https?:\/\//i.test(cleaned)) {
+        const key = cleaned.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          bulletCandidates.push(cleaned);
+        }
+      }
+      continue;
+    }
+
+    const cleaned = stripInlineMarkdown(line);
+    if (cleaned.length >= 16 && !/^https?:\/\//i.test(cleaned)) {
+      const key = cleaned.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        proseCandidates.push(cleaned);
+      }
+    }
+  }
+
+  const chosen = bulletCandidates.length > 0 ? bulletCandidates : proseCandidates;
+  return chosen.slice(0, 8).map((entry) => {
+    const splitMatch = entry.match(/^([^:—–]{2,42}?)\s*[:—–]\s+(.+)$/);
+    if (splitMatch) {
+      return {
+        title: splitMatch[1].trim(),
+        detail: splitMatch[2].trim(),
+      };
+    }
+    return {
+      title: '',
+      detail: entry,
+    };
+  });
+}
+
+function renderInlineCodeText(text: string): React.ReactNode {
+  const parts = text.split(/(`[^`]+`)/g);
+  if (parts.length === 1) return text;
+  return parts.map((part, idx) => {
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="rounded border border-white/10 bg-[#18181D] px-1.5 py-0.5 font-mono text-[11px] text-[#E4E4E7]"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
 const CAPABILITIES = [
   {
     icon: Sliders,
@@ -172,6 +299,8 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
 }) => {
   const [catalog, setCatalog] = useState<ReleaseCatalogPayload>(FALLBACK_CATALOG);
   const [catalogLoaded, setCatalogLoaded] = useState(false);
+  const [releaseBody, setReleaseBody] = useState('');
+  const [hasLiveReleaseNotes, setHasLiveReleaseNotes] = useState(false);
   const [macArch, setMacArch] = useState<'arm64' | 'x64'>('arm64');
   const [macGuideTab, setMacGuideTab] = useState<'shortcut' | 'dmg'>('shortcut');
   const [iosGuideTab, setIosGuideTab] = useState<'shortcut' | 'ipa'>('shortcut');
@@ -197,6 +326,38 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
     let active = true;
     const controller = new AbortController();
 
+    const applyReleaseNotesBody = (rawBody: unknown) => {
+      if (!active || typeof rawBody !== 'string' || !rawBody.trim()) return;
+      setReleaseBody(rawBody);
+      setHasLiveReleaseNotes(true);
+    };
+
+    const fetchLatestReleaseNotes = async (repoName: string) => {
+      try {
+        const ghRes = await fetch(
+          `https://api.github.com/repos/${repoName}/releases/latest`,
+          { signal: controller.signal }
+        );
+        if (!ghRes.ok) return;
+        const latestRel: any = await ghRes.json();
+        if (!active || !latestRel) return;
+        applyReleaseNotesBody(latestRel.body);
+        setCatalog((prev) => ({
+          ...prev,
+          tagName: String(latestRel.tag_name || prev.tagName),
+          version:
+            String(latestRel.tag_name || '')
+              .replace(/^(win|mac|macos|android|ios)-/i, '')
+              .replace(/^v/i, '')
+              .trim() || prev.version,
+          publishedAt: prev.publishedAt || String(latestRel.published_at || ''),
+          releasePageUrl: String(latestRel.html_url || prev.releasePageUrl),
+        }));
+      } catch {
+        // Fallback highlights remain displayed
+      }
+    };
+
     const applyGithubReleaseFallback = async () => {
       try {
         const ghRes = await fetch(
@@ -204,6 +365,9 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
           { signal: controller.signal }
         );
         const latestRel: any = ghRes.ok ? await ghRes.json() : null;
+        if (latestRel?.body) {
+          applyReleaseNotesBody(latestRel.body);
+        }
 
         let allReleases: any[] = latestRel ? [latestRel] : [];
         const hasAsset = (rel: any, pred: (name: string) => boolean) =>
@@ -349,6 +513,7 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
           },
         }));
         setCatalogLoaded(true);
+        void fetchLatestReleaseNotes(data.repo || OFFICIAL_GITHUB_REPO);
       })
       .catch(() => {
         applyGithubReleaseFallback();
@@ -384,6 +549,25 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
 
   const selectedMacAsset = macArch === 'arm64' ? catalog.platforms.macArm64 : catalog.platforms.macX64;
 
+  const parsedReleaseHighlights = useMemo(
+    () => parseReleaseHighlights(releaseBody),
+    [releaseBody]
+  );
+  const displayHighlights =
+    parsedReleaseHighlights.length > 0 ? parsedReleaseHighlights : FALLBACK_RELEASE_HIGHLIGHTS;
+  const usingLiveHighlights = hasLiveReleaseNotes && parsedReleaseHighlights.length > 0;
+
+  const formattedReleaseDate = useMemo(() => {
+    if (!catalog.publishedAt) return '';
+    const d = new Date(catalog.publishedAt);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  }, [catalog.publishedAt]);
+
   const formatSizeLabel = (sizeBytes: number): string => {
     if (!sizeBytes || sizeBytes <= 0) return 'Latest build';
     return formatApkSize(sizeBytes);
@@ -413,6 +597,9 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
           <nav className="hidden items-center gap-6 text-sm text-[#A1A1AA] md:flex">
             <a href="#downloads" className="transition-colors hover:text-[#F5F5F7]">
               Downloads
+            </a>
+            <a href="#whats-new" className="transition-colors hover:text-[#F5F5F7]">
+              What&apos;s New
             </a>
             <a href="#guides" className="transition-colors hover:text-[#F5F5F7]">
               Mac &amp; iPhone Setup
@@ -1284,6 +1471,106 @@ export const WebsiteLandingPage: React.FC<WebsiteLandingPageProps> = ({
                     </a>
                   )}
                 </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* What's New / Latest Release */}
+        <section
+          id="whats-new"
+          className="border-t border-white/[0.08] bg-[#070709] py-14 sm:py-16"
+        >
+          <div className="mx-auto max-w-6xl px-5 sm:px-8">
+            <div className="rounded-2xl border border-white/[0.09] bg-[#111114] p-6 sm:p-8">
+              <div className="flex flex-col justify-between gap-4 border-b border-white/[0.06] pb-5 sm:flex-row sm:items-end">
+                <div>
+                  <div className="mb-2.5 flex flex-wrap items-center gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-[#18181D] px-2.5 py-0.5 font-medium tabular-nums text-[#F5F5F7]">
+                      <Tag className="h-3 w-3 text-[#A1A1AA]" />
+                      {catalog.tagName}
+                    </span>
+                    {formattedReleaseDate && (
+                      <span className="inline-flex items-center gap-1.5 tabular-nums text-[#8E8E98]">
+                        <Calendar className="h-3 w-3" />
+                        {formattedReleaseDate}
+                      </span>
+                    )}
+                    <span className="rounded-full border border-white/[0.08] bg-[#0B0B0E] px-2.5 py-0.5 text-[11px] text-[#A1A1AA]">
+                      {usingLiveHighlights ? 'Live Release Notes' : 'Release Highlights'}
+                    </span>
+                  </div>
+                  <h2 className="text-xl font-semibold tracking-tight text-[#F5F5F7] sm:text-2xl">
+                    What&apos;s New / Latest Release
+                  </h2>
+                  <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-[#A1A1AA] sm:text-sm">
+                    {usingLiveHighlights
+                      ? `Latest changelog notes synced from GitHub for ${catalog.tagName}.`
+                      : `Key updates shipped in FM Music ${catalog.tagName} across themes, lyrics, transitions, widgets, and backups.`}
+                  </p>
+                </div>
+
+                <a
+                  href={catalog.releasePageUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-lg border border-white/10 bg-[#18181D] px-3.5 py-2 text-xs font-medium text-[#D4D4D8] transition-colors hover:border-white/20 hover:text-white sm:self-auto"
+                >
+                  <span>Full GitHub Release</span>
+                  <ExternalLink className="h-3.5 w-3.5 text-[#8E8E98]" />
+                </a>
+              </div>
+
+              <ul className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {displayHighlights.map((item, idx) => (
+                  <li
+                    key={`${item.title || 'item'}-${idx}`}
+                    className="flex items-start gap-2.5 rounded-xl border border-white/[0.06] bg-[#0B0B0E] px-3.5 py-3"
+                  >
+                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#A1A1AA]" />
+                    <div className="min-w-0 text-xs leading-relaxed text-[#A1A1AA]">
+                      {item.title ? (
+                        <>
+                          <span className="font-semibold text-[#F5F5F7]">
+                            {renderInlineCodeText(item.title)}
+                          </span>
+                          <span className="text-[#71717A]"> — </span>
+                          <span>{renderInlineCodeText(item.detail)}</span>
+                        </>
+                      ) : (
+                        <span className="text-[#D4D4D8]">
+                          {renderInlineCodeText(item.detail)}
+                        </span>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <a
+                    href={catalog.platforms.android.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 py-2 text-xs font-semibold text-[#070709] transition-colors hover:bg-white"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Android APK</span>
+                  </a>
+                  <a
+                    href={catalog.platforms.windows.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-[#18181D] px-3.5 py-2 text-xs font-medium text-[#F5F5F7] transition-colors hover:border-white/25 hover:bg-[#1E1E24]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[#A1A1AA]" />
+                    <span>Windows Setup (.exe)</span>
+                  </a>
+                </div>
+                <span className="text-xs tabular-nums text-[#71717A]">
+                  {catalog.tagName} · Direct from GitHub Releases
+                </span>
               </div>
             </div>
           </div>

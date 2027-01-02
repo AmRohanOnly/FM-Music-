@@ -1270,6 +1270,8 @@ private fun FullScreenSyncedLyricsOverlay(
     val lyricsLang = remember(lyricsLangId) { LyricsLanguageMode.fromId(lyricsLangId) }
     val lyricsOffsetMs by app.lyricsOffsetMs.collectAsState()
     val lyricsFontScale by app.lyricsFontScale.collectAsState()
+    val lyricsAlign by (appSafe ?: app).lyricsAlign.collectAsState()
+    val resolvedTextAlign = if (lyricsAlign == "LEFT") TextAlign.Start else TextAlign.Center
 
     var controlsExpanded by remember { mutableStateOf(false) }
     var showOptionsSheet by remember { mutableStateOf(false) }
@@ -1550,13 +1552,13 @@ private fun FullScreenSyncedLyricsOverlay(
                                             bottom = verticalCenterPad
                                         ),
                                         verticalArrangement = Arrangement.spacedBy(20.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
+                                        horizontalAlignment = if (lyricsAlign == "LEFT") Alignment.Start else Alignment.CenterHorizontally
                                     ) {
                                         if (stageActiveIdx == -1 && stageLines.isNotEmpty() && stageLines.first().timestampMs >= 2_000L) {
                                             item(key = "${stage.trackId}_intro_beat") {
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.Center,
+                                                    horizontalArrangement = if (lyricsAlign == "LEFT") Arrangement.Start else Arrangement.Center,
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     InstrumentalIntervalIndicator(accentColor = palette.accent)
@@ -1576,7 +1578,7 @@ private fun FullScreenSyncedLyricsOverlay(
 
                                             Column(
                                                 modifier = Modifier.fillMaxWidth(),
-                                                horizontalAlignment = Alignment.CenterHorizontally
+                                                horizontalAlignment = if (lyricsAlign == "LEFT") Alignment.Start else Alignment.CenterHorizontally
                                             ) {
                                                 Box(
                                                     modifier = Modifier
@@ -1621,7 +1623,7 @@ private fun FullScreenSyncedLyricsOverlay(
                                                             accentColor = palette.accent,
                                                             textColor = lyricsActiveText,
                                                             fontSize = activeSp,
-                                                            textAlign = TextAlign.Center,
+                                                            textAlign = resolvedTextAlign,
                                                             modifier = Modifier.fillMaxWidth()
                                                         )
                                                     } else {
@@ -1634,7 +1636,7 @@ private fun FullScreenSyncedLyricsOverlay(
                                                             accentColor = palette.accent,
                                                             textColor = lyricsPrimaryText,
                                                             fontSize = inactiveSp,
-                                                            textAlign = TextAlign.Center,
+                                                            textAlign = resolvedTextAlign,
                                                             modifier = Modifier.fillMaxWidth()
                                                         )
                                                     }
@@ -1644,7 +1646,7 @@ private fun FullScreenSyncedLyricsOverlay(
                                                         lineTimestampMs = lyricLine.timestampMs,
                                                         nextLineTimestampMs = nextLine.timestampMs,
                                                         offsetMs = lyricsOffsetMs,
-                                                        lyricsAlign = "CENTER",
+                                                        lyricsAlign = lyricsAlign,
                                                         accentColor = palette.accent
                                                     )
                                                 }

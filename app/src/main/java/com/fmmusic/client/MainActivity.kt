@@ -592,6 +592,7 @@ private fun ModernMusicAppRoot(
     val floatingBottomNav by app.floatingBottomNav.collectAsState()
     val slimBottomNav by app.slimBottomNav.collectAsState()
     val floatingTopBar by app.floatingTopBar.collectAsState()
+    val swipeSongGesture by app.swipeSongGesture.collectAsState()
     val sessionState by app.innerTubeService.sessionState.collectAsState()
     val chartsRegion by app.chartsRegion.collectAsState()
     val continueListening by app.continueListening.collectAsState()
@@ -649,6 +650,10 @@ private fun ModernMusicAppRoot(
             searchResults = liveTracks
         }
         isLoadingHomeDiscovery = false
+    }
+
+    LaunchedEffect(Unit) {
+        app.runSmartWifiPreCacheIfEligible()
     }
 
     var showNowPlayingSheet by remember { mutableStateOf(false) }
@@ -1217,6 +1222,11 @@ private fun ModernMusicAppRoot(
                                         isRefreshingHome = false
                                     }
                                 }
+                            },
+                            swipeSongGesture = swipeSongGesture,
+                            onPlayNext = { t ->
+                                playbackManager.playNext(t)
+                                bottomPillMessage = "Playing \"${t.title}\" next"
                             }
                         )
                     }
@@ -1292,7 +1302,12 @@ private fun ModernMusicAppRoot(
                             onPlayTrack = onPlayTrack,
                             onToggleFavorite = onToggleFavorite,
                             onOpenTrackOptions = onOpenTrackOptions,
-                            floatingTopBar = floatingTopBar
+                            floatingTopBar = floatingTopBar,
+                            swipeSongGesture = swipeSongGesture,
+                            onPlayNext = { t ->
+                                playbackManager.playNext(t)
+                                bottomPillMessage = "Playing \"${t.title}\" next"
+                            }
                         )
                     }
                 }
@@ -1344,7 +1359,12 @@ private fun ModernMusicAppRoot(
                                 }
                             },
                             floatingTopBar = floatingTopBar,
-                            onOpenWrapped = { showWrappedSheet = true }
+                            onOpenWrapped = { showWrappedSheet = true },
+                            swipeSongGesture = swipeSongGesture,
+                            onPlayNext = { t ->
+                                playbackManager.playNext(t)
+                                bottomPillMessage = "Playing \"${t.title}\" next"
+                            }
                         )
                     }
                 }

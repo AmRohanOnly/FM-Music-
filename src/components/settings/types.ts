@@ -1,5 +1,6 @@
 import { Track } from '../../data/musicCatalog';
 import { AppUpdateCheckResult } from '../../services/appUpdateService';
+import type { BaseThemeId as SoftThemeId } from '../../services/dynamicColorExtractor';
 import {
   FmMusicBackup,
   PlayerCustomization,
@@ -7,6 +8,8 @@ import {
   ThemeId,
   UserPlaylist,
 } from '../../services/libraryStore';
+
+export type { SoftThemeId };
 
 export type RestoreMode = 'merge' | 'replace';
 

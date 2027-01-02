@@ -1,15 +1,23 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Disc3, Home, Layers, Moon, Palette, Sun } from 'lucide-react';
+import {
+  ACCENT_PRESETS,
+  applyThemeToDocument,
+  BaseThemeId as SoftThemeId,
+  loadStoredTheme as loadStoredSoftTheme,
+  saveStoredTheme as saveStoredSoftTheme,
+  SoftThemeDefinition,
+  THEMES as SOFT_THEMES,
+} from '../../services/dynamicColorExtractor';
 import {
   AccentConfig,
   ArtworkStyle,
   ChartsRegionCode,
-  CURATED_ACCENTS,
   GlassPreset,
   PlayerCustomization,
   setStoredAccent,
   StartupTabMode,
-  THEMES,
+  THEMES as LEGACY_THEMES,
   ThemeId,
 } from '../../services/libraryStore';
 import { SettingsCard, SettingsSectionHeader, SettingsToggleRow } from './SettingsPrimitives';
@@ -26,11 +34,11 @@ interface AppearancePageProps {
   highlightedSectionId?: string | null;
 }
 
-const GLASS_PRESETS: Array<{ id: GlassPreset; label: string; blur: number }> = [
-  { id: 'subtle', label: 'Subtle', blur: 12 },
-  { id: 'balanced', label: 'Balanced', blur: 24 },
-  { id: 'ultra-frost', label: 'Ultra Frost', blur: 34 },
-  { id: 'crystal', label: 'Clear Crystal', blur: 18 },
+const SURFACE_PRESETS: Array<{ id: GlassPreset; label: string; blur: number }> = [
+  { id: 'subtle', label: 'Matte', blur: 8 },
+  { id: 'balanced', label: 'Soft', blur: 12 },
+  { id: 'ultra-frost', label: 'Diffused', blur: 20 },
+  { id: 'crystal', label: 'Clear', blur: 16 },
 ];
 
 const ARTWORK_STYLES: Array<{ id: ArtworkStyle; label: string; hint: string }> = [
@@ -52,6 +60,9 @@ const CHARTS_REGIONS: Array<{ id: ChartsRegionCode; label: string }> = [
   { id: 'GB', label: 'UK' },
 ];
 
+const SOFT_DARK_THEMES = SOFT_THEMES.filter((t) => t.category === 'soft-dark');
+const SOFT_LIGHT_THEMES = SOFT_THEMES.filter((t) => t.category === 'soft-light');
+
 export function AppearancePage({
   currentTheme,
   onSelectTheme,
@@ -63,21 +74,53 @@ export function AppearancePage({
   onNotify,
   highlightedSectionId,
 }: AppearancePageProps) {
-  const [themeFilter, setThemeFilter] = useState<'all' | 'dark' | 'light'>('all');
+  const [themeFilter, setThemeFilter] = useState<'all' | 'soft-dark' | 'soft-light'>('all');
+  const [selectedSoftTheme, setSelectedSoftTheme] = useState<SoftThemeId>(() =>
+    loadStoredSoftTheme()
+  );
 
-  const filteredThemes = THEMES.filter((t) => {
-    if (themeFilter === 'dark') return !t.isLight;
-    if (themeFilter === 'light') return t.isLight;
-    return true;
-  });
+  const activeManualAccentHex = customization.dynamicColorEnabled
+    ? dynamicAccentHex || undefined
+    : accentConfig.mode === 'custom' && accentConfig.customHex
+      ? accentConfig.customHex
+      : undefined;
+
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      applyThemeToDocument(selectedSoftTheme, activeManualAccentHex);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [selectedSoftTheme, activeManualAccentHex, currentTheme]);
+
+  const handlePickSoftTheme = (theme: SoftThemeDefinition) => {
+    setSelectedSoftTheme(theme.id);
+    saveStoredSoftTheme(theme.id);
+
+    const parentTheme = LEGACY_THEMES.find((t) => t.id === currentTheme);
+    if (parentTheme && parentTheme.isLight !== theme.isLight) {
+      onSelectTheme(theme.isLight ? 'modern-light' : 'oled-dynamic');
+    }
+
+    applyThemeToDocument(theme.id, activeManualAccentHex);
+    requestAnimationFrame(() => {
+      applyThemeToDocument(theme.id, activeManualAccentHex);
+    });
+    onNotify(`Theme set to ${theme.name}`);
+  };
+
+  const matchedPreset = ACCENT_PRESETS.find(
+    (p) => p.hex.toUpperCase() === (accentConfig.customHex || '').toUpperCase()
+  );
 
   const activeAccentLabel = customization.dynamicColorEnabled
     ? dynamicAccentHex
       ? `Dynamic (${dynamicAccentHex.toUpperCase()})`
       : 'Dynamic'
     : accentConfig.mode === 'custom' && accentConfig.customHex
-      ? `Custom (${accentConfig.customHex.toUpperCase()})`
-      : CURATED_ACCENTS.find((a) => a.id === accentConfig.presetId)?.name || 'Preset';
+      ? matchedPreset
+        ? matchedPreset.name
+        : `Custom (${accentConfig.customHex.toUpperCase()})`
+      : 'Theme default';
 
   const applyManualAccent = (nextConfig: AccentConfig, label: string) => {
     onAccentConfigChange(nextConfig);
@@ -85,34 +128,90 @@ export function AppearancePage({
     if (customization.dynamicColorEnabled) {
       onUpdateCustomization({ dynamicColorEnabled: false });
     }
+    const overrideHex = nextConfig.mode === 'custom' ? nextConfig.customHex : undefined;
+    applyThemeToDocument(selectedSoftTheme, overrideHex);
+    requestAnimationFrame(() => {
+      applyThemeToDocument(selectedSoftTheme, overrideHex);
+    });
     onNotify(label);
   };
 
   const currentPickerHex =
     accentConfig.mode === 'custom' && accentConfig.customHex
       ? accentConfig.customHex
-      : CURATED_ACCENTS.find((a) => a.id === accentConfig.presetId)?.hex || '#007AFF';
+      : SOFT_THEMES.find((t) => t.id === selectedSoftTheme)?.accent || '#B8C9A9';
+
+  const renderThemeGrid = (themes: SoftThemeDefinition[]) => (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      {themes.map((theme) => {
+        const isActive = theme.id === selectedSoftTheme;
+        return (
+          <button
+            key={theme.id}
+            type="button"
+            onClick={() => handlePickSoftTheme(theme)}
+            aria-pressed={isActive}
+            className={`p-3.5 rounded-2xl border text-left transition-colors cursor-pointer flex flex-col justify-between gap-2.5 ${
+              isActive
+                ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent)] ring-1 ring-[var(--fm-accent)]'
+                : 'bg-[var(--fm-bg-elevated)] border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="flex items-center -space-x-1.5">
+                  {theme.previewSwatches.map((swatch, idx) => (
+                    <span
+                      key={idx}
+                      style={{ backgroundColor: swatch }}
+                      className="w-4 h-4 rounded-full ring-1 ring-black/20 dark:ring-white/20 shadow-xs"
+                    />
+                  ))}
+                </div>
+                <span className="text-[11px] font-medium text-[var(--fm-text-muted)] flex items-center gap-1">
+                  {theme.isLight ? <Sun className="w-3 h-3" /> : <Moon className="w-3 h-3" />}
+                  {theme.isLight ? 'Soft Light' : 'Soft Dark'}
+                </span>
+              </div>
+              {isActive && (
+                <span className="w-5 h-5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] flex items-center justify-center shrink-0">
+                  <Check className="w-3 h-3" />
+                </span>
+              )}
+            </div>
+
+            <div>
+              <div className="text-sm font-semibold text-[var(--fm-text)]">{theme.name}</div>
+              <p className="text-xs text-[var(--fm-text-muted)] mt-0.5 leading-snug line-clamp-2">
+                {theme.subtitle}
+              </p>
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
 
   return (
     <div className="space-y-4">
-      {/* Color Themes Gallery */}
+      {/* Soft Themes Gallery */}
       <SettingsCard
         id="settings-sec-appearance-themes"
         highlighted={highlightedSectionId === 'appearance-themes'}
-        className="space-y-3.5"
+        className="space-y-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <SettingsSectionHeader
             icon={Sun}
-            title="Color themes"
-            description="Choose a dark, liquid glass, or daylight surface palette"
+            title="Soft themes"
+            description="Calm matte dark and daylight palettes tuned for long listening"
           />
           <div className="p-1 rounded-xl bg-[var(--fm-input-bg)] border border-[var(--fm-glass-border)] flex items-center gap-1">
             {(
               [
-                { id: 'all', label: `All (${THEMES.length})` },
-                { id: 'dark', label: 'Dark' },
-                { id: 'light', label: 'Light' },
+                { id: 'all', label: `All (${SOFT_THEMES.length})` },
+                { id: 'soft-dark', label: `Soft Dark (${SOFT_DARK_THEMES.length})` },
+                { id: 'soft-light', label: `Soft Light (${SOFT_LIGHT_THEMES.length})` },
               ] as const
             ).map((opt) => (
               <button
@@ -131,57 +230,28 @@ export function AppearancePage({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {filteredThemes.map((theme) => {
-            const isActive = theme.id === currentTheme;
-            return (
-              <button
-                key={theme.id}
-                type="button"
-                onClick={() => onSelectTheme(theme.id)}
-                aria-pressed={isActive}
-                className={`p-3.5 rounded-2xl border text-left transition-colors cursor-pointer flex flex-col justify-between gap-2.5 ${
-                  isActive
-                    ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent)] ring-1 ring-[var(--fm-accent)]'
-                    : 'bg-[var(--fm-bg-elevated)] border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <div className="flex items-center -space-x-1.5">
-                      {theme.previewSwatches.map((swatch, idx) => (
-                        <span
-                          key={idx}
-                          style={{ backgroundColor: swatch }}
-                          className="w-4 h-4 rounded-full ring-1 ring-black/20 dark:ring-white/25 shadow-xs"
-                        />
-                      ))}
-                    </div>
-                    <span className="text-[11px] font-medium text-[var(--fm-text-muted)] flex items-center gap-1">
-                      {theme.isLight ? <Sun className="w-3 h-3" /> : <Moon className="w-3 h-3" />}
-                      {theme.isLight ? 'Light' : 'Dark'}
-                    </span>
-                  </div>
-                  {isActive && (
-                    <span className="w-5 h-5 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] flex items-center justify-center shrink-0">
-                      <Check className="w-3 h-3" />
-                    </span>
-                  )}
-                </div>
+        {(themeFilter === 'all' || themeFilter === 'soft-dark') && (
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fm-text-muted)]">
+              <Moon className="w-3.5 h-3.5" />
+              <span>Soft Dark</span>
+            </div>
+            {renderThemeGrid(SOFT_DARK_THEMES)}
+          </div>
+        )}
 
-                <div>
-                  <div className="text-sm font-semibold text-[var(--fm-text)]">{theme.name}</div>
-                  <p className="text-xs text-[var(--fm-text-muted)] mt-0.5 leading-snug line-clamp-2">
-                    {theme.subtitle}
-                  </p>
-                </div>
-              </button>
-            );
-          })}
-        </div>
+        {(themeFilter === 'all' || themeFilter === 'soft-light') && (
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fm-text-muted)]">
+              <Sun className="w-3.5 h-3.5" />
+              <span>Soft Light</span>
+            </div>
+            {renderThemeGrid(SOFT_LIGHT_THEMES)}
+          </div>
+        )}
       </SettingsCard>
 
-      {/* Accent Colors & Dynamic Artwork Matching */}
+      {/* Soft Accent Palette & Dynamic Artwork Matching */}
       <SettingsCard
         id="settings-sec-appearance-accent"
         highlighted={highlightedSectionId === 'appearance-accent'}
@@ -190,7 +260,7 @@ export function AppearancePage({
         <SettingsSectionHeader
           icon={Palette}
           title="Accent color & dynamic matching"
-          description="Highlight buttons, progress bars, and active states"
+          description="Eight muted tones for controls, progress bars, and active states"
           rightSlot={
             <span className="text-xs font-medium text-[var(--fm-text-muted)] tabular-nums">
               {activeAccentLabel}
@@ -214,7 +284,7 @@ export function AppearancePage({
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-[var(--fm-text-muted)]">
-              Curated palette (disables artwork override)
+              Soft accent tones (disables artwork override)
             </span>
             <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--fm-text)] cursor-pointer">
               <span className="text-[var(--fm-text-muted)]">Custom</span>
@@ -231,19 +301,19 @@ export function AppearancePage({
             </label>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
-            {CURATED_ACCENTS.map((accent) => {
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {ACCENT_PRESETS.map((accent) => {
               const isSelected =
                 !customization.dynamicColorEnabled &&
-                accentConfig.mode === 'preset' &&
-                accentConfig.presetId === accent.id;
+                accentConfig.mode === 'custom' &&
+                (accentConfig.customHex || '').toUpperCase() === accent.hex.toUpperCase();
               return (
                 <button
                   key={accent.id}
                   type="button"
                   onClick={() =>
                     applyManualAccent(
-                      { mode: 'preset', presetId: accent.id },
+                      { mode: 'custom', customHex: accent.hex },
                       `Accent updated to ${accent.name}`
                     )
                   }
@@ -256,7 +326,7 @@ export function AppearancePage({
                 >
                   <span
                     style={{ backgroundColor: accent.hex }}
-                    className="w-4 h-4 rounded-full ring-1 ring-black/20 dark:ring-white/30 shrink-0"
+                    className="w-4 h-4 rounded-full ring-1 ring-black/20 dark:ring-white/25 shrink-0"
                   />
                   <span className="text-xs font-medium truncate text-[var(--fm-text)]">
                     {accent.name}
@@ -268,7 +338,7 @@ export function AppearancePage({
         </div>
       </SettingsCard>
 
-      {/* Glass & Surface Controls */}
+      {/* Surface & Backdrop Controls */}
       <SettingsCard
         id="settings-sec-appearance-glass"
         highlighted={highlightedSectionId === 'appearance-glass'}
@@ -276,8 +346,8 @@ export function AppearancePage({
       >
         <SettingsSectionHeader
           icon={Layers}
-          title="Glass & surface controls"
-          description="Tune backdrop blur depth and surface translucency"
+          title="Surface & backdrop controls"
+          description="Tune panel softness and subtle backdrop blur depth"
           rightSlot={
             <span className="text-xs font-mono tabular-nums text-[var(--fm-accent)]">
               {customization.glassBlurPx}px blur
@@ -286,7 +356,7 @@ export function AppearancePage({
         />
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {GLASS_PRESETS.map((preset) => {
+          {SURFACE_PRESETS.map((preset) => {
             const active = customization.glassPreset === preset.id;
             return (
               <button
@@ -333,7 +403,7 @@ export function AppearancePage({
         <SettingsToggleRow
           bordered
           title="Ambient backdrop wash"
-          description="Soft ambient tint behind translucent panels on supported themes"
+          description="Soft ambient tint behind translucent panels"
           checked={customization.ambientOrbsEnabled}
           onChange={(enabled) => onUpdateCustomization({ ambientOrbsEnabled: enabled })}
         />

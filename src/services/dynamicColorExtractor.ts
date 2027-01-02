@@ -381,8 +381,554 @@ export function applyDynamicPaletteToDocument(palette: DynamicPalette): void {
   root.style.setProperty('--fm-orb-1', palette.orb1Rgba);
   root.style.setProperty('--fm-orb-2', palette.orb2Rgba);
 
+  const bgColor = getComputedStyle(root).getPropertyValue('--fm-bg').trim() || '#141416';
   const fmDesktop = (window as any)?.fmDesktop;
   if (fmDesktop?.updateTitleBar) {
-    fmDesktop.updateTitleBar('#000000', palette.accentHex).catch(() => {});
+    fmDesktop.updateTitleBar(bgColor, palette.accentHex).catch(() => {});
   }
+}
+
+/* ==========================================================================
+   Soft Themes (9) & Soft Accent Presets (8) — Android v1.0.115 Parity
+   ========================================================================== */
+
+export type BaseThemeId =
+  | 'SOFT_CHARCOAL'
+  | 'SOFT_COCOA'
+  | 'SOFT_SLATE'
+  | 'AMOLED_SOFT'
+  | 'SOFT_CREAM'
+  | 'SOFT_SAGE'
+  | 'SOFT_LAVENDER'
+  | 'SOFT_ROSE'
+  | 'SOFT_MIST';
+
+export type SoftThemeCategory = 'soft-dark' | 'soft-light';
+
+export interface AccentPreset {
+  id: string;
+  name: string;
+  hex: string;
+  rgb: string;
+  fg: string;
+}
+
+export interface SoftThemeDefinition {
+  id: BaseThemeId;
+  name: string;
+  subtitle: string;
+  category: SoftThemeCategory;
+  isLight: boolean;
+  bg: string;
+  surface: string;
+  accent: string;
+  previewSwatches: [string, string, string];
+  vars: Record<string, string>;
+}
+
+const SOFT_THEME_STORAGE_KEY = 'fm_soft_theme_id';
+const LEGACY_THEME_STORAGE_KEY = 'fm_theme_id';
+
+export const ACCENT_PRESETS: AccentPreset[] = [
+  { id: 'sage', name: 'Sage', hex: '#9AB38C', rgb: '154, 179, 140', fg: '#11170E' },
+  { id: 'sand', name: 'Sand', hex: '#D4B499', rgb: '212, 180, 153', fg: '#1C150F' },
+  { id: 'mist', name: 'Mist', hex: '#A3BDD4', rgb: '163, 189, 212', fg: '#0F1820' },
+  { id: 'lavender', name: 'Lavender', hex: '#B8A8D8', rgb: '184, 168, 216', fg: '#171222' },
+  { id: 'rose', name: 'Rose', hex: '#D4A1A8', rgb: '212, 161, 168', fg: '#211013' },
+  { id: 'terracotta', name: 'Terracotta', hex: '#C9927A', rgb: '201, 146, 122', fg: '#1F120C' },
+  { id: 'moss', name: 'Moss', hex: '#7E9A74', rgb: '126, 154, 116', fg: '#0E160B' },
+  { id: 'neutral', name: 'Neutral', hex: '#C8C8CE', rgb: '200, 200, 206', fg: '#121215' },
+];
+
+function buildSoftThemeVars(params: {
+  isLight: boolean;
+  bg: string;
+  surface: string;
+  elevated: string;
+  hover: string;
+  headerBg: string;
+  sidebarBg: string;
+  playerBg: string;
+  text: string;
+  muted: string;
+  accent: string;
+  accentFg: string;
+  accentRgb: string;
+  border: string;
+  highlight: string;
+  ambientTop: string;
+  ambientMid: string;
+  inputBg: string;
+}): Record<string, string> {
+  const {
+    isLight,
+    bg,
+    surface,
+    elevated,
+    hover,
+    headerBg,
+    sidebarBg,
+    playerBg,
+    text,
+    muted,
+    accent,
+    accentFg,
+    accentRgb,
+    border,
+    highlight,
+    ambientTop,
+    ambientMid,
+    inputBg,
+  } = params;
+
+  return {
+    '--fm-bg': bg,
+    '--fm-bg-elevated': elevated,
+    '--fm-surface-card': surface,
+    '--fm-surface-hover': hover,
+    '--fm-header-bg': headerBg,
+    '--fm-sidebar-bg': sidebarBg,
+    '--fm-sidebar-border': border,
+    '--fm-player-bg': playerBg,
+    '--fm-text': text,
+    '--fm-text-muted': muted,
+    '--fm-accent': accent,
+    '--fm-accent-fg': accentFg,
+    '--fm-accent-rgb': accentRgb,
+    '--fm-accent-subtle': `rgba(${accentRgb}, ${isLight ? '0.14' : '0.16'})`,
+    '--fm-accent-border': `rgba(${accentRgb}, ${isLight ? '0.36' : '0.40'})`,
+    '--fm-ambient-top': ambientTop,
+    '--fm-ambient-mid': ambientMid,
+    '--fm-glass': surface,
+    '--fm-glass-strong': elevated,
+    '--fm-glass-border': border,
+    '--fm-glass-highlight': highlight,
+    '--fm-glass-blur': '12px',
+    '--fm-glass-sat': '105%',
+    '--fm-glass-sheen': '0.3',
+    '--fm-orb-1': 'rgba(255, 255, 255, 0.0)',
+    '--fm-orb-2': 'rgba(255, 255, 255, 0.0)',
+    '--fm-orb-opacity': '0',
+    '--fm-input-bg': inputBg,
+    '--fm-chip-bg': surface,
+    '--fm-chip-text': text,
+    '--fm-chip-border': border,
+  };
+}
+
+export const THEMES: SoftThemeDefinition[] = [
+  // Soft Dark (4)
+  {
+    id: 'SOFT_CHARCOAL',
+    name: 'Soft Charcoal',
+    subtitle: 'Warm matte charcoal with muted sage accent',
+    category: 'soft-dark',
+    isLight: false,
+    bg: '#141416',
+    surface: '#1D1D21',
+    accent: '#B8C9A9',
+    previewSwatches: ['#141416', '#1D1D21', '#B8C9A9'],
+    vars: buildSoftThemeVars({
+      isLight: false,
+      bg: '#141416',
+      surface: '#1D1D21',
+      elevated: '#242429',
+      hover: '#2A2A30',
+      headerBg: 'rgba(20, 20, 22, 0.94)',
+      sidebarBg: 'rgba(22, 22, 26, 0.98)',
+      playerBg: '#1D1D21',
+      text: '#EDEDE8',
+      muted: '#A1A19C',
+      accent: '#B8C9A9',
+      accentFg: '#141911',
+      accentRgb: '184, 201, 169',
+      border: 'rgba(255, 255, 255, 0.08)',
+      highlight: 'rgba(255, 255, 255, 0.09)',
+      ambientTop: '#1D1D21',
+      ambientMid: '#141416',
+      inputBg: '#1B1B1F',
+    }),
+  },
+  {
+    id: 'SOFT_COCOA',
+    name: 'Soft Cocoa',
+    subtitle: 'Cozy espresso dark with warm sand accent',
+    category: 'soft-dark',
+    isLight: false,
+    bg: '#181413',
+    surface: '#231D1B',
+    accent: '#D4B499',
+    previewSwatches: ['#181413', '#231D1B', '#D4B499'],
+    vars: buildSoftThemeVars({
+      isLight: false,
+      bg: '#181413',
+      surface: '#231D1B',
+      elevated: '#2B2421',
+      hover: '#332B28',
+      headerBg: 'rgba(24, 20, 19, 0.94)',
+      sidebarBg: 'rgba(27, 22, 21, 0.98)',
+      playerBg: '#231D1B',
+      text: '#F0E8E2',
+      muted: '#AE9E94',
+      accent: '#D4B499',
+      accentFg: '#1C150F',
+      accentRgb: '212, 180, 153',
+      border: 'rgba(240, 224, 210, 0.09)',
+      highlight: 'rgba(240, 224, 210, 0.10)',
+      ambientTop: '#231D1B',
+      ambientMid: '#181413',
+      inputBg: '#201A18',
+    }),
+  },
+  {
+    id: 'SOFT_SLATE',
+    name: 'Soft Slate',
+    subtitle: 'Calm blue-gray dark with soft mist accent',
+    category: 'soft-dark',
+    isLight: false,
+    bg: '#12151A',
+    surface: '#1B2028',
+    accent: '#A3BDD4',
+    previewSwatches: ['#12151A', '#1B2028', '#A3BDD4'],
+    vars: buildSoftThemeVars({
+      isLight: false,
+      bg: '#12151A',
+      surface: '#1B2028',
+      elevated: '#222833',
+      hover: '#2A313E',
+      headerBg: 'rgba(18, 21, 26, 0.94)',
+      sidebarBg: 'rgba(20, 24, 30, 0.98)',
+      playerBg: '#1B2028',
+      text: '#E9EEF4',
+      muted: '#96A3B3',
+      accent: '#A3BDD4',
+      accentFg: '#0F1820',
+      accentRgb: '163, 189, 212',
+      border: 'rgba(210, 225, 245, 0.09)',
+      highlight: 'rgba(210, 225, 245, 0.10)',
+      ambientTop: '#1B2028',
+      ambientMid: '#12151A',
+      inputBg: '#181D24',
+    }),
+  },
+  {
+    id: 'AMOLED_SOFT',
+    name: 'AMOLED Soft',
+    subtitle: 'True black canvas with gentle neutral silver accent',
+    category: 'soft-dark',
+    isLight: false,
+    bg: '#000000',
+    surface: '#111113',
+    accent: '#C8C8CE',
+    previewSwatches: ['#000000', '#111113', '#C8C8CE'],
+    vars: buildSoftThemeVars({
+      isLight: false,
+      bg: '#000000',
+      surface: '#111113',
+      elevated: '#18181B',
+      hover: '#222226',
+      headerBg: 'rgba(0, 0, 0, 0.94)',
+      sidebarBg: 'rgba(9, 9, 11, 0.98)',
+      playerBg: '#111113',
+      text: '#F2F2F4',
+      muted: '#9E9EA6',
+      accent: '#C8C8CE',
+      accentFg: '#111113',
+      accentRgb: '200, 200, 206',
+      border: 'rgba(255, 255, 255, 0.09)',
+      highlight: 'rgba(255, 255, 255, 0.10)',
+      ambientTop: '#111113',
+      ambientMid: '#000000',
+      inputBg: '#111113',
+    }),
+  },
+  // Soft Light (5)
+  {
+    id: 'SOFT_CREAM',
+    name: 'Soft Cream',
+    subtitle: 'Warm paper daylight with earthy moss accent',
+    category: 'soft-light',
+    isLight: true,
+    bg: '#F6F4EE',
+    surface: '#ECE8DF',
+    accent: '#5D734F',
+    previewSwatches: ['#F6F4EE', '#ECE8DF', '#5D734F'],
+    vars: buildSoftThemeVars({
+      isLight: true,
+      bg: '#F6F4EE',
+      surface: '#ECE8DF',
+      elevated: '#FFFFFF',
+      hover: '#E3DED3',
+      headerBg: 'rgba(246, 244, 238, 0.94)',
+      sidebarBg: 'rgba(242, 239, 231, 0.98)',
+      playerBg: '#ECE8DF',
+      text: '#262420',
+      muted: '#625E55',
+      accent: '#5D734F',
+      accentFg: '#FFFFFF',
+      accentRgb: '93, 115, 79',
+      border: 'rgba(38, 36, 32, 0.10)',
+      highlight: 'rgba(255, 255, 255, 0.65)',
+      ambientTop: '#ECE8DF',
+      ambientMid: '#F6F4EE',
+      inputBg: '#ECE8DF',
+    }),
+  },
+  {
+    id: 'SOFT_SAGE',
+    name: 'Soft Sage',
+    subtitle: 'Restful botanical tint with deep forest accent',
+    category: 'soft-light',
+    isLight: true,
+    bg: '#EFF3EE',
+    surface: '#E3EAE1',
+    accent: '#3E6B52',
+    previewSwatches: ['#EFF3EE', '#E3EAE1', '#3E6B52'],
+    vars: buildSoftThemeVars({
+      isLight: true,
+      bg: '#EFF3EE',
+      surface: '#E3EAE1',
+      elevated: '#FAFDF9',
+      hover: '#D8E2D5',
+      headerBg: 'rgba(239, 243, 238, 0.94)',
+      sidebarBg: 'rgba(233, 239, 231, 0.98)',
+      playerBg: '#E3EAE1',
+      text: '#1C251F',
+      muted: '#536358',
+      accent: '#3E6B52',
+      accentFg: '#FFFFFF',
+      accentRgb: '62, 107, 82',
+      border: 'rgba(28, 37, 31, 0.10)',
+      highlight: 'rgba(255, 255, 255, 0.65)',
+      ambientTop: '#E3EAE1',
+      ambientMid: '#EFF3EE',
+      inputBg: '#E3EAE1',
+    }),
+  },
+  {
+    id: 'SOFT_LAVENDER',
+    name: 'Soft Lavender',
+    subtitle: 'Dusty lilac paper with muted plum accent',
+    category: 'soft-light',
+    isLight: true,
+    bg: '#F3F0F7',
+    surface: '#E8E3F0',
+    accent: '#6B5491',
+    previewSwatches: ['#F3F0F7', '#E8E3F0', '#6B5491'],
+    vars: buildSoftThemeVars({
+      isLight: true,
+      bg: '#F3F0F7',
+      surface: '#E8E3F0',
+      elevated: '#FCFAFF',
+      hover: '#DDD6E8',
+      headerBg: 'rgba(243, 240, 247, 0.94)',
+      sidebarBg: 'rgba(238, 234, 244, 0.98)',
+      playerBg: '#E8E3F0',
+      text: '#231E2E',
+      muted: '#5E566E',
+      accent: '#6B5491',
+      accentFg: '#FFFFFF',
+      accentRgb: '107, 84, 145',
+      border: 'rgba(35, 30, 46, 0.10)',
+      highlight: 'rgba(255, 255, 255, 0.65)',
+      ambientTop: '#E8E3F0',
+      ambientMid: '#F3F0F7',
+      inputBg: '#E8E3F0',
+    }),
+  },
+  {
+    id: 'SOFT_ROSE',
+    name: 'Soft Rose',
+    subtitle: 'Muted blush daylight with dusty rosewood accent',
+    category: 'soft-light',
+    isLight: true,
+    bg: '#F8F0F0',
+    surface: '#EFE4E4',
+    accent: '#8F515B',
+    previewSwatches: ['#F8F0F0', '#EFE4E4', '#8F515B'],
+    vars: buildSoftThemeVars({
+      isLight: true,
+      bg: '#F8F0F0',
+      surface: '#EFE4E4',
+      elevated: '#FFFAFA',
+      hover: '#E6D8D8',
+      headerBg: 'rgba(248, 240, 240, 0.94)',
+      sidebarBg: 'rgba(244, 234, 234, 0.98)',
+      playerBg: '#EFE4E4',
+      text: '#2B1F21',
+      muted: '#6B5659',
+      accent: '#8F515B',
+      accentFg: '#FFFFFF',
+      accentRgb: '143, 81, 91',
+      border: 'rgba(43, 31, 33, 0.10)',
+      highlight: 'rgba(255, 255, 255, 0.65)',
+      ambientTop: '#EFE4E4',
+      ambientMid: '#F8F0F0',
+      inputBg: '#EFE4E4',
+    }),
+  },
+  {
+    id: 'SOFT_MIST',
+    name: 'Soft Mist',
+    subtitle: 'Airy cool daylight with slate blue accent',
+    category: 'soft-light',
+    isLight: true,
+    bg: '#EEF3F7',
+    surface: '#E2EAF1',
+    accent: '#446684',
+    previewSwatches: ['#EEF3F7', '#E2EAF1', '#446684'],
+    vars: buildSoftThemeVars({
+      isLight: true,
+      bg: '#EEF3F7',
+      surface: '#E2EAF1',
+      elevated: '#F9FCFF',
+      hover: '#D6E1EB',
+      headerBg: 'rgba(238, 243, 247, 0.94)',
+      sidebarBg: 'rgba(232, 239, 245, 0.98)',
+      playerBg: '#E2EAF1',
+      text: '#1B242C',
+      muted: '#526270',
+      accent: '#446684',
+      accentFg: '#FFFFFF',
+      accentRgb: '68, 102, 132',
+      border: 'rgba(27, 36, 44, 0.10)',
+      highlight: 'rgba(255, 255, 255, 0.65)',
+      ambientTop: '#E2EAF1',
+      ambientMid: '#EEF3F7',
+      inputBg: '#E2EAF1',
+    }),
+  },
+];
+
+const LEGACY_THEME_MAP: Record<string, BaseThemeId> = {
+  'apple-liquid-glass': 'SOFT_CHARCOAL',
+  LIQUID_GLASS: 'SOFT_CHARCOAL',
+  'yt-dark': 'SOFT_CHARCOAL',
+  YT_DARK: 'SOFT_CHARCOAL',
+  'ios-glass-dark': 'SOFT_CHARCOAL',
+  IOS_GLASS_DARK: 'SOFT_CHARCOAL',
+  'midnight-lime': 'SOFT_CHARCOAL',
+  MIDNIGHT_LIME: 'SOFT_CHARCOAL',
+  'oled-dynamic': 'AMOLED_SOFT',
+  OLED_DYNAMIC: 'AMOLED_SOFT',
+  amoled: 'AMOLED_SOFT',
+  'amber-vinyl': 'SOFT_COCOA',
+  AMBER_VINYL: 'SOFT_COCOA',
+  'obsidian-rose': 'SOFT_COCOA',
+  OBSIDIAN_ROSE: 'SOFT_COCOA',
+  'aurora-cyan': 'SOFT_SLATE',
+  AURORA_CYAN: 'SOFT_SLATE',
+  'ios-glass-light': 'SOFT_MIST',
+  IOS_GLASS_LIGHT: 'SOFT_MIST',
+  'ios-frost': 'SOFT_MIST',
+  'modern-light': 'SOFT_CREAM',
+  MODERN_LIGHT: 'SOFT_CREAM',
+  'clean-light': 'SOFT_CREAM',
+};
+
+export function mapLegacyThemeId(raw: string | null | undefined): BaseThemeId {
+  if (!raw || typeof raw !== 'string') return 'SOFT_CHARCOAL';
+  const trimmed = raw.trim();
+  if (THEMES.some((t) => t.id === trimmed)) return trimmed as BaseThemeId;
+  return LEGACY_THEME_MAP[trimmed] || 'SOFT_CHARCOAL';
+}
+
+export function loadStoredTheme(): BaseThemeId {
+  if (typeof localStorage === 'undefined') return 'SOFT_CHARCOAL';
+  try {
+    const softRaw = localStorage.getItem(SOFT_THEME_STORAGE_KEY);
+    if (softRaw) return mapLegacyThemeId(softRaw);
+    const legacyRaw = localStorage.getItem(LEGACY_THEME_STORAGE_KEY);
+    if (legacyRaw) return mapLegacyThemeId(legacyRaw);
+  } catch {
+    return 'SOFT_CHARCOAL';
+  }
+  return 'SOFT_CHARCOAL';
+}
+
+export function saveStoredTheme(themeId: BaseThemeId): void {
+  const safeId = mapLegacyThemeId(themeId);
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(SOFT_THEME_STORAGE_KEY, safeId);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function parseHexToRgb(hex: string): RgbColor | null {
+  const clean = hex.replace('#', '').trim();
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16);
+    const g = parseInt(clean[1] + clean[1], 16);
+    const b = parseInt(clean[2] + clean[2], 16);
+    if ([r, g, b].some((n) => Number.isNaN(n))) return null;
+    return { r, g, b };
+  }
+  if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if ([r, g, b].some((n) => Number.isNaN(n))) return null;
+    return { r, g, b };
+  }
+  return null;
+}
+
+export function applyThemeToDocument(
+  themeId: BaseThemeId | string,
+  accentHexOverride?: string
+): SoftThemeDefinition {
+  const resolvedId = mapLegacyThemeId(themeId);
+  const theme = THEMES.find((t) => t.id === resolvedId) || THEMES[0];
+
+  if (typeof document !== 'undefined') {
+    const root = document.documentElement;
+    root.setAttribute('data-theme', theme.id);
+
+    Object.entries(theme.vars).forEach(([key, value]) => {
+      root.style.setProperty(key, value);
+    });
+
+    let activeAccentHex = theme.accent;
+    if (accentHexOverride) {
+      const rgb = parseHexToRgb(accentHexOverride);
+      if (rgb) {
+        const darkFg: RgbColor = { r: 20, g: 20, b: 22 };
+        const lightFg: RgbColor = { r: 255, g: 255, b: 255 };
+        const fg =
+          getContrastRatio(rgb, darkFg) >= getContrastRatio(rgb, lightFg)
+            ? '#141416'
+            : '#FFFFFF';
+        const rgbStr = `${rgb.r}, ${rgb.g}, ${rgb.b}`;
+        activeAccentHex = accentHexOverride;
+        root.style.setProperty('--fm-accent', accentHexOverride);
+        root.style.setProperty('--fm-accent-fg', fg);
+        root.style.setProperty('--fm-accent-rgb', rgbStr);
+        root.style.setProperty(
+          '--fm-accent-subtle',
+          `rgba(${rgbStr}, ${theme.isLight ? '0.14' : '0.16'})`
+        );
+        root.style.setProperty(
+          '--fm-accent-border',
+          `rgba(${rgbStr}, ${theme.isLight ? '0.36' : '0.40'})`
+        );
+      }
+    }
+
+    if (theme.isLight) {
+      root.classList.remove('dark');
+      root.classList.add('light');
+    } else {
+      root.classList.remove('light');
+      root.classList.add('dark');
+    }
+
+    const fmDesktop = (window as any)?.fmDesktop;
+    if (fmDesktop?.updateTitleBar) {
+      fmDesktop.updateTitleBar(theme.bg, activeAccentHex).catch(() => {});
+    }
+  }
+
+  return theme;
 }

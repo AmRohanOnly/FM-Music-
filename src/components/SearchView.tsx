@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Clock, Heart, Loader2, MoreVertical, Search, X } from 'lucide-react';
+import { ArrowUpLeft, Clock, Heart, Loader2, MoreVertical, Play, Search, X } from 'lucide-react';
 import { Track } from '../data/musicCatalog';
 import {
   addSearchHistoryItem,
@@ -15,6 +15,53 @@ import {
   SuggestedPicksSection,
   TrackWithSource,
 } from './SpotifySuggestionsSection';
+
+const RECENT_SEARCH_TRACKS_KEY = 'fm_recent_search_tracks_v1';
+const MAX_RECENT_SEARCH_TRACKS = 12;
+
+function isValidSearchQuery(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (trimmed.length < 2) return false;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return false;
+  return /[\p{L}\p{N}]/u.test(trimmed);
+}
+
+function loadRecentSearchTracks(): Track[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(RECENT_SEARCH_TRACKS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (t): t is Track =>
+          Boolean(t) &&
+          typeof t === 'object' &&
+          typeof t.id === 'string' &&
+          t.id.trim().length > 0 &&
+          typeof t.title === 'string' &&
+          t.title.trim().length > 0
+      )
+      .slice(0, MAX_RECENT_SEARCH_TRACKS);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentSearchTracks(tracks: Track[]): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (tracks.length === 0) {
+      localStorage.removeItem(RECENT_SEARCH_TRACKS_KEY);
+      return;
+    }
+    const compact = tracks.slice(0, MAX_RECENT_SEARCH_TRACKS).map(({ lyrics: _l, ...rest }) => rest);
+    localStorage.setItem(RECENT_SEARCH_TRACKS_KEY, JSON.stringify(compact));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface SearchViewProps {
   query: string;
@@ -72,7 +119,12 @@ export function SearchView({
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1);
-  const [recentSearches, setRecentSearches] = useState<string[]>(() => loadSearchHistory());
+  const [recentSearches, setRecentSearches] = useState<string[]>(() =>
+    loadSearchHistory().filter(isValidSearchQuery)
+  );
+  const [recentSearchTracks, setRecentSearchTracks] = useState<Track[]>(() =>
+    loadRecentSearchTracks()
+  );
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -84,9 +136,12 @@ export function SearchView({
   }, [focusSignal]);
 
   useEffect(() => {
-    const syncHistory = () => setRecentSearches(loadSearchHistory());
+    const syncHistory = () => setRecentSearches(loadSearchHistory().filter(isValidSearchQuery));
     const onStorage = (e: StorageEvent) => {
       if (e.key === 'fm_search_history') syncHistory();
+      if (e.key === RECENT_SEARCH_TRACKS_KEY) {
+        setRecentSearchTracks(loadRecentSearchTracks());
+      }
     };
     window.addEventListener('fm:search-history-updated', syncHistory);
     window.addEventListener('storage', onStorage);
@@ -97,13 +152,39 @@ export function SearchView({
   }, []);
 
   const recordSearch = (term: string) => {
+    if (!isValidSearchQuery(term)) return;
     const trimmed = term.trim();
-    if (!trimmed || trimmed.startsWith('http://') || trimmed.startsWith('https://')) return;
     setRecentSearches((prev) => {
       const next = addSearchHistoryItem(prev, trimmed);
       saveSearchHistory(next);
       return next;
     });
+  };
+
+  const recordRecentSearchTrack = (track: Track) => {
+    if (!track || !track.id) return;
+    setRecentSearchTracks((prev) => {
+      const next = [track, ...prev.filter((t) => t.id !== track.id)].slice(
+        0,
+        MAX_RECENT_SEARCH_TRACKS
+      );
+      saveRecentSearchTracks(next);
+      return next;
+    });
+  };
+
+  const handleClearRecentSearchTracks = () => {
+    setRecentSearchTracks([]);
+    saveRecentSearchTracks([]);
+  };
+
+  const handleFillRecentQuery = (term: string) => {
+    setShowSuggestions(false);
+    setActiveSuggestionIdx(-1);
+    onQueryChange(term);
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      inputRef.current?.focus();
+    }
   };
 
   const handleRemoveRecentSearch = (term: string) => {
@@ -291,6 +372,68 @@ export function SearchView({
           )}
         </div>
 
+        {/* From Recent Searches Playable Track Strip */}
+        {!query.trim() && recentSearchTracks.length > 0 && (
+          <div className="mb-4">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <span className="text-xs font-semibold text-[var(--fm-text-muted)]">
+                From recent searches
+              </span>
+              <button
+                type="button"
+                aria-label="Clear tracks from recent searches"
+                title="Clear recent search tracks"
+                onClick={handleClearRecentSearchTracks}
+                className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-text)] hover:bg-[var(--fm-surface-hover)] transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+              {recentSearchTracks.map((track) => {
+                const isActive = track.id === activeTrackId;
+                return (
+                  <button
+                    key={`rst_${track.id}`}
+                    type="button"
+                    onClick={() => onPlayTrack(track, recentSearchTracks)}
+                    className={`group shrink-0 w-[124px] sm:w-[136px] p-2 rounded-2xl border text-left transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[var(--fm-accent-subtle)] border-[var(--fm-accent-border)]'
+                        : 'bg-[var(--fm-surface-card)] border-[var(--fm-glass-border)] hover:bg-[var(--fm-surface-hover)]'
+                    }`}
+                  >
+                    <div className="relative aspect-square w-full rounded-xl overflow-hidden mb-2">
+                      <TrackArtwork
+                        src={track.thumbnail}
+                        alt={track.title}
+                        className="w-full h-full rounded-xl"
+                      />
+                      <span
+                        className={`absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-[var(--fm-accent)] text-[var(--fm-accent-fg)] flex items-center justify-center shadow-sm transition-opacity ${
+                          isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+                        }`}
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                      </span>
+                    </div>
+                    <div
+                      className={`text-xs font-medium truncate ${
+                        isActive ? 'text-[var(--fm-accent)]' : 'text-[var(--fm-text)]'
+                      }`}
+                    >
+                      {track.title}
+                    </div>
+                    <div className="text-[11px] text-[var(--fm-text-muted)] truncate mt-0.5">
+                      {track.artist || 'Unknown artist'}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Recent Searches */}
         {!query.trim() && recentSearches.length > 0 && (
           <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-2 no-scrollbar">
@@ -300,7 +443,7 @@ export function SearchView({
             {recentSearches.map((item) => (
               <div
                 key={`recent_${item}`}
-                className="shrink-0 h-7 pl-2.5 pr-1.5 rounded-full bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] flex items-center gap-1.5"
+                className="shrink-0 h-7 pl-2.5 pr-1 rounded-full bg-[var(--fm-surface-card)] border border-[var(--fm-glass-border)] flex items-center gap-1"
               >
                 <button
                   type="button"
@@ -314,6 +457,15 @@ export function SearchView({
                 >
                   <Clock className="w-3 h-3 text-[var(--fm-text-muted)] shrink-0" />
                   <span>{item}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Fill "${item}" into search box`}
+                  title={`Fill "${item}" into search box`}
+                  onClick={() => handleFillRecentQuery(item)}
+                  className="w-5 h-5 rounded-full flex items-center justify-center text-[var(--fm-text-muted)] hover:text-[var(--fm-accent)] hover:bg-[var(--fm-surface-hover)] transition-colors cursor-pointer"
+                >
+                  <ArrowUpLeft className="w-3 h-3" />
                 </button>
                 <button
                   type="button"
@@ -428,13 +580,19 @@ export function SearchView({
                 role="button"
                 tabIndex={0}
                 onClick={() => {
-                  if (query.trim()) recordSearch(query);
+                  if (query.trim()) {
+                    recordSearch(query);
+                    recordRecentSearchTrack(track);
+                  }
                   onPlayTrack(track, [track]);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    if (query.trim()) recordSearch(query);
+                    if (query.trim()) {
+                      recordSearch(query);
+                      recordRecentSearchTrack(track);
+                    }
                     onPlayTrack(track, [track]);
                   }
                 }}

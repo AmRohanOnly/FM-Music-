@@ -13,6 +13,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,12 +52,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fmmusic.client.MusicApplication
 import com.fmmusic.client.model.MusicTrack
 import com.fmmusic.client.model.UserPlaylist
 
@@ -146,14 +154,33 @@ fun LibraryScreen(
     onRescanLocalClick: () -> Unit = {},
     onDownloadAllTracks: ((List<MusicTrack>) -> Unit)? = null,
     floatingTopBar: Boolean = true,
-    onOpenWrapped: (() -> Unit)? = null
+    onOpenWrapped: (() -> Unit)? = null,
+    swipeSongGesture: Boolean = true,
+    onPlayNext: ((MusicTrack) -> Unit)? = null,
+    onEnqueueTrack: ((MusicTrack) -> Unit)? = null
 ) {
     val palette = LocalAppPalette.current
     val haptics = LocalAppHaptics.current
+    val context = LocalContext.current
+    val appSafe = context.applicationContext as? MusicApplication
+    val handlePlayNext: (MusicTrack) -> Unit = { track ->
+        when {
+            onPlayNext != null -> onPlayNext(track)
+            onEnqueueTrack != null -> onEnqueueTrack(track)
+            else -> appSafe?.playbackManager?.playNext(track)
+        }
+    }
+    val handleEnqueue: (MusicTrack) -> Unit = { track ->
+        when {
+            onEnqueueTrack != null -> onEnqueueTrack(track)
+            else -> appSafe?.playbackManager?.enqueueTrack(track)
+        }
+    }
 
     var selectedFilter by remember { mutableStateOf<String?>(null) }
     var sortOrder by remember { mutableStateOf(LibrarySortOrder.DATE_ADDED) }
     var isGridView by remember { mutableStateOf(false) }
+    var gridColumns by remember { mutableIntStateOf(2) }
     var showInlineSearch by remember { mutableStateOf(false) }
     var inlineQuery by remember { mutableStateOf("") }
 
@@ -302,6 +329,9 @@ fun LibraryScreen(
                     onDownloadAllTracks = if (kind != SmartCollectionKind.LOCAL && kind != SmartCollectionKind.DOWNLOADED) {
                         onDownloadAllTracks
                     } else null,
+                    swipeSongGesture = swipeSongGesture,
+                    onPlayNext = handlePlayNext,
+                    onEnqueueTrack = handleEnqueue,
                     extraContentAboveTracks = if (kind == SmartCollectionKind.LOCAL) {
                         {
                             LocalSongsFolderPanel(
@@ -342,16 +372,58 @@ fun LibraryScreen(
                     },
                     onOpenTrackOptions = onOpenTrackOptions,
                     onDownloadAllTracks = onDownloadAllTracks,
+                    swipeSongGesture = swipeSongGesture,
+                    onPlayNext = handlePlayNext,
+                    onEnqueueTrack = handleEnqueue,
                     extraHeaderActionLabel = "Rename",
                     onExtraHeaderAction = { onRenamePlaylistClick(playlist) }
                 )
             }
 
             else -> {
+                val gridPinchModifier = if (isGridView) {
+                    Modifier.pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var accumulatedZoom = 1f
+                            do {
+                                val event = awaitPointerEvent()
+                                if (event.changes.count { it.pressed } >= 2) {
+                                    val zoom = event.calculateZoom()
+                                    if (zoom != 1f && zoom.isFinite()) {
+                                        accumulatedZoom *= zoom
+                                        if (accumulatedZoom > 1.25f) {
+                                            val nextCols = (gridColumns - 1).coerceIn(2, 4)
+                                            if (nextCols != gridColumns) {
+                                                gridColumns = nextCols
+                                                haptics.perform(HapticEvent.SEGMENT_TICK)
+                                            }
+                                            accumulatedZoom = 1f
+                                        } else if (accumulatedZoom < 0.78f) {
+                                            val nextCols = (gridColumns + 1).coerceIn(2, 4)
+                                            if (nextCols != gridColumns) {
+                                                gridColumns = nextCols
+                                                haptics.perform(HapticEvent.SEGMENT_TICK)
+                                            }
+                                            accumulatedZoom = 1f
+                                        }
+                                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                    }
+                                } else {
+                                    accumulatedZoom = 1f
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    }
+                } else {
+                    Modifier
+                }
                 Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(gridPinchModifier),
                         contentPadding = PaddingValues(
                             top = if (floatingTopBar) 66.dp else 0.dp,
                             bottom = bottomContentPadding + 104.dp
@@ -511,6 +583,34 @@ fun LibraryScreen(
                                         modifier = Modifier.size(17.dp),
                                         tint = if (showInlineSearch) palette.accent else palette.textPrimary
                                     )
+                                }
+
+                                if (isGridView) {
+                                    Box(
+                                        modifier = Modifier
+                                            .height(36.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(palette.surfaceCard)
+                                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(50))
+                                            .springClickable(pressedScale = 0.94f, haptic = false) {
+                                                gridColumns = when (gridColumns) {
+                                                    2 -> 3
+                                                    3 -> 4
+                                                    else -> 2
+                                                }
+                                                haptics.perform(HapticEvent.SEGMENT_TICK)
+                                            }
+                                            .padding(horizontal = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "${gridColumns}×",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary,
+                                            style = FmTabularNumberStyle
+                                        )
+                                    }
                                 }
 
                                 Box(
@@ -820,7 +920,10 @@ fun LibraryScreen(
                                         track = track,
                                         isActive = track.id == activeTrackId,
                                         onClick = { onPlayTrack(track, podTracks) },
-                                        onMoreClick = { onOpenTrackOptions(track) }
+                                        onMoreClick = { onOpenTrackOptions(track) },
+                                        swipeEnabled = swipeSongGesture,
+                                        onPlayNext = { handlePlayNext(track) },
+                                        onEnqueue = { handleEnqueue(track) }
                                     )
                                 }
                             }
@@ -840,19 +943,25 @@ fun LibraryScreen(
                                 )
                             }
                             if (isGridView) {
-                                val rows = sortedKnownTracks.chunked(2)
-                                itemsIndexed(rows, key = { idx, pair -> "lgrid_${idx}_${pair.first().id}" }) { _, pair ->
+                                val cols = gridColumns.coerceIn(2, 4)
+                                val rows = sortedKnownTracks.chunked(cols)
+                                val hPad = if (cols >= 4) 16.dp else 20.dp
+                                val gap = if (cols >= 4) 8.dp else if (cols == 3) 10.dp else 12.dp
+                                val artRadius = if (cols >= 4) 10.dp else if (cols == 3) 12.dp else 16.dp
+                                val titleSize = if (cols >= 4) 11.sp else if (cols == 3) 12.sp else 13.sp
+                                val artistSize = if (cols >= 4) 10.sp else 11.sp
+                                itemsIndexed(rows, key = { idx, row -> "lgrid_${cols}_${idx}_${row.first().id}" }) { _, row ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 20.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            .padding(horizontal = hPad, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(gap)
                                     ) {
-                                        pair.forEach { track ->
+                                        row.forEach { track ->
                                             Column(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .clip(RoundedCornerShape(artRadius))
                                                     .clickable { onPlayTrack(track, sortedKnownTracks) }
                                             ) {
                                                 TrackArtworkImage(
@@ -861,12 +970,12 @@ fun LibraryScreen(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .aspectRatio(1f),
-                                                    cornerRadius = 16.dp
+                                                    cornerRadius = artRadius
                                                 )
                                                 Spacer(modifier = Modifier.height(6.dp))
                                                 Text(
                                                     text = track.title,
-                                                    fontSize = 13.sp,
+                                                    fontSize = titleSize,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = if (track.id == activeTrackId) palette.accent else palette.textPrimary,
                                                     maxLines = 1,
@@ -874,14 +983,14 @@ fun LibraryScreen(
                                                 )
                                                 Text(
                                                     text = track.artist,
-                                                    fontSize = 11.sp,
+                                                    fontSize = artistSize,
                                                     color = palette.textSecondary,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         }
-                                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                                        repeat(cols - row.size) { Spacer(modifier = Modifier.weight(1f)) }
                                     }
                                 }
                             } else {
@@ -890,7 +999,10 @@ fun LibraryScreen(
                                         track = track,
                                         isActive = track.id == activeTrackId,
                                         onClick = { onPlayTrack(track, sortedKnownTracks) },
-                                        onMoreClick = { onOpenTrackOptions(track) }
+                                        onMoreClick = { onOpenTrackOptions(track) },
+                                        swipeEnabled = swipeSongGesture,
+                                        onPlayNext = { handlePlayNext(track) },
+                                        onEnqueue = { handleEnqueue(track) }
                                     )
                                 }
                             }
@@ -1207,50 +1319,59 @@ private fun LibraryTrackListRow(
     track: MusicTrack,
     isActive: Boolean,
     onClick: () -> Unit,
-    onMoreClick: () -> Unit
+    onMoreClick: () -> Unit,
+    swipeEnabled: Boolean = true,
+    onPlayNext: (() -> Unit)? = null,
+    onEnqueue: (() -> Unit)? = null
 ) {
     val palette = LocalAppPalette.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    SwipeSongRow(
+        enabled = swipeEnabled && (onPlayNext != null || onEnqueue != null),
+        onSwipeRight = onPlayNext,
+        onSwipeLeft = onEnqueue
     ) {
-        TrackArtworkImage(
-            url = track.resolvedThumbnailUrl,
-            contentDescription = track.title,
-            modifier = Modifier.size(54.dp),
-            cornerRadius = 12.dp
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isActive) palette.accent else palette.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "${track.artist} • ${track.durationFormatted}",
-                fontSize = 12.sp,
-                color = palette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = FmTabularNumberStyle
-            )
-        }
-        Box(
+        Row(
             modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onMoreClick),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            MoreVertIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)
+            TrackArtworkImage(
+                url = track.resolvedThumbnailUrl,
+                contentDescription = track.title,
+                modifier = Modifier.size(54.dp),
+                cornerRadius = 12.dp
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isActive) palette.accent else palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "${track.artist} • ${track.durationFormatted}",
+                    fontSize = 12.sp,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = FmTabularNumberStyle
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onMoreClick),
+                contentAlignment = Alignment.Center
+            ) {
+                MoreVertIcon(modifier = Modifier.size(18.dp), tint = palette.textSecondary)
+            }
         }
     }
 }
@@ -1303,7 +1424,10 @@ private fun LibraryDetailView(
     onDownloadAllTracks: ((List<MusicTrack>) -> Unit)? = null,
     extraHeaderActionLabel: String? = null,
     onExtraHeaderAction: (() -> Unit)? = null,
-    extraContentAboveTracks: (@Composable () -> Unit)? = null
+    extraContentAboveTracks: (@Composable () -> Unit)? = null,
+    swipeSongGesture: Boolean = true,
+    onPlayNext: ((MusicTrack) -> Unit)? = null,
+    onEnqueueTrack: ((MusicTrack) -> Unit)? = null
 ) {
     val palette = LocalAppPalette.current
     LazyColumn(
@@ -1480,7 +1604,10 @@ private fun LibraryDetailView(
                     track = track,
                     isActive = track.id == activeTrackId,
                     onClick = { onPlayTrack(track) },
-                    onMoreClick = { onOpenTrackOptions(track) }
+                    onMoreClick = { onOpenTrackOptions(track) },
+                    swipeEnabled = swipeSongGesture,
+                    onPlayNext = onPlayNext?.let { cb -> { cb(track) } },
+                    onEnqueue = onEnqueueTrack?.let { cb -> { cb(track) } }
                 )
             }
         }
